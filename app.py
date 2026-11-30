@@ -28,7 +28,7 @@ from khafar_print_portal import (
     inject_print_portal,
 )
 import importlib, khafar_bail; khafar_bail = importlib.reload(khafar_bail) if getattr(khafar_bail, "_KHAFAR_BAIL_VER", "") != "v5" else khafar_bail; khafar_bail.reset_run_state()
-import importlib, khafar_med_age; khafar_med_age = importlib.reload(khafar_med_age) if getattr(khafar_med_age, "_KHAFAR_MED_AGE_VER", "") != "v3" else khafar_med_age; khafar_med_age.reset_run_state()
+import importlib, khafar_med_age; khafar_med_age = importlib.reload(khafar_med_age) if getattr(khafar_med_age, "_KHAFAR_MED_AGE_VER", "") != "v5" else khafar_med_age; khafar_med_age.reset_run_state()
 
 try:
     import pillow_heif
@@ -11674,6 +11674,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
         else:
             ensure_doc_sig_nonce()
             inject_party_sig_storage_cleanup()
+            # قيم ابتدائية آمنة قبل أي استخدام (النماذج بلا رقم مرجعي لا تدخل بلوك المزامنة)
+            is_med_form = form_def.get("category") == "إحالة طبية"
+            _typed_ref = ""
+            _norm_ref = ""
+            med_ref_missing = False
+            effective_locked = bool(st.session_state.citizen_locked)
             if st.session_state.pop("_recall_flash_ok", None):
                 st.success(
                     "✅ تم استدعاء بيانات الوثيقة من الأرشيف — يمكنك الآن تعديل الحقول واعتمادها كسجل جديد"
@@ -11766,20 +11772,29 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     safe_rerun()
 
             # مزامنة الرقم المرجعي اليدوي قبل عرض الترويسة (مستثنى للنماذج السبعة بلا رقم مرجعي)
-            is_med_form = form_def.get("category") == "إحالة طبية"
-            _typed_ref = ""
             if form_uses_reference_number(form_def, fid):
                 _ref_widget_key = f"manual_ref_inp_{fid}"
+                # تطبيع معلّق من التشغيل السابق (بدون المساس بمفتاح الودجت بعد إنشائه)
+                _pending_norm = st.session_state.pop("_pending_manual_ref_norm", None)
+                if (
+                    isinstance(_pending_norm, dict)
+                    and str(_pending_norm.get("fid") or "") == str(fid)
+                    and str(_pending_norm.get("ref") or "").strip()
+                ):
+                    st.session_state[_ref_widget_key] = normalize_western_digits(
+                        str(_pending_norm.get("ref") or "").strip()
+                    )
                 if _ref_widget_key not in st.session_state:
                     st.session_state[_ref_widget_key] = str(st.session_state.get("manual_ref_no") or "")
                 _raw_ref = str(st.session_state.get(_ref_widget_key) or "")
                 _norm_ref = normalize_western_digits(_raw_ref.strip())
                 if _raw_ref.strip() and _raw_ref != _norm_ref:
+                    # قبل إنشاء الودجت فقط — آمن في Streamlit
                     st.session_state[_ref_widget_key] = _norm_ref
                 _typed_ref = _norm_ref
                 sync_doc_no_with_manual_ref(_norm_ref)
 
-            med_ref_missing = is_med_form and not bool(_typed_ref.strip())
+            med_ref_missing = bool(is_med_form and not str(_typed_ref or "").strip())
             effective_locked = bool(st.session_state.citizen_locked or med_ref_missing)
             _hero_ref_label = (
                 "إلزامي — بانتظار رقم (تنسيق)"
@@ -11822,13 +11837,13 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 )
                 _typed_raw = str(st.session_state.get(f"manual_ref_inp_{fid}") or "")
                 _typed_ref = normalize_western_digits(_typed_raw.strip())
+                # ممنوع تعديل session_state[مفتاح الودجت] بعد الرسم — يسبب StreamlitAPIException
                 if _typed_raw.strip() and _typed_raw != _typed_ref:
-                    # تطبيع الأرقام العربية بعد الإدخال ثم إعادة العرض
-                    st.session_state[f"manual_ref_inp_{fid}"] = _typed_ref
+                    st.session_state["_pending_manual_ref_norm"] = {"fid": fid, "ref": _typed_ref}
                     sync_doc_no_with_manual_ref(_typed_ref)
                     safe_rerun()
                 sync_doc_no_with_manual_ref(_typed_ref)
-                med_ref_missing = is_med_form and not bool(_typed_ref.strip())
+                med_ref_missing = bool(is_med_form and not str(_typed_ref or "").strip())
                 effective_locked = bool(st.session_state.citizen_locked or med_ref_missing)
                 if is_med_form:
                     if med_ref_missing:

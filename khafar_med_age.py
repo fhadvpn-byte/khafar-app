@@ -2,7 +2,7 @@ import copy, inspect, json, re
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator as DG
 
-_KHAFAR_MED_AGE_VER = "v4"
+_KHAFAR_MED_AGE_VER = "v5"
 
 _AR_DIGITS = "".join(chr(0x0660 + i) for i in range(10))
 _FA_DIGITS = "".join(chr(0x06F0 + i) for i in range(10))
@@ -343,8 +343,14 @@ def _track_med_sel(options, ret, kw):
         pass
     return ret
 
-DG.selectbox = lambda self, label, options=(), index=0, *a, **kw: _track_med_sel(options, DG._kh_med_prev_sel(self, label, options, index, *a, **kw), kw)
-st.selectbox = lambda label, options=(), index=0, *a, **kw: _track_med_sel(options, st._kh_med_prev_sel(label, options, index, *a, **kw), kw)
+def _dg_selectbox(self, label, options=(), index=0, **kw):
+    return _track_med_sel(options, DG._kh_med_prev_sel(self, label, options, index, **kw), kw)
+
+def _st_selectbox(label, options=(), index=0, **kw):
+    return _track_med_sel(options, st._kh_med_prev_sel(label, options, index, **kw), kw)
+
+DG.selectbox = _dg_selectbox
+st.selectbox = _st_selectbox
 
 if not hasattr(DG, "_kh_med_raw_ti"):
     DG._kh_med_raw_ti = DG.text_input
@@ -382,29 +388,29 @@ def _handle_text_input(raw_call, raw_extra_call, label, *a, **kw):
         if any(w in lbl for w in ("\u0647\u0648\u064a\u0629", "\u0627\u0644\u0647\u0648\u064a\u0629", "\u0625\u0642\u0627\u0645\u0629", "\u0627\u0644\u062c\u0646\u0633\u064a\u0629")):
             age_lbl, age_ph = age_meta_for_text(_STATE["active_title"] or lbl)
             _STATE["age_rendered"] = True
-            _age_kw = {}
-            if "disabled" in kw:
-                _age_kw["disabled"] = bool(kw.get("disabled"))
+            # مرّر disabled مرة واحدة فقط — تجنّب TypeError: multiple values for keyword argument
             age_val = raw_extra_call(
                 age_lbl,
                 value="",
                 placeholder=age_ph,
                 key=f"_kh_imp_med_age_{key_str or abs(hash(lbl)) % 99999}",
-                **_age_kw,
+                disabled=bool(kw.get("disabled", False)),
             )
             _STATE["last_age_val"] = age_val
     return ret
 
-DG.text_input = lambda self, label, *a, **kw: _handle_text_input(
-    lambda l, *x, **y: DG._kh_med_raw_ti(self, l, *x, **y),
-    lambda l, *x, **y: DG._kh_med_raw_ti(self, l, *x, **y),
-    label, *a, **kw,
-)
-st.text_input = lambda label, *a, **kw: _handle_text_input(
-    st._kh_med_raw_ti,
-    st._kh_med_raw_ti,
-    label, *a, **kw,
-)
+def _dg_text_input(self, label, *a, **kw):
+    return _handle_text_input(
+        lambda l, *x, **y: DG._kh_med_raw_ti(self, l, *x, **y),
+        lambda l, *x, **y: DG._kh_med_raw_ti(self, l, *x, **y),
+        label, *a, **kw,
+    )
+
+def _st_text_input(label, *a, **kw):
+    return _handle_text_input(st._kh_med_raw_ti, st._kh_med_raw_ti, label, *a, **kw)
+
+DG.text_input = _dg_text_input
+st.text_input = _st_text_input
 
 _W_ID_ALT = "\u0627\u0644\u0647\u0648\u064a\u0629|\u0627\u0644\u0625\u0642\u0627\u0645\u0629|\u0647\u0648\u064a\u0629|\u0625\u0642\u0627\u0645\u0629|\u0627\u0644\u0633\u062c\u0644 \u0627\u0644\u0645\u062f\u0646\u064a"
 _W_NM_ALT = "\u0627\u0644\u0645\u062f\u0639\u0648|\u0627\u0644\u0645\u0635\u0627\u0628|\u0627\u0644\u0645\u062a\u0648\u0641\u0649|\u062c\u062b\u0645\u0627\u0646"
