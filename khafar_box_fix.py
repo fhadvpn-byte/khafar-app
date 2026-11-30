@@ -52,8 +52,16 @@ if(s<=0)return;Array.from(t.rows).forEach(function(r){if(r.cells.length===w.leng
 d.querySelectorAll('th,td').forEach(function(c){
 if(c.closest('.live-sig-dock,.sig-tbl')||c.querySelector('table,img,svg,canvas,input,select,button'))return;
 var t=(c.textContent||'').trim();if(!t)return;
-if(/^[0-9\u0660-\u0669A-Za-z\\-\\/.#+:]{6,}$/.test(t))c.style.cssText+=';direction:ltr;unicode-bidi:embed;white-space:'+(t.length>13?'normal':'nowrap')+';overflow-wrap:anywhere;text-align:center;font-size:'+(t.length>12?'8.5px':'9.5px')+'!important;';
-var cw=c.clientWidth||0,f=11;while(cw>16&&c.scrollWidth>cw&&f>7.5){f-=0.5;c.style.setProperty('font-size',f+'px','important');}});
+/* أرقام/لاتيني: اتجاه فقط — بدون تصغير font-size حتى يطابق خط الخلايا العربية */
+if(/^[0-9\u0660-\u0669A-Za-z\\-\\/.#+:]{6,}$/.test(t)){
+ c.style.setProperty('direction','ltr','important');
+ c.style.setProperty('unicode-bidi','isolate','important');
+ c.style.setProperty('overflow-wrap','anywhere','important');
+ c.style.setProperty('word-break','break-word','important');
+ c.style.setProperty('white-space','normal','important');
+ c.style.removeProperty('font-size');
+}
+});
 }try{fit(document);}catch(e){}setTimeout(function(){try{fit(document);}catch(e){}},200);addEventListener('beforeprint',function(){try{fit(document);}catch(e){}});})();</script>"""
 def inject_box(h):
  if not isinstance(h,str)or"kh-box-fix"in h or("<table"not in h and"</html>"not in h):return h

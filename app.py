@@ -1426,7 +1426,7 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
     -webkit-text-fill-color: #FFFFFF !important;
     caret-color: #FFFFFF !important;
     font-family: 'Cairo', sans-serif !important;
-    font-size: 15.5px !important;
+    font-size: 14.5px !important;
     font-weight: 700 !important;
     opacity: 1 !important;
 }
@@ -1435,10 +1435,11 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
     color: #D1D5DB !important;
     -webkit-text-fill-color: #D1D5DB !important;
     opacity: 1 !important;
-    font-size: 13.5px !important;
+    font-size: 14.5px !important;
 }
-.stApp div[data-testid="stTextInput"] input {
-    font-size: 13.5px !important;
+.stApp div[data-testid="stTextInput"] input,
+.stApp div[data-testid="stTextArea"] textarea {
+    font-size: 14.5px !important;
 }
 .stApp [data-testid="stWidgetLabel"] p,
 .stApp [data-testid="stWidgetLabel"] span,
@@ -1578,8 +1579,8 @@ def _rtl_isolate(text: str, *, as_html: bool = True) -> str:
     if not as_html:
         return "\u200f" + v + "\u200f"
     return (
-        '<span class="rtl-iso" dir="ltr" style="direction:ltr;unicode-bidi:embed;'
-        'white-space:normal;font-size:inherit;font-weight:inherit;font-family:inherit;">'
+        '<span class="rtl-iso" dir="ltr" style="direction:ltr;unicode-bidi:isolate;'
+        'white-space:normal;font-size:inherit;line-height:inherit;font-weight:inherit;font-family:inherit;">'
         + html.escape(v)
         + "</span>"
     )
@@ -6372,8 +6373,9 @@ def _data_table_rows(form_def: dict | None, fields_map: dict, dense: bool, form_
         raw_val = str(value or "")
         if isolate:
             safe_value = (
-                '<span class="rtl-iso" dir="rtl" style="unicode-bidi:isolate; white-space:normal; '
-                'display:inline; max-width:100%; overflow-wrap:anywhere; word-break:break-word;">'
+                '<span class="rtl-iso" dir="ltr" style="direction:ltr;unicode-bidi:isolate;'
+                'white-space:normal;display:inline;max-width:100%;overflow-wrap:anywhere;'
+                'word-break:break-word;font-size:inherit;line-height:inherit;font-family:inherit;">'
                 + html.escape(raw_val)
                 + "</span>"
             )
@@ -7382,8 +7384,9 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     }}
     table.data-tbl th, table.data-tbl td {{
         border: 1px solid #1e293b !important; padding: 5px 8px !important;
-        font-size: 13px !important; line-height: 1.45 !important; vertical-align: top;
-        direction: rtl; text-align: right; color: #000000 !important; font-weight: 600 !important;
+        font-size: 13px !important; line-height: 1.45 !important;
+        vertical-align: middle !important;
+        direction: rtl; text-align: right !important; color: #000000 !important; font-weight: 600 !important;
         white-space: normal !important; word-wrap: break-word !important;
         overflow-wrap: anywhere !important; word-break: break-word !important;
         overflow: visible !important;
@@ -7391,7 +7394,8 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     }}
     table.data-tbl td.lbl, table.data-tbl th {{
         width: 20%; background: #f3f6f5 !important;
-        font-size: 12.5px !important; font-weight: 700 !important; color: #000000 !important;
+        font-size: 13px !important; font-weight: 700 !important; color: #000000 !important;
+        vertical-align: middle !important; text-align: right !important;
     }}
     table.data-tbl td.val {{
         width: 30%; background: #ffffff !important; color: #000000 !important;
@@ -7399,25 +7403,34 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         white-space: normal !important;
         overflow-wrap: anywhere !important; word-break: break-word !important; overflow: visible !important;
         font-family: inherit !important;
+        vertical-align: middle !important; text-align: right !important;
     }}
     table.data-tbl td.val.plate-val, table.data-tbl td.plate-val {{
         white-space: normal !important; overflow: visible !important;
         word-break: break-word !important; overflow-wrap: anywhere !important;
         font-size: 13px !important; font-weight: 600 !important; font-family: inherit !important;
     }}
+    table.data-tbl td *, table.data-tbl th * {{
+        font-size: inherit !important; line-height: inherit !important;
+        font-family: "Cairo", "Tajawal", Tahoma, Arial, sans-serif !important;
+    }}
     table.data-tbl .rtl-iso, table.data-tbl .mono, table.data-tbl .num,
     table.data-tbl td.val .mono, table.data-tbl td.val code {{
-        direction: ltr !important; unicode-bidi: embed !important;
+        direction: ltr !important; unicode-bidi: isolate !important;
         white-space: normal !important; display: inline !important;
         overflow-wrap: anywhere !important; word-break: break-word !important;
         font-size: inherit !important; font-weight: inherit !important;
-        font-family: inherit !important;
+        font-family: inherit !important; line-height: inherit !important;
     }}
     table.data-tbl td span, table.data-tbl td b, table.data-tbl td strong,
     table.sig-tbl td span, table.sig-tbl td b, table.sig-tbl td strong {{
         white-space: normal !important; display: inline !important;
         overflow-wrap: anywhere !important; word-break: break-word !important;
-        font-size: inherit !important; font-family: inherit !important;
+        font-size: inherit !important; font-family: inherit !important; line-height: inherit !important;
+    }}
+    .legal-box .legal-body, .legal-box .legal-body * {{
+        font-size: inherit !important; line-height: inherit !important;
+        font-family: "Cairo", "Tajawal", Tahoma, Arial, sans-serif !important;
     }}
     table.data-tbl.cols-4 td.lbl.half {{ width: 20%; }}
     table.data-tbl.cols-4 td.val.half {{ width: 30%; }}
@@ -7426,19 +7439,20 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     .legal-box {{
         background: #ffffff !important; border: 1px solid #94a3b8; border-right: 4px solid #0f3d2e !important;
         border-radius: 4px; padding: 10px 12px !important; margin-bottom: 12px !important;
-        font-size: 13.5px !important; line-height: 1.75 !important;
+        font-size: 13px !important; line-height: 1.75 !important;
         text-align: right !important; text-align-last: right !important;
         direction: rtl !important; width: 100% !important; max-width: 100% !important; box-sizing: border-box !important;
         overflow-wrap: break-word !important; word-break: normal !important; white-space: normal !important;
         word-spacing: normal !important; color: #000000 !important; font-weight: 500 !important;
         overflow: visible !important;
+        font-family: "Cairo", "Tajawal", Tahoma, Arial, sans-serif !important;
     }}
     .legal-box > div.legal-title:first-child {{
         margin-bottom: 8px !important; font-weight: 700 !important; text-align: right !important;
-        font-size: 13.5px !important;
+        font-size: inherit !important;
     }}
     .legal-box .legal-body {{
-        font-size: 13.5px !important; color: #000000 !important; font-weight: 500 !important;
+        font-size: inherit !important; color: #000000 !important; font-weight: 500 !important;
         line-height: 1.75 !important;
         direction: rtl !important; overflow-wrap: break-word !important; word-break: normal !important;
         white-space: normal !important; word-spacing: normal !important;
@@ -7447,12 +7461,12 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     /* المخاطبة والسلام: بلا justify حتى لا تتمدد الأسطر القصيرة */
     .legal-box .legal-addr {{
         text-align: center !important; text-align-last: center !important; font-weight: 700 !important;
-        font-size: 13.5px !important; margin: 0 0 4px 0 !important; line-height: 1.35 !important;
+        font-size: inherit !important; margin: 0 0 4px 0 !important; line-height: 1.35 !important;
         padding: 0 !important; word-spacing: normal !important;
     }}
     .legal-box .legal-salam {{
         text-align: right !important; text-align-last: right !important; font-weight: 500 !important;
-        font-size: 13.5px !important; margin: 0 0 6px 0 !important; line-height: 1.35 !important;
+        font-size: inherit !important; margin: 0 0 6px 0 !important; line-height: 1.35 !important;
         padding: 0 !important; word-spacing: normal !important;
     }}
     /* فقرة المتن فقط: ضبط كامل متوازن مع بقاء السطر الأخير يميناً */
@@ -7462,7 +7476,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         line-height: 1.75 !important; word-spacing: normal !important; overflow-wrap: break-word !important;
         word-break: normal !important; white-space: normal !important;
         margin: 0 !important; padding: 0 !important;
-        font-size: 13.5px !important; color: #000000 !important; font-weight: 500 !important;
+        font-size: inherit !important; color: #000000 !important; font-weight: 500 !important;
     }}
     table.sig-tbl {{
         table-layout: fixed !important; width: 100% !important; max-width: 100% !important;
@@ -7671,15 +7685,24 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         font-size: 16px !important; padding: 9px 14px !important; margin: 10px 0 14px !important;
     }}
     .a4-tier-spacious table.data-tbl {{ margin-bottom: 12px !important; }}
-    .a4-tier-spacious table.data-tbl th, .a4-tier-spacious table.data-tbl td.lbl {{
-        font-size: 12.5px !important; font-weight: 700 !important; line-height: 1.55 !important; padding: 8px 10px !important;
-    }}
+    .a4-tier-spacious table.data-tbl th, .a4-tier-spacious table.data-tbl td.lbl,
     .a4-tier-spacious table.data-tbl td, .a4-tier-spacious table.data-tbl td.val {{
-        font-size: 13px !important; font-weight: 600 !important; line-height: 1.55 !important; padding: 8px 10px !important;
+        font-size: 13px !important; line-height: 1.55 !important; padding: 8px 10px !important;
+        vertical-align: middle !important; text-align: right !important;
+    }}
+    .a4-tier-spacious table.data-tbl th, .a4-tier-spacious table.data-tbl td.lbl {{ font-weight: 700 !important; }}
+    .a4-tier-spacious table.data-tbl td, .a4-tier-spacious table.data-tbl td.val {{ font-weight: 600 !important; }}
+    .a4-tier-spacious table.data-tbl td *, .a4-tier-spacious table.data-tbl th * {{
+        font-size: inherit !important; line-height: inherit !important;
+        font-family: "Cairo", "Tajawal", Tahoma, Arial, sans-serif !important;
     }}
     .a4-tier-spacious .legal-box, .a4-tier-spacious .legal-box .legal-body,
     .a4-tier-spacious .legal-box .legal-title, .a4-tier-spacious .legal-box .legal-letter-body {{
-        font-size: 13.5px !important; font-weight: 500 !important; line-height: 1.75 !important;
+        font-size: 13px !important; font-weight: 500 !important; line-height: 1.75 !important;
+    }}
+    .a4-tier-spacious .legal-box .legal-body * {{
+        font-size: inherit !important; line-height: inherit !important;
+        font-family: "Cairo", "Tajawal", Tahoma, Arial, sans-serif !important;
     }}
     .a4-tier-spacious .legal-box {{
         padding: 14px 16px !important; margin: 4px 0 10px !important;
@@ -7705,15 +7728,24 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         font-size: 14.5px !important; padding: 7px 12px !important; margin: 8px 0 10px !important;
     }}
     .a4-tier-balanced table.data-tbl {{ margin-bottom: 8px !important; }}
-    .a4-tier-balanced table.data-tbl th, .a4-tier-balanced table.data-tbl td.lbl {{
-        font-size: 12.5px !important; font-weight: 700 !important; line-height: 1.45 !important; padding: 5px 8px !important;
-    }}
+    .a4-tier-balanced table.data-tbl th, .a4-tier-balanced table.data-tbl td.lbl,
     .a4-tier-balanced table.data-tbl td, .a4-tier-balanced table.data-tbl td.val {{
-        font-size: 13px !important; font-weight: 600 !important; line-height: 1.45 !important; padding: 5px 8px !important;
+        font-size: 12.5px !important; line-height: 1.45 !important; padding: 5px 8px !important;
+        vertical-align: middle !important; text-align: right !important;
+    }}
+    .a4-tier-balanced table.data-tbl th, .a4-tier-balanced table.data-tbl td.lbl {{ font-weight: 700 !important; }}
+    .a4-tier-balanced table.data-tbl td, .a4-tier-balanced table.data-tbl td.val {{ font-weight: 600 !important; }}
+    .a4-tier-balanced table.data-tbl td *, .a4-tier-balanced table.data-tbl th * {{
+        font-size: inherit !important; line-height: inherit !important;
+        font-family: "Cairo", "Tajawal", Tahoma, Arial, sans-serif !important;
     }}
     .a4-tier-balanced .legal-box, .a4-tier-balanced .legal-box .legal-body,
     .a4-tier-balanced .legal-box .legal-title, .a4-tier-balanced .legal-box .legal-letter-body {{
-        font-size: 13.5px !important; font-weight: 500 !important; line-height: 1.75 !important;
+        font-size: 12.5px !important; font-weight: 500 !important; line-height: 1.7 !important;
+    }}
+    .a4-tier-balanced .legal-box .legal-body * {{
+        font-size: inherit !important; line-height: inherit !important;
+        font-family: "Cairo", "Tajawal", Tahoma, Arial, sans-serif !important;
     }}
     .a4-tier-balanced .legal-box {{
         padding: 12px 14px !important; margin: 4px 0 8px !important;
@@ -7741,18 +7773,30 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     }}
     .a4-tier-dense table.data-tbl, .a4-dense-print table.data-tbl {{ margin-bottom: 5px !important; }}
     .a4-tier-dense table.data-tbl th, .a4-tier-dense table.data-tbl td.lbl,
-    .a4-dense-print table.data-tbl th, .a4-dense-print table.data-tbl td.lbl {{
-        font-size: 12.5px !important; font-weight: 700 !important; line-height: 1.4 !important; padding: 4px 6px !important;
-    }}
+    .a4-dense-print table.data-tbl th, .a4-dense-print table.data-tbl td.lbl,
     .a4-tier-dense table.data-tbl td, .a4-tier-dense table.data-tbl td.val,
     .a4-dense-print table.data-tbl td, .a4-dense-print table.data-tbl td.val {{
-        font-size: 13px !important; font-weight: 600 !important; line-height: 1.4 !important; padding: 4px 6px !important;
+        font-size: 11.5px !important; line-height: 1.4 !important; padding: 4px 6px !important;
+        vertical-align: middle !important; text-align: right !important;
+    }}
+    .a4-tier-dense table.data-tbl th, .a4-tier-dense table.data-tbl td.lbl,
+    .a4-dense-print table.data-tbl th, .a4-dense-print table.data-tbl td.lbl {{ font-weight: 700 !important; }}
+    .a4-tier-dense table.data-tbl td, .a4-tier-dense table.data-tbl td.val,
+    .a4-dense-print table.data-tbl td, .a4-dense-print table.data-tbl td.val {{ font-weight: 600 !important; }}
+    .a4-tier-dense table.data-tbl td *, .a4-tier-dense table.data-tbl th *,
+    .a4-dense-print table.data-tbl td *, .a4-dense-print table.data-tbl th * {{
+        font-size: inherit !important; line-height: inherit !important;
+        font-family: "Cairo", "Tajawal", Tahoma, Arial, sans-serif !important;
     }}
     .a4-tier-dense .legal-box, .a4-tier-dense .legal-box .legal-body,
     .a4-tier-dense .legal-box .legal-title, .a4-tier-dense .legal-box .legal-letter-body,
     .a4-dense-print .legal-box, .a4-dense-print .legal-box .legal-body,
     .a4-dense-print .legal-box .legal-title, .a4-dense-print .legal-box .legal-letter-body {{
-        font-size: 13.5px !important; font-weight: 500 !important; line-height: 1.75 !important;
+        font-size: 11.5px !important; font-weight: 500 !important; line-height: 1.65 !important;
+    }}
+    .a4-tier-dense .legal-box .legal-body *, .a4-dense-print .legal-box .legal-body * {{
+        font-size: inherit !important; line-height: inherit !important;
+        font-family: "Cairo", "Tajawal", Tahoma, Arial, sans-serif !important;
     }}
     .a4-tier-dense .legal-box, .a4-dense-print .legal-box {{
         padding: 7px 10px !important; margin: 2px 0 5px !important;
@@ -8442,6 +8486,31 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             }} catch (e4) {{}}
         }}
 
+        function unifyDataTblFonts() {{
+            // فرض حجم واحد لكل خلايا الجدول بعد أي تصغير — بلا شذوذ خلية عن جارتها
+            try {{
+                const cells = sheet.querySelectorAll("table.data-tbl th, table.data-tbl td");
+                if (!cells.length) return;
+                let fs = parseFloat((doc.defaultView || window).getComputedStyle(cells[0]).fontSize) || 12.5;
+                fs = Math.max(11, Math.min(13.5, fs));
+                cells.forEach(function(el) {{
+                    el.style.setProperty("font-size", fs.toFixed(2) + "px", "important");
+                    el.style.setProperty("vertical-align", "middle", "important");
+                    el.querySelectorAll("*").forEach(function(ch) {{
+                        try {{ ch.style.removeProperty("font-size"); }} catch (eU) {{}}
+                    }});
+                }});
+                const legal = sheet.querySelector(".legal-box");
+                if (legal) {{
+                    const legalFs = Math.min(fs + 0.25, 13.5);
+                    legal.style.setProperty("font-size", legalFs.toFixed(2) + "px", "important");
+                    legal.querySelectorAll(".legal-body, .legal-title, .legal-letter-body, div").forEach(function(el) {{
+                        el.style.setProperty("font-size", "inherit", "important");
+                    }});
+                }}
+            }} catch (eN) {{}}
+        }}
+
         function shrinkOnce() {{
             const targets = sheet.querySelectorAll(
                 ".legal-box, .legal-box .legal-body, .legal-box .legal-title, .legal-box div,"
@@ -8451,6 +8520,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
                 + ".a4-top-cell, .legal-wrap-cell, .sig-bottom-cell, .attachment-section, .attachment-title"
             );
             targets.forEach(function(el) {{ bumpDown(el, 0.4, 1); }});
+            unifyDataTblFonts();
             try {{
                 const logos = sheet.querySelectorAll(".hdr-center img, .hdr-logo, img.sig-slot-img");
                 logos.forEach(function(img) {{
@@ -8474,6 +8544,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             void sheet.offsetHeight;
             step += 1;
         }}
+        unifyDataTblFonts();
 
         // أقفل على السقف الدقيق للجهاز
         applyPrintPhysicalSize(doc, true);
@@ -8597,15 +8668,21 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         function applyDataTblBump(fs, padY, padX) {{
             sheet.querySelectorAll("table.data-tbl th, table.data-tbl td").forEach(function(el) {{
                 el.style.setProperty("font-size", fs.toFixed(2) + "px", "important");
+                el.style.setProperty("vertical-align", "middle", "important");
                 el.style.setProperty("padding", padY.toFixed(2) + "px " + padX.toFixed(2) + "px", "important");
+                el.querySelectorAll("*").forEach(function(ch) {{
+                    try {{ ch.style.removeProperty("font-size"); }} catch (eC) {{}}
+                }});
             }});
         }}
 
-        function atCap(m) {{
-            return m.fs >= 16.5 - 0.01 && m.lh >= 2.25 - 0.01
-                && Math.max(m.pt, m.pb) >= 20 - 0.01
-                && Math.max(m.pr, m.pl) >= 22 - 0.01
-                && Math.max(m.mt, m.mb) >= 14 - 0.01;
+        function atCap(m, dataFsNow) {{
+            // سقف متناسق مع الجدول — ممنوع تضخيم .legal-box بمعزل عن data-tbl
+            const fsCap = Math.min(13.5, (dataFsNow || 13) + 0.5);
+            return m.fs >= fsCap - 0.01 && m.lh >= 1.85 - 0.01
+                && Math.max(m.pt, m.pb) >= 16 - 0.01
+                && Math.max(m.pr, m.pl) >= 16 - 0.01
+                && Math.max(m.mt, m.mb) >= 10 - 0.01;
         }}
 
         // تأكد من قفل ارتفاع الورقة ثم قِس الفراغ الحقيقي من مجموع الكتل
@@ -8615,7 +8692,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         if (free <= 85) return 0;
 
         let steps = 0;
-        let dataFs = 12.5;
+        let dataFs = 13;
         let dataPadY = 5;
         let dataPadX = 8;
         try {{
@@ -8631,22 +8708,24 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         while (free > 85 && steps < 28) {{
             const before = currentLegalMetrics();
             const beforeData = {{ fs: dataFs, padY: dataPadY, padX: dataPadX }};
-            if (atCap(before) && dataFs >= 13.5 - 0.01) break;
+            const fsCap = Math.min(13.5, dataFs + 0.5);
+            if (atCap(before, dataFs) && dataFs >= 13.5 - 0.01) break;
 
             const next = {{
-                fs: Math.min(16.5, before.fs + 0.35),
-                lh: Math.min(2.25, before.lh + 0.05),
-                pt: Math.min(20, before.pt + 0.65),
-                pr: Math.min(22, before.pr + 0.65),
-                pb: Math.min(20, before.pb + 0.65),
-                pl: Math.min(22, before.pl + 0.65),
-                mt: Math.min(14, Math.max(before.mt, 4) + 0.5),
-                mb: Math.min(14, Math.max(before.mb, 4) + 0.5)
+                fs: Math.min(fsCap, before.fs + 0.2),
+                lh: Math.min(1.85, before.lh + 0.03),
+                pt: Math.min(16, before.pt + 0.5),
+                pr: Math.min(16, before.pr + 0.5),
+                pb: Math.min(16, before.pb + 0.5),
+                pl: Math.min(16, before.pl + 0.5),
+                mt: Math.min(10, Math.max(before.mt, 3) + 0.35),
+                mb: Math.min(10, Math.max(before.mb, 3) + 0.35)
             }};
             applyLegalMetrics(next);
-            dataFs = Math.min(13.5, dataFs + 0.2);
-            dataPadY = Math.min(8, dataPadY + 0.25);
-            dataPadX = Math.min(10, dataPadX + 0.25);
+            // الجدول والإقرار ينموان معاً بنفس الخطوة تقريباً
+            dataFs = Math.min(13.5, Math.max(dataFs, next.fs - 0.25));
+            dataPadY = Math.min(8, dataPadY + 0.2);
+            dataPadX = Math.min(10, dataPadX + 0.2);
             applyDataTblBump(dataFs, dataPadY, dataPadX);
             void sheet.offsetHeight;
 
@@ -8660,7 +8739,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             }}
             free = newFree;
             steps += 1;
-            if (atCap(next) && dataFs >= 13.5 - 0.01) break;
+            if (atCap(next, dataFs) && dataFs >= 13.5 - 0.01) break;
         }}
         applyPrintPhysicalSize(doc, true);
         return steps;
@@ -8954,6 +9033,13 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             + 'table.data-tbl th,table.data-tbl td,table.sig-tbl th,table.sig-tbl td,.sig-cell,.sig-head,.sig-person,.sig-role,'
             + '.doc-banner,.footer-qr,.footer-qr div,.hdr-right p,.hdr-left p,.a4-top-cell,.legal-wrap-cell,.sig-bottom-cell");'
             + 'targets.forEach(function(el){{bumpDown(el,0.4,1);}});'
+            + 'try{{var cellsU=sheet.querySelectorAll("table.data-tbl th,table.data-tbl td");'
+            + 'if(cellsU.length){{var fsU=parseFloat((doc.defaultView||window).getComputedStyle(cellsU[0]).fontSize)||12.5;'
+            + 'fsU=Math.max(11,Math.min(13.5,fsU));cellsU.forEach(function(el){{el.style.setProperty("font-size",fsU.toFixed(2)+"px","important");'
+            + 'el.style.setProperty("vertical-align","middle","important");'
+            + 'el.querySelectorAll("*").forEach(function(ch){{try{{ch.style.removeProperty("font-size");}}catch(eU){{}}}});}});'
+            + 'var legalU=sheet.querySelector(".legal-box");if(legalU){{legalU.style.setProperty("font-size",Math.min(fsU+0.25,13.5).toFixed(2)+"px","important");}}}}'
+            + '}}catch(eNorm){{}}'
             + 'try{{sheet.querySelectorAll(".hdr-center img,.hdr-logo,img.sig-slot-img").forEach(function(img){{'
             + 'var cs=(doc.defaultView||window).getComputedStyle(img);var h=parseFloat(cs.height)||0;'
             + 'if(h>28){{var nh=Math.max(28,h-2);img.style.setProperty("height",nh+"px","important");'
@@ -8985,36 +9071,39 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             + 'if(isNaN(lhRatio)||lhRatio<1.05)lhRatio=1.6;return {{fs:fs,lh:lhRatio,pt:parseFloat(cs.paddingTop)||0,'
             + 'pr:parseFloat(cs.paddingRight)||0,pb:parseFloat(cs.paddingBottom)||0,pl:parseFloat(cs.paddingLeft)||0,'
             + 'mt:parseFloat(cs.marginTop)||0,mb:parseFloat(cs.marginBottom)||0}};}}'
-            + 'function applyLegalMetrics(m){{var padY=Math.min(20,Math.max(m.pt,m.pb));var padX=Math.min(22,Math.max(m.pr,m.pl));'
-            + 'var marY=Math.min(14,Math.max(m.mt,m.mb,0));'
+            + 'function applyLegalMetrics(m){{var padY=Math.min(16,Math.max(m.pt,m.pb));var padX=Math.min(16,Math.max(m.pr,m.pl));'
+            + 'var marY=Math.min(10,Math.max(m.mt,m.mb,0));'
             + 'legal.style.setProperty("font-size",m.fs.toFixed(2)+"px","important");'
             + 'legal.style.setProperty("line-height",m.lh.toFixed(3),"important");'
             + 'legal.style.setProperty("padding",padY.toFixed(2)+"px "+padX.toFixed(2)+"px","important");'
             + 'legal.style.setProperty("margin",marY.toFixed(2)+"px 0","important");'
             + 'legal.querySelectorAll(".legal-body,.legal-title,div").forEach(function(el){{'
-            + 'el.style.setProperty("font-size",m.fs.toFixed(2)+"px","important");'
-            + 'el.style.setProperty("line-height",m.lh.toFixed(3),"important");}});}}'
+            + 'el.style.setProperty("font-size","inherit","important");'
+            + 'el.style.setProperty("line-height","inherit","important");}});}}'
             + 'function applyDataTblBump(fs,padY,padX){{sheet.querySelectorAll("table.data-tbl th,table.data-tbl td").forEach(function(el){{'
             + 'el.style.setProperty("font-size",fs.toFixed(2)+"px","important");'
-            + 'el.style.setProperty("padding",padY.toFixed(2)+"px "+padX.toFixed(2)+"px","important");}});}}'
-            + 'function atCap(m){{return m.fs>=16.49&&m.lh>=2.24&&Math.max(m.pt,m.pb)>=19.99&&Math.max(m.pr,m.pl)>=21.99&&Math.max(m.mt,m.mb)>=13.99;}}'
+            + 'el.style.setProperty("vertical-align","middle","important");'
+            + 'el.style.setProperty("padding",padY.toFixed(2)+"px "+padX.toFixed(2)+"px","important");'
+            + 'el.querySelectorAll("*").forEach(function(ch){{try{{ch.style.removeProperty("font-size");}}catch(eC){{}}}});}});}}'
+            + 'function atCap(m,dataFsNow){{var fsCap=Math.min(13.5,(dataFsNow||13)+0.5);'
+            + 'return m.fs>=fsCap-0.01&&m.lh>=1.84&&Math.max(m.pt,m.pb)>=15.99&&Math.max(m.pr,m.pl)>=15.99&&Math.max(m.mt,m.mb)>=9.99;}}'
             + 'applyPrintPhysicalSize(doc);void sheet.offsetHeight;var free=freeSpace();if(free<=85)return 0;'
-            + 'var steps=0;var dataFs=12.5;var dataPadY=5;var dataPadX=8;'
+            + 'var steps=0;var dataFs=13;var dataPadY=5;var dataPadX=8;'
             + 'try{{var sample=sheet.querySelector("table.data-tbl td");if(sample){{var cs0=win.getComputedStyle(sample);'
             + 'dataFs=parseFloat(cs0.fontSize)||dataFs;dataPadY=parseFloat(cs0.paddingTop)||dataPadY;'
             + 'dataPadX=parseFloat(cs0.paddingLeft)||dataPadX;}}}}catch(e0){{}}'
             + 'while(free>85&&steps<28){{var before=currentLegalMetrics();var beforeData={{fs:dataFs,padY:dataPadY,padX:dataPadX}};'
-            + 'if(atCap(before)&&dataFs>=13.49)break;'
-            + 'var next={{fs:Math.min(16.5,before.fs+0.35),lh:Math.min(2.25,before.lh+0.05),'
-            + 'pt:Math.min(20,before.pt+0.65),pr:Math.min(22,before.pr+0.65),'
-            + 'pb:Math.min(20,before.pb+0.65),pl:Math.min(22,before.pl+0.65),'
-            + 'mt:Math.min(14,Math.max(before.mt,4)+0.5),mb:Math.min(14,Math.max(before.mb,4)+0.5)}};'
-            + 'applyLegalMetrics(next);dataFs=Math.min(13.5,dataFs+0.2);dataPadY=Math.min(8,dataPadY+0.25);'
-            + 'dataPadX=Math.min(10,dataPadX+0.25);applyDataTblBump(dataFs,dataPadY,dataPadX);void sheet.offsetHeight;'
+            + 'var fsCap=Math.min(13.5,dataFs+0.5);if(atCap(before,dataFs)&&dataFs>=13.49)break;'
+            + 'var next={{fs:Math.min(fsCap,before.fs+0.2),lh:Math.min(1.85,before.lh+0.03),'
+            + 'pt:Math.min(16,before.pt+0.5),pr:Math.min(16,before.pr+0.5),'
+            + 'pb:Math.min(16,before.pb+0.5),pl:Math.min(16,before.pl+0.5),'
+            + 'mt:Math.min(10,Math.max(before.mt,3)+0.35),mb:Math.min(10,Math.max(before.mb,3)+0.35)}};'
+            + 'applyLegalMetrics(next);dataFs=Math.min(13.5,Math.max(dataFs,next.fs-0.25));dataPadY=Math.min(8,dataPadY+0.2);'
+            + 'dataPadX=Math.min(10,dataPadX+0.2);applyDataTblBump(dataFs,dataPadY,dataPadX);void sheet.offsetHeight;'
             + 'var newFree=freeSpace();'
             + 'if(newFree<22||measureUsedH()>TARGET_H_PX-22){{applyLegalMetrics(before);'
             + 'applyDataTblBump(beforeData.fs,beforeData.padY,beforeData.padX);void sheet.offsetHeight;break;}}'
-            + 'free=newFree;steps+=1;if(atCap(next)&&dataFs>=13.49)break;}}'
+            + 'free=newFree;steps+=1;if(atCap(next,dataFs)&&dataFs>=13.49)break;}}'
             + 'applyPrintPhysicalSize(doc);return steps;}}'
             + 'function balanceA4Page(rootDoc){{var doc=rootDoc||document;applyPrintPhysicalSize(doc);'
             + 'if(!IS_IOS){{stepDownFitA4(doc);expandLegalToFillSpace(doc);applyPrintPhysicalSize(doc);}}'
@@ -10020,39 +10109,50 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     var hasAtts = attImgs && attImgs.length > 0;
 
     if (rowsCnt <= 6 && textLen <= 560 && sigCells.length <= 3) {{
+      var baseFs = isIOSMode ? 12.5 : 13;
       tblCells.forEach(function(td) {{
-        td.style.setProperty('font-size', isIOSMode ? '12.5px' : '13.5px', 'important');
+        td.style.setProperty('font-size', baseFs + 'px', 'important');
         td.style.setProperty('padding', isIOSMode ? '6px 8px' : '9px 11px', 'important');
-        td.style.setProperty('line-height', isIOSMode ? '1.45' : '1.6', 'important');
+        td.style.setProperty('line-height', isIOSMode ? '1.45' : '1.55', 'important');
+        td.style.setProperty('vertical-align', 'middle', 'important');
+        td.querySelectorAll('*').forEach(function(ch) {{ try {{ ch.style.removeProperty('font-size'); }} catch (e0) {{}} }});
       }});
       if (legal) {{
-        legal.style.setProperty('padding', isIOSMode ? '12px 14px' : '18px 20px', 'important');
-        legal.style.setProperty('margin', isIOSMode ? '5px 0 8px 0' : '8px 0 12px 0', 'important');
+        legal.style.setProperty('font-size', baseFs + 'px', 'important');
+        legal.style.setProperty('padding', isIOSMode ? '12px 14px' : '14px 16px', 'important');
+        legal.style.setProperty('margin', isIOSMode ? '5px 0 8px 0' : '4px 0 10px 0', 'important');
       }}
-      if (legalTitle) legalTitle.style.setProperty('font-size', isIOSMode ? '14px' : '15.5px', 'important');
+      if (legalTitle) legalTitle.style.setProperty('font-size', 'inherit', 'important');
       if (legalBody) {{
-        legalBody.style.setProperty('font-size', isIOSMode ? (hasAtts ? '13px' : '14.2px') : (hasAtts ? '15px' : '16.5px'), 'important');
-        legalBody.style.setProperty('line-height', isIOSMode ? (hasAtts ? '1.65' : '1.85') : (hasAtts ? '2.0' : '2.25'), 'important');
+        legalBody.style.setProperty('font-size', 'inherit', 'important');
+        legalBody.style.setProperty('line-height', isIOSMode ? '1.65' : '1.75', 'important');
       }}
       sigCells.forEach(function(td) {{
         td.style.setProperty('height', isIOSMode ? (hasAtts ? '64px' : '74px') : (hasAtts ? '88px' : '102px'), 'important');
         td.style.setProperty('padding', isIOSMode ? '5px' : '8px', 'important');
       }});
     }} else if (rowsCnt <= 8 && textLen <= 750 && sigCells.length <= 4) {{
+      var midFs = isIOSMode ? 11.5 : 12.5;
       tblCells.forEach(function(td) {{
-        td.style.setProperty('font-size', isIOSMode ? '11.5px' : '12px', 'important');
+        td.style.setProperty('font-size', midFs + 'px', 'important');
         td.style.setProperty('padding', isIOSMode ? '4px 6px' : '5px 8px', 'important');
+        td.style.setProperty('vertical-align', 'middle', 'important');
+        td.querySelectorAll('*').forEach(function(ch) {{ try {{ ch.style.removeProperty('font-size'); }} catch (e1) {{}} }});
       }});
-      if (legal) legal.style.setProperty('padding', isIOSMode ? '8px 10px' : '12px 14px', 'important');
+      if (legal) {{
+        legal.style.setProperty('font-size', midFs + 'px', 'important');
+        legal.style.setProperty('padding', isIOSMode ? '8px 10px' : '12px 14px', 'important');
+      }}
+      if (legalTitle) legalTitle.style.setProperty('font-size', 'inherit', 'important');
       if (legalBody) {{
-        legalBody.style.setProperty('font-size', isIOSMode ? '12.5px' : '13.5px', 'important');
-        legalBody.style.setProperty('line-height', isIOSMode ? '1.6' : '1.8', 'important');
+        legalBody.style.setProperty('font-size', 'inherit', 'important');
+        legalBody.style.setProperty('line-height', isIOSMode ? '1.6' : '1.7', 'important');
       }}
     }}
 
-    var fs = parseFloat((legalBody && legalBody.style.fontSize) || '11.5') || 11.5;
-    var lh = parseFloat((legalBody && legalBody.style.lineHeight) || '1.45') || 1.45;
-    var tfs = 11.0;
+    var fs = parseFloat((legal && legal.style.fontSize) || (legalBody && legalBody.style.fontSize) || '12.5') || 12.5;
+    var lh = parseFloat((legalBody && legalBody.style.lineHeight) || '1.55') || 1.55;
+    var tfs = fs;
     var maxSteps = isIOSMode ? 18 : 14;
     var step = 0;
 
@@ -10087,18 +10187,23 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         legal.style.setProperty('padding', '4px 7px', 'important');
         legal.style.setProperty('margin', '2px 0 4px 0', 'important');
       }}
+      /* جدول وإقرار بنفس الحجم — بلا تفاوت بصري */
+      tfs = fs;
+      if (legal) legal.style.setProperty('font-size', fs + 'px', 'important');
       if (legalTitle) {{
-        legalTitle.style.setProperty('font-size', (fs + 0.5) + 'px', 'important');
+        legalTitle.style.setProperty('font-size', 'inherit', 'important');
         legalTitle.style.setProperty('margin-bottom', '2px', 'important');
       }}
       if (legalBody) {{
-        legalBody.style.setProperty('font-size', fs + 'px', 'important');
+        legalBody.style.setProperty('font-size', 'inherit', 'important');
         legalBody.style.setProperty('line-height', String(lh), 'important');
       }}
       tblCells.forEach(function(td) {{
         td.style.setProperty('font-size', tfs + 'px', 'important');
         td.style.setProperty('padding', '2px 4px', 'important');
-        td.style.setProperty('line-height', '1.2', 'important');
+        td.style.setProperty('line-height', '1.25', 'important');
+        td.style.setProperty('vertical-align', 'middle', 'important');
+        td.querySelectorAll('*').forEach(function(ch) {{ try {{ ch.style.removeProperty('font-size'); }} catch (e2) {{}} }});
       }});
       if (attSec) {{
         attSec.style.setProperty('margin', '4px 0', 'important');
