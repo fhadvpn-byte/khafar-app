@@ -6341,17 +6341,28 @@ def _settlement_party_merged_cells(index: int, fields_map: dict) -> str:
 
 
 def _data_table_rows(form_def: dict | None, fields_map: dict, dense: bool, form_id: str = "") -> str:
-    def pair_cells(label: str, value: str, wide: bool, *, isolate: bool = False) -> str:
+    def pair_cells(
+        label: str,
+        value: str,
+        wide: bool,
+        *,
+        isolate: bool = False,
+        multiline: bool = False,
+    ) -> str:
         safe_label = html.escape(label)
+        raw_val = str(value or "")
         if isolate:
             safe_value = (
                 '<span class="rtl-iso" dir="rtl" style="unicode-bidi:isolate; white-space:normal; '
                 'display:inline; max-width:100%; overflow-wrap:anywhere; word-break:break-word;">'
-                + html.escape(value)
+                + html.escape(raw_val)
                 + "</span>"
             )
         else:
-            safe_value = html.escape(value)
+            safe_value = html.escape(raw_val)
+        # textarea: حافظ على فواصل الأسطر في خلية الجدول بعد escape
+        if multiline:
+            safe_value = safe_value.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
         val_cls = "val plate-val" if isolate else "val"
         if wide:
             return f"<td class='lbl'>{safe_label}</td><td class='{val_cls} span3' colspan='3'>{safe_value}</td>"
@@ -6398,7 +6409,9 @@ def _data_table_rows(form_def: dict | None, fields_map: dict, dense: bool, form_
         # بعد حقل العدد: أدرج جدول المصابين ثم أكمل وسيلة الوصول والتوجيه
         if compact_injury and key == "transport_way" and not injury_table_emitted:
             if pending:
-                rows.append(f"<tr>{pair_cells(pending[0], pending[1], True, isolate=pending[2])}</tr>")
+                rows.append(
+                    f"<tr>{pair_cells(pending[0], pending[1], True, isolate=pending[2], multiline=pending[3])}</tr>"
+                )
                 pending = None
             rows.append(_med_injury_persons_table_html(fields_map))
             injury_table_emitted = True
@@ -6438,28 +6451,32 @@ def _data_table_rows(form_def: dict | None, fields_map: dict, dense: bool, form_
             key in {"plate_no", "party_id", "awtar_no"} or key in _REF_FIELD_KEYS
             or "لوحة" in label or "plate" in key.lower() or label == "رقم مرجعي"
         )
+        multiline = str(field.get("type") or "") == "textarea"
         wide = dense and _field_is_wide(field, shown)
         if not dense or wide:
             if pending:
-                rows.append(f"<tr>{pair_cells(pending[0], pending[1], True, isolate=pending[2])}</tr>")
+                rows.append(
+                    f"<tr>{pair_cells(pending[0], pending[1], True, isolate=pending[2], multiline=pending[3])}</tr>"
+                )
                 pending = None
-            if dense and wide:
-                rows.append(f"<tr>{pair_cells(field['label'], shown, True, isolate=isolate)}</tr>")
-            else:
-                rows.append(f"<tr>{pair_cells(field['label'], shown, True, isolate=isolate)}</tr>")
+            rows.append(
+                f"<tr>{pair_cells(field['label'], shown, True, isolate=isolate, multiline=multiline)}</tr>"
+            )
         elif pending is None:
-            pending = (field["label"], shown, isolate)
+            pending = (field["label"], shown, isolate, multiline)
         else:
             rows.append(
                 "<tr>"
-                + pair_cells(pending[0], pending[1], False, isolate=pending[2])
-                + pair_cells(field["label"], shown, False, isolate=isolate)
+                + pair_cells(pending[0], pending[1], False, isolate=pending[2], multiline=pending[3])
+                + pair_cells(field["label"], shown, False, isolate=isolate, multiline=multiline)
                 + "</tr>"
             )
             pending = None
         if compact_settlement and key == "party_count" and not parties_emitted:
             if pending:
-                rows.append(f"<tr>{pair_cells(pending[0], pending[1], True, isolate=pending[2])}</tr>")
+                rows.append(
+                    f"<tr>{pair_cells(pending[0], pending[1], True, isolate=pending[2], multiline=pending[3])}</tr>"
+                )
                 pending = None
             for index in range(1, party_count + 1):
                 rows.append(f"<tr>{_settlement_party_merged_cells(index, fields_map)}</tr>")
@@ -6470,17 +6487,21 @@ def _data_table_rows(form_def: dict | None, fields_map: dict, dense: bool, form_
             if compensation:
                 summary += f" | العوض: {compensation}"
             rows.append(
-                f"<tr>{pair_cells('أساس الصلح والإقرار المروري', summary, True)}</tr>"
+                f"<tr>{pair_cells('أساس الصلح والإقرار المروري', summary, True, multiline=True)}</tr>"
             )
             parties_emitted = True
     if compact_injury and not injury_table_emitted:
         if pending:
-            rows.append(f"<tr>{pair_cells(pending[0], pending[1], True, isolate=pending[2])}</tr>")
+            rows.append(
+                f"<tr>{pair_cells(pending[0], pending[1], True, isolate=pending[2], multiline=pending[3])}</tr>"
+            )
             pending = None
         rows.append(_med_injury_persons_table_html(fields_map))
         injury_table_emitted = True
     if pending:
-        rows.append(f"<tr>{pair_cells(pending[0], pending[1], True, isolate=pending[2])}</tr>")
+        rows.append(
+            f"<tr>{pair_cells(pending[0], pending[1], True, isolate=pending[2], multiline=pending[3])}</tr>"
+        )
     return "".join(rows)
 
 
@@ -11709,7 +11730,9 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     default_idx = opts.index(st.session_state[wkey]) if (wkey in st.session_state and st.session_state[wkey] in opts) else 0
                     return st.selectbox(label_now, options=opts, index=default_idx, key=wkey, disabled=locked)
                 if fld["type"] == "textarea":
-                    return st.text_area(label_now, key=wkey, height=88, disabled=locked)
+                    val_ta = st.text_area(label_now, key=wkey, height=88, disabled=locked)
+                    st.caption("💡 في الجوال: اضغط خارج مربع الإفادة بعد الكتابة لاعتماد النص في المعاينة")
+                    return val_ta
                 ph = fld.get("placeholder") or ""
                 if fld.get("prefill_shift_gps") and not ph:
                     ph = "اكتب اسم الطريق وموقع الحادث"
@@ -11900,8 +11923,24 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 if key and key in current_values and _should_normalize_digits(fld):
                     current_values[key] = normalize_western_digits(current_values.get(key) or "")
 
+            # تأمين: إن ضاعت قيمة الحقل من واجهة الودجت فاسترجعها من session_state (خصوصاً textarea)
+            for fld in form_def.get("fields") or []:
+                _fk = str(fld.get("key") or "")
+                if not _fk:
+                    continue
+                _cur = current_values.get(_fk)
+                if _cur is not None and str(_cur).strip():
+                    continue
+                _sess = st.session_state.get(f"inp_{fid}_{_fk}")
+                if _sess is not None and str(_sess).strip():
+                    current_values[_fk] = _sess
+
             # اعتماد الرقم المرجعي اليدوي في قيم النموذج والخطاب والترويسة
             _manual_now = normalize_western_digits(str(st.session_state.get("manual_ref_no") or "").strip())
+            if not _manual_now:
+                _manual_now = normalize_western_digits(
+                    str(st.session_state.get(f"manual_ref_inp_{fid}") or "").strip()
+                )
             if form_uses_reference_number(form_def):
                 sync_doc_no_with_manual_ref(_manual_now)
                 current_values = apply_manual_reference(current_values, _manual_now, form_def)
@@ -11912,9 +11951,61 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         current_values[_primary_ref_key] = normalize_western_digits(str(legacy).strip())
                         if _primary_ref_key != "incident_no":
                             current_values["incident_no"] = current_values[_primary_ref_key]
+                # ترحيل doc_no المعتمد إن بقي حقل المرجع فارغاً (تفادي .............. في الورقة)
+                if _primary_ref_key and not str(current_values.get(_primary_ref_key) or "").strip():
+                    for _cand in (
+                        st.session_state.get(f"manual_ref_inp_{fid}"),
+                        st.session_state.get("manual_ref_no"),
+                        st.session_state.get("doc_no"),
+                    ):
+                        _cand_n = normalize_western_digits(str(_cand or "").strip())
+                        if _cand_n:
+                            current_values[_primary_ref_key] = _cand_n
+                            if _primary_ref_key != "incident_no":
+                                current_values["incident_no"] = _cand_n
+                            break
 
             if fid == "med_injury":
                 current_values = _sync_med_injury_aliases(current_values)
+
+            # مستمع خفيف لمرة واحدة: blur لحقول النص على الجوال قبل التوقيع/المعاينة (بدون حلقات)
+            components.html(
+                """
+<script>
+(function(){
+  var doc = null;
+  try { doc = (window.parent && window.parent.document) ? window.parent.document : document; }
+  catch (e0) { doc = document; }
+  if (!doc || doc.documentElement.getAttribute('data-khafar-ta-blur') === '1') return;
+  try { doc.documentElement.setAttribute('data-khafar-ta-blur', '1'); } catch (e1) {}
+  function khafarBlurActive(ev){
+    try {
+      var ae = doc.activeElement;
+      if (!ae) return;
+      var tag = String(ae.tagName || '').toLowerCase();
+      if (tag !== 'textarea' && tag !== 'input') return;
+      var t = ev && ev.target ? ev.target : null;
+      if (!t) return;
+      if (t === ae) return;
+      try { if (ae.contains && ae.contains(t)) return; } catch (e2) {}
+      var nearFrame = false;
+      try {
+        nearFrame = !!(t.closest && (t.closest('iframe') || t.closest('[data-testid="stCustomComponentVst"]')));
+      } catch (e3) { nearFrame = (String(t.tagName || '').toLowerCase() === 'iframe'); }
+      if (nearFrame || !(ae.contains && ae.contains(t))) {
+        try { ae.blur(); } catch (e4) {}
+      }
+    } catch (e5) {}
+  }
+  try {
+    doc.addEventListener('touchstart', khafarBlurActive, {capture:true, passive:true});
+    doc.addEventListener('mousedown', khafarBlurActive, {capture:true});
+  } catch (e6) {}
+})();
+</script>
+                """,
+                height=0,
+            )
 
             capture_last_incident_meta(fid, current_values, form_def)
 
@@ -12030,6 +12121,29 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                 st.rerun()
                 elif form_def["require_image"]:
                     st.caption("⚠️ هذا النموذج يتطلب إرفاق صورة قبل اعتماد الوثيقة.")
+
+            # إعادة تأمين textarea من الجلسة مباشرة قبل بناء النص القانوني والمعاينة
+            for fld in form_def.get("fields") or []:
+                _fk = str(fld.get("key") or "")
+                if not _fk:
+                    continue
+                if current_values.get(_fk) is not None and str(current_values.get(_fk) or "").strip():
+                    continue
+                _sess = st.session_state.get(f"inp_{fid}_{_fk}")
+                if _sess is not None and str(_sess).strip():
+                    current_values[_fk] = _sess
+            if _primary_ref_key and not str(current_values.get(_primary_ref_key) or "").strip():
+                for _cand in (
+                    st.session_state.get(f"manual_ref_inp_{fid}"),
+                    st.session_state.get("manual_ref_no"),
+                    st.session_state.get("doc_no"),
+                ):
+                    _cand_n = normalize_western_digits(str(_cand or "").strip())
+                    if _cand_n:
+                        current_values[_primary_ref_key] = _cand_n
+                        if _primary_ref_key != "incident_no":
+                            current_values["incident_no"] = _cand_n
+                        break
 
             live_legal_text = normalize_official_legal_text(form_def["legal_fn"](current_values))
             st.markdown(
@@ -12449,6 +12563,30 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     st.session_state.officer_stamp_b64 = live_pads["officer"]
                 if live_pads.get("duty"):
                     st.session_state.duty_stamp_b64 = live_pads["duty"]
+
+                # تأمين أخير قبل الحفظ/A4: لا تُفقد إفادة textarea أو الرقم المرجعي
+                for fld in form_def.get("fields") or []:
+                    _fk = str(fld.get("key") or "")
+                    if not _fk:
+                        continue
+                    if current_values.get(_fk) is not None and str(current_values.get(_fk) or "").strip():
+                        continue
+                    _sess = st.session_state.get(f"inp_{fid}_{_fk}")
+                    if _sess is not None and str(_sess).strip():
+                        current_values[_fk] = _sess
+                if _primary_ref_key and not str(current_values.get(_primary_ref_key) or "").strip():
+                    for _cand in (
+                        st.session_state.get(f"manual_ref_inp_{fid}"),
+                        st.session_state.get("manual_ref_no"),
+                        st.session_state.get("doc_no"),
+                    ):
+                        _cand_n = normalize_western_digits(str(_cand or "").strip())
+                        if _cand_n:
+                            current_values[_primary_ref_key] = _cand_n
+                            if _primary_ref_key != "incident_no":
+                                current_values["incident_no"] = _cand_n
+                            break
+                live_legal_text = normalize_official_legal_text(form_def["legal_fn"](current_values))
 
                 fields_for_save = dict(current_values)
                 if party_stamps:
