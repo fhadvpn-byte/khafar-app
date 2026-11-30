@@ -2025,10 +2025,39 @@ _REF_LABEL_TOKENS = (
     "رقم الواقعة",
 )
 
+# نماذج إقرار ميدانية بلا خانة رقم مرجعي/رقم حادث (الرقم الداخلي KH- يبقى للأرشيف فقط)
+_NO_REF_FIELD_FORMS = frozenset({
+    "decl_handover",      # إقرار تسليم مركبة
+    "decl_hit_run",       # إقرار صدم وهروب
+    "decl_settlement",    # إقرار صلح وتنازل
+    "decl_animal_hit",    # نموذج صدم حيوان
+    "decl_fault",         # إقرار بنسبة خطأ
+    "decl_statement",     # أقوال سريعة في موقع الحادث
+    "decl_flee_waiver",   # تنازل واقعة صدم وهروب
+})
 
-def form_uses_reference_number(form_def: dict | None) -> bool:
+
+def _resolve_traffic_form_id(form_def: dict | None, form_id: str | None = None) -> str:
+    fid = str(form_id or "").strip()
+    if fid:
+        return fid
+    if not form_def:
+        return ""
+    try:
+        for k, v in TRAFFIC_FORMS.items():
+            if v is form_def:
+                return str(k)
+    except NameError:
+        pass
+    return str(form_def.get("form_id") or form_def.get("id") or "").strip()
+
+
+def form_uses_reference_number(form_def: dict | None, form_id: str | None = None) -> bool:
     """هل النموذج يعتمد رقماً مرجعياً (حادث/بلاغ/محضر/إحالة)؟"""
     if not form_def:
+        return False
+    fid = _resolve_traffic_form_id(form_def, form_id)
+    if fid in _NO_REF_FIELD_FORMS:
         return False
     if form_def.get("category") == "تكميل":
         return False
@@ -2619,8 +2648,8 @@ def _settlement_legal(values: dict) -> str:
         compensation = f" وتفاصيل العوض أو الإصلاح: ({_val(values, 'compensation')})."
     if count <= 1:
         opener = (
-            f"أقر أنا الطرف الموقع أدناه في الحادث المروري رقم ({_val(values, 'incident_no')}) "
-            f"الواقع في ({_val(values, 'incident_loc')})، بصفتي الطرف الوحيد المشمول بهذا الصلح، وهو: "
+            f"أقر أنا الطرف الموقع أدناه في الحادث المروري الواقع في ({_val(values, 'incident_loc')})، "
+            f"بصفتي الطرف الوحيد المشمول بهذا الصلح، وهو: "
         )
         closer = (
             f". وأساس الصلح والتنازل: ({_val(values, 'settlement_basis')}).{compensation} "
@@ -2630,8 +2659,8 @@ def _settlement_legal(values: dict) -> str:
         )
     else:
         opener = (
-            f"نقر نحن الأطراف الموقعة أدناه في الحادث المروري رقم ({_val(values, 'incident_no')}) "
-            f"الواقع في ({_val(values, 'incident_loc')})، وعدد الأطراف المشمولين بهذا الصلح ({count})، وهم: "
+            f"نقر نحن الأطراف الموقعة أدناه في الحادث المروري الواقع في ({_val(values, 'incident_loc')})، "
+            f"وعدد الأطراف المشمولين بهذا الصلح ({count})، وهم: "
         )
         closer = (
             f". وأساس الصلح والتنازل: ({_val(values, 'settlement_basis')}).{compensation} "
@@ -2681,7 +2710,7 @@ def _animal_hit_legal(values: dict) -> str:
             f"نقر نحن الطرفين الموقعين أدناه: السائق المقر ({_val(values, 'party_name')}) هوية رقم ({_val(values, 'party_id')}) "
             f"جوال ({_val(values, 'party_phone')}) قائد المركبة ({_val(values, 'vehicle_desc')}) لوحة ({_val(values, 'plate_no')})، "
             f"ومالك الحيوان ({_val(values, 'owner_name')}) هوية رقم ({_val(values, 'owner_id')}) جوال ({_val(values, 'owner_phone')})، "
-            f"بوقوع حادث صدم حيوان من نوع ({animal} - العدد: {count}) في البلاغ رقم ({_val(values, 'incident_no')}) "
+            f"بوقوع حادث صدم حيوان من نوع ({animal} - العدد: {count}) "
             f"بتاريخ ({_val(values, 'incident_datetime')}) بموقع ({_val(values, 'incident_loc')}) وحالة الطريق ({_val(values, 'road_condition')})، "
             f"وحالة الحيوان ({animal_state}) ووسمه/شريحته ({_val(values, 'tag_status')} — {_val(values, 'tag_detail')})، "
             f"ونتج عن الحادث ({harm_line}). وقد تصالحنا تصالحاً تاماً بـ ({_val(values, 'settlement_detail')})، "
@@ -2692,7 +2721,7 @@ def _animal_hit_legal(values: dict) -> str:
         f"جري إثبات واقعة صدم حيوان رسمياً بين السائق المقر ({_val(values, 'party_name')}) هوية رقم ({_val(values, 'party_id')}) "
         f"جوال ({_val(values, 'party_phone')}) قائد المركبة ({_val(values, 'vehicle_desc')}) لوحة ({_val(values, 'plate_no')})، "
         f"ومالك الحيوان ({_val(values, 'owner_name')}) هوية رقم ({_val(values, 'owner_id')}) جوال ({_val(values, 'owner_phone')})، "
-        f"وذلك في البلاغ رقم ({_val(values, 'incident_no')}) بتاريخ ({_val(values, 'incident_datetime')}) "
+        f"وذلك بتاريخ ({_val(values, 'incident_datetime')}) "
         f"بموقع ({_val(values, 'incident_loc')}) وحالة الطريق ({_val(values, 'road_condition')})، "
         f"ونوع الحيوان ({animal} - العدد: {count}) وحالته ({animal_state}) ووسمه/شريحته "
         f"({_val(values, 'tag_status')} — {_val(values, 'tag_detail')})، وما نتج عن الحادث ({harm_line}). "
@@ -2721,7 +2750,7 @@ def _flee_waiver_legal(values: dict) -> str:
     return (
         f"أقر أنا المُبلّغ المتضرر ({_val(values, 'party_name')})، هوية رقم ({_val(values, 'party_id')})، "
         f"جوال ({_val(values, 'party_phone')})، والمركبة المتضررة ({_val(values, 'plate_no')})، {capacity_text} "
-        f"بشأن بلاغ الصدم والهروب رقم ({_val(values, 'incident_no')}) الواقع في ({_val(values, 'incident_loc')})، "
+        f"بشأن بلاغ الصدم والهروب الواقع في ({_val(values, 'incident_loc')})، "
         f"وحالة التنازل: ({_val(values, 'waiver_status')}). {branch}"
         "وبموجب هذا الإقرار أتنازل تنازلاً نهائياً لا رجعة فيه عن حقي الخاص في واقعة الصدم والهروب المشار إليها، "
         "وأُبرئ ذمة الطرف الآخر من التلفيات المادية محل هذا التنازل. "
@@ -2874,7 +2903,6 @@ _SETTLEMENT_PARTY_SAMPLES = [
 
 def _settlement_fields() -> list[dict]:
     fields = [
-        {"key": "incident_no", "label": "رقم الحادث المرجعي وتاريخه", "type": "text", "sample": "460990101 - 1448/06/12 هـ", "a4_keep_pair": True},
         {"key": "incident_loc", "label": "موقع الحادث", "type": "text", "sample": "تقاطع طريق الملك فهد مع شارع السوق بالعارضة", "a4_keep_pair": True},
         {"key": "party_count", "label": "عدد أطراف الحادث المشمولين بالتنازل", "type": "select",
          "options": ["طرفان (2)", "ثلاثة أطراف (3)", "أربعة أطراف (4)", "خمسة أطراف (5)"],
@@ -2918,7 +2946,6 @@ def _statement_legal(values: dict) -> str:
     role = str((values or {}).get("speaker_role") or "")
     name = _val(values, "party_name")
     nid = _val(values, "party_id")
-    incident = _val(values, "incident_no")
     statement = _val(values, "statement_text")
     plate = str((values or {}).get("plate_no") or "").strip()
     lane = str((values or {}).get("lane_speed") or "").strip()
@@ -2931,14 +2958,14 @@ def _statement_legal(values: dict) -> str:
         lane_clause = f"، وموضعي/ملاحظتي مرتبطة بـ ({_rtl_isolate(lane, as_html=True)})" if lane else ""
         return (
             f"أقر أنا ({name})، حامل الهوية رقم ({nid})، بصفتي ({_val(values, 'speaker_role')})"
-            f"{plate_clause} في الحادث رقم ({incident}){lane_clause}، "
+            f"{plate_clause}{lane_clause}، "
             f"بأن إفادتي الفورية بالموقع تتلخص في الآتي: \"{statement}\". "
             f"وقد أدليت بهذه الأقوال طواعية وبكامل أهليتي فور مباشرة الحادث ودون إكراه لاعتمادها ضمن محاضر الاستدلال المروري."
         )
     lane_txt = _rtl_isolate(lane, as_html=True) if lane else "...................."
     return (
-        f"أقر أنا ({name})، حامل الهوية رقم ({nid})، بصفتي ({_val(values, 'speaker_role')}) للمركبة ({_val(values, 'plate_no')}) "
-        f"في الحادث رقم ({incident})، بأنني كنت أسير في ({lane_txt})، وتتلخص إفادتي الفورية بالموقع في الآتي: "
+        f"أقر أنا ({name})، حامل الهوية رقم ({nid})، بصفتي ({_val(values, 'speaker_role')}) للمركبة ({_val(values, 'plate_no')})، "
+        f"بأنني كنت أسير في ({lane_txt})، وتتلخص إفادتي الفورية بالموقع في الآتي: "
         f"\"{statement}\". وقد أدليت بهذه الأقوال طواعية وبكامل أهليتي فور مباشرة الحادث ودون إكراه لاعتمادها ضمن محاضر الاستدلال المروري."
     )
 
@@ -2956,13 +2983,13 @@ def _handover_legal(values: dict) -> str:
             f"بصفتي وكيلاً شرعياً عن مالك المركبة ({_val(values, 'principal_name')} - هوية رقم: {_val(values, 'principal_id')}) "
             f"بموجب الوكالة الشرعية السارية رقم ({_val(values, 'wakala_no')}) وتاريخ ({_val(values, 'wakala_date')})، "
             f"بأنني استلمت المركبة ({_val(values, 'vehicle_desc')}) التي تحمل اللوحة رقم ({_val(values, 'plate_no')}) "
-            f"في موقع الحادث رقم ({_val(values, 'incident_no')}) بحالتها الراهنة ({_val(values, 'vehicle_state')})"
+            f"في موقع الحادث بحالتها الراهنة ({_val(values, 'vehicle_state')})"
             + closing
         )
     return (
         f"أقر أنا الموقع والمبصم أدناه ({_val(values, 'party_name')})، حامل الهوية رقم ({_val(values, 'party_id')})، "
         f"بصفتي ({_val(values, 'receiver_role')})، بأنني استلمت المركبة ({_val(values, 'vehicle_desc')}) التي تحمل اللوحة رقم ({_val(values, 'plate_no')}) "
-        f"في موقع الحادث رقم ({_val(values, 'incident_no')}) مباشرةً بحالتها الراهنة ({_val(values, 'vehicle_state')})"
+        f"في موقع الحادث مباشرةً بحالتها الراهنة ({_val(values, 'vehicle_state')})"
         + closing
     )
 
@@ -3024,7 +3051,6 @@ TRAFFIC_FORMS = {
         "allow_absence": False,
         "require_image": False,
         "fields": [
-            {"key": "incident_no", "label": "رقم الحادث المرجعي", "type": "text", "sample": "460982341"},
             {"key": "receiver_role", "label": "صفة المستلم", "type": "select", "options": [
                 "مالك المركبة بموجب رخصة السير",
                 "مفوض رسمي بقيادة المركبة",
@@ -3077,7 +3103,6 @@ TRAFFIC_FORMS = {
         "allow_absence": False,
         "require_image": False,
         "fields": [
-            {"key": "incident_no", "label": "رقم الحادث المرجعي", "type": "text", "sample": "460982519"},
             {"key": "party_name", "label": "اسم الطرف المقر الرباعي", "type": "text", "sample": "خالد بن سعيد بن أحمد الزهراني"},
             {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1065432189"},
             {"key": "party_phone", "label": "رقم الجوال", "type": "text", "sample": "0509876543"},
@@ -3107,7 +3132,7 @@ TRAFFIC_FORMS = {
         "legal_fn": lambda m: (
             f"أقر أنا ({_val(m, 'party_name')})، حامل الهوية رقم ({_val(m, 'party_id')})، قائد المركبة ({_val(m, 'plate_no')})، "
             f"وأنا بكامل أهليتي المعتبرة شرعاً ونظاماً، باطلاعي وموافقتي واقتناعي التام بنسبة الخطأ المقررة عليّ وقدرها ({_val(m, 'fault_ratio')}) "
-            f"في الحادث المروري رقم ({_val(m, 'incident_no')}) الواقع مع الطرف الآخر ({_val(m, 'other_party')}) نتيجة ({_sel(m, 'fault_cause')})، "
+            f"في الحادث المروري الواقع مع الطرف الآخر ({_val(m, 'other_party')}) نتيجة ({_sel(m, 'fault_cause')})، "
             f"والمبنية على المعاينة الميدانية للآثار المادية وأحكام نظام المرور ولائحته التنفيذية، مع احتفاظ الأطراف بحقوقهم التأمينية والنظامية."
         ),
     },
@@ -3120,7 +3145,6 @@ TRAFFIC_FORMS = {
         "allow_absence": False,
         "require_image": False,
         "fields": [
-            {"key": "incident_no", "label": "رقم البلاغ / الحادث", "type": "text", "sample": "460983104"},
             {"key": "party_name", "label": "اسم المبلّغ المتضرر الرباعي", "type": "text", "sample": "سلطان بن فهد بن ناصر الحربي"},
             {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1092233445"},
             {"key": "party_phone", "label": "رقم الجوال", "type": "text", "sample": "0543322110"},
@@ -3139,7 +3163,7 @@ TRAFFIC_FORMS = {
         ],
         "legal_fn": lambda m: (
             f"أقر أنا المبلّغ ({_val(m, 'party_name')})، حامل الهوية رقم ({_val(m, 'party_id')})، بصحة كافة البيانات والأوصاف المدونة أعلاه "
-            f"بشأن تعرض مركبتي ({_val(m, 'plate_no')}) لحادث صدم وهروب في البلاغ رقم ({_val(m, 'incident_no')}) من قِبل المركبة الموصوفة بـ ({_val(m, 'flee_desc')}) "
+            f"بشأن تعرض مركبتي ({_val(m, 'plate_no')}) لحادث صدم وهروب من قِبل المركبة الموصوفة بـ ({_val(m, 'flee_desc')}) "
             f"والتي غادرت الموقع باتجاه ({_val(m, 'flee_dir')})، وحالة الكاميرات بالمحيط: ({_sel(m, 'cctv_info')}). "
             f"وأقر بعدم وجود خلاف سابق أو شبهة جنائية خارج نطاق الحادث المروري، وأتحمل المسؤولية النظامية الكاملة في حال ثبوت كيدية البلاغ أو خلاف ما ذُكر."
         ),
@@ -3153,7 +3177,6 @@ TRAFFIC_FORMS = {
         "allow_absence": False,
         "require_image": False,
         "fields": [
-            {"key": "incident_no", "label": "رقم الحادث المرجعي", "type": "text", "sample": "460983990"},
             {"key": "speaker_role", "label": "صفة المدلي بالأقوال", "type": "select", "options": [
                 "طرف أول (قائد مركبة)",
                 "طرف ثاني (قائد مركبة)",
@@ -3192,7 +3215,6 @@ TRAFFIC_FORMS = {
         "allow_absence": False,
         "require_image": False,
         "fields": [
-            {"key": "incident_no", "label": "رقم بلاغ الصدم والهروب الأصلي وتاريخه", "type": "text", "sample": "460983104 - 1448/06/10 هـ", "a4_keep_pair": True},
             {"key": "incident_loc", "label": "موقع الواقعة", "type": "text", "sample": "الطريق العام جنوب العارضة باتجاه أحد المسارحة", "a4_keep_pair": True},
             {"key": "waiver_status", "label": "حالة التنازل في البلاغ", "type": "select", "options": [
                 "تنازل عن الحق الخاص بعد معرفة/حضور الطرف المتسبب والتصالح معه",
@@ -3244,11 +3266,8 @@ TRAFFIC_FORMS = {
         "allow_absence": False,
         "require_image": False,
         "fields": [
-            {"key": "incident_no", "label": "رقم الحادث / البلاغ", "type": "text", "sample": "460991250",
-             "a4_keep_pair": True, "a4_label": "رقم الحادث / البلاغ وتاريخه",
-             "a4_compose": {"keys": ["incident_datetime"], "fmt": "{value} — {incident_datetime}"}},
-            {"key": "incident_datetime", "label": "تاريخ ووقت الحادث / البلاغ", "type": "text",
-             "sample": "2026/11/20 - 19:30", "prefill_now": True, "a4_hidden": True},
+            {"key": "incident_datetime", "label": "تاريخ ووقت الحادث", "type": "text",
+             "sample": "2026/11/20 - 19:30", "prefill_now": True, "a4_keep_pair": True},
             {"key": "incident_loc", "label": "موقع الحادث واسم الطريق", "type": "text",
              "sample": "الطريق العام جنوب العارضة باتجاه أحد المسارحة", "prefill_shift_gps": True, "a4_keep_pair": True,
              "placeholder": "اكتب اسم الطريق وموقع الحادث"},
@@ -10903,7 +10922,7 @@ def capture_last_incident_meta(fid: str, values: dict, form_def: dict | None = N
         val = str(src.get(key) or "").strip()
         if val:
             meta[key] = val
-    if form_uses_reference_number(form_def):
+    if form_uses_reference_number(form_def, fid):
         ref = normalize_western_digits(str(st.session_state.get("doc_no") or "").strip())
         if ref:
             meta["incident_no"] = ref
@@ -10919,21 +10938,25 @@ def apply_last_incident_meta(fid: str, form_def: dict | None = None) -> int:
     if not isinstance(meta, dict) or not meta:
         return 0
     field_keys = {str(f.get("key") or "") for f in ((form_def or {}).get("fields") or [])}
+    uses_ref = form_uses_reference_number(form_def, fid)
     applied = 0
     for key, val in meta.items():
         if not val:
             continue
         targets = [key]
-        if key == "incident_no" and form_def and form_uses_reference_number(form_def):
+        if key == "incident_no" and form_def and uses_ref:
             primary = form_primary_ref_field_key(form_def)
             if primary:
                 targets.append(primary)
         for tk in targets:
-            if tk and (tk in field_keys or tk == "incident_no"):
+            if not tk:
+                continue
+            # لا تُنشئ مفاتيح لحقول محذوفة (مثل incident_no في نماذج بلا رقم مرجعي)
+            if tk in field_keys:
                 st.session_state[f"inp_{fid}_{tk}"] = val
                 applied += 1
-            if tk and form_def and form_uses_reference_number(form_def) and tk in (
-                form_primary_ref_field_key(form_def),
+            if uses_ref and tk in (
+                form_primary_ref_field_key(form_def) if form_def else "",
                 "incident_no",
             ):
                 st.session_state[f"manual_ref_inp_{fid}"] = normalize_western_digits(str(val))
@@ -11565,7 +11588,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 pref_ref = normalize_western_digits(
                     str((pending_prefill.get("values") or {}).get("incident_no") or "").strip()
                 )
-                if pref_ref and form_uses_reference_number(form_def):
+                if pref_ref and form_uses_reference_number(form_def, fid):
                     st.session_state[f"manual_ref_inp_{fid}"] = pref_ref
                     st.session_state.manual_ref_no = pref_ref
                     st.session_state.doc_no = pref_ref
@@ -11611,7 +11634,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 if st.button("⚡ تعبئة بيانات تجريبية فورية", type="primary", use_container_width=True, disabled=st.session_state.citizen_locked):
                     rotate_doc_sig_nonce(clear_party_sigs=True)
                     apply_demo_fill_to_open_form(fid, form_def)
-                    if form_uses_reference_number(form_def):
+                    if form_uses_reference_number(form_def, fid):
                         primary_ref = form_primary_ref_field_key(form_def)
                         sample_ref = str(st.session_state.get(f"inp_{fid}_{primary_ref}") or "")
                         if not sample_ref:
@@ -11634,8 +11657,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     reset_doc_state()
                     safe_rerun()
 
-            # مزامنة الرقم المرجعي اليدوي قبل عرض الترويسة
-            if form_uses_reference_number(form_def):
+            # مزامنة الرقم المرجعي اليدوي قبل عرض الترويسة (مستثنى للنماذج السبعة بلا رقم مرجعي)
+            if form_uses_reference_number(form_def, fid):
                 _ref_widget_key = f"manual_ref_inp_{fid}"
                 if _ref_widget_key not in st.session_state:
                     st.session_state[_ref_widget_key] = str(st.session_state.get("manual_ref_no") or "")
@@ -11660,7 +11683,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
             </div>
             """, unsafe_allow_html=True)
 
-            if form_uses_reference_number(form_def):
+            if form_uses_reference_number(form_def, fid):
                 st.text_input(
                     "رقم مرجعي (إدخال يدوي)",
                     key=f"manual_ref_inp_{fid}",
@@ -11743,7 +11766,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     placeholder=ph,
                 )
 
-            _primary_ref_key = form_primary_ref_field_key(form_def) if form_uses_reference_number(form_def) else ""
+            _primary_ref_key = form_primary_ref_field_key(form_def) if form_uses_reference_number(form_def, fid) else ""
 
             def _is_unified_ref_field(fld: dict) -> bool:
                 """تخطّي حقل الرقم المرجعي القديم لصالح مربع الإدخال اليدوي الموحّد."""
@@ -11941,7 +11964,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 _manual_now = normalize_western_digits(
                     str(st.session_state.get(f"manual_ref_inp_{fid}") or "").strip()
                 )
-            if form_uses_reference_number(form_def):
+            if form_uses_reference_number(form_def, fid):
                 sync_doc_no_with_manual_ref(_manual_now)
                 current_values = apply_manual_reference(current_values, _manual_now, form_def)
                 # إن وُجدت قيمة قديمة في session لحقل incident_no بدون إدخال يدوي، أبقِها كافتراضي
