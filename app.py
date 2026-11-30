@@ -2062,6 +2062,9 @@ def form_uses_reference_number(form_def: dict | None, form_id: str | None = None
         return False
     if form_def.get("category") == "تكميل":
         return False
+    # جميع نماذج الإحالة الطبية إلزامية الرقم المرجعي (تنسيق)
+    if form_def.get("category") == "إحالة طبية":
+        return True
     for fld in form_def.get("fields") or []:
         key = str(fld.get("key") or "")
         label = str(fld.get("label") or "")
@@ -11763,6 +11766,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     safe_rerun()
 
             # مزامنة الرقم المرجعي اليدوي قبل عرض الترويسة (مستثنى للنماذج السبعة بلا رقم مرجعي)
+            is_med_form = form_def.get("category") == "إحالة طبية"
+            _typed_ref = ""
             if form_uses_reference_number(form_def, fid):
                 _ref_widget_key = f"manual_ref_inp_{fid}"
                 if _ref_widget_key not in st.session_state:
@@ -11771,7 +11776,16 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 _norm_ref = normalize_western_digits(_raw_ref.strip())
                 if _raw_ref.strip() and _raw_ref != _norm_ref:
                     st.session_state[_ref_widget_key] = _norm_ref
+                _typed_ref = _norm_ref
                 sync_doc_no_with_manual_ref(_norm_ref)
+
+            med_ref_missing = is_med_form and not bool(_typed_ref.strip())
+            effective_locked = bool(st.session_state.citizen_locked or med_ref_missing)
+            _hero_ref_label = (
+                "إلزامي — بانتظار رقم (تنسيق)"
+                if med_ref_missing
+                else st.session_state.doc_no
+            )
 
             st.markdown(f"""
             <div class="hero-shift-card" style="padding:16px 20px; margin-top:8px;">
@@ -11782,17 +11796,27 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         <div style="font-size:13px; color:#f3cc7a; font-weight:700;">{form_def.get('official_title', '')}</div>
                     </div>
                     <div style="font-size:12.5px; color:#d4a853; font-weight:700;">
-                        الرقم المرجعي: {st.session_state.doc_no}  |  {st.session_state.doc_time}
+                        الرقم المرجعي: {_hero_ref_label}  |  {st.session_state.doc_time}
                     </div>
                 </div>
             </div>
             """, unsafe_allow_html=True)
 
             if form_uses_reference_number(form_def, fid):
+                _ref_label = (
+                    "الرقم المرجعي — حقل إلزامي (التواصل مع تنسيق) *"
+                    if is_med_form
+                    else "رقم مرجعي (إدخال يدوي)"
+                )
+                _ref_placeholder = (
+                    "أدخل الرقم المرجعي المستلم من (تنسيق) لفتح خانات النموذج"
+                    if is_med_form
+                    else "أدخل الرقم المرجعي الخاص بك"
+                )
                 st.text_input(
-                    "رقم مرجعي (إدخال يدوي)",
+                    _ref_label,
                     key=f"manual_ref_inp_{fid}",
-                    placeholder="أدخل الرقم المرجعي الخاص بك",
+                    placeholder=_ref_placeholder,
                     disabled=st.session_state.citizen_locked,
                     help="يُعتمد هذا الرقم في ترويسة الوثيقة والخطاب والمعاينة والطباعة والأرشيف. تُحوَّل الأرقام العربية تلقائياً إلى إنجليزية.",
                 )
@@ -11804,7 +11828,24 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     sync_doc_no_with_manual_ref(_typed_ref)
                     safe_rerun()
                 sync_doc_no_with_manual_ref(_typed_ref)
-                st.caption("اتركه فارغاً للإبقاء على الرقم التلقائي للجلسة، أو اكتب رقمك ليُعتمد فوراً في الوثيقة.")
+                med_ref_missing = is_med_form and not bool(_typed_ref.strip())
+                effective_locked = bool(st.session_state.citizen_locked or med_ref_missing)
+                if is_med_form:
+                    if med_ref_missing:
+                        st.markdown(
+                            """
+                            <div dir="rtl" style="background:linear-gradient(135deg,#3a2e14,#2a2410);border:1.5px solid #d4a853;
+                            border-radius:10px;padding:12px 14px;margin:6px 0 10px 0;color:#f3cc7a;font-weight:700;line-height:1.7;">
+                            ⚠️ حقل إلزامي — التواصل مع (تنسيق): لا يمكن الكتابة في أي خانة أو استكمال النموذج الطبي إلا بعد إدخال الرقم المرجعي المستلم من (تنسيق).
+                            (اضغط Enter أو خارج المربع بعد كتابة الرقم لفتح الحقول فوراً)
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+                    else:
+                        st.success("✅ تم اعتماد الرقم المرجعي من (تنسيق) وتفعيل حقول النموذج.")
+                else:
+                    st.caption("اتركه فارغاً للإبقاء على الرقم التلقائي للجلسة، أو اكتب رقمك ليُعتمد فوراً في الوثيقة.")
 
             if st.session_state.citizen_locked:
                 lk1, lk2 = st.columns([3.8, 1.2])
@@ -11842,7 +11883,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
 
             def render_field(fld):
                 wkey = f"inp_{fid}_{fld['key']}"
-                locked = st.session_state.citizen_locked
+                locked = effective_locked
                 if fld.get("prefill_sample") and wkey not in st.session_state:
                     st.session_state[wkey] = fld.get("sample", "")
                 if fld.get("prefill_now") and wkey not in st.session_state:
@@ -12073,7 +12114,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 sync_doc_no_with_manual_ref(_manual_now)
                 current_values = apply_manual_reference(current_values, _manual_now, form_def)
                 # إن وُجدت قيمة قديمة في session لحقل incident_no بدون إدخال يدوي، أبقِها كافتراضي
-                if not _manual_now and _primary_ref_key:
+                # (مستثنى للطبي عند غياب رقم تنسيق — لا نمرّر قيماً وهمية)
+                if not _manual_now and _primary_ref_key and not med_ref_missing:
                     legacy = st.session_state.get(f"inp_{fid}_{_primary_ref_key}")
                     if legacy and not current_values.get(_primary_ref_key):
                         current_values[_primary_ref_key] = normalize_western_digits(str(legacy).strip())
@@ -12081,11 +12123,13 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             current_values["incident_no"] = current_values[_primary_ref_key]
                 # ترحيل doc_no المعتمد إن بقي حقل المرجع فارغاً (تفادي .............. في الورقة)
                 if _primary_ref_key and not str(current_values.get(_primary_ref_key) or "").strip():
-                    for _cand in (
+                    _ref_fill_cands0 = [
                         st.session_state.get(f"manual_ref_inp_{fid}"),
                         st.session_state.get("manual_ref_no"),
-                        st.session_state.get("doc_no"),
-                    ):
+                    ]
+                    if not med_ref_missing:
+                        _ref_fill_cands0.append(st.session_state.get("doc_no"))
+                    for _cand in _ref_fill_cands0:
                         _cand_n = normalize_western_digits(str(_cand or "").strip())
                         if _cand_n:
                             current_values[_primary_ref_key] = _cand_n
@@ -12164,7 +12208,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     accept_multiple_files=True,
                     allow_pdf=True,
                     preserve_alpha=False,
-                    disabled=st.session_state.citizen_locked,
+                    disabled=effective_locked,
                     help=UPLOAD_HELP_CAPTION,
                 )
                 # ادمج المرفقات مرة واحدة فقط لكل بصمة مكوّن — يمنع إعادة الضغط وثقل الصفحة في كل rerun
@@ -12172,7 +12216,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 _merged_key = f"_khafar_att_merged_token_{st.session_state.doc_no}"
                 if (
                     uploaded_files
-                    and not st.session_state.citizen_locked
+                    and not effective_locked
                     and _mu_token
                     and st.session_state.get(_merged_key) != _mu_token
                 ):
@@ -12202,6 +12246,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 st.checkbox(
                     "إظهار المرفق المصور في التقرير المطبوع",
                     key="show_attachments_in_print",
+                    disabled=effective_locked,
                     help="عند التفعيل تُدرج الصور المرفوعة داخل ورقة A4 ونسخة الطباعة/PDF.",
                 )
 
@@ -12240,7 +12285,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             if st.button(
                                 "🗑️ حذف المرفق",
                                 key=f"del_att_{st.session_state.doc_no}_{idx}_{attachment_fingerprint(att)[:8]}",
-                                disabled=st.session_state.citizen_locked,
+                                disabled=effective_locked,
                                 use_container_width=True,
                             ):
                                 new_list = [a for i, a in enumerate(st.session_state.attachments) if i != idx]
@@ -12261,11 +12306,14 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 if _sess is not None and str(_sess).strip():
                     current_values[_fk] = _sess
             if _primary_ref_key and not str(current_values.get(_primary_ref_key) or "").strip():
-                for _cand in (
+                _ref_fill_cands = [
                     st.session_state.get(f"manual_ref_inp_{fid}"),
                     st.session_state.get("manual_ref_no"),
-                    st.session_state.get("doc_no"),
-                ):
+                ]
+                # النماذج الطبية: لا تعتمد الرقم التلقائي KH- كبديل عن رقم (تنسيق)
+                if not med_ref_missing:
+                    _ref_fill_cands.append(st.session_state.get("doc_no"))
+                for _cand in _ref_fill_cands:
                     _cand_n = normalize_western_digits(str(_cand or "").strip())
                     if _cand_n:
                         current_values[_primary_ref_key] = _cand_n
@@ -12290,7 +12338,6 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 unsafe_allow_html=True,
             )
 
-            is_med_form = form_def["category"] == "إحالة طبية"
             is_letter_form = bool(form_def.get("is_official_letter"))
             s1_col, s2_col = st.columns(2)
             with s1_col:
@@ -12309,14 +12356,14 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     st.text_input(
                         "اسم المختص المستلم بحجز مرور أبو عريش",
                         key=recv_name_key,
-                        disabled=st.session_state.citizen_locked,
+                        disabled=effective_locked,
                         placeholder="اسم المستلم في ساحة الحجز — أو يُترك فارغاً عند الحاجة",
                     )
                     st.selectbox(
                         "الصفة / جهة الاستلام",
                         options=role_options,
                         key=recv_role_key,
-                        disabled=st.session_state.citizen_locked,
+                        disabled=effective_locked,
                     )
                     auth_opts = [
                         "توقيع حي على الشاشة بالإصبع (للمختص المستلم بحجز مرور أبو عريش)",
@@ -12341,14 +12388,14 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     st.text_input(
                         "اسم المناوب المستلم",
                         key=recv_name_key,
-                        disabled=st.session_state.citizen_locked,
+                        disabled=effective_locked,
                         placeholder="مثال: فهد بن علي الحكمي — أو يُترك فارغاً عند الحاجة",
                     )
                     st.selectbox(
                         "الصفة / القسم",
                         options=RECEIVER_ROLE_OPTIONS,
                         key=recv_role_key,
-                        disabled=st.session_state.citizen_locked,
+                        disabled=effective_locked,
                     )
                     auth_opts = [
                         "توقيع حي على الشاشة بالإصبع (للمختص المناوب المستلم)",
@@ -12364,9 +12411,11 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     if form_def["allow_absence"]:
                         auth_opts.append("غياب الطرف / امتناع مثبت بالمحضر")
 
-                chosen_auth = st.radio("وسيلة التوثيق المعتمدة:", auth_opts, disabled=st.session_state.citizen_locked)
+                chosen_auth = st.radio("وسيلة التوثيق المعتمدة:", auth_opts, disabled=effective_locked)
 
-                if not st.session_state.citizen_locked:
+                if med_ref_missing:
+                    st.warning("⚠️ أدخل الرقم المرجعي من (تنسيق) أولاً قبل اعتماد التوثيق أو قفل الحقول.")
+                elif not st.session_state.citizen_locked:
                     if is_letter_form:
                         btn_lbl = "✅ اعتماد الخطاب وقفل الحقول النصية"
                     elif is_med_form:
@@ -12468,7 +12517,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 st.text_input(
                     "رتبة واسم ضابط الخفر" if is_toxicology_form else "رتبة واسم مستلم الخفر المناوب",
                     key=officer_name_key,
-                    disabled=st.session_state.officer_approved,
+                    disabled=st.session_state.officer_approved or med_ref_missing,
                     placeholder="مثال: الملازم فهد بن ...",
                 )
 
@@ -12490,7 +12539,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         "✏️ التوقيع يدوياً لهذا النموذج فقط",
                         key=manual_sig_key,
                         help="فعّل هذا الخيار لرسم/بصمة مؤقتة دون المساس بالتوقيع المحفوظ في الإعدادات.",
-                        disabled=st.session_state.officer_approved,
+                        disabled=st.session_state.officer_approved or med_ref_missing,
                     )
                     use_saved_officer_sig = not bool(st.session_state.get(manual_sig_key))
                     if use_saved_officer_sig and not st.session_state.officer_approved:
@@ -12519,7 +12568,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         officer_auth_opts,
                         index=officer_default_idx,
                         key=f"officer_auth_radio_{_auth_sk}",
-                        disabled=st.session_state.officer_approved or not st.session_state.citizen_locked,
+                        disabled=st.session_state.officer_approved or not st.session_state.citizen_locked or med_ref_missing,
                     )
 
                 _form_sk = _stable_form_session_key()
@@ -12557,7 +12606,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         duty_auth_opts,
                         index=duty_default_idx,
                         key=f"duty_auth_radio_tox_{_form_sk}",
-                        disabled=st.session_state.officer_approved or not st.session_state.citizen_locked,
+                        disabled=st.session_state.officer_approved or not st.session_state.citizen_locked or med_ref_missing,
                     )
                 else:
                     duty_auth_opts = [
@@ -12573,10 +12622,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         duty_auth_opts,
                         index=duty_default_idx,
                         key=f"duty_auth_radio_{_form_sk}",
-                        disabled=st.session_state.officer_approved or not st.session_state.citizen_locked,
+                        disabled=st.session_state.officer_approved or not st.session_state.citizen_locked or med_ref_missing,
                     )
 
-                if not st.session_state.officer_approved:
+                if med_ref_missing:
+                    st.warning("⚠️ لا يمكن اعتماد الوثيقة الطبية أو إصدار معاينة A4 قبل إدخال الرقم المرجعي من (تنسيق).")
+                elif not st.session_state.officer_approved:
                     if st.button("🛡️ اعتماد الوثيقة وإصدار رمز التحقق QR", type="primary", use_container_width=True, disabled=not st.session_state.citizen_locked):
                         officer_label = (st.session_state.get(officer_name_key) or "").strip() or unit_display
                         st.session_state.officer_full_override = officer_label
@@ -12612,7 +12663,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         st.image(base64.b64decode(st.session_state.officer_stamp_b64), caption="ختم التوثيق المعتمد", width=105)
                 st.markdown("</div>", unsafe_allow_html=True)
 
-            if st.session_state.officer_approved:
+            if st.session_state.officer_approved and not med_ref_missing:
                 if fid == "decl_handover" and _is_agent_role(current_values.get("receiver_role")):
                     party_name_final = current_values.get("agent_name") or "غير محدد"
                     party_id_final = current_values.get("agent_id") or "-"
@@ -12703,11 +12754,13 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     if _sess is not None and str(_sess).strip():
                         current_values[_fk] = _sess
                 if _primary_ref_key and not str(current_values.get(_primary_ref_key) or "").strip():
-                    for _cand in (
+                    _ref_fill_cands2 = [
                         st.session_state.get(f"manual_ref_inp_{fid}"),
                         st.session_state.get("manual_ref_no"),
-                        st.session_state.get("doc_no"),
-                    ):
+                    ]
+                    if not med_ref_missing:
+                        _ref_fill_cands2.append(st.session_state.get("doc_no"))
+                    for _cand in _ref_fill_cands2:
                         _cand_n = normalize_western_digits(str(_cand or "").strip())
                         if _cand_n:
                             current_values[_primary_ref_key] = _cand_n

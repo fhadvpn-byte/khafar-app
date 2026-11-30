@@ -382,7 +382,16 @@ def _handle_text_input(raw_call, raw_extra_call, label, *a, **kw):
         if any(w in lbl for w in ("\u0647\u0648\u064a\u0629", "\u0627\u0644\u0647\u0648\u064a\u0629", "\u0625\u0642\u0627\u0645\u0629", "\u0627\u0644\u062c\u0646\u0633\u064a\u0629")):
             age_lbl, age_ph = age_meta_for_text(_STATE["active_title"] or lbl)
             _STATE["age_rendered"] = True
-            age_val = raw_extra_call(age_lbl, value="", placeholder=age_ph, key=f"_kh_imp_med_age_{key_str or abs(hash(lbl)) % 99999}")
+            _age_kw = {}
+            if "disabled" in kw:
+                _age_kw["disabled"] = bool(kw.get("disabled"))
+            age_val = raw_extra_call(
+                age_lbl,
+                value="",
+                placeholder=age_ph,
+                key=f"_kh_imp_med_age_{key_str or abs(hash(lbl)) % 99999}",
+                **_age_kw,
+            )
             _STATE["last_age_val"] = age_val
     return ret
 
