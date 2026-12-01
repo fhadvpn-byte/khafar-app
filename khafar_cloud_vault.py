@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""الخزنة السحابية الدائمة — مزامنة الأرشيف/الإحصائيات/التواقيع عبر GitHub الخاص."""
 from __future__ import annotations
 
 import base64
 import gzip
+import hashlib
 import json
 import os
 import sqlite3
@@ -17,20 +17,39 @@ from typing import Any
 
 try:
     import streamlit as st
-except Exception:  # pragma: no cover
+except Exception:
     st = None  # type: ignore
 
 KSA_TZ = timezone(timedelta(hours=3))
 _APP_DIR = os.path.dirname(os.path.abspath(__file__))
 _VAULT_FILE = "khafar_vault_state.json"
-_VISIT_BACKUP_MIN_SECONDS = 300
+_VISIT_BACKUP_MIN_SECONDS = 600
+
 _backup_lock = threading.RLock()
+_wake_event = threading.Event()
+_worker_lock = threading.Lock()
+_worker_thread: threading.Thread | None = None
+
+_CFG_MEM: dict[str, Any] = {}
+_TABLES_READY: set[str] = set()
+_MERGED_PATHS: set[str] = set()
+_BOOT_RESTORED = False
+_LAST_RESTORE_TRY_TS = 0.0
+_FETCH_ERR = ""
+
+_LAST_REMOTE_SHA: str | None = None
+_LAST_CORE_DIGEST = ""
+_LAST_AUX_DIGEST = ""
+_LAST_UPLOAD_TS = 0.0
+_MAX_LOCAL_RECS = 0
+
+_PENDING_SYNC = False
+_PENDING_IMMEDIATE = False
 _last_visit_backup_ts = 0.0
-_last_backup_status = {"ok": None, "at": "", "msg": ""}
+_last_backup_status: dict[str, Any] = {"ok": None, "at": "", "msg": ""}
 
 
 def get_unified_db_path() -> str:
-    """مسار القاعدة الموحدة: /tmp على لينكس/السحابة، ومسار ثابت محلي على ويندوز."""
     if os.name == "nt":
         return os.path.join(_APP_DIR, "khafar_unified.db")
     return "/tmp/khafar_unified.db"
@@ -50,11 +69,10 @@ def _now_label() -> str:
     return datetime.now(KSA_TZ).strftime("%Y/%m/%d - %H:%M:%S")
 
 
-_CFG_MEM = {}
-
-
 def get_vault_config() -> dict:
     global _CFG_MEM
+    if _CFG_MEM.get("configured"):
+        return dict(_CFG_MEM)
     token = ""
     repo = ""
     if st is not None:
@@ -65,9 +83,9 @@ def get_vault_config() -> dict:
         except Exception:
             pass
     if not token:
-        token = str(os.environ.get("GITHUB_VAULT_TOKEN") or os.environ.get("GITHUB_TOKEN") or _CFG_MEM.get("token") or "").strip()
+        token = str(os.environ.get("GITHUB_VAULT_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
     if not repo:
-        repo = str(os.environ.get("GITHUB_VAULT_REPO") or os.environ.get("GITHUB_REPO") or _CFG_MEM.get("repo") or "").strip()
+        repo = str(os.environ.get("GITHUB_VAULT_REPO") or os.environ.get("GITHUB_REPO") or "").strip()
     if token and not repo:
         repo = "fhadvpn-byte/khafar-data-vault"
     repo = repo.replace("https://github.com/", "").replace(".git", "").strip("/")
@@ -83,7 +101,11 @@ def is_vault_configured() -> bool:
 
 def db_connect(db_path: str | None = None) -> sqlite3.Connection:
     path = str(db_path or get_unified_db_path())
-    parent = os.path.dirname(path) or "."
+    abs_p = os.path.abspath(path)
+    if not os.path.exists(abs_p) or os.path.getsize(abs_p) == 0:
+        _TABLES_READY.discard(abs_p)
+        _MERGED_PATHS.discard(abs_p)
+    parent = os.path.dirname(abs_p) or "."
     try:
         os.makedirs(parent, exist_ok=True)
     except Exception:
@@ -93,6 +115,8 @@ def db_connect(db_path: str | None = None) -> sqlite3.Connection:
         conn.execute("PRAGMA busy_timeout = 30000")
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA temp_store=MEMORY")
+        conn.execute("PRAGMA cache_size=-16000")
     except Exception:
         pass
     return conn
@@ -100,13 +124,18 @@ def db_connect(db_path: str | None = None) -> sqlite3.Connection:
 
 def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
     row = conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
-        (name,),
+        "SELECT 1 FROM sqlite_master WHERE type=? AND name=? LIMIT 1",
+        ("table", name),
     ).fetchone()
     return bool(row)
 
 
 def _ensure_core_tables(conn: sqlite3.Connection) -> None:
+    db_list = conn.execute("PRAGMA database_list").fetchall()
+    main_file = str(db_list[0][2] or "") if db_list else ""
+    abs_m = os.path.abspath(main_file) if main_file else ""
+    if abs_m and abs_m in _TABLES_READY:
+        return
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS shift_settings (
@@ -194,102 +223,114 @@ def _ensure_core_tables(conn: sqlite3.Connection) -> None:
         """
     )
     conn.commit()
+    if abs_m:
+        _TABLES_READY.add(abs_m)
 
 
 def merge_legacy_databases_into(unified_path: str) -> None:
-    """دمج أي قواعد قديمة محلية في الملف الموحد إن كان فارغاً أو ناقصاً."""
+    abs_u = os.path.abspath(unified_path)
+    if abs_u in _MERGED_PATHS and os.path.exists(abs_u) and os.path.getsize(abs_u) > 0:
+        return
     conn = None
     try:
         conn = db_connect(unified_path)
         _ensure_core_tables(conn)
-        rec_n = conn.execute("SELECT COUNT(*) FROM records").fetchone()[0]
-        visit_n = conn.execute("SELECT COUNT(*) FROM khafar_visits").fetchone()[0]
-        need_records = int(rec_n or 0) == 0
-        need_visits = int(visit_n or 0) == 0
-        ds_n = conn.execute("SELECT COUNT(*) FROM device_shifts").fetchone()[0]
-        need_shifts = int(ds_n or 0) == 0
-        # لا تتخطّ دمج السجلات أبداً إذا كانت records فارغة — حتى لو وُجدت زيارات/ورديات
-        if not need_records and not need_visits and not need_shifts:
-            return
-        for legacy in _legacy_db_candidates():
-            if not legacy or not os.path.exists(legacy):
-                continue
-            if os.path.abspath(legacy) == os.path.abspath(unified_path):
-                continue
-            try:
-                conn.execute("ATTACH DATABASE ? AS legacy", (legacy,))
-                if need_records and _table_exists(conn, "legacy.records"):
-                    cols = [r[1] for r in conn.execute("PRAGMA legacy.table_info(records)").fetchall()]
-                    if cols:
-                        col_csv = ", ".join(cols)
-                        conn.execute(
-                            f"INSERT OR IGNORE INTO records ({col_csv}) SELECT {col_csv} FROM legacy.records"
-                        )
-                if _table_exists(conn, "legacy.device_shifts"):
-                    cols = [r[1] for r in conn.execute("PRAGMA legacy.table_info(device_shifts)").fetchall()]
-                    if cols:
-                        col_csv = ", ".join(cols)
-                        conn.execute(
-                            f"INSERT OR IGNORE INTO device_shifts ({col_csv}) SELECT {col_csv} FROM legacy.device_shifts"
-                        )
-                if _table_exists(conn, "legacy.shift_settings"):
-                    cols = [r[1] for r in conn.execute("PRAGMA legacy.table_info(shift_settings)").fetchall()]
-                    if cols and conn.execute("SELECT COUNT(*) FROM shift_settings").fetchone()[0] == 0:
-                        col_csv = ", ".join(cols)
-                        conn.execute(
-                            f"INSERT OR IGNORE INTO shift_settings ({col_csv}) SELECT {col_csv} FROM legacy.shift_settings"
-                        )
-                if _table_exists(conn, "legacy.manager_settings"):
-                    cols = [r[1] for r in conn.execute("PRAGMA legacy.table_info(manager_settings)").fetchall()]
-                    if cols and conn.execute("SELECT COUNT(*) FROM manager_settings").fetchone()[0] == 0:
-                        col_csv = ", ".join(cols)
-                        conn.execute(
-                            f"INSERT OR IGNORE INTO manager_settings ({col_csv}) SELECT {col_csv} FROM legacy.manager_settings"
-                        )
-                if need_visits and _table_exists(conn, "legacy.khafar_visits"):
-                    cols = [r[1] for r in conn.execute("PRAGMA legacy.table_info(khafar_visits)").fetchall()]
-                    if cols:
-                        col_csv = ", ".join(cols)
-                        conn.execute(
-                            f"INSERT OR IGNORE INTO khafar_visits ({col_csv}) SELECT {col_csv} FROM legacy.khafar_visits"
-                        )
-                if _table_exists(conn, "legacy.khafar_doc_events"):
-                    cols = [r[1] for r in conn.execute("PRAGMA legacy.table_info(khafar_doc_events)").fetchall()]
-                    if cols:
-                        col_csv = ", ".join(cols)
-                        conn.execute(
-                            f"INSERT OR IGNORE INTO khafar_doc_events ({col_csv}) SELECT {col_csv} FROM legacy.khafar_doc_events"
-                        )
-                if _table_exists(conn, "legacy.khafar_stats_meta"):
-                    cols = [r[1] for r in conn.execute("PRAGMA legacy.table_info(khafar_stats_meta)").fetchall()]
-                    if cols:
-                        col_csv = ", ".join(cols)
-                        conn.execute(
-                            f"INSERT OR IGNORE INTO khafar_stats_meta ({col_csv}) SELECT {col_csv} FROM legacy.khafar_stats_meta"
-                        )
-                conn.commit()
-                conn.execute("DETACH DATABASE legacy")
-            except Exception:
+        rec_n = int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
+        visit_n = int(conn.execute("SELECT COUNT(*) FROM khafar_visits").fetchone()[0] or 0)
+        ds_n = int(conn.execute("SELECT COUNT(*) FROM device_shifts").fetchone()[0] or 0)
+        need_records = rec_n == 0
+        need_visits = visit_n == 0
+        if need_records or need_visits or ds_n == 0:
+            for legacy in _legacy_db_candidates():
+                if not legacy or not os.path.exists(legacy):
+                    continue
+                if os.path.abspath(legacy) == abs_u:
+                    continue
                 try:
+                    conn.execute("ATTACH DATABASE ? AS legacy", (legacy,))
+                    for tbl, cond in (
+                        ("records", need_records),
+                        ("device_shifts", True),
+                        ("shift_settings", conn.execute("SELECT COUNT(*) FROM shift_settings").fetchone()[0] == 0),
+                        ("manager_settings", conn.execute("SELECT COUNT(*) FROM manager_settings").fetchone()[0] == 0),
+                        ("khafar_visits", need_visits),
+                        ("khafar_doc_events", True),
+                        ("khafar_stats_meta", True),
+                    ):
+                        if not cond:
+                            continue
+                        has_t = conn.execute(
+                            "SELECT 1 FROM legacy.sqlite_master WHERE type=? AND name=? LIMIT 1",
+                            ("table", tbl),
+                        ).fetchone()
+                        if has_t:
+                            cols = [r[1] for r in conn.execute(f"PRAGMA legacy.table_info({tbl})").fetchall()]
+                            if cols:
+                                csv_c = ", ".join(cols)
+                                conn.execute(f"INSERT OR IGNORE INTO {tbl} ({csv_c}) SELECT {csv_c} FROM legacy.{tbl}")
+                    conn.commit()
                     conn.execute("DETACH DATABASE legacy")
                 except Exception:
-                    pass
+                    try:
+                        conn.execute("DETACH DATABASE legacy")
+                    except Exception:
+                        pass
+        _MERGED_PATHS.add(abs_u)
     except Exception:
         pass
     finally:
         if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
+            conn.close()
+
+
+def _compute_digests(db_path: str) -> tuple[str, str, int]:
+    if not os.path.exists(db_path):
+        return "empty", "empty", 0
+    conn = None
+    try:
+        conn = db_connect(db_path)
+        _ensure_core_tables(conn)
+        ch = hashlib.sha256()
+        recs = conn.execute(
+            "SELECT id, doc_no, form_id, party_name, party_id, plate_no, created_at, verify_hash, "
+            "fields_json, length(legal_text), length(citizen_stamp_b64), length(officer_stamp_b64), "
+            "length(attachment_b64), length(duty_stamp_b64), length(signatures_json), "
+            "length(archived_html), substr(archived_html, -48) FROM records ORDER BY id"
+        ).fetchall()
+        ch.update(repr(recs).encode("utf-8"))
+        mgr = conn.execute(
+            "SELECT manager_name, manager_title, auto_insert, length(manager_sig_b64) FROM manager_settings ORDER BY id"
+        ).fetchall()
+        ch.update(repr(mgr).encode("utf-8"))
+        ss = conn.execute(
+            "SELECT dept_name, officer_rank, officer_name, duty_rank, duty_name FROM shift_settings ORDER BY id"
+        ).fetchall()
+        ch.update(repr(ss).encode("utf-8"))
+        ds = conn.execute(
+            "SELECT device_hash, dept_name, officer_rank, officer_name, duty_rank, duty_name, length(duty_sig_b64) FROM device_shifts ORDER BY device_hash"
+        ).fetchall()
+        ch.update(repr(ds).encode("utf-8"))
+        ev = conn.execute("SELECT COUNT(*), MAX(id) FROM khafar_doc_events").fetchone()
+        ch.update(repr(ev).encode("utf-8"))
+
+        ah = hashlib.sha256()
+        vc = conn.execute("SELECT COUNT(*), MAX(id) FROM khafar_visits").fetchone()
+        gps = conn.execute("SELECT device_hash, default_gps FROM device_shifts ORDER BY device_hash").fetchall()
+        mt = conn.execute("SELECT key, value FROM khafar_stats_meta ORDER BY key").fetchall()
+        ah.update(repr((vc, gps, mt)).encode("utf-8"))
+        return ch.hexdigest(), ah.hexdigest(), len(recs)
+    except Exception:
+        return "", "", 0
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def _dump_table(conn: sqlite3.Connection, table: str) -> list[dict]:
     if not _table_exists(conn, table):
         return []
     conn.row_factory = sqlite3.Row
-    rows = conn.execute(f"SELECT * FROM {table}").fetchall()
-    return [dict(r) for r in rows]
+    return [dict(r) for r in conn.execute(f"SELECT * FROM {table}").fetchall()]
 
 
 def export_vault_state(db_path: str | None = None) -> dict:
@@ -299,12 +340,11 @@ def export_vault_state(db_path: str | None = None) -> dict:
         conn = db_connect(path)
         _ensure_core_tables(conn)
         return {
-            "version": 1,
+            "version": 2,
             "exported_at": _now_label(),
             "archive": _dump_table(conn, "records"),
             "shift_settings": _dump_table(conn, "shift_settings"),
             "device_shifts": _dump_table(conn, "device_shifts"),
-            # يشمل اسم المدير ومسماه وتوقيعه (manager_sig_b64) وخيار الإظهار التلقائي
             "manager_settings": _dump_table(conn, "manager_settings"),
             "khafar_visits": _dump_table(conn, "khafar_visits"),
             "khafar_doc_events": _dump_table(conn, "khafar_doc_events"),
@@ -312,10 +352,7 @@ def export_vault_state(db_path: str | None = None) -> dict:
         }
     finally:
         if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
+            conn.close()
 
 
 def _upsert_rows(conn: sqlite3.Connection, table: str, rows: list[dict], pk: str | None = None) -> None:
@@ -330,19 +367,12 @@ def _upsert_rows(conn: sqlite3.Connection, table: str, rows: list[dict], pk: str
         if not data:
             continue
         cols = list(data.keys())
-        placeholders = ", ".join(["?"] * len(cols))
-        col_csv = ", ".join(cols)
+        ph = ", ".join(["?"] * len(cols))
+        csv_c = ", ".join(cols)
         if pk and pk in data:
-            # REPLACE يحافظ على المفتاح الأساسي
-            conn.execute(
-                f"INSERT OR REPLACE INTO {table} ({col_csv}) VALUES ({placeholders})",
-                [data[c] for c in cols],
-            )
+            conn.execute(f"INSERT OR REPLACE INTO {table} ({csv_c}) VALUES ({ph})", [data[c] for c in cols])
         else:
-            conn.execute(
-                f"INSERT OR IGNORE INTO {table} ({col_csv}) VALUES ({placeholders})",
-                [data[c] for c in cols],
-            )
+            conn.execute(f"INSERT OR IGNORE INTO {table} ({csv_c}) VALUES ({ph})", [data[c] for c in cols])
 
 
 def import_vault_state(payload: dict, db_path: str | None = None) -> bool:
@@ -366,10 +396,7 @@ def import_vault_state(payload: dict, db_path: str | None = None) -> bool:
         return False
     finally:
         if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
+            conn.close()
 
 
 def _github_api(method: str, url: str, token: str, body: dict | None = None) -> tuple[int, Any]:
@@ -387,8 +414,7 @@ def _github_api(method: str, url: str, token: str, body: dict | None = None) -> 
     try:
         with urllib.request.urlopen(req, timeout=45) as resp:
             raw = resp.read().decode("utf-8")
-            payload = json.loads(raw) if raw else {}
-            return int(resp.status), payload
+            return int(resp.status), (json.loads(raw) if raw else {})
     except urllib.error.HTTPError as exc:
         raw = exc.read().decode("utf-8", errors="ignore")
         try:
@@ -400,33 +426,7 @@ def _github_api(method: str, url: str, token: str, body: dict | None = None) -> 
         return 0, {"message": str(exc)}
 
 
-_BOOT_RESTORED = False
-_FETCH_ERR = ""
-_MAX_LOCAL_RECS = 0
-
-
-def _records_count(db_path: str) -> int:
-    if not os.path.exists(db_path):
-        return 0
-    conn = None
-    try:
-        conn = db_connect(db_path)
-        _ensure_core_tables(conn)
-        return int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
-    except Exception:
-        return 0
-    finally:
-        if conn is not None:
-            conn.close()
-
-
-def _local_is_empty(db_path: str) -> bool:
-    return _records_count(db_path) == 0
-
-
-def _fetch_vault_file(cfg: dict) -> tuple[dict | None, str | None]:
-    global _FETCH_ERR
-    _FETCH_ERR = ""
+def _get_remote_file_sha(cfg: dict) -> tuple[str | None, str]:
     repo = cfg["repo"]
     token = cfg["token"]
     code, items = _github_api("GET", f"https://api.github.com/repos/{repo}/contents", token)
@@ -436,18 +436,29 @@ def _fetch_vault_file(cfg: dict) -> tuple[dict | None, str | None]:
             rn = repo.split("/")[-1]
             cc, _ = _github_api("POST", "https://api.github.com/user/repos", token, {"name": rn, "private": True, "auto_init": True})
             if cc not in (200, 201):
-                _FETCH_ERR = f"Repo {repo} missing (404)"
-        return None, None
+                return None, f"Repo {repo} missing (404)"
+        return None, ""
     if code != 200 or not isinstance(items, list):
         msg = (items or {}).get("message") if isinstance(items, dict) else f"HTTP {code}"
-        _FETCH_ERR = f"GitHub {code}: {msg}"
-        return None, None
+        return None, f"GitHub {code}: {msg}"
     entry = next((x for x in items if isinstance(x, dict) and x.get("name") == _VAULT_FILE), None)
     if not entry:
+        return None, ""
+    return (str(entry.get("sha") or "") or None), ""
+
+
+def _fetch_vault_file(cfg: dict) -> tuple[dict | None, str | None]:
+    global _FETCH_ERR, _LAST_REMOTE_SHA
+    _FETCH_ERR = ""
+    repo = cfg["repo"]
+    token = cfg["token"]
+    sha, err = _get_remote_file_sha(cfg)
+    if err:
+        _FETCH_ERR = err
         return None, None
-    sha = str(entry.get("sha") or "") or None
     if not sha:
         return None, None
+    _LAST_REMOTE_SHA = sha
     bc, bp = _github_api("GET", f"https://api.github.com/repos/{repo}/git/blobs/{sha}", token)
     if bc != 200 or not isinstance(bp, dict):
         _FETCH_ERR = f"Blob HTTP {bc}"
@@ -457,7 +468,7 @@ def _fetch_vault_file(cfg: dict) -> tuple[dict | None, str | None]:
         return None, sha
     try:
         raw = base64.b64decode(cb64)
-        if list(raw[:2]) == [31, 139]:
+        if raw[:2] == bytes([31, 139]):
             raw = gzip.decompress(raw)
         data = json.loads(raw.decode("utf-8"))
         if isinstance(data, dict) and data.get("gz"):
@@ -470,68 +481,104 @@ def _fetch_vault_file(cfg: dict) -> tuple[dict | None, str | None]:
 
 
 def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) -> dict:
-    global _BOOT_RESTORED, _MAX_LOCAL_RECS, _last_backup_status
+    global _BOOT_RESTORED, _LAST_RESTORE_TRY_TS, _LAST_CORE_DIGEST, _LAST_AUX_DIGEST, _MAX_LOCAL_RECS, _LAST_UPLOAD_TS, _last_backup_status
     path = str(db_path or get_unified_db_path())
+    if not force and _BOOT_RESTORED and os.path.exists(path):
+        return {"restored": False, "reason": "already_synced", "configured": True}
+    now_t = time.time()
+    if not force and _LAST_RESTORE_TRY_TS and (now_t - _LAST_RESTORE_TRY_TS < 30.0):
+        return {"restored": False, "reason": "throttled", "configured": bool(_CFG_MEM.get("configured"))}
+
     result = {"restored": False, "reason": "", "configured": False}
     with _backup_lock:
+        if not force and _BOOT_RESTORED and os.path.exists(path):
+            return {"restored": False, "reason": "already_synced", "configured": True}
+        _LAST_RESTORE_TRY_TS = time.time()
         merge_legacy_databases_into(path)
-        rn = _records_count(path)
-        _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn)
         cfg = get_vault_config()
         result["configured"] = bool(cfg.get("configured"))
         if not cfg.get("configured"):
             result["reason"] = "unconfigured"
-            return result
-        if not force and _BOOT_RESTORED and (rn > 0 or _MAX_LOCAL_RECS > 0):
-            result["reason"] = "already_synced"
             return result
         data, _sha = _fetch_vault_file(cfg)
         if _FETCH_ERR:
             _last_backup_status = {"ok": False, "at": _now_label(), "msg": _FETCH_ERR}
             result["reason"] = _FETCH_ERR
             return result
-        if not data:
-            _BOOT_RESTORED = True
-            result["reason"] = "empty_remote"
-            return result
-        ok = import_vault_state(data, path)
-        if ok:
-            _BOOT_RESTORED = True
-            an = _records_count(path)
-            _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, an)
-            _last_backup_status = {"ok": True, "at": _now_label(), "msg": f"\u062a\u0645 \u0627\u0644\u0627\u0633\u062a\u0631\u062c\u0627\u0639 ({an} \u0633\u062c\u0644)"}
-        result["restored"] = bool(ok)
+        if data:
+            ok = import_vault_state(data, path)
+            result["restored"] = bool(ok)
+            if not ok:
+                result["reason"] = "import_failed"
+                return result
+        _BOOT_RESTORED = True
+        cd, ad, rn = _compute_digests(path)
+        _LAST_CORE_DIGEST = cd
+        _LAST_AUX_DIGEST = ad
+        _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn)
+        _LAST_UPLOAD_TS = time.time()
+        _last_backup_status = {
+            "ok": True,
+            "at": _now_label(),
+            "msg": f"\u062c\u0627\u0647\u0632 \u0648\u0645\u062a\u0632\u0627\u0645\u0646 ({rn} \u0633\u062c\u0644)",
+        }
         return result
 
 
 def _upload_vault_state(cfg: dict, state: dict, sha: str | None = None) -> tuple[bool, str]:
+    global _LAST_REMOTE_SHA
     repo = cfg["repo"]
     token = cfg["token"]
     url = f"https://api.github.com/repos/{repo}/contents/{_VAULT_FILE}"
+    arch_len = len(state.get("archive") or [])
+    now_lbl = _now_label()
     raw_bytes = json.dumps(state, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    gz_b64 = base64.b64encode(gzip.compress(raw_bytes, 6)).decode("ascii")
-    wrapped = json.dumps({"version": 2, "exported_at": _now_label(), "gz": gz_b64}).encode("utf-8")
-    body = {"message": f"vault backup {_now_label()}", "content": base64.b64encode(wrapped).decode("ascii"), "branch": "main"}
-    if sha:
-        body["sha"] = sha
+    gz_b64 = base64.b64encode(gzip.compress(raw_bytes, 1)).decode("ascii")
+    wrapped = json.dumps({"version": 2, "exported_at": now_lbl, "records_count": arch_len, "gz": gz_b64}).encode("utf-8")
+    use_sha = sha or _LAST_REMOTE_SHA
+    if not use_sha:
+        use_sha, err = _get_remote_file_sha(cfg)
+        if err:
+            return False, err
+    body: dict[str, Any] = {
+        "message": f"vault sync {now_lbl} ({arch_len} docs)",
+        "content": base64.b64encode(wrapped).decode("ascii"),
+        "branch": "main",
+    }
+    if use_sha:
+        body["sha"] = use_sha
     code, payload = _github_api("PUT", url, token, body)
     if code in (200, 201):
+        new_sha = str(((payload or {}).get("content") or {}).get("sha") or "") if isinstance(payload, dict) else ""
+        if new_sha:
+            _LAST_REMOTE_SHA = new_sha
         return True, "\u062a\u0645 \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u0633\u062d\u0627\u0628\u064a"
     if code in (409, 422):
-        _d, fresh_sha = _fetch_vault_file(cfg)
+        rem_data, fresh_sha = _fetch_vault_file(cfg)
+        if rem_data:
+            import_vault_state(rem_data, get_unified_db_path())
+            merged = export_vault_state(get_unified_db_path())
+            m_len = len(merged.get("archive") or [])
+            m_raw = json.dumps(merged, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            m_gz = base64.b64encode(gzip.compress(m_raw, 1)).decode("ascii")
+            m_wrap = json.dumps({"version": 2, "exported_at": _now_label(), "records_count": m_len, "gz": m_gz}).encode("utf-8")
+            body["content"] = base64.b64encode(m_wrap).decode("ascii")
         if fresh_sha:
             body["sha"] = fresh_sha
         else:
             body.pop("sha", None)
         c2, p2 = _github_api("PUT", url, token, body)
         if c2 in (200, 201):
+            new_sha2 = str(((p2 or {}).get("content") or {}).get("sha") or "") if isinstance(p2, dict) else ""
+            if new_sha2:
+                _LAST_REMOTE_SHA = new_sha2
             return True, "\u062a\u0645 \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u0633\u062d\u0627\u0628\u064a"
         return False, str((p2 or {}).get("message") or f"HTTP {c2}")
     return False, str((payload or {}).get("message") or f"HTTP {code}")
 
 
-def _run_backup(cfg: dict | None = None) -> None:
-    global _last_backup_status, _MAX_LOCAL_RECS
+def _run_backup(cfg: dict | None = None, *, force_upload: bool = False) -> None:
+    global _last_backup_status, _LAST_CORE_DIGEST, _LAST_AUX_DIGEST, _LAST_UPLOAD_TS, _MAX_LOCAL_RECS
     with _backup_lock:
         try:
             ac = cfg if (cfg and cfg.get("configured")) else get_vault_config()
@@ -539,30 +586,61 @@ def _run_backup(cfg: dict | None = None) -> None:
                 return
             dbp = get_unified_db_path()
             if not _BOOT_RESTORED:
-                restore_vault_if_needed(dbp)
+                restore_vault_if_needed(dbp, force=True)
                 if not _BOOT_RESTORED:
                     return
-            rem, sha = _fetch_vault_file(ac)
-            if _FETCH_ERR:
-                _last_backup_status = {"ok": False, "at": _now_label(), "msg": _FETCH_ERR}
-                return
+            cd, ad, rn = _compute_digests(dbp)
+            _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn)
+            if not force_upload:
+                core_changed = bool(cd and cd != _LAST_CORE_DIGEST)
+                aux_due = bool(ad and ad != _LAST_AUX_DIGEST and (time.time() - _LAST_UPLOAD_TS >= _VISIT_BACKUP_MIN_SECONDS))
+                if not core_changed and not aux_due:
+                    return
+                if rn == 0 and _MAX_LOCAL_RECS == 0:
+                    return
             state = export_vault_state(dbp)
-            la = state.get("archive") or []
-            _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, len(la))
-            ra = (rem or {}).get("archive") or []
-            if len(la) == 0 and len(ra) > 0 and _MAX_LOCAL_RECS == 0:
-                import_vault_state(rem, dbp)
-                state = export_vault_state(dbp)
-                la = state.get("archive") or []
-                _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, len(la))
-            ok, msg = _upload_vault_state(ac, state, sha)
-            _last_backup_status = {"ok": ok, "at": _now_label(), "msg": f"{msg} ({len(la)} \u0633\u062c\u0644)" if ok else msg}
+            arch_n = len(state.get("archive") or [])
+            ok, msg = _upload_vault_state(ac, state, _LAST_REMOTE_SHA)
+            if ok:
+                cd2, ad2, rn2 = _compute_digests(dbp)
+                _LAST_CORE_DIGEST = cd2
+                _LAST_AUX_DIGEST = ad2
+                _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn2)
+                _LAST_UPLOAD_TS = time.time()
+            _last_backup_status = {"ok": ok, "at": _now_label(), "msg": f"{msg} ({arch_n} \u0633\u062c\u0644)" if ok else msg}
         except Exception as exc:
             _last_backup_status = {"ok": False, "at": _now_label(), "msg": str(exc)}
 
 
+def _backup_worker_loop() -> None:
+    global _PENDING_SYNC, _PENDING_IMMEDIATE
+    while True:
+        _wake_event.wait()
+        _wake_event.clear()
+        imm = _PENDING_IMMEDIATE
+        time.sleep(2.0 if imm else 10.0)
+        if not _PENDING_SYNC:
+            continue
+        gap = time.time() - _LAST_UPLOAD_TS
+        if gap < 6.0:
+            time.sleep(max(0.2, 6.0 - gap))
+        _PENDING_SYNC = False
+        _PENDING_IMMEDIATE = False
+        _run_backup(dict(_CFG_MEM), force_upload=False)
+
+
+def _ensure_worker_started() -> None:
+    global _worker_thread
+    if _worker_thread is not None and _worker_thread.is_alive():
+        return
+    with _worker_lock:
+        if _worker_thread is None or not _worker_thread.is_alive():
+            _worker_thread = threading.Thread(target=_backup_worker_loop, name="khafar-vault-worker", daemon=True)
+            _worker_thread.start()
+
+
 def trigger_vault_backup(*, immediate: bool = False, from_visit: bool = False) -> None:
-    global _last_visit_backup_ts
+    global _PENDING_SYNC, _PENDING_IMMEDIATE, _last_visit_backup_ts
     cfg = get_vault_config()
     if not cfg.get("configured"):
         return
@@ -571,10 +649,11 @@ def trigger_vault_backup(*, immediate: bool = False, from_visit: bool = False) -
         if now - float(_last_visit_backup_ts or 0) < _VISIT_BACKUP_MIN_SECONDS:
             return
         _last_visit_backup_ts = now
-    t = threading.Thread(target=_run_backup, args=(cfg,), daemon=True)
-    t.start()
+    _PENDING_SYNC = True
     if immediate:
-        t.join(timeout=8.0)
+        _PENDING_IMMEDIATE = True
+    _ensure_worker_started()
+    _wake_event.set()
 
 
 def get_last_backup_status() -> dict:
@@ -592,12 +671,12 @@ def render_vault_status_badge(*, key_prefix: str = "vault") -> None:
         bd = "#F87171" if bad else "#34d399"
         msg_txt = str(status.get("msg") or "")
         at_txt = str(status.get("at") or "")
-        hdr = ("\u26a0\ufe0f " + msg_txt) if bad else "\u2601\ufe0f \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u0633\u062d\u0627\u0628\u064a \u0627\u0644\u062f\u0627\u0626\u0645 \u0645\u0641\u0639\u0651\u0644 \u2014 \u0627\u0644\u0623\u0631\u0634\u064a\u0641 \u0645\u062d\u0645\u064a \u0636\u062f \u0625\u0639\u0627\u062f\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644"
+        hdr = ("\u26a0\ufe0f " + msg_txt) if bad else "\u2601\ufe0f \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u0633\u062d\u0627\u0628\u064a \u0627\u0644\u062f\u0627\u0626\u0645 \u0645\u0641\u0639\u0651\u0644 (\u0648\u0636\u0639 \u0627\u0644\u0623\u062f\u0627\u0621 \u0627\u0644\u0633\u0631\u064a\u0639 \u26a1)"
         st.markdown(f"<div style=\"background:{bg};border:1.5px solid {bd};border-radius:12px;padding:10px 12px;margin:8px 0;color:#ecfdf5;font-weight:800;direction:rtl;text-align:right;\">{hdr}</div>", unsafe_allow_html=True)
         c1, c2, c3 = st.columns([1.2, 1.2, 2.2])
         with c1:
             if st.button("\U0001f504 \u062d\u0641\u0638 \u0627\u0644\u0622\u0646", use_container_width=True, key=f"{key_prefix}_s"):
-                _run_backup(cfg)
+                _run_backup(cfg, force_upload=True)
                 st.rerun()
         with c2:
             if st.button("\U0001f4e5 \u0627\u0633\u062a\u0631\u062c\u0627\u0639 \u0627\u0644\u0633\u062d\u0627\u0628\u0629", use_container_width=True, key=f"{key_prefix}_r"):
@@ -607,7 +686,7 @@ def render_vault_status_badge(*, key_prefix: str = "vault") -> None:
             if at_txt:
                 st.caption(f"{at_txt} | {msg_txt}")
     else:
-        st.markdown("<div style=\"background:#13382B;border:1.5px solid #D4AF37;border-radius:12px;padding:10px 12px;margin:8px 0;color:#FEF3C7;font-weight:700;direction:rtl;text-align:right;\">\U0001f510 \u0644\u062a\u0641\u0639\u064a\u0644 \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u062f\u0627\u0626\u0645 \u0623\u0636\\u0641 \u0641\u064a Streamlit Secrets:<br/><code>GITHUB_VAULT_TOKEN</code> + <code>GITHUB_VAULT_REPO = \"fhadvpn-byte/khafar-data-vault\"</code></div>", unsafe_allow_html=True)
+        st.markdown("<div style=\"background:#13382B;border:1.5px solid #D4AF37;border-radius:12px;padding:10px 12px;margin:8px 0;color:#FEF3C7;font-weight:700;direction:rtl;text-align:right;\">\U0001f510 \u0644\u062a\u0641\u0639\u064a\u0644 \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u062f\u0627\u0626\u0645 \u0623\u0636\u0641 GITHUB_VAULT_TOKEN \u0648 GITHUB_VAULT_REPO \u0641\u064a Streamlit Secrets</div>", unsafe_allow_html=True)
 
 
 def cached_boot_vault(db_path: str | None = None) -> dict:
