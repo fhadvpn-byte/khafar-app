@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import os
 import sqlite3
@@ -23,7 +24,7 @@ KSA_TZ = timezone(timedelta(hours=3))
 _APP_DIR = os.path.dirname(os.path.abspath(__file__))
 _VAULT_FILE = "khafar_vault_state.json"
 _VISIT_BACKUP_MIN_SECONDS = 300
-_backup_lock = threading.Lock()
+_backup_lock = threading.RLock()
 _last_visit_backup_ts = 0.0
 _last_backup_status = {"ok": None, "at": "", "msg": ""}
 
@@ -49,31 +50,31 @@ def _now_label() -> str:
     return datetime.now(KSA_TZ).strftime("%Y/%m/%d - %H:%M:%S")
 
 
+_CFG_MEM = {}
+
+
 def get_vault_config() -> dict:
-    """قراءة إعدادات الخزنة من Secrets أو البيئة دون إيقاف التطبيق."""
+    global _CFG_MEM
     token = ""
     repo = ""
-    try:
-        if st is not None:
-            try:
-                secrets = st.secrets
-                token = str(secrets.get("GITHUB_VAULT_TOKEN", "") or "").strip()
-                repo = str(secrets.get("GITHUB_VAULT_REPO", "") or "").strip()
-            except Exception:
-                token, repo = "", ""
-    except Exception:
-        token, repo = "", ""
+    if st is not None:
+        try:
+            s = st.secrets
+            token = str(s.get("GITHUB_VAULT_TOKEN") or s.get("GITHUB_TOKEN") or "").strip()
+            repo = str(s.get("GITHUB_VAULT_REPO") or s.get("GITHUB_REPO") or "").strip()
+        except Exception:
+            pass
     if not token:
-        token = str(os.environ.get("GITHUB_VAULT_TOKEN", "") or "").strip()
+        token = str(os.environ.get("GITHUB_VAULT_TOKEN") or os.environ.get("GITHUB_TOKEN") or _CFG_MEM.get("token") or "").strip()
     if not repo:
-        repo = str(os.environ.get("GITHUB_VAULT_REPO", "") or "").strip()
-    # تنظيف صيغ مثل OWNER/REPO.git
+        repo = str(os.environ.get("GITHUB_VAULT_REPO") or os.environ.get("GITHUB_REPO") or _CFG_MEM.get("repo") or "").strip()
+    if token and not repo:
+        repo = "fhadvpn-byte/khafar-data-vault"
     repo = repo.replace("https://github.com/", "").replace(".git", "").strip("/")
-    return {
-        "token": token,
-        "repo": repo,
-        "configured": bool(token and repo and "/" in repo),
-    }
+    cfg = {"token": token, "repo": repo, "configured": bool(token and repo and "/" in repo)}
+    if cfg["configured"]:
+        _CFG_MEM = dict(cfg)
+    return cfg
 
 
 def is_vault_configured() -> bool:
@@ -399,72 +400,107 @@ def _github_api(method: str, url: str, token: str, body: dict | None = None) -> 
         return 0, {"message": str(exc)}
 
 
-def _fetch_vault_file(cfg: dict) -> tuple[dict | None, str | None]:
-    repo = cfg["repo"]
-    token = cfg["token"]
-    url = f"https://api.github.com/repos/{repo}/contents/{_VAULT_FILE}"
-    code, payload = _github_api("GET", url, token)
-    if code == 404:
-        return None, None
-    if code != 200 or not isinstance(payload, dict):
-        return None, None
-    content_b64 = str(payload.get("content") or "").replace("\n", "")
-    sha = str(payload.get("sha") or "") or None
-    if not content_b64:
-        return None, sha
+_BOOT_RESTORED = False
+_FETCH_ERR = ""
+_MAX_LOCAL_RECS = 0
+
+
+def _records_count(db_path: str) -> int:
+    if not os.path.exists(db_path):
+        return 0
+    conn = None
     try:
-        raw = base64.b64decode(content_b64).decode("utf-8")
-        data = json.loads(raw)
-        return (data if isinstance(data) else None), sha
+        conn = db_connect(db_path)
+        _ensure_core_tables(conn)
+        return int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
     except Exception:
-        return None, sha
+        return 0
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 def _local_is_empty(db_path: str) -> bool:
-    conn = None
+    return _records_count(db_path) == 0
+
+
+def _fetch_vault_file(cfg: dict) -> tuple[dict | None, str | None]:
+    global _FETCH_ERR
+    _FETCH_ERR = ""
+    repo = cfg["repo"]
+    token = cfg["token"]
+    code, items = _github_api("GET", f"https://api.github.com/repos/{repo}/contents", token)
+    if code == 404:
+        rc, _ = _github_api("GET", f"https://api.github.com/repos/{repo}", token)
+        if rc == 404:
+            rn = repo.split("/")[-1]
+            cc, _ = _github_api("POST", "https://api.github.com/user/repos", token, {"name": rn, "private": True, "auto_init": True})
+            if cc not in (200, 201):
+                _FETCH_ERR = f"Repo {repo} missing (404)"
+        return None, None
+    if code != 200 or not isinstance(items, list):
+        msg = (items or {}).get("message") if isinstance(items, dict) else f"HTTP {code}"
+        _FETCH_ERR = f"GitHub {code}: {msg}"
+        return None, None
+    entry = next((x for x in items if isinstance(x, dict) and x.get("name") == _VAULT_FILE), None)
+    if not entry:
+        return None, None
+    sha = str(entry.get("sha") or "") or None
+    if not sha:
+        return None, None
+    bc, bp = _github_api("GET", f"https://api.github.com/repos/{repo}/git/blobs/{sha}", token)
+    if bc != 200 or not isinstance(bp, dict):
+        _FETCH_ERR = f"Blob HTTP {bc}"
+        return None, sha
+    cb64 = "".join(str(bp.get("content") or "").split())
+    if not cb64:
+        return None, sha
     try:
-        if not os.path.exists(db_path):
-            return True
-        conn = db_connect(db_path)
-        _ensure_core_tables(conn)
-        rec_n = int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
-        visit_n = int(conn.execute("SELECT COUNT(*) FROM khafar_visits").fetchone()[0] or 0)
-        ds_n = int(conn.execute("SELECT COUNT(*) FROM device_shifts").fetchone()[0] or 0)
-        return (rec_n + visit_n + ds_n) == 0
-    except Exception:
-        return True
-    finally:
-        if conn is not None:
-            try:
-                conn.close()
-            except Exception:
-                pass
+        raw = base64.b64decode(cb64)
+        if list(raw[:2]) == [31, 139]:
+            raw = gzip.decompress(raw)
+        data = json.loads(raw.decode("utf-8"))
+        if isinstance(data, dict) and data.get("gz"):
+            unz = gzip.decompress(base64.b64decode(str(data["gz"])))
+            data = json.loads(unz.decode("utf-8"))
+        return (data if isinstance(data, dict) else None), sha
+    except Exception as exc:
+        _FETCH_ERR = f"Decode error: {exc}"
+        return None, sha
 
 
-def restore_vault_if_needed(db_path: str | None = None) -> dict:
-    """استرجاع حالة الخزنة مرة واحدة عند إقلاع الحاوية إن كانت الجداول فارغة."""
+def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) -> dict:
+    global _BOOT_RESTORED, _MAX_LOCAL_RECS, _last_backup_status
     path = str(db_path or get_unified_db_path())
     result = {"restored": False, "reason": "", "configured": False}
-    try:
+    with _backup_lock:
         merge_legacy_databases_into(path)
+        rn = _records_count(path)
+        _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn)
         cfg = get_vault_config()
         result["configured"] = bool(cfg.get("configured"))
         if not cfg.get("configured"):
-            result["reason"] = "لم تُضبط مفاتيح الخزنة بعد"
+            result["reason"] = "unconfigured"
             return result
-        if not _local_is_empty(path):
-            result["reason"] = "البيانات المحلية موجودة — تم تخطي الاسترجاع"
+        if not force and _BOOT_RESTORED and (rn > 0 or _MAX_LOCAL_RECS > 0):
+            result["reason"] = "already_synced"
             return result
         data, _sha = _fetch_vault_file(cfg)
+        if _FETCH_ERR:
+            _last_backup_status = {"ok": False, "at": _now_label(), "msg": _FETCH_ERR}
+            result["reason"] = _FETCH_ERR
+            return result
         if not data:
-            result["reason"] = "لا توجد نسخة سحابية بعد"
+            _BOOT_RESTORED = True
+            result["reason"] = "empty_remote"
             return result
         ok = import_vault_state(data, path)
+        if ok:
+            _BOOT_RESTORED = True
+            an = _records_count(path)
+            _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, an)
+            _last_backup_status = {"ok": True, "at": _now_label(), "msg": f"\u062a\u0645 \u0627\u0644\u0627\u0633\u062a\u0631\u062c\u0627\u0639 ({an} \u0633\u062c\u0644)"}
         result["restored"] = bool(ok)
-        result["reason"] = "تم الاسترجاع السحابي" if ok else "تعذّر الاسترجاع السحابي"
-        return result
-    except Exception as exc:
-        result["reason"] = f"خطأ أثناء الاسترجاع: {exc}"
         return result
 
 
@@ -472,57 +508,60 @@ def _upload_vault_state(cfg: dict, state: dict, sha: str | None = None) -> tuple
     repo = cfg["repo"]
     token = cfg["token"]
     url = f"https://api.github.com/repos/{repo}/contents/{_VAULT_FILE}"
-    content_b64 = base64.b64encode(
-        json.dumps(state, ensure_ascii=False, indent=2).encode("utf-8")
-    ).decode("ascii")
-    body = {
-        "message": f"vault backup {_now_label()}",
-        "content": content_b64,
-        "branch": "main",
-    }
+    raw_bytes = json.dumps(state, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    gz_b64 = base64.b64encode(gzip.compress(raw_bytes, 6)).decode("ascii")
+    wrapped = json.dumps({"version": 2, "exported_at": _now_label(), "gz": gz_b64}).encode("utf-8")
+    body = {"message": f"vault backup {_now_label()}", "content": base64.b64encode(wrapped).decode("ascii"), "branch": "main"}
     if sha:
         body["sha"] = sha
     code, payload = _github_api("PUT", url, token, body)
     if code in (200, 201):
-        return True, "تم الحفظ السحابي"
-    if code == 409:
-        # تعارض — أعد جلب sha وحاول مرة أخرى
-        _data, fresh_sha = _fetch_vault_file(cfg)
-        if not fresh_sha:
-            return False, "تعارض في المزامنة — تعذّر جلب النسخة الحالية"
-        body["sha"] = fresh_sha
-        code2, payload2 = _github_api("PUT", url, token, body)
-        if code2 in (200, 201):
-            return True, "تم الحفظ السحابي بعد حل التعارض"
-        return False, str((payload2 or {}).get("message") or f"فشل المزامنة ({code2})")
-    if code == 404 and not sha:
-        # الفرع قد يكون master
-        body["branch"] = "master"
-        code3, payload3 = _github_api("PUT", url, token, body)
-        if code3 in (200, 201):
-            return True, "تم الحفظ السحابي"
-        return False, str((payload3 or {}).get("message") or f"فشل المزامنة ({code3})")
-    return False, str((payload or {}).get("message") or f"فشل المزامنة ({code})")
+        return True, "\u062a\u0645 \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u0633\u062d\u0627\u0628\u064a"
+    if code in (409, 422):
+        _d, fresh_sha = _fetch_vault_file(cfg)
+        if fresh_sha:
+            body["sha"] = fresh_sha
+        else:
+            body.pop("sha", None)
+        c2, p2 = _github_api("PUT", url, token, body)
+        if c2 in (200, 201):
+            return True, "\u062a\u0645 \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u0633\u062d\u0627\u0628\u064a"
+        return False, str((p2 or {}).get("message") or f"HTTP {c2}")
+    return False, str((payload or {}).get("message") or f"HTTP {code}")
 
 
-def _run_backup() -> None:
-    global _last_backup_status
+def _run_backup(cfg: dict | None = None) -> None:
+    global _last_backup_status, _MAX_LOCAL_RECS
     with _backup_lock:
         try:
-            cfg = get_vault_config()
-            if not cfg.get("configured"):
-                _last_backup_status = {"ok": False, "at": _now_label(), "msg": "لم تُضبط مفاتيح الخزنة بعد"}
+            ac = cfg if (cfg and cfg.get("configured")) else get_vault_config()
+            if not ac.get("configured"):
                 return
-            state = export_vault_state(get_unified_db_path())
-            _data, sha = _fetch_vault_file(cfg)
-            ok, msg = _upload_vault_state(cfg, state, sha)
-            _last_backup_status = {"ok": ok, "at": _now_label(), "msg": msg}
+            dbp = get_unified_db_path()
+            if not _BOOT_RESTORED:
+                restore_vault_if_needed(dbp)
+                if not _BOOT_RESTORED:
+                    return
+            rem, sha = _fetch_vault_file(ac)
+            if _FETCH_ERR:
+                _last_backup_status = {"ok": False, "at": _now_label(), "msg": _FETCH_ERR}
+                return
+            state = export_vault_state(dbp)
+            la = state.get("archive") or []
+            _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, len(la))
+            ra = (rem or {}).get("archive") or []
+            if len(la) == 0 and len(ra) > 0 and _MAX_LOCAL_RECS == 0:
+                import_vault_state(rem, dbp)
+                state = export_vault_state(dbp)
+                la = state.get("archive") or []
+                _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, len(la))
+            ok, msg = _upload_vault_state(ac, state, sha)
+            _last_backup_status = {"ok": ok, "at": _now_label(), "msg": f"{msg} ({len(la)} \u0633\u062c\u0644)" if ok else msg}
         except Exception as exc:
-            _last_backup_status = {"ok": False, "at": _now_label(), "msg": f"تعذّرت المزامنة: {exc}"}
+            _last_backup_status = {"ok": False, "at": _now_label(), "msg": str(exc)}
 
 
 def trigger_vault_backup(*, immediate: bool = False, from_visit: bool = False) -> None:
-    """رفع حالة القاعدة إلى GitHub في خيط خلفي دون تعطيل الواجهة."""
     global _last_visit_backup_ts
     cfg = get_vault_config()
     if not cfg.get("configured"):
@@ -532,14 +571,10 @@ def trigger_vault_backup(*, immediate: bool = False, from_visit: bool = False) -
         if now - float(_last_visit_backup_ts or 0) < _VISIT_BACKUP_MIN_SECONDS:
             return
         _last_visit_backup_ts = now
-    try:
-        t = threading.Thread(target=_run_backup, name="khafar-vault-backup", daemon=True)
-        t.start()
-        if immediate:
-            # لا ننتظر طويلاً؛ نعطي فرصة بسيطة لبدء الخيط فقط
-            time.sleep(0.01)
-    except Exception:
-        pass
+    t = threading.Thread(target=_run_backup, args=(cfg,), daemon=True)
+    t.start()
+    if immediate:
+        t.join(timeout=8.0)
 
 
 def get_last_backup_status() -> dict:
@@ -547,46 +582,33 @@ def get_last_backup_status() -> dict:
 
 
 def render_vault_status_badge(*, key_prefix: str = "vault") -> None:
-    """شارة حالة الحفظ السحابي + زر مزامنة فورية."""
     if st is None:
         return
     cfg = get_vault_config()
+    status = get_last_backup_status()
     if cfg.get("configured"):
-        st.markdown(
-            '<div style="background:linear-gradient(135deg,#0E2920 0%,#071A14 100%);'
-            "border:1.5px solid #34d399;border-radius:12px;padding:10px 12px;margin:8px 0;"
-            'color:#ecfdf5;font-weight:800;direction:rtl;text-align:right;">'
-            "☁️ الحفظ السحابي الدائم مفعّل — الأرشيف والإحصائيات محمية ضد إعادة التشغيل"
-            "</div>",
-            unsafe_allow_html=True,
-        )
-        c1, c2 = st.columns([1.2, 2.8])
+        bad = status.get("ok") is False
+        bg = "#3B1219" if bad else "#0E2920"
+        bd = "#F87171" if bad else "#34d399"
+        msg_txt = str(status.get("msg") or "")
+        at_txt = str(status.get("at") or "")
+        hdr = ("\u26a0\ufe0f " + msg_txt) if bad else "\u2601\ufe0f \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u0633\u062d\u0627\u0628\u064a \u0627\u0644\u062f\u0627\u0626\u0645 \u0645\u0641\u0639\u0651\u0644 \u2014 \u0627\u0644\u0623\u0631\u0634\u064a\u0641 \u0645\u062d\u0645\u064a \u0636\u062f \u0625\u0639\u0627\u062f\u0629 \u0627\u0644\u062a\u0634\u063a\u064a\u0644"
+        st.markdown(f"<div style=\"background:{bg};border:1.5px solid {bd};border-radius:12px;padding:10px 12px;margin:8px 0;color:#ecfdf5;font-weight:800;direction:rtl;text-align:right;\">{hdr}</div>", unsafe_allow_html=True)
+        c1, c2, c3 = st.columns([1.2, 1.2, 2.2])
         with c1:
-            if st.button("🔄 مزامنة سحابية فورية الآن", use_container_width=True, key=f"{key_prefix}_sync_now"):
-                _run_backup()
-                st.success("تمت المزامنة السحابية.")
-                try:
-                    st.rerun()
-                except Exception:
-                    pass
-        status = get_last_backup_status()
-        if status.get("at"):
-            mark = "✅" if status.get("ok") else "⚠️"
-            with c2:
-                st.caption(f"{mark} آخر مزامنة: {status.get('at')} — {status.get('msg') or ''}")
+            if st.button("\U0001f504 \u062d\u0641\u0638 \u0627\u0644\u0622\u0646", use_container_width=True, key=f"{key_prefix}_s"):
+                _run_backup(cfg)
+                st.rerun()
+        with c2:
+            if st.button("\U0001f4e5 \u0627\u0633\u062a\u0631\u062c\u0627\u0639 \u0627\u0644\u0633\u062d\u0627\u0628\u0629", use_container_width=True, key=f"{key_prefix}_r"):
+                restore_vault_if_needed(force=True)
+                st.rerun()
+        with c3:
+            if at_txt:
+                st.caption(f"{at_txt} | {msg_txt}")
     else:
-        st.markdown(
-            '<div style="background:#13382B;border:1.5px solid #D4AF37;border-radius:12px;'
-            "padding:10px 12px;margin:8px 0;color:#FEF3C7;font-weight:700;direction:rtl;text-align:right;\">"
-            "🔐 لتفعيل الحفظ السحابي الدائم أضف في Streamlit Secrets:<br/>"
-            "<code>GITHUB_VAULT_TOKEN</code> و <code>GITHUB_VAULT_REPO = \"fhadvpn-byte/khafar-data-vault\"</code>"
-            "</div>",
-            unsafe_allow_html=True,
-        )
+        st.markdown("<div style=\"background:#13382B;border:1.5px solid #D4AF37;border-radius:12px;padding:10px 12px;margin:8px 0;color:#FEF3C7;font-weight:700;direction:rtl;text-align:right;\">\U0001f510 \u0644\u062a\u0641\u0639\u064a\u0644 \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u062f\u0627\u0626\u0645 \u0623\u0636\\u0641 \u0641\u064a Streamlit Secrets:<br/><code>GITHUB_VAULT_TOKEN</code> + <code>GITHUB_VAULT_REPO = \"fhadvpn-byte/khafar-data-vault\"</code></div>", unsafe_allow_html=True)
 
 
-# واجهة cache_resource تُستدعى من app.py بعد توفر streamlit
 def cached_boot_vault(db_path: str | None = None) -> dict:
-    path = str(db_path or get_unified_db_path())
-    merge_legacy_databases_into(path)
-    return restore_vault_if_needed(path)
+    return restore_vault_if_needed(str(db_path or get_unified_db_path()))
