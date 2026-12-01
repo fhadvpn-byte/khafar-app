@@ -3927,7 +3927,6 @@ def _init_db_at(path: str) -> str:
 
 
 
-@st.cache_resource
 def _boot_cloud_vault() -> dict:
     """استرجاع الخزنة السحابية مرة واحدة عند إقلاع حاوية السيرفر."""
     try:
