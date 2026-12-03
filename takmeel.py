@@ -189,7 +189,17 @@ def push_takmeel_to_main_archive(
         "archived_html": str(html_doc or ""),
     }
     try:
-        return bool(_ARCHIVE_SAVER(rec))
+        ok = bool(_ARCHIVE_SAVER(rec))
+        if ok and doc_no.startswith("TAK-"):
+            try:
+                import khafar_cloud_vault as _kv
+                _c = _kv.db_connect()
+                _c.execute("DELETE FROM records WHERE doc_no = ? AND id < (SELECT MAX(id) FROM records WHERE doc_no = ?)", (doc_no, doc_no))
+                _c.commit()
+                _c.close()
+            except Exception:
+                pass
+        return ok
     except Exception:
         return False
 

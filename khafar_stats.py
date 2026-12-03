@@ -38,8 +38,11 @@ _CAT_LABELS = {
     "محضر": "المحاضر النظامية",
     "إحالة طبية": "الطبية والجنائية",
     "تكميل": "كشوف التكميل",
+    "السير": "مخالفات السير",
 }
-_CAT_ORDER = ["إقرار", "محضر", "إحالة طبية", "تكميل"]
+_CAT_ORDER = ["إقرار", "محضر", "إحالة طبية", "تكميل", "السير"]
+_HYGIENE_DONE = False
+_BOT_RE = re.compile(r"(headlesschrome|prerender|phantomjs|playwright|puppeteer|selenium|lighthouse|uptimerobot|pingdom|curl/|wget/|python-requests|python-urllib|go-http-client|cursor/|electron/|(?:bot|crawler|spider)\b)", re.I)
 
 
 def configure(db_path: str | None = None) -> None:
@@ -167,43 +170,115 @@ def _fmt_dt(dt: datetime | None = None) -> str:
     return d.strftime("%Y/%m/%d - %H:%M:%S")
 
 
-def _detect_device_type() -> str:
-    ua = ""
+def _is_bot_ua(ua: str) -> bool:
+    s = str(ua or "").strip()
+    return (len(s) < 12) or bool(_BOT_RE.search(s))
+
+
+def _clean_visits_list(rows: list[dict]) -> tuple[list[dict], list[int]]:
+    ordered = sorted(rows or [], key=lambda r: int(r.get("id") or 0))
+    kept, bad_ids, last_seen = [], [], {}
+    for r in ordered:
+        rid = int(r.get("id") or 0)
+        ua = str(r.get("user_agent") or "").strip()
+        if _is_bot_ua(ua):
+            if rid: bad_ids.append(rid)
+            continue
+        dev = str(r.get("device_type") or "")
+        dt = _parse_created(str(r.get("visited_at") or ""))
+        ukey = (dev, ua[:180])
+        if dt is not None:
+            if ukey in last_seen and 0 <= (dt - last_seen[ukey]).total_seconds() < 300:
+                if rid: bad_ids.append(rid)
+                continue
+            last_seen[ukey] = dt
+        kept.append(r)
+    kept.reverse()
+    return kept, bad_ids
+
+
+def _run_stats_hygiene() -> None:
+    global _HYGIENE_DONE
+    if _HYGIENE_DONE:
+        return
+    _HYGIENE_DONE = True
+    conn = None
     try:
-        headers = getattr(getattr(st, "context", None), "headers", None)
-        if headers:
-            ua = str(headers.get("User-Agent") or headers.get("user-agent") or "")
+        conn = _stats_connect(_STATS_DB)
+        conn.row_factory = sqlite3.Row
+        v_rows = [dict(r) for r in conn.execute("SELECT id, visited_at, device_type, user_agent, session_token FROM khafar_visits").fetchall()]
+        _kept, bad_ids = _clean_visits_list(v_rows)
+        changed = False
+        if bad_ids:
+            for i in range(0, len(bad_ids), 200):
+                ch = bad_ids[i:i + 200]
+                conn.execute("DELETE FROM khafar_visits WHERE id IN (" + ",".join(["?"] * len(ch)) + ")", ch)
+            changed = True
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='records' LIMIT 1").fetchone():
+            c1 = conn.execute("DELETE FROM records WHERE doc_no LIKE 'TAK-%' AND id NOT IN (SELECT MAX(id) FROM records WHERE doc_no LIKE 'TAK-%' GROUP BY doc_no)")
+            if c1.rowcount and c1.rowcount > 0: changed = True
+            if int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0) > 0:
+                c2 = conn.execute("DELETE FROM khafar_doc_events WHERE doc_no NOT IN (SELECT DISTINCT doc_no FROM records WHERE doc_no IS NOT NULL)")
+                if c2.rowcount and c2.rowcount > 0: changed = True
+        if changed:
+            conn.commit()
+            try:
+                import khafar_cloud_vault as _vault
+                _vault.trigger_vault_backup(immediate=True)
+            except Exception:
+                pass
     except Exception:
-        ua = ""
+        pass
+    finally:
+        if conn is not None:
+            try: conn.close()
+            except Exception: pass
+
+
+def _detect_device_type(ua_override: str = "") -> str:
+    ua = str(ua_override or "")
+    if not ua:
+        try:
+            headers = getattr(getattr(st, "context", None), "headers", None)
+            if headers: ua = str(headers.get("User-Agent") or headers.get("user-agent") or "")
+        except Exception:
+            ua = ""
     low = ua.lower()
-    if any(x in low for x in ("android", "iphone", "ipad", "ipod", "mobile", "webos", "blackberry")):
+    if any(x in low for x in ("android", "iphone", "ipad", "ipod", "mobile", "webos", "blackberry", "harmonyos")):
         return "جوال ميداني (Android/iOS)"
     return "حاسب مكتبي (PC)"
 
 
 def log_session_visit() -> None:
-    """تسجيل دخول المتصفح مرة واحدة لكل جلسة Streamlit فعلية."""
     try:
+        init_stats_db()
+        _run_stats_hygiene()
         if st.session_state.get("_khafar_visit_counted"):
             return
-        init_stats_db()
-        device = _detect_device_type()
         ua = ""
         try:
             headers = getattr(getattr(st, "context", None), "headers", None)
-            if headers:
-                ua = str(headers.get("User-Agent") or "")[:400]
+            if headers: ua = str(headers.get("User-Agent") or headers.get("user-agent") or "")[:400]
         except Exception:
             ua = ""
-        token = str(st.session_state.get("_khafar_visit_token") or "")
-        if not token:
-            token = f"v-{_now_ksa().strftime('%Y%m%d%H%M%S')}-{os.getpid()}"
-            st.session_state["_khafar_visit_token"] = token
+        if _is_bot_ua(ua):
+            st.session_state["_khafar_visit_counted"] = True
+            return
+        device = _detect_device_type(ua)
+        now_dt = _now_ksa()
         c = _conn()
-        c.execute(
-            "INSERT INTO khafar_visits (visited_at, device_type, user_agent, session_token) VALUES (?, ?, ?, ?)",
-            (_fmt_dt(), device, ua, token),
-        )
+        c.row_factory = sqlite3.Row
+        recent = c.execute("SELECT visited_at, device_type, user_agent FROM khafar_visits ORDER BY id DESC LIMIT 25").fetchall()
+        for r in recent:
+            pdt = _parse_created(str(r["visited_at"] or ""))
+            if pdt and str(r["device_type"] or "") == device and str(r["user_agent"] or "")[:180] == ua[:180]:
+                if abs((now_dt - pdt).total_seconds()) < 300:
+                    c.close()
+                    st.session_state["_khafar_visit_counted"] = True
+                    return
+        token = f"v-{now_dt.strftime('%Y%m%d%H%M%S')}-{os.getpid()}"
+        st.session_state["_khafar_visit_token"] = token
+        c.execute("INSERT INTO khafar_visits (visited_at, device_type, user_agent, session_token) VALUES (?, ?, ?, ?)", (_fmt_dt(now_dt), device, ua, token))
         c.commit()
         c.close()
         st.session_state["_khafar_visit_counted"] = True
@@ -213,11 +288,8 @@ def log_session_visit() -> None:
         except Exception:
             pass
     except Exception:
-        try:
-            st.session_state["_khafar_visit_counted"] = True
-        except Exception:
-            pass
-
+        try: st.session_state["_khafar_visit_counted"] = True
+        except Exception: pass
 
 def _truthy_b64(val: Any) -> bool:
     s = str(val or "").strip()
@@ -283,7 +355,7 @@ def _record_completeness(rec: dict) -> dict:
         "has_stamp": int(bool(has_stamp)),
         "has_gps": int(bool(has_gps)),
         "has_attachment": int(bool(has_attachment)),
-        "is_complete": is_complete,
+        "is_complete": 1 if str(rec.get("category") or "") == "تكميل" else is_complete,
     }
 
 
@@ -370,6 +442,12 @@ def _parse_created(text: str) -> datetime | None:
             )
         except Exception:
             return None
+    m_d = re.search(r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})", s)
+    if m_d:
+        try:
+            return datetime(int(m_d.group(1)), int(m_d.group(2)), int(m_d.group(3)), 12, 0, tzinfo=KSA_TZ)
+        except Exception:
+            return None
     return None
 
 
@@ -405,7 +483,7 @@ def _load_visits() -> list[dict]:
             "SELECT id, visited_at, device_type, user_agent, session_token FROM khafar_visits ORDER BY id DESC"
         ).fetchall()
         c.close()
-        return [dict(r) for r in rows]
+        return _clean_visits_list([dict(r) for r in rows])[0]
     except Exception:
         return []
 
@@ -427,45 +505,72 @@ def _load_doc_events() -> list[dict]:
         return []
 
 
+def _load_records_direct() -> list[dict]:
+    try:
+        c = _conn()
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='records' LIMIT 1").fetchone():
+            c.close()
+            return []
+        c.row_factory = sqlite3.Row
+        rows = [dict(r) for r in c.execute("SELECT * FROM records ORDER BY id DESC").fetchall()]
+        c.close()
+        return rows
+    except Exception:
+        return []
+
+
+def _resolve_doc_officer(rec: dict, fields: dict) -> str:
+    cat = str(rec.get("category") or "").strip()
+    off = str(rec.get("officer_full") or rec.get("officer_name") or "").strip()
+    if cat == "تكميل":
+        prep = str(fields.get("prepared_by") or rec.get("party_name") or "").strip()
+        if prep and prep not in ("-", "", "تكميل إحصائي", ".........."):
+            return prep
+    if off and off not in ("-", ""):
+        return off
+    duty = str(rec.get("duty_full") or "").strip()
+    return duty if (duty and duty not in ("-", "")) else "غير محدد"
+
+
 def _archive_as_events(archive_records: list | None) -> list[dict]:
-    out = []
-    for rec in archive_records or []:
-        if not isinstance(rec, dict):
-            continue
-        doc_no = str(rec.get("doc_no") or "").strip()
-        if not doc_no:
-            continue
-        flags = _record_completeness(rec)
-        out.append(
-            {
-                "doc_no": doc_no,
-                "form_id": str(rec.get("form_id") or ""),
-                "form_title": str(rec.get("form_title") or ""),
-                "category": str(rec.get("category") or ""),
-                "officer_name": str(rec.get("officer_full") or rec.get("officer_name") or "—"),
-                "created_at": str(rec.get("created_at") or ""),
-                **flags,
-                "_from_archive": True,
-            }
-        )
+    src = archive_records if (isinstance(archive_records, list) and len(archive_records) > 0) else _load_records_direct()
+    out, seen_tak = [], set()
+    for idx, rec in enumerate(src or []):
+        if not isinstance(rec, dict): continue
+        doc_no = str(rec.get("doc_no") or "").strip() or f"REC-{rec.get('id') or idx}"
+        if doc_no.startswith("TAK-"):
+            if doc_no in seen_tak: continue
+            seen_tak.add(doc_no)
+        rec_n = dict(rec)
+        fields = rec_n.get("fields")
+        if not isinstance(fields, dict):
+            raw_fj = rec_n.get("fields_json")
+            try: fields = json.loads(raw_fj) if isinstance(raw_fj, str) and raw_fj.strip() else {}
+            except Exception: fields = {}
+            if not isinstance(fields, dict): fields = {}
+            rec_n["fields"] = fields
+        flags = _record_completeness(rec_n)
+        out.append({
+            "doc_no": doc_no,
+            "form_id": str(rec.get("form_id") or ""),
+            "form_title": str(rec.get("form_title") or ""),
+            "category": str(rec.get("category") or ""),
+            "officer_name": _resolve_doc_officer(rec_n, fields),
+            "created_at": str(rec.get("created_at") or ""),
+            **flags,
+            "_from_archive": True,
+        })
     return out
 
 
 def _merge_docs(archive_records: list | None) -> list[dict]:
-    """دمج أحداث الإحصائيات مع سجلات الأرشيف الحالية (الأرشيف يغلب عند التعارض)."""
-    by_doc: dict[str, dict] = {}
-    for ev in _load_doc_events():
-        doc = str(ev.get("doc_no") or "").strip()
-        if doc:
-            by_doc[doc] = dict(ev)
-    for ev in _archive_as_events(archive_records):
-        doc = str(ev.get("doc_no") or "").strip()
-        if doc:
-            by_doc[doc] = dict(ev)
-    docs = list(by_doc.values())
+    arch_docs = _archive_as_events(archive_records)
+    if arch_docs:
+        arch_docs.sort(key=lambda d: str(d.get("created_at") or ""), reverse=True)
+        return arch_docs
+    docs = [dict(ev) for ev in _load_doc_events() if str(ev.get("doc_no") or "").strip()]
     docs.sort(key=lambda d: str(d.get("created_at") or ""), reverse=True)
     return docs
-
 
 def _shift_bucket(dt: datetime | None) -> str:
     if dt is None:
@@ -684,11 +789,11 @@ def _build_stats_print_html(
     off_trs = "".join(
         "<tr>"
         f"<td>{html_escape(r['name'])}</td>"
-        f"<td>{r['total']}</td><td>{r['decl']}</td><td>{r['min']}</td><td>{r['med']}</td>"
+        f"<td>{r['total']}</td><td>{r['decl']}</td><td>{r['min']}</td><td>{r['med']}</td><td>{r.get('tak', 0)}</td>"
         f"<td>{html_escape(r['last'])}</td>"
         "</tr>"
         for r in officer_rows
-    ) or "<tr><td colspan='6'>لا توجد بيانات</td></tr>"
+    ) or "<tr><td colspan='7'>لا توجد بيانات</td></tr>"
     shift_trs = "".join(
         f"<tr><td>{html_escape(lab)}</td><td>{n}</td><td>{'ذروة' if peak else ''}</td></tr>"
         for lab, n, peak in shifts
@@ -754,7 +859,7 @@ h3 {{ font-size: 13px; margin: 14px 0 6px; border-right: 3px solid #D4AF37; padd
   <table><thead><tr><th>النموذج</th><th>العدد</th></tr></thead><tbody>{form_trs}</tbody></table>
   <h3>سجل إنجاز مستلمي الخفر</h3>
   <table>
-    <thead><tr><th>مستلم الخفر</th><th>الإجمالي</th><th>إقرارات</th><th>محاضر</th><th>طبية</th><th>آخر وثيقة</th></tr></thead>
+    <thead><tr><th>مستلم الخفر</th><th>الإجمالي</th><th>إقرارات</th><th>محاضر</th><th>طبية</th><th>تكميل</th><th>آخر وثيقة</th></tr></thead>
     <tbody>{off_trs}</tbody>
   </table>
   <h3>توزيع أوقات الذروة</h3>
@@ -785,6 +890,7 @@ def html_escape(text: Any) -> str:
 def render_stats_dashboard(archive_records: list | None = None, current_officer_name: str = "") -> None:
     """لوحة قيادة الإحصائيات الميدانية."""
     init_stats_db()
+    _run_stats_hygiene()
     st.markdown(
         '<div class="sec-heading-green"><span style="font-size:18px;font-weight:800;color:#ffffff;">📊 الإحصائيات ومؤشرات الأداء الميداني</span></div>',
         unsafe_allow_html=True,
@@ -887,7 +993,7 @@ def render_stats_dashboard(archive_records: list | None = None, current_officer_
         name = str(d.get("officer_name") or "—").strip() or "—"
         row = by_officer.setdefault(
             name,
-            {"name": name, "total": 0, "decl": 0, "min": 0, "med": 0, "last": "", "last_dt": None},
+            {"name": name, "total": 0, "decl": 0, "min": 0, "med": 0, "tak": 0, "last": "", "last_dt": None},
         )
         row["total"] += 1
         cat = str(d.get("category") or "")
@@ -897,6 +1003,8 @@ def render_stats_dashboard(archive_records: list | None = None, current_officer_
             row["min"] += 1
         elif cat == "إحالة طبية":
             row["med"] += 1
+        elif cat == "تكميل":
+            row["tak"] += 1
         dt = _parse_created(d.get("created_at") or "")
         if dt and (row["last_dt"] is None or dt > row["last_dt"]):
             row["last_dt"] = dt
@@ -914,6 +1022,7 @@ def render_stats_dashboard(archive_records: list | None = None, current_officer_
                 "الإقرارات": r["decl"],
                 "المحاضر": r["min"],
                 "الطبية والجنائية": r["med"],
+                "كشوف التكميل": r["tak"],
                 "آخر وثيقة معتمدة": r["last"] or "—",
             }
             for r in officer_rows
