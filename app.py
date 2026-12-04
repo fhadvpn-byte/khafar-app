@@ -56,6 +56,13 @@ st.set_page_config(
 
 if getattr(__import__('khafar_cloud_vault'), 'IS_DEV_SANDBOX', False):
     st.warning("🧪 وضع التطوير والتجارب المعزول (DEV) — مفصول تماماً عن رابط الأفراد وعن الأرشيف الرسمي.")
+
+try:
+    import khafar_ai as _khafar_ai
+    _khafar_ai.apply_pending_patches()
+    _khafar_ai.render_ai_assistant()
+except Exception:
+    pass
 from sig_pad_component import sig_pad
 from mobile_uploader import khafar_file_uploader
 import khafar_stats
