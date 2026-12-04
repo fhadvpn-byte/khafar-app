@@ -53,6 +53,9 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="collapsed",
 )
+
+if getattr(__import__('khafar_cloud_vault'), 'IS_DEV_SANDBOX', False):
+    st.warning("🧪 وضع التطوير والتجارب المعزول (DEV) — مفصول تماماً عن رابط الأفراد وعن الأرشيف الرسمي.")
 from sig_pad_component import sig_pad
 from mobile_uploader import khafar_file_uploader
 import khafar_stats

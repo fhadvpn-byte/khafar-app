@@ -691,3 +691,45 @@ def render_vault_status_badge(*, key_prefix: str = "vault") -> None:
 
 def cached_boot_vault(db_path: str | None = None) -> dict:
     return restore_vault_if_needed(str(db_path or get_unified_db_path()))
+
+
+# === DEV SANDBOX ISOLATION GUARD (AUTO-INACTIVE ON MAIN) ===
+def _detect_khafar_dev_sandbox() -> bool:
+    import os as _os
+    if _os.environ.get("KHAFAR_ENV", "").strip().lower() == "dev":
+        return True
+    base = _os.path.dirname(_os.path.abspath(__file__))
+    if _os.path.exists(_os.path.join(base, ".khafar_dev_lock")):
+        return True
+    head_p = _os.path.join(base, ".git", "HEAD")
+    try:
+        if _os.path.isfile(head_p):
+            with open(head_p, "r", encoding="utf-8") as _fh:
+                ref = _fh.read().strip()
+            if ref.endswith("/dev") or ref.endswith("/staging"):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+IS_DEV_SANDBOX = _detect_khafar_dev_sandbox()
+if IS_DEV_SANDBOX:
+    import os as _sbx_os, tempfile as _sbx_tmp
+    _SANDBOX_DB_PATH = _sbx_os.path.join(_sbx_tmp.gettempdir(), "khafar_dev_sandbox.db")
+    for _gk, _gv in list(globals().items()):
+        if isinstance(_gv, str) and _gv.endswith(".db") and _gk != "__file__":
+            globals()[_gk] = _SANDBOX_DB_PATH
+        elif "TOKEN" in _gk.upper() and isinstance(_gv, str):
+            globals()[_gk] = ""
+        elif callable(_gv) and "token" in _gk.lower():
+            globals()[_gk] = lambda *_a, **_kw: ""
+
+    def get_unified_db_path(*_a, **_kw) -> str:
+        return _SANDBOX_DB_PATH
+
+    def trigger_vault_backup(*_a, **_kw):
+        return False
+
+    if "_run_backup" in globals():
+        _run_backup = lambda *_a, **_kw: False

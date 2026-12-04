@@ -16,3 +16,6 @@ takmeel_backup*.json
 manager_sig_backup.json
 manager_signature.png
 khafar_vault_state.json
+.khafar_dev_lock
+khafar_dev_sandbox.db*
+run_dev_local.bat
