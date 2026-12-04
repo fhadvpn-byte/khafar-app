@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import hashlib
 import io
 import json
 import os
@@ -42,6 +43,11 @@ _OCR_FIELDS = [
     ("road_name", "\u0627\u0644\u0645\u0648\u0642\u0639 / \u0627\u0633\u0645 \u0627\u0644\u0637\u0631\u064a\u0642"),
 ]
 
+_NON_CHAT_TOKENS = (
+    "whisper", "tts", "orpheus", "playai", "guard", "safeguard",
+    "embed", "rerank", "moderation",
+)
+
 
 def _get_groq_key() -> str:
     try:
@@ -60,8 +66,14 @@ def _get_groq_key() -> str:
     return str(st.session_state.get("_khai_manual_key") or "").strip()
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
-def _fetch_groq_models(api_key: str) -> list[str]:
+def _get_available_models(api_key: str) -> list[str]:
+    cache_k = "_khai_models_" + hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:10]
+    try:
+        cached = st.session_state.get(cache_k)
+        if isinstance(cached, list) and cached:
+            return cached
+    except Exception:
+        pass
     try:
         req = urllib.request.Request(
             f"{_GROQ_BASE}/models",
@@ -69,12 +81,32 @@ def _fetch_groq_models(api_key: str) -> list[str]:
         )
         with urllib.request.urlopen(req, timeout=12) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        return [str(m.get("id") or "") for m in (data.get("data") or []) if m.get("id")]
+        ids = [
+            str(m.get("id") or "").strip()
+            for m in (data.get("data") or [])
+            if m.get("id") and m.get("active", True) is not False
+        ]
+        if ids:
+            try:
+                st.session_state[cache_k] = ids
+            except Exception:
+                pass
+        return ids
     except Exception:
         return []
 
 
-def _groq_json_post(api_key: str, endpoint: str, payload: dict, timeout: int = 35) -> dict:
+def _clean_llm_output(text: str) -> str:
+    s = str(text or "").strip()
+    s = re.sub(r"<think>.*?</think>", "", s, flags=re.DOTALL).strip()
+    if "<think>" in s:
+        s = s.split("</think>")[-1].split("<think>")[0].strip()
+    s = re.sub(r"^```(?:json|text|arabic)?\s*", "", s, flags=re.I)
+    s = re.sub(r"\s*```$", "", s)
+    return s.strip()
+
+
+def _groq_json_post(api_key: str, endpoint: str, payload: dict, timeout: int = 38) -> dict:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
         f"{_GROQ_BASE}/{endpoint.lstrip('/')}",
@@ -91,10 +123,99 @@ def _groq_json_post(api_key: str, endpoint: str, payload: dict, timeout: int = 3
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         err_txt = exc.read().decode("utf-8", errors="ignore")
-        raise RuntimeError(f"Groq HTTP {exc.code}: {err_txt[:260]}") from exc
+        raise RuntimeError(f"Groq HTTP {exc.code}: {err_txt[:240]}") from exc
+
+
+def _rank_chat_models(api_key: str) -> list[str]:
+    avail = _get_available_models(api_key)
+    chat_avail = [m for m in avail if not any(tok in m.lower() for tok in _NON_CHAT_TOKENS)]
+    preferred_patterns = [
+        "gpt-oss-120b",
+        "llama-4-maverick",
+        "llama-4-scout",
+        "kimi-k2",
+        "qwen3-32b",
+        "qwen",
+        "llama-3.3-70b",
+        "deepseek-r1",
+        "gpt-oss-20b",
+        "llama-3.1-8b",
+        "gemma",
+        "compound",
+        "llama",
+    ]
+    ordered: list[str] = []
+    try:
+        last_ok = str(st.session_state.get("_khai_ok_chat_model") or "").strip()
+    except Exception:
+        last_ok = ""
+    if last_ok and (not chat_avail or last_ok in chat_avail):
+        ordered.append(last_ok)
+
+    if chat_avail:
+        for pat in preferred_patterns:
+            for m in chat_avail:
+                if pat in m.lower() and m not in ordered:
+                    ordered.append(m)
+        for m in chat_avail:
+            if m not in ordered:
+                ordered.append(m)
+
+    static_fallbacks = [
+        "openai/gpt-oss-120b",
+        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "meta-llama/llama-4-maverick-17b-128e-instruct",
+        "moonshotai/kimi-k2-instruct",
+        "qwen/qwen3-32b",
+        "openai/gpt-oss-20b",
+        "llama-3.1-8b-instant",
+        "gemma2-9b-it",
+        "compound-beta",
+    ]
+    for fb in static_fallbacks:
+        if fb not in ordered:
+            ordered.append(fb)
+    return ordered
+
+
+def _groq_chat_complete(api_key: str, messages: list[dict], temperature: float = 0.15, max_tokens: int = 1800) -> str:
+    candidates = _rank_chat_models(api_key)
+    errors: list[str] = []
+    for model_id in candidates[:12]:
+        try:
+            res = _groq_json_post(
+                api_key,
+                "chat/completions",
+                {
+                    "model": model_id,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "messages": messages,
+                },
+                timeout=40,
+            )
+            msg = (res.get("choices") or [{}])[0].get("message") or {}
+            out = _clean_llm_output(str(msg.get("content") or ""))
+            if out:
+                try:
+                    st.session_state["_khai_ok_chat_model"] = model_id
+                except Exception:
+                    pass
+                return out
+            errors.append(f"{model_id}: empty")
+        except Exception as exc:
+            errors.append(f"{model_id} -> {exc}")
+            continue
+    avail_str = ", ".join(_get_available_models(api_key)[:10]) or "none"
+    raise RuntimeError(f"Models unavailable ({avail_str}). Last: {errors[-1] if errors else 'unknown'}")
 
 
 def transcribe_audio_groq(api_key: str, audio_bytes: bytes, filename: str = "voice.wav") -> str:
+    audio_hash = hashlib.sha256(audio_bytes).hexdigest()[:16]
+    cache_map = st.session_state.setdefault("_khai_audio_cache", {})
+    if isinstance(cache_map, dict) and cache_map.get(audio_hash):
+        return str(cache_map[audio_hash])
+
     ext = (Path(filename).suffix or ".wav").lower()
     if ext not in (".wav", ".mp3", ".m4a", ".ogg", ".webm", ".flac", ".mp4"):
         ext = ".wav"
@@ -106,8 +227,14 @@ def transcribe_audio_groq(api_key: str, audio_bytes: bytes, filename: str = "voi
         "\u0627\u0644\u0637\u0631\u0641 \u0627\u0644\u0623\u0648\u0644\u060c \u0627\u0644\u0637\u0631\u0641 \u0627\u0644\u062b\u0627\u0646\u064a\u060c "
         "\u0635\u062f\u0645 \u0648\u0647\u0631\u0648\u0628\u060c \u062a\u0646\u0627\u0632\u0644\u060c \u0643\u0641\u0627\u0644\u0629"
     )
+    avail_whisper = [m for m in _get_available_models(api_key) if "whisper" in m.lower()]
+    w_models = []
+    for cand in ["whisper-large-v3-turbo", "whisper-large-v3", *avail_whisper]:
+        if cand not in w_models:
+            w_models.append(cand)
+
     last_err = ""
-    for model_id in ("whisper-large-v3-turbo", "whisper-large-v3"):
+    for model_id in w_models:
         boundary = f"----KhafarBoundary{uuid.uuid4().hex}"
         parts: list[bytes] = []
         for k, v in (("model", model_id), ("language", "ar"), ("temperature", "0"), ("response_format", "json"), ("prompt", prompt_hint)):
@@ -132,69 +259,62 @@ def transcribe_audio_groq(api_key: str, audio_bytes: bytes, filename: str = "voi
         try:
             with urllib.request.urlopen(req, timeout=45) as resp:
                 res = json.loads(resp.read().decode("utf-8"))
-            return str(res.get("text") or "").strip()
+            txt = str(res.get("text") or "").strip()
+            if txt and isinstance(cache_map, dict):
+                cache_map[audio_hash] = txt
+            return txt
         except Exception as exc:
             last_err = str(exc)
     raise RuntimeError(last_err or "Transcription failed")
 
 
-def _pick_text_model(api_key: str) -> str:
-    avail = _fetch_groq_models(api_key)
-    prefs = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"]
-    for p in prefs:
-        if not avail or p in avail:
-            return p
-    for m in avail:
-        if "llama" in m.lower() and "guard" not in m.lower() and "whisper" not in m.lower():
-            return m
-    return "llama-3.3-70b-versatile"
-
-
 def _pick_vision_models(api_key: str) -> list[str]:
-    avail = _fetch_groq_models(api_key)
+    avail = _get_available_models(api_key)
     prefs = [
         "meta-llama/llama-4-scout-17b-16e-instruct",
         "meta-llama/llama-4-maverick-17b-128e-instruct",
-        "llama-3.2-90b-vision-preview",
-        "llama-3.2-11b-vision-preview",
     ]
-    if not avail:
-        return prefs
-    chosen = [p for p in prefs if p in avail]
+    chosen: list[str] = []
+    for p in prefs:
+        if not avail or p in avail:
+            chosen.append(p)
     for m in avail:
         low = m.lower()
-        if any(w in low for w in ("scout", "maverick", "vision")) and m not in chosen:
+        if any(w in low for w in ("scout", "maverick", "vision", "pixtral", "vl", "llama-4")) and m not in chosen:
             chosen.append(m)
-    return chosen or prefs
+    for p in prefs:
+        if p not in chosen:
+            chosen.append(p)
+    return chosen
 
 
 def draft_legal_text_groq(api_key: str, raw_notes: str, mode_key: str) -> str:
-    mode_label = _DRAFT_MODES.get(mode_key, _DRAFT_MODES["statement"])
-    sys_prompt = (
-        "You are an expert traffic investigation drafter for Saudi Public Security - Traffic Police "
-        "(\u0627\u0644\u0623\u0645\u0646 \u0627\u0644\u0639\u0627\u0645 - \u0627\u0644\u0645\u0631\u0648\u0631 \u0627\u0644\u0633\u0639\u0648\u062f\u064a). "
-        "Convert the officer's spoken/colloquial Arabic notes into crisp, formal, legally sound Saudi Traffic Arabic "
-        f"suitable for: ({mode_label}). "
-        "STRICT RULES:\n"
-        "1. Output ONLY the final Arabic text ready to be placed inside the official form body (no introductions, no markdown asterisks).\n"
-        "2. NEVER invent names, ID numbers, plate numbers, times, or facts not present in the input.\n"
-        "3. If mode is verbatim correction, only fix spelling and punctuation while keeping the speaker's exact meaning.\n"
-        "4. If mode is vehicle inventory, format items clearly separated by dashes or numbered points in Arabic."
-    )
-    res = _groq_json_post(
+    if mode_key == "verbatim":
+        sys_prompt = (
+            "Correct only Arabic spelling and punctuation of the following spoken traffic statement "
+            "without adding, removing, or changing any word or fact. Output ONLY the corrected Arabic text."
+        )
+    else:
+        mode_label = _DRAFT_MODES.get(mode_key, _DRAFT_MODES["statement"])
+        sys_prompt = (
+            "You are an expert traffic investigation drafter for Saudi Public Security - Traffic Police "
+            "(\u0627\u0644\u0623\u0645\u0646 \u0627\u0644\u0639\u0627\u0645 - \u0627\u0644\u0645\u0631\u0648\u0631 \u0627\u0644\u0633\u0639\u0648\u062f\u064a). "
+            "Convert the spoken/colloquial Arabic notes into crisp, formal, legally sound Saudi Traffic Arabic "
+            f"suitable for: ({mode_label}). "
+            "STRICT RULES:\n"
+            "1. Output ONLY the final Arabic text ready to be placed inside the official form body (no introductions, no markdown).\n"
+            "2. NEVER invent names, ID numbers, plate numbers, times, or facts not present in the input.\n"
+            "3. If mode is vehicle inventory, format items clearly separated by dashes or numbered points in Arabic."
+        )
+    return _groq_chat_complete(
         api_key,
-        "chat/completions",
-        {
-            "model": _pick_text_model(api_key),
-            "temperature": 0.15,
-            "max_tokens": 900,
-            "messages": [
-                {"role": "system", "content": sys_prompt},
-                {"role": "user", "content": raw_notes.strip()},
-            ],
-        },
+        [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": raw_notes.strip()},
+        ],
+        temperature=0.15,
+        max_tokens=1800,
     )
-    return str(res["choices"][0]["message"]["content"] or "").strip()
 
 
 def _prepare_image_b64(img_bytes: bytes) -> str:
@@ -214,7 +334,7 @@ def _prepare_image_b64(img_bytes: bytes) -> str:
 
 
 def _extract_json_obj(text: str) -> dict:
-    s = str(text or "").strip()
+    s = _clean_llm_output(text)
     m = re.search(r"\{.*\}", s, flags=re.DOTALL)
     if m:
         try:
@@ -252,7 +372,7 @@ def extract_document_ocr_groq(api_key: str, img_bytes: bytes) -> dict:
                 {
                     "model": v_model,
                     "temperature": 0.0,
-                    "max_tokens": 500,
+                    "max_tokens": 900,
                     "messages": [
                         {
                             "role": "user",
@@ -263,9 +383,9 @@ def extract_document_ocr_groq(api_key: str, img_bytes: bytes) -> dict:
                         }
                     ],
                 },
-                timeout=40,
+                timeout=45,
             )
-            raw_out = str(res["choices"][0]["message"]["content"] or "")
+            raw_out = str((res.get("choices") or [{}])[0].get("message", {}).get("content") or "")
             parsed = _extract_json_obj(raw_out)
             if parsed:
                 return parsed
@@ -286,20 +406,16 @@ def classify_takmeel_groq(api_key: str, desc: str) -> dict:
         "  \"brief_summary\": \"1-sentence formal traffic summary\"\n"
         "}"
     )
-    res = _groq_json_post(
+    raw = _groq_chat_complete(
         api_key,
-        "chat/completions",
-        {
-            "model": _pick_text_model(api_key),
-            "temperature": 0.1,
-            "max_tokens": 350,
-            "messages": [
-                {"role": "system", "content": sys_p},
-                {"role": "user", "content": desc.strip()},
-            ],
-        },
+        [
+            {"role": "system", "content": sys_p},
+            {"role": "user", "content": desc.strip()},
+        ],
+        temperature=0.1,
+        max_tokens=900,
     )
-    return _extract_json_obj(str(res["choices"][0]["message"]["content"] or ""))
+    return _extract_json_obj(raw)
 
 
 @st.cache_resource(show_spinner=False)
@@ -453,10 +569,14 @@ def render_ai_assistant() -> None:
                     except Exception as exc:
                         st.error(f"\u062a\u0639\u0630\u0631\u062a \u0627\u0644\u0645\u0639\u0627\u0644\u062c\u0629: {exc}")
 
+            heard_txt = str(st.session_state.get("_khai_transcript") or "")
             draft_out = str(st.session_state.get("_khai_draft_out") or "")
+            if heard_txt and not draft_out:
+                st.caption("\u0627\u0644\u0646\u0635 \u0627\u0644\u0645\u0633\u0645\u0648\u0639 (\u0645\u062d\u0641\u0648\u0638):")
+                st.code(heard_txt, language=None)
             if draft_out:
-                if st.session_state.get("_khai_transcript"):
-                    st.caption("\u0627\u0644\u0646\u0635 \u0627\u0644\u0645\u0633\u0645\u0648\u0639: " + str(st.session_state["_khai_transcript"]))
+                if heard_txt:
+                    st.caption("\u0627\u0644\u0646\u0635 \u0627\u0644\u0645\u0633\u0645\u0648\u0639: " + heard_txt)
                 st.markdown("**\U0001f4cb \u0627\u0644\u0635\u064a\u0627\u063a\u0629 \u0627\u0644\u0631\u0633\u0645\u064a\u0629 \u0627\u0644\u062c\u0627\u0647\u0632\u0629 (\u0627\u0636\u063a\u0637 \u0623\u064a\u0642\u0648\u0646\u0629 \u0627\u0644\u0646\u0633\u062e \u0623\u0639\u0644\u0649 \u0627\u0644\u064a\u0633\u0627\u0631):**")
                 st.code(draft_out, language=None)
                 if st.button("\U0001f4e5 \u0625\u062f\u0631\u0627\u062c \u0641\u064a \u062e\u0627\u0646\u0629 \u0627\u0644\u0623\u0642\u0648\u0627\u0644/\u0627\u0644\u062a\u0641\u0627\u0635\u064a\u0644 \u0628\u0627\u0644\u0646\u0645\u0648\u0630\u062c \u0627\u0644\u0645\u0641\u062a\u0648\u062d", use_container_width=True, key="_khai_fill_stmt"):
