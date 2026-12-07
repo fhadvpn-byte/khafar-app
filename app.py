@@ -13062,6 +13062,7 @@ elif st.session_state.nav_tab == "الإحصائيات":
             khafar_stats.render_stats_dashboard(
                 archive_records=all_archived,
                 current_officer_name=unit_display,
+                    archive_records=all_archived,
             )
         with _st_tab_roads:
             try:
@@ -13070,6 +13071,7 @@ elif st.session_state.nav_tab == "الإحصائيات":
                     db_path=DB_PATH,
                     cloud_vault=khafar_cloud_vault,
                     current_officer_name=unit_display,
+                    archive_records=all_archived,
                 )
             except Exception as _ra_err:
                 st.error(f"خطأ في تحميل وحدة حوادث الطرق: {_ra_err}")
