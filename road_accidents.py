@@ -11,7 +11,6 @@ import re
 import io
 import zipfile
 import urllib.request
-import urllib.error
 import xml.etree.ElementTree as ET
 
 META_RECORDS_V2 = "khafar_road_accidents_v2"
@@ -50,12 +49,18 @@ MONTH_NAME_MAP = {
     "اغسطس": 8, "سبتمبر": 9, "اكتوبر": 10, "نوفمبر": 11, "ديسمبر": 12
 }
 
-_AR_DIGITS_MAP = str.maketrans("\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u06f0\u06f1\u06f2\u06f3\u06f4\u06f5\u06f6\u06f7\u06f8\u06f9", "01234567890123456789")
+_AR_DIGITS_MAP = str.maketrans(
+    "\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u06f0\u06f1\u06f2\u06f3\u06f4\u06f5\u06f6\u06f7\u06f8\u06f9",
+    "01234567890123456789"
+)
+_INVISIBLE_MARKS_RE = re.compile(r"[\u200e\u200f\u061c\u202a-\u202e\ufeff]")
+_IGNORE_ROAD_TOKENS = {"", "0", "0.0", "-", "", "لا يوجد", "لايوجد", "none", "nan", "null"}
 
 def to_en_digits(val) -> str:
     if val is None:
         return ""
-    return str(val).translate(_AR_DIGITS_MAP).strip()
+    s = _INVISIBLE_MARKS_RE.sub("", str(val))
+    return s.translate(_AR_DIGITS_MAP).strip()
 
 def norm_ar(text: str) -> str:
     s = to_en_digits(text)
@@ -104,15 +109,64 @@ def _save_meta(db_path, key, payload):
     finally:
         conn.close()
 
-def get_roads_list(db_path):
-    custom = _load_meta(db_path, META_ROADS_KEY, [])
+def split_and_canonicalize_roads(raw_road: str, known_roads: list = None) -> list:
+    if raw_road is None:
+        return []
+    txt = _INVISIBLE_MARKS_RE.sub("", str(raw_road)).strip()
+    if not txt:
+        return []
+    canon_map = {}
+    for kr in (known_roads or DEFAULT_ROADS):
+        nk = norm_ar(kr)
+        if nk and nk not in canon_map:
+            canon_map[nk] = kr
+
+    raw_parts = re.split(r"[/\\]+", txt)
+    out = []
+    for part in raw_parts:
+        p = part.strip().strip("،,.- ")
+        if not p or norm_ar(p).lower() in _IGNORE_ROAD_TOKENS or p.startswith("#"):
+            continue
+        np = norm_ar(p)
+        final_name = canon_map.get(np, p)
+        if np not in canon_map:
+            canon_map[np] = final_name
+        if final_name not in out:
+            out.append(final_name)
+    return out
+
+def get_roads_list(db_path) -> list:
+    raw_custom = _load_meta(db_path, META_ROADS_KEY, [])
     merged = list(DEFAULT_ROADS)
-    for r in custom:
-        if r and r not in merged:
-            merged.append(r)
+    cleaned_custom = []
+    changed = False
+    for r in raw_custom:
+        parts = split_and_canonicalize_roads(r, merged)
+        if len(parts) != 1 or (parts and parts[0] != r):
+            changed = True
+        for p in parts:
+            if p not in merged:
+                merged.append(p)
+            if p not in DEFAULT_ROADS and p not in cleaned_custom:
+                cleaned_custom.append(p)
+    if changed:
+        _save_meta(db_path, META_ROADS_KEY, cleaned_custom)
     return merged
 
-def _normalize_record(r: dict) -> dict:
+def _int_part(total: int, count: int, idx: int) -> int:
+    if count <= 0 or total <= 0:
+        return 0
+    return (total // count) + (1 if idx < (total % count) else 0)
+
+def _absher_slice(ids_list: list, count: int, idx: int) -> str:
+    if not ids_list or count <= 0:
+        return ""
+    if idx < count - 1:
+        return ids_list[idx] if idx < len(ids_list) else ""
+    rem = ids_list[idx:] if idx < len(ids_list) else []
+    return " - ".join(rem)
+
+def _normalize_record(r: dict, known_roads: list = None) -> dict:
     dmg = int(r.get("damages", 0) or 0)
     inj_acc = int(r.get("injury_acc", 0) or 0)
     inj = int(r.get("injured", 0) or 0)
@@ -121,7 +175,6 @@ def _normalize_record(r: dict) -> dict:
     fat_inj = int(r.get("fatal_injured", 0) or 0)
     drv = int(r.get("drivers", 0) or 0)
 
-    # ترقية تلقائية لسجلات النسخة الأولى إن وجدت
     if "type" in r and dmg == 0 and inj_acc == 0 and fat_acc == 0:
         old_d = int(r.get("deaths", 0) or 0)
         old_i = int(r.get("injuries", 0) or 0)
@@ -139,7 +192,22 @@ def _normalize_record(r: dict) -> dict:
             drv = 2
 
     d_str = str(r.get("date", str(date.today())))[:10]
-    road_val = str(r.get("road", "")).strip() or "غير محدد الموقع"
+    allocated = bool(r.get("road_allocated", True))
+    raw_road = str(r.get("road", "")).strip()
+    if allocated and raw_road and "/" not in raw_road and "\\" not in raw_road:
+        c_parts = split_and_canonicalize_roads(raw_road, known_roads)
+        road_val = c_parts[0] if c_parts else raw_road
+    else:
+        road_val = raw_road or "غير محدد الموقع"
+
+    extra_raw = r.get("extra_roads", [])
+    extra_clean = []
+    if isinstance(extra_raw, list):
+        for er in extra_raw:
+            for ep in split_and_canonicalize_roads(er, known_roads):
+                if ep != road_val and ep not in extra_clean:
+                    extra_clean.append(ep)
+
     uid = str(r.get("uid", "")).strip()
     if not uid:
         ab_any = to_en_digits(r.get("absher_fatal") or r.get("absher_injury") or r.get("absher_damage") or r.get("absher_no") or "")
@@ -149,7 +217,8 @@ def _normalize_record(r: dict) -> dict:
         "uid": uid,
         "date": d_str,
         "road": road_val,
-        "road_allocated": bool(r.get("road_allocated", True)),
+        "extra_roads": extra_clean,
+        "road_allocated": allocated,
         "damages": max(0, dmg),
         "injury_acc": max(0, inj_acc),
         "injured": max(0, inj),
@@ -164,18 +233,154 @@ def _normalize_record(r: dict) -> dict:
         "notes": str(r.get("notes", "")).strip(),
     }
 
+def expand_record_by_slash(raw_rec: dict, known_roads: list = None) -> list:
+    rec = _normalize_record(raw_rec, known_roads)
+    if not rec["road_allocated"]:
+        return [rec]
+    roads = split_and_canonicalize_roads(rec["road"], known_roads)
+    for er in rec.get("extra_roads", []):
+        for ep in split_and_canonicalize_roads(er, known_roads):
+            if ep not in roads:
+                roads.append(ep)
+    if not roads:
+        return [rec]
+    if len(roads) == 1:
+        rec["road"] = roads[0]
+        rec["extra_roads"] = []
+        return [rec]
+
+    fat_acc = rec["fatal_acc"]
+    inj_acc = rec["injury_acc"]
+    dmg = rec["damages"]
+    tot_acc = fat_acc + inj_acc + dmg
+
+    # إذا كان حادثاً واحداً فقط ومكتوباً بتقاطع مثل (طريق أ / طريق ب) يفصل الاسمين في القائمة دون مضاعفة المجموع
+    if tot_acc <= 1:
+        rec["road"] = roads[0]
+        rec["extra_roads"] = roads[1:]
+        if not rec["notes"]:
+            rec["notes"] = "موقع مشترك/تقاطع: " + " - ".join(roads)
+        return [rec]
+
+    ab_fat = re.findall(r"\d{7,12}", rec["absher_fatal"])
+    ab_inj = re.findall(r"\d{7,12}", rec["absher_injury"])
+    ab_dmg = re.findall(r"\d{7,12}", rec["absher_damage"])
+
+    units = []
+    for i in range(fat_acc):
+        units.append({
+            "damages": 0, "injury_acc": 0, "injured": 0,
+            "fatal_acc": 1,
+            "deaths": _int_part(rec["deaths"], fat_acc, i),
+            "fatal_injured": _int_part(rec["fatal_injured"], fat_acc, i),
+            "absher_damage": "", "absher_injury": "",
+            "absher_fatal": _absher_slice(ab_fat, fat_acc, i),
+        })
+    for i in range(inj_acc):
+        units.append({
+            "damages": 0,
+            "injury_acc": 1,
+            "injured": _int_part(rec["injured"], inj_acc, i),
+            "fatal_acc": 0, "deaths": 0, "fatal_injured": 0,
+            "absher_damage": "",
+            "absher_injury": _absher_slice(ab_inj, inj_acc, i),
+            "absher_fatal": "",
+        })
+    for i in range(dmg):
+        units.append({
+            "damages": 1, "injury_acc": 0, "injured": 0,
+            "fatal_acc": 0, "deaths": 0, "fatal_injured": 0,
+            "absher_damage": _absher_slice(ab_dmg, dmg, i),
+            "absher_injury": "", "absher_fatal": "",
+        })
+
+    grouped = {}
+    for idx, u in enumerate(units):
+        u_drv = _int_part(rec["drivers"], len(units), idx)
+        target_road = roads[idx] if idx < len(roads) else roads[idx % len(roads)]
+        if target_road not in grouped:
+            grouped[target_road] = {
+                "uid": f"{rec['uid']}__sp{len(grouped)+1}_{norm_ar(target_road).replace(' ', '_')}",
+                "date": rec["date"],
+                "road": target_road,
+                "extra_roads": [],
+                "road_allocated": True,
+                "damages": 0, "injury_acc": 0, "injured": 0,
+                "fatal_acc": 0, "deaths": 0, "fatal_injured": 0,
+                "drivers": 0,
+                "absher_damage_list": [], "absher_injury_list": [], "absher_fatal_list": [],
+                "source": rec["source"],
+                "notes": rec["notes"],
+            }
+        g = grouped[target_road]
+        g["damages"] += u["damages"]
+        g["injury_acc"] += u["injury_acc"]
+        g["injured"] += u["injured"]
+        g["fatal_acc"] += u["fatal_acc"]
+        g["deaths"] += u["deaths"]
+        g["fatal_injured"] += u["fatal_injured"]
+        g["drivers"] += u_drv
+        if u["absher_damage"]:
+            g["absher_damage_list"].append(u["absher_damage"])
+        if u["absher_injury"]:
+            g["absher_injury_list"].append(u["absher_injury"])
+        if u["absher_fatal"]:
+            g["absher_fatal_list"].append(u["absher_fatal"])
+
+    split_out = []
+    for g in grouped.values():
+        g["absher_damage"] = " - ".join(dict.fromkeys(g.pop("absher_damage_list")))
+        g["absher_injury"] = " - ".join(dict.fromkeys(g.pop("absher_injury_list")))
+        g["absher_fatal"] = " - ".join(dict.fromkeys(g.pop("absher_fatal_list")))
+        split_out.append(_normalize_record(g, known_roads))
+    return split_out
+
+def _register_discovered_roads(db_path, new_road_names: list):
+    if not new_road_names:
+        return
+    current_all = get_roads_list(db_path)
+    custom = _load_meta(db_path, META_ROADS_KEY, [])
+    added_any = False
+    for rn in new_road_names:
+        for p in split_and_canonicalize_roads(rn, current_all):
+            if p not in current_all:
+                current_all.append(p)
+                custom.append(p)
+                added_any = True
+    if added_any:
+        _save_meta(db_path, META_ROADS_KEY, custom)
+
 def load_all_records(db_path) -> list:
+    known_roads = get_roads_list(db_path)
     recs = _load_meta(db_path, META_RECORDS_V2, None)
+    migrated = False
     if recs is None:
         old_v1 = _load_meta(db_path, META_RECORDS_V1, [])
-        recs = [_normalize_record(x) for x in old_v1]
+        recs = old_v1
         if recs:
-            _save_meta(db_path, META_RECORDS_V2, recs)
-    else:
-        recs = [_normalize_record(x) for x in recs]
-    return recs
+            migrated = True
+
+    final_recs = []
+    discovered_roads = []
+    for raw in (recs or []):
+        raw_rd = str(raw.get("road", ""))
+        expanded = expand_record_by_slash(raw, known_roads)
+        if len(expanded) > 1 or "/" in raw_rd or "\\" in raw_rd or (expanded and expanded[0]["road"] != raw_rd and raw.get("road_allocated", True)):
+            migrated = True
+        for ex in expanded:
+            final_recs.append(ex)
+            if ex["road_allocated"]:
+                discovered_roads.append(ex["road"])
+                discovered_roads.extend(ex.get("extra_roads", []))
+
+    if discovered_roads:
+        _register_discovered_roads(db_path, discovered_roads)
+    if migrated and final_recs:
+        _save_meta(db_path, META_RECORDS_V2, final_recs)
+    return final_recs
 
 def upsert_records(db_path, new_items: list) -> tuple:
+    known_roads = get_roads_list(db_path)
     current = load_all_records(db_path)
     by_uid = {r["uid"]: r for r in current}
     existing_absher = set()
@@ -185,28 +390,34 @@ def upsert_records(db_path, new_items: list) -> tuple:
                 existing_absher.add(token)
 
     added, updated, skipped = 0, 0, 0
+    discovered = []
     for raw in new_items:
-        item = _normalize_record(raw)
-        if item["uid"] in by_uid:
+        for item in expand_record_by_slash(raw, known_roads):
+            if item["road_allocated"]:
+                discovered.append(item["road"])
+                discovered.extend(item.get("extra_roads", []))
+            if item["uid"] in by_uid:
+                by_uid[item["uid"]] = item
+                updated += 1
+                continue
+            item_tokens = []
+            for k in ("absher_damage", "absher_injury", "absher_fatal"):
+                item_tokens.extend(re.findall(r"60\d{6,10}", item.get(k, "")))
+            if item_tokens and all(t in existing_absher for t in item_tokens) and not item["uid"].startswith("xl_"):
+                skipped += 1
+                continue
             by_uid[item["uid"]] = item
-            updated += 1
-            continue
-        item_tokens = []
-        for k in ("absher_damage", "absher_injury", "absher_fatal"):
-            item_tokens.extend(re.findall(r"60\d{6,10}", item.get(k, "")))
-        if item_tokens and all(t in existing_absher for t in item_tokens) and not item["uid"].startswith("xl_"):
-            skipped += 1
-            continue
-        by_uid[item["uid"]] = item
-        for t in item_tokens:
-            existing_absher.add(t)
-        added += 1
+            for t in item_tokens:
+                existing_absher.add(t)
+            added += 1
 
+    if discovered:
+        _register_discovered_roads(db_path, discovered)
     merged = sorted(by_uid.values(), key=lambda x: x["date"], reverse=True)
     _save_meta(db_path, META_RECORDS_V2, merged)
     return added, updated, skipped
 
-# ================= محرك قراءة ملفات الإكسل (.xlsx) بدون مكتبات خارجية أو بوجودها =================
+# ================= محرك قراءة ملفات الإكسل (.xlsx) =================
 def _col_letters_to_idx(cell_ref: str) -> int:
     m = re.match(r"([A-Za-z]+)", cell_ref or "")
     if not m:
@@ -257,7 +468,7 @@ def _read_xlsx_pure_python(file_bytes: bytes) -> dict:
         for s_name, xml_path in sheet_entries:
             if not xml_path or xml_path not in names:
                 continue
-            ws_root = ET.fromstring(zf.read(xml_path))
+            ws_root = ET.fromstring(zf.read("xml_path") if False else zf.read(xml_path))
             rows_out = []
             for row_el in ws_root.iter():
                 if not (row_el.tag.endswith("}row") or row_el.tag == "row"):
@@ -334,8 +545,8 @@ def _cell_int(row: list, idx: int) -> int:
 def _cell_str(row: list, idx: int) -> str:
     if idx < 0 or idx >= len(row) or row[idx] is None:
         return ""
-    s = str(row[idx]).strip()
-    if s.startswith("#") or s in ("0", "0.0", "-", "None"):
+    s = _INVISIBLE_MARKS_RE.sub("", str(row[idx])).strip()
+    if s.startswith("#") or norm_ar(s).lower() in _IGNORE_ROAD_TOKENS:
         return ""
     return s
 
@@ -378,7 +589,8 @@ def _parse_excel_day(raw_val, default_year: int, month_num: int):
             pass
     yr_m = re.search(r"(20\d{2})", s)
     yr = int(yr_m.group(1)) if yr_m else default_year
-    day_m = re.match(r"^\s*(\d{1,2})\b", s)
+    s_no_yr = re.sub(r"20\d{2}", " ", s)
+    day_m = re.search(r"\b(\d{1,2})\b", s_no_yr)
     if day_m:
         d_num = int(day_m.group(1))
         if 1 <= d_num <= 31:
@@ -388,13 +600,14 @@ def _parse_excel_day(raw_val, default_year: int, month_num: int):
                 return None
     return None
 
-def parse_aridah_excel(file_bytes: bytes, filename: str, fallback_year: int) -> tuple:
+def parse_aridah_excel(file_bytes: bytes, filename: str, fallback_year: int, known_roads: list = None) -> tuple:
     yr_match = re.search(r"(20\d{2})", to_en_digits(filename))
     workbook_year = int(yr_match.group(1)) if yr_match else int(fallback_year)
     sheets = read_excel_workbook_any(file_bytes)
-    extracted = []
-    found_roads = set()
+    raw_extracted = []
+    found_roads = []
     months_imported = []
+    base_roads = list(known_roads or DEFAULT_ROADS)
 
     for s_name, rows in sheets.items():
         s_norm = norm_ar(s_name)
@@ -411,7 +624,7 @@ def parse_aridah_excel(file_bytes: bytes, filename: str, fallback_year: int) -> 
         header_row_idx = -1
         for r_i in range(min(15, len(rows))):
             for c_i, cell in enumerate(rows[r_i]):
-                if cell is not None and norm_ar(str(cell)) == "اليوم":
+                if cell is not None and norm_ar(str(cell)) in ("اليوم", "التاريخ"):
                     header_row_idx = r_i
                     day_col = c_i
                     break
@@ -421,123 +634,150 @@ def parse_aridah_excel(file_bytes: bytes, filename: str, fallback_year: int) -> 
         if header_row_idx < 0:
             continue
 
+        # اكتشاف مرن لمواضع الأعمدة من صف العناوين مع مطابقة ترتيب ملف العارضة الافتراضي
+        hdr_row = rows[header_row_idx]
+        c_dmg, c_iacc, c_inj, c_facc, c_dth, c_finj, c_drv, c_loc, c_ab_fat, c_ab_inj = (
+            day_col + 1, day_col + 2, day_col + 3, day_col + 4, day_col + 5,
+            day_col + 6, day_col + 7, day_col + 8, day_col + 9, day_col + 10
+        )
+        inj_cols_seen = []
+        for c_idx in range(day_col + 1, min(len(hdr_row), day_col + 15)):
+            hn = norm_ar(str(hdr_row[c_idx] or ""))
+            if not hn:
+                continue
+            if "تلفيات" in hn:
+                c_dmg = c_idx
+            elif "حوادث" in hn and "اصاب" in hn:
+                c_iacc = c_idx
+            elif "حوادث" in hn and ("وفيات" in hn or "وفاه" in hn):
+                c_facc = c_idx
+            elif "متوف" in hn:
+                c_dth = c_idx
+            elif "سائق" in hn:
+                c_drv = c_idx
+            elif "موقع" in hn or "طريق" in hn:
+                c_loc = c_idx
+            elif "رقم" in hn and ("وفاه" in hn or "وفيات" in hn):
+                c_ab_fat = c_idx
+            elif "رقم" in hn and "اصاب" in hn:
+                c_ab_inj = c_idx
+            elif "مصاب" in hn:
+                inj_cols_seen.append(c_idx)
+        if len(inj_cols_seen) >= 2:
+            c_inj, c_finj = inj_cols_seen[0], inj_cols_seen[1]
+        elif len(inj_cols_seen) == 1:
+            c_inj = inj_cols_seen[0]
+
         months_imported.append(AR_MONTHS[month_num])
         for r_i in range(header_row_idx + 1, len(rows)):
             row = rows[r_i]
-            if day_col >= len(row) or row[day_col] is None:
+            if day_col >= len(row):
                 continue
             raw_day = row[day_col]
-            raw_day_norm = norm_ar(str(raw_day))
-            if "مجموع" in raw_day_norm or "اجمالي" in raw_day_norm:
-                break
+            if raw_day is not None:
+                raw_day_norm = norm_ar(str(raw_day))
+                if "مجموع" in raw_day_norm or "اجمالي" in raw_day_norm:
+                    break
 
             row_date = _parse_excel_day(raw_day, workbook_year, month_num)
             if not row_date:
                 continue
 
-            dmg = _cell_int(row, day_col + 1)
-            inj_acc = _cell_int(row, day_col + 2)
-            inj_cnt = _cell_int(row, day_col + 3)
-            fat_acc = _cell_int(row, day_col + 4)
-            fat_cnt = _cell_int(row, day_col + 5)
-            fat_inj = _cell_int(row, day_col + 6)
-            drv_cnt = _cell_int(row, day_col + 7)
-            loc_str = _cell_str(row, day_col + 8)
-            ab_fat = _cell_absher(row, day_col + 9)
-            ab_inj = _cell_absher(row, day_col + 10)
+            dmg = _cell_int(row, c_dmg)
+            inj_acc = _cell_int(row, c_iacc)
+            inj_cnt = _cell_int(row, c_inj)
+            fat_acc = _cell_int(row, c_facc)
+            fat_cnt = _cell_int(row, c_dth)
+            fat_inj = _cell_int(row, c_finj)
+            drv_cnt = _cell_int(row, c_drv)
+            loc_str = _cell_str(row, c_loc)
+            ab_fat = _cell_absher(row, c_ab_fat)
+            ab_inj = _cell_absher(row, c_ab_inj)
 
-            if dmg == 0 and inj_acc == 0 and inj_cnt == 0 and fat_acc == 0 and fat_cnt == 0 and fat_inj == 0 and drv_cnt == 0 and not ab_fat and not ab_inj:
+            if dmg == 0 and inj_acc == 0 and inj_cnt == 0 and fat_acc == 0 and fat_cnt == 0 and fat_inj == 0 and drv_cnt == 0 and not ab_fat and not ab_inj and not loc_str:
                 continue
 
-            if loc_str:
-                found_roads.add(loc_str)
+            split_locs = split_and_canonicalize_roads(loc_str, base_roads)
+            for sl in split_locs:
+                if sl not in found_roads:
+                    found_roads.append(sl)
+                if sl not in base_roads:
+                    base_roads.append(sl)
 
+            clean_loc_joined = " / ".join(split_locs)
             d_iso = str(row_date)
             has_serious = (inj_acc > 0 or inj_cnt > 0 or fat_acc > 0 or fat_cnt > 0 or fat_inj > 0 or bool(ab_fat) or bool(ab_inj))
 
             if not has_serious:
-                extracted.append({
-                    "uid": f"xl_{d_iso}_dmg_only",
-                    "date": d_iso,
-                    "road": loc_str if loc_str else "إجمالي تلفيات يومي (إكسل)",
-                    "road_allocated": bool(loc_str),
-                    "damages": dmg,
-                    "injury_acc": 0,
-                    "injured": 0,
-                    "fatal_acc": 0,
-                    "deaths": 0,
-                    "fatal_injured": 0,
-                    "drivers": drv_cnt,
-                    "absher_damage": "",
-                    "absher_injury": "",
-                    "absher_fatal": "",
-                    "source": f"إكسل ({s_name})",
-                    "notes": "",
-                })
+                if dmg > 0 or drv_cnt > 0:
+                    raw_extracted.append({
+                        "uid": f"xl_{d_iso}_dmg_only",
+                        "date": d_iso,
+                        "road": clean_loc_joined if clean_loc_joined else "إجمالي تلفيات يومي (إكسل)",
+                        "road_allocated": bool(clean_loc_joined),
+                        "damages": dmg,
+                        "injury_acc": 0, "injured": 0,
+                        "fatal_acc": 0, "deaths": 0, "fatal_injured": 0,
+                        "drivers": drv_cnt,
+                        "absher_damage": "", "absher_injury": "", "absher_fatal": "",
+                        "source": f"إكسل ({s_name})",
+                        "notes": "",
+                    })
             else:
+                eff_inj_acc = max(inj_acc, 1 if (inj_cnt > 0 or ab_inj) and fat_acc == 0 and fat_cnt == 0 else 0)
+                eff_fat_acc = max(fat_acc, 1 if (fat_cnt > 0 or ab_fat) else 0)
                 if dmg == 0:
-                    extracted.append({
+                    raw_extracted.append({
                         "uid": f"xl_{d_iso}_serious",
                         "date": d_iso,
-                        "road": loc_str if loc_str else "غير محدد الموقع (إكسل)",
-                        "road_allocated": bool(loc_str),
+                        "road": clean_loc_joined if clean_loc_joined else "غير محدد الموقع (إكسل)",
+                        "road_allocated": bool(clean_loc_joined),
                         "damages": 0,
-                        "injury_acc": max(inj_acc, 1 if (inj_cnt > 0 or ab_inj) and fat_acc == 0 else 0),
-                        "injured": inj_cnt,
-                        "fatal_acc": max(fat_acc, 1 if (fat_cnt > 0 or ab_fat) else 0),
-                        "deaths": fat_cnt,
-                        "fatal_injured": fat_inj,
+                        "injury_acc": eff_inj_acc, "injured": inj_cnt,
+                        "fatal_acc": eff_fat_acc, "deaths": fat_cnt, "fatal_injured": fat_inj,
                         "drivers": drv_cnt,
-                        "absher_damage": "",
-                        "absher_injury": ab_inj,
-                        "absher_fatal": ab_fat,
+                        "absher_damage": "", "absher_injury": ab_inj, "absher_fatal": ab_fat,
                         "source": f"إكسل ({s_name})",
                         "notes": "",
                     })
                 else:
-                    s_count = max(1, inj_acc + fat_acc)
+                    s_count = max(1, eff_inj_acc + eff_fat_acc)
                     s_drivers = min(drv_cnt, s_count * 2) if drv_cnt > 0 else 0
                     rem_drivers = max(0, drv_cnt - s_drivers)
-                    extracted.append({
+                    raw_extracted.append({
                         "uid": f"xl_{d_iso}_serious",
                         "date": d_iso,
-                        "road": loc_str if loc_str else "غير محدد الموقع (إكسل)",
-                        "road_allocated": bool(loc_str),
+                        "road": clean_loc_joined if clean_loc_joined else "غير محدد الموقع (إكسل)",
+                        "road_allocated": bool(clean_loc_joined),
                         "damages": 0,
-                        "injury_acc": inj_acc,
-                        "injured": inj_cnt,
-                        "fatal_acc": fat_acc,
-                        "deaths": fat_cnt,
-                        "fatal_injured": fat_inj,
+                        "injury_acc": eff_inj_acc, "injured": inj_cnt,
+                        "fatal_acc": eff_fat_acc, "deaths": fat_cnt, "fatal_injured": fat_inj,
                         "drivers": s_drivers,
-                        "absher_damage": "",
-                        "absher_injury": ab_inj,
-                        "absher_fatal": ab_fat,
+                        "absher_damage": "", "absher_injury": ab_inj, "absher_fatal": ab_fat,
                         "source": f"إكسل ({s_name})",
                         "notes": "",
                     })
-                    extracted.append({
+                    raw_extracted.append({
                         "uid": f"xl_{d_iso}_daily_dmg",
                         "date": d_iso,
                         "road": "إجمالي تلفيات يومي (إكسل)",
                         "road_allocated": False,
                         "damages": dmg,
-                        "injury_acc": 0,
-                        "injured": 0,
-                        "fatal_acc": 0,
-                        "deaths": 0,
-                        "fatal_injured": 0,
+                        "injury_acc": 0, "injured": 0,
+                        "fatal_acc": 0, "deaths": 0, "fatal_injured": 0,
                         "drivers": rem_drivers,
-                        "absher_damage": "",
-                        "absher_injury": "",
-                        "absher_fatal": "",
+                        "absher_damage": "", "absher_injury": "", "absher_fatal": "",
                         "source": f"إكسل ({s_name})",
                         "notes": "",
                     })
 
-    return extracted, sorted(found_roads), months_imported
+    expanded_all = []
+    for item in raw_extracted:
+        expanded_all.extend(expand_record_by_slash(item, base_roads))
 
-# ================= محرك الذكاء الاصطناعي (Groq) + المحلل الفوري لرسائل الوردية =================
+    return expanded_all, found_roads, months_imported
+
+# ================= محرك الذكاء الاصطناعي (Groq) + المحلل الفوري =================
 def _discover_groq_key() -> str:
     env_k = os.environ.get("GROQ_API_KEY", "").strip()
     if env_k.startswith("gsk_"):
@@ -569,7 +809,7 @@ def _parse_with_groq(text: str, default_date: date, roads_list: list, api_key: s
     prompt = (
         f"أنت مساعد إحصاء مروري في قسم مرور العارضة بجازان. التاريخ الافتراضي: {default_date}.\n"
         f"الطرق المعتمدة: {', '.join(roads_list)}\n"
-        "استخرج الحوادث من النص التالي وأعد JSON فقط بالصيغة:\n"
+        "استخرج الحوادث من النص التالي (وإذا وجد أكثر من طريق مفصول بعلامة / افصل كل طريق في عنصر مستقل) وأعد JSON فقط بالصيغة:\n"
         '{"items": [{"date": "YYYY-MM-DD", "road": "اسم الطريق", "damages": 0, "injury_acc": 0, '
         '"injured": 0, "fatal_acc": 0, "deaths": 0, "fatal_injured": 0, "drivers": 2, '
         '"absher_damage": "", "absher_injury": "", "absher_fatal": "", "notes": ""}]}\n'
@@ -590,7 +830,7 @@ def _parse_with_groq(text: str, default_date: date, roads_list: list, api_key: s
                 headers={
                     "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
-                    "User-Agent": "KhafarApp/2.0",
+                    "User-Agent": "KhafarApp/2.1",
                 },
                 method="POST",
             )
@@ -613,19 +853,18 @@ def _parse_with_smart_regex(text: str, default_date: date, roads_list: list) -> 
 
     norm_roads = [(r, norm_ar(r)) for r in roads_list]
     results = []
-    for idx, seg in enumerate(segments):
+    for seg in segments:
         seg_n = norm_ar(seg)
-        matched_road = ""
+        matched_roads = []
         for orig_r, nr in norm_roads:
-            if nr and nr in seg_n:
-                matched_road = orig_r
-                break
-        if not matched_road:
-            m_rd = re.search(r"(?:طريق|موقع|شارع|دوار|تقاطع|في)\s+([^\d،,\n-]{3,30})", seg)
+            if nr and nr in seg_n and orig_r not in matched_roads:
+                matched_roads.append(orig_r)
+        if not matched_roads:
+            m_rd = re.search(r"(?:طريق|موقع|شارع|دوار|تقاطع|في)\s+([^\d،,\n]{3,40})", seg)
             if m_rd:
-                matched_road = m_rd.group(1).strip()
-        if not matched_road:
-            matched_road = roads_list[0]
+                matched_roads = split_and_canonicalize_roads(m_rd.group(1), roads_list)
+        if not matched_roads:
+            matched_roads = [roads_list[0]]
 
         absher_ids = re.findall(r"\b60\d{6,10}\b", seg)
         ab_joined = " - ".join(absher_ids)
@@ -649,7 +888,7 @@ def _parse_with_smart_regex(text: str, default_date: date, roads_list: list) -> 
         if m_dmg:
             dmg = int(m_dmg.group(1) or m_dmg.group(2))
         elif deaths == 0 and inj == 0:
-            dmg = max(1, len(absher_ids))
+            dmg = max(1, len(absher_ids), len(matched_roads) if "/" in seg else 1)
 
         drv = 0
         m_drv = re.search(r"(?:سائقين|سائق|اطراف)\s*[:=]?\s*(\d+)|(\d+)\s*(?:سائقين|سائق|اطراف)", seg_n)
@@ -665,9 +904,9 @@ def _parse_with_smart_regex(text: str, default_date: date, roads_list: list) -> 
         inj_acc = (1 if inj > 0 else 0) if deaths == 0 else 0
         clean_inj = 0 if deaths > 0 else inj
 
-        results.append({
+        raw_item = {
             "date": str(default_date),
-            "road": matched_road,
+            "road": " / ".join(matched_roads),
             "road_allocated": True,
             "damages": dmg if (fat_acc == 0 and inj_acc == 0) else dmg,
             "injury_acc": inj_acc,
@@ -681,30 +920,28 @@ def _parse_with_smart_regex(text: str, default_date: date, roads_list: list) -> 
             "absher_fatal": ab_joined if fat_acc > 0 else "",
             "source": "محلل ذكي فوري",
             "notes": "",
-        })
+        }
+        results.extend(expand_record_by_slash(raw_item, roads_list))
     return results
 
-# ================= السحب التلقائي من جداول التكميل والسير والأرشيف =================
+# ================= السحب التلقائي من التكميل والسير والأرشيف =================
 def _scan_internal_app_records(db_path, archive_records, roads_list) -> list:
     candidates = []
     seen_absher = set()
-    norm_roads = [(r, norm_ar(r)) for r in roads_list]
 
     def _extract_from_blob(blob_text: str, rec_date: str, src_label: str, uid_seed: str):
         txt_en = to_en_digits(blob_text)
         ab_list = re.findall(r"\b600\d{6,9}\b", txt_en)
-        txt_n = norm_ar(txt_en)
-        is_accident = bool(ab_list)
-        if not is_accident:
+        if not ab_list:
             return
-        if ab_list and all(a in seen_absher for a in ab_list):
+        if all(a in seen_absher for a in ab_list):
             return
         for a in ab_list:
             seen_absher.add(a)
         d_parsed = rec_date[:10] if re.match(r"20\d{2}-\d{2}-\d{2}", rec_date) else str(date.today())
         parsed_items = _parse_with_smart_regex(txt_en, datetime.strptime(d_parsed, "%Y-%m-%d").date(), roads_list)
         for p_i, item in enumerate(parsed_items):
-            item["uid"] = f"autosync_{ab_list[0]}" if len(ab_list) == 1 else f"autosync_{uid_seed}_{p_i}"
+            item["uid"] = f"autosync_{ab_list[0]}_{p_i}" if len(ab_list) == 1 else f"autosync_{uid_seed}_{p_i}"
             item["source"] = src_label
             candidates.append(item)
 
@@ -714,7 +951,8 @@ def _scan_internal_app_records(db_path, archive_records, roads_list) -> list:
                 continue
             r_date = to_en_digits(rec.get("date") or rec.get("created_at") or rec.get("timestamp") or "")
             r_id = str(rec.get("id") or rec.get("doc_id") or idx)
-            _extract_from_blob(json.dumps({k: v for k, v in rec.items() if len(str(v)) < 500}, ensure_ascii=False, default=str), r_date, "سحب تلقائي (الأرشيف)", f"arch_{r_id}")
+            short_rec = {k: v for k, v in rec.items() if len(str(v)) < 500}
+            _extract_from_blob(json.dumps(short_rec, ensure_ascii=False, default=str), r_date, "سحب تلقائي (الأرشيف)", f"arch_{r_id}")
 
     if db_path and os.path.exists(db_path):
         conn = sqlite3.connect(db_path, timeout=10)
@@ -728,7 +966,7 @@ def _scan_internal_app_records(db_path, archive_records, roads_list) -> list:
                     rows = conn.execute(f'SELECT * FROM "{t_name}" LIMIT 500').fetchall()
                     cols = [d[1] for d in conn.execute(f'PRAGMA table_info("{t_name}")').fetchall()]
                     for r_idx, r_vals in enumerate(rows):
-                        row_dict = dict(zip([c[1] if isinstance(c, tuple) and len(c) > 1 else str(c) for c in cols], r_vals))
+                        row_dict = dict(zip(cols, r_vals))
                         r_date = to_en_digits(row_dict.get("date") or row_dict.get("created_at") or "")
                         _extract_from_blob(json.dumps(row_dict, ensure_ascii=False, default=str), r_date, f"سحب تلقائي ({t_name})", f"{t_name}_{r_idx}")
         except Exception:
@@ -738,7 +976,6 @@ def _scan_internal_app_records(db_path, archive_records, roads_list) -> list:
 
     return candidates
 
-# ================= تصدير ملف إكسل نظيف (بدون مراجع خارجية) =================
 def _build_clean_excel_bytes(df_monthly: pd.DataFrame, df_quarters: pd.DataFrame, year_val: int) -> tuple:
     try:
         import openpyxl
@@ -751,24 +988,26 @@ def _build_clean_excel_bytes(df_monthly: pd.DataFrame, df_quarters: pd.DataFrame
         csv_bytes = ("\ufeff" + df_monthly.to_csv(index=False)).encode("utf-8")
         return csv_bytes, f"احصاء_مرور_العارضة_{year_val}.csv", "text/csv"
 
-# ================= الواجهة الرئيسية للوحدة =================
+# ================= حقن التنسيق البصري المتوافق مع role="tabpanel" =================
 def _inject_ra_styles():
-    st.markdown('<div id="ra-theme-scope" class="ra-theme-scope" style="display:none;"></div>', unsafe_allow_html=True)
-    S = 'body:not(#_ra1):not(#_ra2):not(#_ra3):not(#_ra4) [data-baseweb="tab-panel"]:has(#ra-theme-scope)'
+    st.markdown('<div id="ra-theme-scope" style="display:none;"></div>', unsafe_allow_html=True)
+    S = 'body:not(#_ra1):not(#_ra2):not(#_ra3):not(#_ra4) div[role="tabpanel"]:has(#ra-theme-scope)'
     P = 'body:not(#_ra1):not(#_ra2):not(#_ra3):not(#_ra4) [data-baseweb="popover"]'
+    V = 'body:not(#_ra1):not(#_ra2):not(#_ra3):not(#_ra4) [data-testid="stSelectboxVirtualDropdown"]'
     css_lines = [
         f'{S} h1, {S} h1 *, {S} h2, {S} h2 *, {S} h3, {S} h3 *, {S} h4, {S} h4 *, {S} h5, {S} h5 *, {S} h6, {S} h6 * {{ color: #14532d !important; -webkit-text-fill-color: #14532d !important; font-weight: 800 !important; opacity: 1 !important; }}',
         f'{S} .ra-sec-title, {S} .ra-sec-title * {{ color: #14532d !important; -webkit-text-fill-color: #14532d !important; font-weight: 800 !important; opacity: 1 !important; }}',
-        f'{S} .ra-sec-title {{ background: #f0fdf4 !important; border: 1px solid #86efac !important; border-right: 5px solid #c5a059 !important; padding: 8px 12px !important; border-radius: 6px !important; margin: 10px 0 8px 0 !important; font-size: 1.02rem !important; direction: rtl !important; text-align: right !important; }}',
+        f'{S} .ra-sec-title {{ background: #f0fdf4 !important; border: 1.5px solid #14532d !important; border-right: 6px solid #c5a059 !important; padding: 8px 12px !important; border-radius: 6px !important; margin: 10px 0 8px 0 !important; font-size: 1.02rem !important; direction: rtl !important; text-align: right !important; }}',
         f'{S} [data-testid="stMarkdownContainer"] p, {S} [data-testid="stMarkdownContainer"] li, {S} [data-testid="stMarkdownContainer"] span, {S} [data-testid="stMarkdownContainer"] strong, {S} [data-testid="stMarkdownContainer"] b, {S} [data-testid="stMarkdownContainer"] small, {S} [data-testid="stText"], {S} [data-testid="stText"] * {{ color: #111827 !important; -webkit-text-fill-color: #111827 !important; opacity: 1 !important; }}',
         f'{S} [data-testid="stCaptionContainer"], {S} [data-testid="stCaptionContainer"] * {{ color: #14532d !important; -webkit-text-fill-color: #14532d !important; font-weight: 700 !important; opacity: 1 !important; }}',
-        f'{S} [data-testid="stWidgetLabel"], {S} [data-testid="stWidgetLabel"] *, {S} label, {S} label * {{ color: #14532d !important; -webkit-text-fill-color: #14532d !important; font-weight: 700 !important; opacity: 1 !important; }}',
-        f'{S} [data-testid="stRadio"] div[role="radiogroup"] *, {S} [data-testid="stCheckbox"] * {{ color: #111827 !important; -webkit-text-fill-color: #111827 !important; font-weight: 700 !important; opacity: 1 !important; }}',
-        f'{S} [data-baseweb="input"], {S} [data-baseweb="base-input"], {S} [data-baseweb="textarea"], {S} [data-baseweb="select"] > div {{ background: #FFFFFF !important; background-color: #FFFFFF !important; border: 1.5px solid #14532d !important; border-radius: 8px !important; }}',
+        f'{S} [data-testid="stSelectbox"] label, {S} [data-testid="stSelectbox"] [data-testid="stWidgetLabel"] *, {S} [data-testid="stTextInput"] label, {S} [data-testid="stTextInput"] [data-testid="stWidgetLabel"] *, {S} [data-testid="stTextArea"] label, {S} [data-testid="stTextArea"] [data-testid="stWidgetLabel"] *, {S} [data-testid="stDateInput"] label, {S} [data-testid="stDateInput"] [data-testid="stWidgetLabel"] *, {S} [data-testid="stNumberInput"] label, {S} [data-testid="stNumberInput"] [data-testid="stWidgetLabel"] *, {S} [data-testid="stFileUploader"] label, {S} [data-testid="stFileUploader"] [data-testid="stWidgetLabel"] * {{ color: #14532d !important; -webkit-text-fill-color: #14532d !important; font-weight: 800 !important; opacity: 1 !important; }}',
+        f'{S} [data-testid="stRadio"] *, {S} [data-testid="stRadio"] [data-testid="stWidgetLabel"] * {{ color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important; opacity: 1 !important; }}',
+        f'{S} [data-testid="stCheckbox"] * {{ color: #14532d !important; -webkit-text-fill-color: #14532d !important; font-weight: 700 !important; opacity: 1 !important; }}',
+        f'{S} [data-baseweb="input"], {S} [data-baseweb="base-input"], {S} [data-baseweb="textarea"], {S} [data-baseweb="select"] > div {{ background: #FFFFFF !important; background-color: #FFFFFF !important; border: 2px solid #14532d !important; border-radius: 8px !important; }}',
         f'{S} input, {S} textarea {{ background: transparent !important; color: #111827 !important; -webkit-text-fill-color: #111827 !important; caret-color: #14532d !important; font-weight: 700 !important; opacity: 1 !important; }}',
-        f'{S} [data-baseweb="select"] > div * {{ color: #111827 !important; -webkit-text-fill-color: #111827 !important; font-weight: 700 !important; opacity: 1 !important; }}',
-        f'{S} input::placeholder, {S} textarea::placeholder {{ color: #6b7280 !important; -webkit-text-fill-color: #6b7280 !important; opacity: 1 !important; }}',
+        f'{S} [data-baseweb="select"], {S} [data-baseweb="select"] * {{ color: #14532d !important; -webkit-text-fill-color: #14532d !important; font-weight: 800 !important; opacity: 1 !important; }}',
         f'{S} [data-baseweb="select"] svg {{ fill: #14532d !important; color: #14532d !important; }}',
+        f'{S} input::placeholder, {S} textarea::placeholder {{ color: #6b7280 !important; -webkit-text-fill-color: #6b7280 !important; opacity: 1 !important; }}',
         f'{S} [data-testid="stExpander"], {S} [data-testid="stExpander"] details, {S} [data-testid="stExpanderDetails"] {{ background: #FFFFFF !important; border-color: #14532d !important; border-radius: 8px !important; }}',
         f'{S} [data-testid="stExpander"] summary {{ background: linear-gradient(135deg, #059669 0%, #14532d 100%) !important; border-radius: 6px !important; padding: 8px 12px !important; }}',
         f'{S} [data-testid="stAlert"] {{ background: #f0fdf4 !important; border: 1.5px solid #14532d !important; }}',
@@ -778,29 +1017,30 @@ def _inject_ra_styles():
         f'{S} [data-testid="stFileUploaderDropzone"] {{ background: #f8fafc !important; border: 2px dashed #14532d !important; border-radius: 8px !important; }}',
         f'{S} [data-testid="stFileUploaderDropzone"] span, {S} [data-testid="stFileUploaderDropzone"] small, {S} [data-testid="stFileUploaderDropzone"] div, {S} [data-testid="stFileUploaderFile"], {S} [data-testid="stFileUploaderFile"] * {{ color: #14532d !important; -webkit-text-fill-color: #14532d !important; opacity: 1 !important; }}',
         f'{S} .ra-box {{ background: #FFFFFF !important; border: 2px solid #14532d !important; border-top: 6px solid #c5a059 !important; border-radius: 8px !important; padding: 16px !important; margin-bottom: 14px !important; direction: rtl !important; text-align: right !important; }}',
-        f'{S} .ra-box, {S} .ra-box p, {S} .ra-box span, {S} .ra-box b, {S} .ra-box small {{ color: #111827 !important; -webkit-text-fill-color: #111827 !important; }}',
+        f'{S} .ra-box, {S} .ra-box p, {S} .ra-box span, {S} .ra-box b, {S} .ra-box small {{ color: #111827 !important; -webkit-text-fill-color: #111827 !important; opacity: 1 !important; }}',
         f'{S} .ra-box h4, {S} .ra-box h4 * {{ color: #14532d !important; -webkit-text-fill-color: #14532d !important; }}',
         f'{S} .ra-box .ra-gold {{ color: #9a7b2c !important; -webkit-text-fill-color: #9a7b2c !important; font-weight: 800 !important; }}',
         f'{S} .stFormSubmitButton > button, {S} .stDownloadButton > button, {S} [data-testid="stFileUploaderDropzone"] button, {S} [data-testid="stNumberInput"] button, {S} [data-testid="stCode"] button {{ background: linear-gradient(135deg, #059669 0%, #14532d 100%) !important; border: 1.5px solid #c5a059 !important; }}',
         f'{S} button[data-baseweb="tab"], {S} button[data-baseweb="tab"] *, {S} .stButton > button, {S} .stButton > button *, {S} .stFormSubmitButton > button, {S} .stFormSubmitButton > button *, {S} .stDownloadButton > button, {S} .stDownloadButton > button *, {S} [data-testid="stPopover"] button, {S} [data-testid="stPopover"] button *, {S} [data-testid="stPopoverButton"], {S} [data-testid="stPopoverButton"] *, {S} [data-testid="stFileUploaderDropzone"] button, {S} [data-testid="stFileUploaderDropzone"] button *, {S} [data-testid="stExpander"] summary, {S} [data-testid="stExpander"] summary *, {S} [data-testid="stNumberInput"] button, {S} [data-testid="stNumberInput"] button *, {S} [data-testid="stCode"] button, {S} [data-testid="stCode"] button * {{ color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important; fill: #FFFFFF !important; opacity: 1 !important; }}',
-        f'{P} [data-baseweb="menu"], {P} ul[role="listbox"], {P} li[role="option"] {{ background: #FFFFFF !important; color: #111827 !important; -webkit-text-fill-color: #111827 !important; }}',
-        f'{P} li[role="option"] * {{ color: #111827 !important; -webkit-text-fill-color: #111827 !important; font-weight: 600 !important; }}',
-        f'{P} li[role="option"]:hover, {P} li[role="option"][aria-selected="true"] {{ background: #dcfce7 !important; color: #14532d !important; -webkit-text-fill-color: #14532d !important; }}',
+        f'{P} [data-baseweb="menu"], {P} ul[role="listbox"], {V}, {V} ul {{ background: #FFFFFF !important; background-color: #FFFFFF !important; }}',
+        f'{P} [role="option"], {P} [role="option"] *, {V} [role="option"], {V} [role="option"] *, {V} li, {V} li * {{ color: #111827 !important; -webkit-text-fill-color: #111827 !important; font-weight: 700 !important; opacity: 1 !important; }}',
+        f'{P} [role="option"]:hover, {P} [role="option"][aria-selected="true"], {V} [role="option"]:hover, {V} [role="option"][aria-selected="true"] {{ background: #dcfce7 !important; color: #14532d !important; -webkit-text-fill-color: #14532d !important; }}',
         f'{P} [data-baseweb="calendar"] {{ background: #FFFFFF !important; }}',
-        f'{P} [data-baseweb="calendar"] div, {P} [data-baseweb="calendar"] span, {P} [data-baseweb="calendar"] button {{ color: #111827 !important; -webkit-text-fill-color: #111827 !important; }}',
+        f'{P} [data-baseweb="calendar"] div, {P} [data-baseweb="calendar"] span, {P} [data-baseweb="calendar"] button {{ color: #111827 !important; -webkit-text-fill-color: #111827 !important; opacity: 1 !important; }}',
         f'{P} [data-baseweb="calendar"] [aria-selected="true"], {P} [data-baseweb="calendar"] [aria-selected="true"] * {{ background: #14532d !important; color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important; }}',
     ]
     st.markdown("<style>\n" + "\n".join(css_lines) + "\n</style>", unsafe_allow_html=True)
 
+# ================= الواجهة الرئيسية للوحدة =================
 def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="", archive_records=None):
     _inject_ra_styles()
     roads_list = get_roads_list(db_path)
 
-    # مزامنة صامتة آمنة لأي سجل جديد مؤكد برقم أبشر في التكميل أو السير أو الأرشيف
     auto_candidates = _scan_internal_app_records(db_path, archive_records, roads_list)
     if auto_candidates:
         added_auto, _, _ = upsert_records(db_path, auto_candidates)
         if added_auto > 0:
+            roads_list = get_roads_list(db_path)
             st.toast(f" تم سحب ({added_auto}) حادث تلقائياً من سجلات التطبيق!")
 
     tab_smart, tab_director, tab_official, tab_excel = st.tabs([
@@ -816,16 +1056,16 @@ def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="
     with tab_smart:
         groq_key = _discover_groq_key()
         ai_badge = " الذكاء الاصطناعي (Groq) متصل وجاهز" if groq_key else " المحلل الفوري الذكي جاهز"
-        st.caption(f"{ai_badge} | يدعم الأرقام العربية (-) وأرقام حوادث أبشر (600...)")
+        st.caption(f"{ai_badge} | يفصل المواقع المكتوبة بعلامة ( / ) تلقائياً ويدعم أرقام أبشر (600...)")
 
-        st.markdown("##### . لصق رسالة التكميل أو بلاغ الوردية (تعبئة وحفظ تلقائي)")
+        st.markdown('<div class="ra-sec-title">. لصق رسالة التكميل أو بلاغ الوردية (تعبئة وحفظ تلقائي)</div>', unsafe_allow_html=True)
         ai_col1, ai_col2 = st.columns([3, 1])
         with ai_col2:
             paste_date = st.date_input("تاريخ التكميل / الحوادث", value=date.today(), key="ra_paste_date")
         with ai_col1:
             raw_shift_msg = st.text_area(
                 "الصق رسالة الواتساب أو التكميل هنا كما هي:",
-                placeholder="مثال: الحزام الجنوبي  تلفيات طرفين، وحادث إصابة طريق الأمير سلطان رقم 6003587612 مصابين  سائقين ...",
+                placeholder="مثال: الحزام الجنوبي / الحنبكة  تلفيات، وحادث إصابة طريق الأمير سلطان رقم 6003587612 مصابين ...",
                 height=95,
                 key="ra_shift_msg"
             )
@@ -842,36 +1082,38 @@ def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="
                 if not extracted_items:
                     extracted_items = _parse_with_smart_regex(raw_shift_msg, paste_date, roads_list)
 
+                expanded_batch = []
                 for idx_i, it in enumerate(extracted_items):
                     ab_token = to_en_digits(it.get("absher_fatal") or it.get("absher_injury") or it.get("absher_damage") or "")
-                    it["uid"] = f"ai_{ab_token}" if ab_token else f"ai_{paste_date}_{idx_i}_{abs(hash(raw_shift_msg + str(idx_i))) % 100000}"
+                    it["uid"] = f"ai_{ab_token}_{idx_i}" if ab_token else f"ai_{paste_date}_{idx_i}_{abs(hash(raw_shift_msg + str(idx_i))) % 100000}"
                     it["road_allocated"] = True
                     it["source"] = engine_used
+                    expanded_batch.extend(expand_record_by_slash(it, roads_list))
 
-                add_c, upd_c, skp_c = upsert_records(db_path, extracted_items)
+                add_c, upd_c, skp_c = upsert_records(db_path, expanded_batch)
                 st.success(f" تم الفرز والحفظ عبر ({engine_used})  أضيف: ({add_c}) | حُدث: ({upd_c}) | تُجنب تكراره: ({skp_c})")
-                st.dataframe(pd.DataFrame(extracted_items)[["date", "road", "damages", "injury_acc", "injured", "fatal_acc", "deaths", "fatal_injured", "drivers", "absher_injury", "absher_fatal"]], use_container_width=True)
+                st.dataframe(pd.DataFrame(expanded_batch)[["date", "road", "damages", "injury_acc", "injured", "fatal_acc", "deaths", "fatal_injured", "drivers", "absher_injury", "absher_fatal"]], use_container_width=True)
 
-        st.markdown("---")
-        st.markdown("##### . الرصد السريع بضغطة واحدة (للمناوب من الجوال)")
+        st.markdown('<div class="ra-sec-title">. الرصد السريع بضغطة واحدة (للمناوب من الجوال)</div>', unsafe_allow_html=True)
         q_c1, q_c2, q_c3 = st.columns([2, 1, 1])
         with q_c1:
-            road_opts = roads_list + ["موقع آخر (كتابة يدوية)"]
+            road_opts = roads_list + ["موقع آخر أو أكثر (يفصل بعلامة /)"]
             q_road_sel = st.selectbox("الموقع / الطريق", road_opts, key="ra_quick_road")
             q_road_manual = ""
-            if q_road_sel == "موقع آخر (كتابة يدوية)":
-                q_road_manual = st.text_input("اكتب اسم الموقع", key="ra_quick_road_manual")
+            if q_road_sel == "موقع آخر أو أكثر (يفصل بعلامة /)":
+                q_road_manual = st.text_input("اكتب اسم الموقع (إذا كتبت موقعين بينهما / سيتم فصلهما تلقائياً)", key="ra_quick_road_manual")
         with q_c2:
             q_date = st.date_input("التاريخ", value=date.today(), key="ra_quick_date")
         with q_c3:
             q_absher = st.text_input("رقم أبشر (600...) اختياري للتلفيات", key="ra_quick_absher")
 
-        final_q_road = q_road_manual.strip() if q_road_sel == "موقع آخر (كتابة يدوية)" else q_road_sel
+        final_q_road = q_road_manual.strip() if q_road_sel == "موقع آخر أو أكثر (يفصل بعلامة /)" else q_road_sel
 
         b1, b2 = st.columns(2)
         with b1:
             if st.button(" +1 حادث تلفيات سريع (سائقَين)", use_container_width=True, key="ra_btn_plus1_dmg"):
-                if not final_q_road:
+                split_q = split_and_canonicalize_roads(final_q_road, roads_list)
+                if not split_q:
                     st.error("حدد اسم الموقع أولاً.")
                 else:
                     ab_clean = to_en_digits(q_absher)
@@ -879,17 +1121,17 @@ def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="
                     add_c, _, skp_c = upsert_records(db_path, [{
                         "uid": uid_val,
                         "date": str(q_date),
-                        "road": final_q_road,
+                        "road": " / ".join(split_q),
                         "road_allocated": True,
-                        "damages": 1,
-                        "drivers": 2,
+                        "damages": len(split_q),
+                        "drivers": len(split_q) * 2,
                         "absher_damage": ab_clean,
                         "source": "رصد سريع (+1)",
                     }])
                     if skp_c:
                         st.warning(f"رقم الحادث ({ab_clean}) مسجل مسبقاً.")
                     else:
-                        st.success(f" سُجل حادث تلفيات على ({final_q_road})  عدد السائقين: 2")
+                        st.success(f" سُجل حادث تلفيات على ({' ، '.join(split_q)})")
         with b2:
             with st.expander(" /  تسجيل حادث إصابات أو وفاة بالتفصيل"):
                 with st.form("ra_serious_form", clear_on_submit=True):
@@ -906,16 +1148,17 @@ def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="
 
                     if st.form_submit_button(" حفظ حادث الإصابة / الوفاة"):
                         ab_s = to_en_digits(s_absher)
+                        split_q = split_and_canonicalize_roads(final_q_road, roads_list)
                         if not ab_s:
                             st.error("يرجى إدخال رقم الحادث المرصود في أبشر.")
-                        elif not final_q_road:
+                        elif not split_q:
                             st.error("يرجى تحديد الطريق / الموقع.")
                         else:
                             is_fatal = (s_kind == "وفاة" or int(s_deaths) > 0)
                             rec_s = {
                                 "uid": f"absher_{ab_s}",
                                 "date": str(q_date),
-                                "road": final_q_road,
+                                "road": " / ".join(split_q),
                                 "road_allocated": True,
                                 "damages": 0,
                                 "injury_acc": 0 if is_fatal else 1,
@@ -933,209 +1176,258 @@ def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="
                             if skp_s:
                                 st.warning(f" رقم أبشر ({ab_s}) محفوظ مسبقاً، لم يتم تكراره.")
                             else:
-                                st.success(f" تم حفظ حادث ({'وفاة' if is_fatal else 'إصابات'}) رقم ({ab_s}) على ({final_q_road}).")
+                                st.success(f" تم حفظ حادث ({'وفاة' if is_fatal else 'إصابات'}) رقم ({ab_s}) على ({' ، '.join(split_q)}).")
 
     # ------------------------------------------------------------------
     # التبويب الثاني: استعلام طريق فوري لمدير إدارة مرور جازان
     # ------------------------------------------------------------------
     with tab_director:
         records = load_all_records(db_path)
-        if not records:
-            st.info("لا توجد بيانات محفوظة بعد. ارفع ملف الإكسل الحالي من التبويب الرابع أو ارصد حادثاً للبدء.")
-        else:
-            df = pd.DataFrame(records)
+        roads_list = get_roads_list(db_path)
+
+        df = pd.DataFrame(records) if records else pd.DataFrame(columns=[
+            "uid", "date", "road", "extra_roads", "road_allocated", "damages",
+            "injury_acc", "injured", "fatal_acc", "deaths", "fatal_injured",
+            "drivers", "absher_damage", "absher_injury", "absher_fatal", "source", "notes"
+        ])
+        if not df.empty:
             df["date_dt"] = pd.to_datetime(df["date"], errors="coerce").dt.date
+        else:
+            df["date_dt"] = pd.Series(dtype="object")
 
-            alloc_roads = sorted(df[df["road_allocated"] == True]["road"].dropna().unique().tolist())
-            ordered_roads = ["جميع الطرق والمواقع (شامل المحافظة)"] + [r for r in roads_list if r in alloc_roads] + [r for r in alloc_roads if r not in roads_list]
-
-            fc1, fc2 = st.columns([2, 2])
-            with fc1:
-                sel_q_road = st.selectbox("اختر الطريق المطلوب من مدير الإدارة", ordered_roads, key="ra_dir_road")
-            with fc2:
-                dir_period = st.radio(
-                    "الفترة",
-                    ["اليوم", "هذا الشهر", "هذا العام", "فترة محددة", "كامل السجل"],
-                    horizontal=True,
-                    key="ra_dir_period"
-                )
-
-            today_d = date.today()
-            if dir_period == "اليوم":
-                d_from, d_to = today_d, today_d
-            elif dir_period == "هذا الشهر":
-                d_from = date(today_d.year, today_d.month, 1)
-                d_to = today_d
-            elif dir_period == "هذا العام":
-                d_from = date(today_d.year, 1, 1)
-                d_to = today_d
-            elif dir_period == "فترة محددة":
-                dc1, dc2 = st.columns(2)
-                with dc1:
-                    d_from = st.date_input("من تاريخ", value=date(today_d.year, 1, 1), key="ra_dir_from")
-                with dc2:
-                    d_to = st.date_input("إلى تاريخ", value=today_d, key="ra_dir_to")
-            else:
-                d_from = df["date_dt"].min() or today_d
-                d_to = df["date_dt"].max() or today_d
-
-            mask = (df["date_dt"] >= d_from) & (df["date_dt"] <= d_to)
-            if sel_q_road != "جميع الطرق والمواقع (شامل المحافظة)":
-                mask = mask & (df["road"] == sel_q_road)
-
-            sub = df[mask].sort_values(by="date", ascending=False)
-
-            tot_dmg = int(sub["damages"].sum())
-            tot_inj_acc = int(sub["injury_acc"].sum())
-            tot_injured = int(sub["injured"].sum())
-            tot_fat_acc = int(sub["fatal_acc"].sum())
-            tot_deaths = int(sub["deaths"].sum())
-            tot_fat_inj = int(sub["fatal_injured"].sum())
-            tot_drivers = int(sub["drivers"].sum())
-            tot_all_acc = tot_dmg + tot_inj_acc + tot_fat_acc
-
-            def _collect_ids(col_name):
-                vals = [str(v).strip() for v in sub[col_name].tolist() if str(v).strip()]
-                return " - ".join(dict.fromkeys(vals)) if vals else "لا يوجد"
-
-            def _collect_roads(filter_col):
-                sub_r = sub[(sub[filter_col] > 0) & (sub["road_allocated"] == True)]["road"].unique().tolist()
-                if sub_r:
-                    return " ، ".join(sub_r)
-                return sel_q_road if sel_q_road != "جميع الطرق والمواقع (شامل المحافظة)" else "متفرقة بالمحافظة"
-
-            dmg_absher = _collect_ids("absher_damage")
-            inj_absher = _collect_ids("absher_injury")
-            fat_absher = _collect_ids("absher_fatal")
-
-            dmg_roads_str = _collect_roads("damages")
-            inj_roads_str = _collect_roads("injury_acc")
-            fat_roads_str = _collect_roads("fatal_acc")
-
-            fatal_rows = sub[sub["fatal_acc"] > 0]
-            fatal_lines = []
-            for _, f_r in fatal_rows.iterrows():
-                fatal_lines.append(
-                    f" حادث وفاة رقم أبشر ({f_r['absher_fatal'] or 'غير مدون'}) | التاريخ: {f_r['date']} | "
-                    f"الطريق: {f_r['road']} | المتوفين: ({int(f_r['deaths'])}) | المصابين في نفس الحادث: ({int(f_r['fatal_injured'])})"
-                )
-            fatal_breakdown = "\n".join(fatal_lines) if fatal_lines else "لا توجد حوادث وفيات في هذه الفترة"
-
-            inj_rows = sub[sub["injury_acc"] > 0]
-            inj_lines = []
-            for _, i_r in inj_rows.iterrows():
-                inj_lines.append(
-                    f" حادث إصابة رقم أبشر ({i_r['absher_injury'] or 'غير مدون'}) | التاريخ: {i_r['date']} | "
-                    f"الطريق: {i_r['road']} | عدد المصابين: ({int(i_r['injured'])})"
-                )
-
-            st.markdown(f"""
-            <div class="ra-box">
-                <h4 style="color:#14532d; margin-top:0;">إحصائية الحوادث المرورية  {html.escape(sel_q_road)}</h4>
-                <p class="ra-gold">الفترة من: {d_from} إلى: {d_to} | إجمالي الحوادث: ({tot_all_acc}) | إجمالي السائقين: ({tot_drivers})</p>
-                <hr style="border-color:#c5a059;">
-                <p><b>. حوادث التلفيات:</b> ({tot_dmg}) حادث | <b>الطريق:</b> {html.escape(dmg_roads_str)}<br>
-                <span>أرقام الحوادث في نظام أبشر: <b>{html.escape(dmg_absher)}</b></span></p>
-                <p><b>. حوادث الإصابات:</b> ({tot_inj_acc}) حادث | <b>عدد المصابين:</b> ({tot_injured}) مصاب | <b>الطريق:</b> {html.escape(inj_roads_str)}<br>
-                <span>أرقام الحوادث في نظام أبشر: <b>{html.escape(inj_absher)}</b></span></p>
-                <p><b>. حوادث الوفيات:</b> ({tot_fat_acc}) حادث | <b>عدد المتوفين:</b> ({tot_deaths}) متوفى | <b>عدد المصابين في حوادث الوفيات:</b> ({tot_fat_inj}) مصاب | <b>الطريق:</b> {html.escape(fat_roads_str)}<br>
-                <span>أرقام الحوادث في نظام أبشر: <b>{html.escape(fat_absher)}</b></span></p>
-            </div>
-            """, unsafe_allow_html=True)
-
-            if fatal_lines:
-                st.markdown("**تفصيل حوادث الوفيات (كل حادث بعدد متوفيه ومصابيه ورقم أبشر):**")
-                for fl in fatal_lines:
-                    st.write(fl)
-            if inj_lines:
-                with st.expander(f"عرض تفصيل حوادث الإصابات ({len(inj_lines)} قيد)"):
-                    for il in inj_lines:
-                        st.write(il)
-
-            director_msg = (
-                f"إحصائية الحوادث المرورية - قسم مرور محافظة العارضة\n"
-                f"الطريق / النطاق: {sel_q_road}\n"
-                f"الفترة: من {d_from} إلى {d_to} | إجمالي الحوادث: ({tot_all_acc}) | عدد السائقين: ({tot_drivers})\n"
-                f"----------------------------------------\n"
-                f"1) حوادث التلفيات: ({tot_dmg})\n"
-                f"   - الطريق: {dmg_roads_str}\n"
-                f"   - أرقام أبشر: [{dmg_absher}]\n\n"
-                f"2) حوادث الإصابات: ({tot_inj_acc})\n"
-                f"   - الطريق: {inj_roads_str}\n"
-                f"   - عدد المصابين: ({tot_injured})\n"
-                f"   - أرقام أبشر: [{inj_absher}]\n\n"
-                f"3) حوادث الوفيات: ({tot_fat_acc})\n"
-                f"   - الطريق: {fat_roads_str}\n"
-                f"   - عدد المتوفين: ({tot_deaths}) | عدد المصابين في الحادث: ({tot_fat_inj})\n"
-                f"   - أرقام أبشر: [{fat_absher}]\n"
-                f"----------------------------------------\n"
-                f"تفصيل حوادث الوفيات:\n{fatal_breakdown}"
+        fc1, fc2 = st.columns([2, 2])
+        with fc2:
+            dir_period = st.radio(
+                "الفترة",
+                ["اليوم", "هذا الشهر", "هذا العام", "فترة محددة", "كامل السجل"],
+                index=4 if not df.empty else 0,
+                horizontal=True,
+                key="ra_dir_period"
             )
-            st.markdown("** بيان رسمي جاهز للنسخ والإرسال لمدير الإدارة (اضغط أيقونة النسخ أعلى المربع):**")
-            st.code(director_msg, language=None)
 
-            with st.expander(" طباعة كشف رسمي A4 لمدير الإدارة (خلفية بيضاء بهوية أخضر وذهبي)"):
-                detail_rows_html = ""
-                serious_or_alloc = sub[sub["road_allocated"] == True]
-                for idx_r, (_, r_it) in enumerate(serious_or_alloc.iterrows(), start=1):
-                    ab_combined = " | ".join([x for x in (r_it["absher_fatal"], r_it["absher_injury"], r_it["absher_damage"]) if x]) or ""
-                    detail_rows_html += (
-                        f"<tr><td>{idx_r}</td><td>{html.escape(str(r_it['date']))}</td>"
-                        f"<td>{html.escape(str(r_it['road']))}</td>"
-                        f"<td>{int(r_it['damages'])}</td>"
-                        f"<td>{int(r_it['injury_acc'])} ({int(r_it['injured'])} مصاب)</td>"
-                        f"<td>{int(r_it['fatal_acc'])} ({int(r_it['deaths'])} متوفى / {int(r_it['fatal_injured'])} مصاب)</td>"
-                        f"<td>{int(r_it['drivers'])}</td>"
-                        f"<td><b>{html.escape(ab_combined)}</b></td></tr>"
-                    )
-                if not detail_rows_html:
-                    detail_rows_html = "<tr><td colspan='8'>لا توجد حوادث مفصلة مسجلة لهذا النطاق</td></tr>"
+        today_d = date.today()
+        if dir_period == "اليوم":
+            d_from, d_to = today_d, today_d
+        elif dir_period == "هذا الشهر":
+            d_from = date(today_d.year, today_d.month, 1)
+            d_to = today_d
+        elif dir_period == "هذا العام":
+            d_from = date(today_d.year, 1, 1)
+            d_to = today_d
+        elif dir_period == "فترة محددة":
+            dc1, dc2 = st.columns(2)
+            with dc1:
+                d_from = st.date_input("من تاريخ", value=date(today_d.year, 1, 1), key="ra_dir_from")
+            with dc2:
+                d_to = st.date_input("إلى تاريخ", value=today_d, key="ra_dir_to")
+        else:
+            d_from = (df["date_dt"].dropna().min() if not df.empty and not df["date_dt"].dropna().empty else today_d)
+            d_to = (df["date_dt"].dropna().max() if not df.empty and not df["date_dt"].dropna().empty else today_d)
 
-                a4_html = f"""
-                <div dir="rtl" style="font-family: Tahoma, Arial, sans-serif; background:#FFFFFF; color:#111; padding:18px; border:2px solid #14532d; border-top:6px solid #c5a059;">
-                    <style>
-                        @media print {{ .no-print {{ display:none !important; }} body {{ background:#FFFFFF !important; }} }}
-                        table.pt {{ width:100%; border-collapse:collapse; margin-top:12px; font-size:12.5px; }}
-                        table.pt th {{ background:#FFFFFF; color:#14532d; border:1.5px solid #14532d; border-bottom:3px solid #c5a059; padding:6px; }}
-                        table.pt td {{ border:1px solid #777; padding:5px; text-align:center; }}
-                    </style>
-                    <div class="no-print" style="text-align:left; margin-bottom:8px;">
-                        <button onclick="window.print()" style="background:#14532d; color:#fff; border:2px solid #c5a059; padding:7px 16px; border-radius:6px; cursor:pointer; font-weight:bold;">
-                             طباعة تقرير الطريق (A4)
-                        </button>
-                    </div>
-                    <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #c5a059; padding-bottom:10px;">
-                        <div style="line-height:1.6; font-weight:bold; color:#14532d; font-size:13.5px;">
-                            المملكة العربية السعودية<br>وزارة الداخلية - الأمن العام<br>إدارة مرور منطقة جازان<br>قسم مرور محافظة العارضة - وحدة الحوادث
-                        </div>
-                        <div style="text-align:center;">
-                            <h3 style="margin:0; color:#14532d;">إحصائية الحوادث المرورية المرصودة في نظام أبشر</h3>
-                            <p style="margin:5px 0 0 0; color:#9a7b2c; font-weight:bold;">الطريق: {html.escape(sel_q_road)} | من {d_from} إلى {d_to}</p>
-                        </div>
-                    </div>
-                    <table class="pt">
-                        <thead>
-                            <tr><th>الفئة</th><th>عدد الحوادث</th><th>الطريق</th><th>التفصيل البشري</th><th>أرقام الحوادث في أبشر</th></tr>
-                        </thead>
-                        <tbody>
-                            <tr><td><b>حوادث التلفيات</b></td><td>{tot_dmg}</td><td>{html.escape(dmg_roads_str)}</td><td></td><td>{html.escape(dmg_absher)}</td></tr>
-                            <tr><td><b>حوادث الإصابات</b></td><td>{tot_inj_acc}</td><td>{html.escape(inj_roads_str)}</td><td>المصابين: ({tot_injured})</td><td>{html.escape(inj_absher)}</td></tr>
-                            <tr><td><b>حوادث الوفيات</b></td><td>{tot_fat_acc}</td><td>{html.escape(fat_roads_str)}</td><td>المتوفين: ({tot_deaths}) | المصابين بالحادث: ({tot_fat_inj})</td><td>{html.escape(fat_absher)}</td></tr>
-                        </tbody>
-                    </table>
-                    <h4 style="color:#14532d; margin:14px 0 4px 0;">بيان الحوادث التفصيلي (إجمالي السائقين: {tot_drivers}):</h4>
-                    <table class="pt">
-                        <thead>
-                            <tr><th>م</th><th>التاريخ</th><th>الطريق</th><th>التلفيات</th><th>الإصابات</th><th>الوفيات</th><th>السائقين</th><th>رقم الحادث (أبشر)</th></tr>
-                        </thead>
-                        <tbody>{detail_rows_html}</tbody>
-                    </table>
+        period_df = df[(df["date_dt"] >= d_from) & (df["date_dt"] <= d_to)] if not df.empty else df
+
+        # بناء قائمة شاملة دائماً لجميع الطرق المعتمدة والمستوردة بدون إخفاء أي اسم وبدون علامة /
+        all_clean_roads = []
+        for r_item in roads_list:
+            for sp in split_and_canonicalize_roads(r_item, roads_list):
+                if sp not in all_clean_roads:
+                    all_clean_roads.append(sp)
+        if not df.empty:
+            for _, r_row in df[df["road_allocated"] == True].iterrows():
+                for sp in split_and_canonicalize_roads(r_row.get("road", ""), all_clean_roads):
+                    if sp not in all_clean_roads:
+                        all_clean_roads.append(sp)
+                for er in (r_row.get("extra_roads") or []):
+                    for sp in split_and_canonicalize_roads(er, all_clean_roads):
+                        if sp not in all_clean_roads:
+                            all_clean_roads.append(sp)
+
+        road_counts = {}
+        for rn in all_clean_roads:
+            if period_df.empty:
+                road_counts[rn] = 0
+            else:
+                m_rn = (period_df["road"] == rn) | period_df["extra_roads"].apply(lambda lst: isinstance(lst, list) and rn in lst)
+                sub_rn = period_df[m_rn]
+                road_counts[rn] = int(sub_rn["damages"].sum() + sub_rn["injury_acc"].sum() + sub_rn["fatal_acc"].sum())
+
+        sorted_roads = sorted(all_clean_roads, key=lambda r: (-road_counts.get(r, 0), all_clean_roads.index(r)))
+        ALL_LABEL = "جميع الطرق والمواقع (شامل المحافظة)"
+        ordered_roads = [ALL_LABEL] + sorted_roads
+        all_period_total = int(period_df["damages"].sum() + period_df["injury_acc"].sum() + period_df["fatal_acc"].sum()) if not period_df.empty else 0
+
+        with fc1:
+            sel_q_road = st.selectbox(
+                "اختر الطريق المطلوب من مدير الإدارة",
+                ordered_roads,
+                format_func=lambda r: f"{r}    ({all_period_total} حادث)" if r == ALL_LABEL else f"{r}    ({road_counts.get(r, 0)})",
+                key="ra_dir_road"
+            )
+
+        if sel_q_road == ALL_LABEL:
+            sub = period_df.sort_values(by="date", ascending=False) if not period_df.empty else period_df
+        else:
+            if not period_df.empty:
+                m_sel = (period_df["road"] == sel_q_road) | period_df["extra_roads"].apply(lambda lst: isinstance(lst, list) and sel_q_road in lst)
+                sub = period_df[m_sel].sort_values(by="date", ascending=False)
+            else:
+                sub = period_df
+
+        tot_dmg = int(sub["damages"].sum()) if not sub.empty else 0
+        tot_inj_acc = int(sub["injury_acc"].sum()) if not sub.empty else 0
+        tot_injured = int(sub["injured"].sum()) if not sub.empty else 0
+        tot_fat_acc = int(sub["fatal_acc"].sum()) if not sub.empty else 0
+        tot_deaths = int(sub["deaths"].sum()) if not sub.empty else 0
+        tot_fat_inj = int(sub["fatal_injured"].sum()) if not sub.empty else 0
+        tot_drivers = int(sub["drivers"].sum()) if not sub.empty else 0
+        tot_all_acc = tot_dmg + tot_inj_acc + tot_fat_acc
+
+        def _collect_ids(col_name):
+            if sub.empty:
+                return "لا يوجد"
+            vals = [str(v).strip() for v in sub[col_name].tolist() if str(v).strip()]
+            return " - ".join(dict.fromkeys(vals)) if vals else "لا يوجد"
+
+        def _collect_roads(filter_col):
+            if sel_q_road != ALL_LABEL:
+                return sel_q_road
+            if sub.empty:
+                return ""
+            sub_r = sub[(sub[filter_col] > 0) & (sub["road_allocated"] == True)]["road"].unique().tolist()
+            return " ، ".join(sub_r) if sub_r else "متفرقة بالمحافظة"
+
+        dmg_absher = _collect_ids("absher_damage")
+        inj_absher = _collect_ids("absher_injury")
+        fat_absher = _collect_ids("absher_fatal")
+
+        dmg_roads_str = _collect_roads("damages")
+        inj_roads_str = _collect_roads("injury_acc")
+        fat_roads_str = _collect_roads("fatal_acc")
+
+        fatal_rows = sub[sub["fatal_acc"] > 0] if not sub.empty else pd.DataFrame()
+        fatal_lines = []
+        for _, f_r in fatal_rows.iterrows():
+            fatal_lines.append(
+                f" حادث وفاة رقم أبشر ({f_r['absher_fatal'] or 'غير مدون'}) | التاريخ: {f_r['date']} | "
+                f"الطريق: {f_r['road']} | المتوفين: ({int(f_r['deaths'])}) | المصابين في نفس الحادث: ({int(f_r['fatal_injured'])})"
+            )
+        fatal_breakdown = "\n".join(fatal_lines) if fatal_lines else "لا توجد حوادث وفيات في هذه الفترة"
+
+        inj_rows = sub[sub["injury_acc"] > 0] if not sub.empty else pd.DataFrame()
+        inj_lines = []
+        for _, i_r in inj_rows.iterrows():
+            inj_lines.append(
+                f" حادث إصابة رقم أبشر ({i_r['absher_injury'] or 'غير مدون'}) | التاريخ: {i_r['date']} | "
+                f"الطريق: {i_r['road']} | عدد المصابين: ({int(i_r['injured'])})"
+            )
+
+        st.markdown(f"""
+        <div class="ra-box">
+            <h4 style="color:#14532d; margin-top:0;">إحصائية الحوادث المرورية  {html.escape(sel_q_road)}</h4>
+            <p class="ra-gold">الفترة من: {d_from} إلى: {d_to} | إجمالي الحوادث: ({tot_all_acc}) | إجمالي السائقين: ({tot_drivers})</p>
+            <hr style="border-color:#c5a059;">
+            <p><b>. حوادث التلفيات:</b> ({tot_dmg}) حادث | <b>الطريق:</b> {html.escape(dmg_roads_str)}<br>
+            <span>أرقام الحوادث في نظام أبشر: <b>{html.escape(dmg_absher)}</b></span></p>
+            <p><b>. حوادث الإصابات:</b> ({tot_inj_acc}) حادث | <b>عدد المصابين:</b> ({tot_injured}) مصاب | <b>الطريق:</b> {html.escape(inj_roads_str)}<br>
+            <span>أرقام الحوادث في نظام أبشر: <b>{html.escape(inj_absher)}</b></span></p>
+            <p><b>. حوادث الوفيات:</b> ({tot_fat_acc}) حادث | <b>عدد المتوفين:</b> ({tot_deaths}) متوفى | <b>عدد المصابين في حوادث الوفيات:</b> ({tot_fat_inj}) مصاب | <b>الطريق:</b> {html.escape(fat_roads_str)}<br>
+            <span>أرقام الحوادث في نظام أبشر: <b>{html.escape(fat_absher)}</b></span></p>
+        </div>
+        """, unsafe_allow_html=True)
+
+        if fatal_lines:
+            st.markdown("**تفصيل حوادث الوفيات (كل حادث بعدد متوفيه ومصابيه ورقم أبشر):**")
+            for fl in fatal_lines:
+                st.write(fl)
+        if inj_lines:
+            with st.expander(f"عرض تفصيل حوادث الإصابات ({len(inj_lines)} قيد)"):
+                for il in inj_lines:
+                    st.write(il)
+
+        director_msg = (
+            f"إحصائية الحوادث المرورية - قسم مرور محافظة العارضة\n"
+            f"الطريق / النطاق: {sel_q_road}\n"
+            f"الفترة: من {d_from} إلى {d_to} | إجمالي الحوادث: ({tot_all_acc}) | عدد السائقين: ({tot_drivers})\n"
+            f"----------------------------------------\n"
+            f"1) حوادث التلفيات: ({tot_dmg})\n"
+            f"   - الطريق: {dmg_roads_str}\n"
+            f"   - أرقام أبشر: [{dmg_absher}]\n\n"
+            f"2) حوادث الإصابات: ({tot_inj_acc})\n"
+            f"   - الطريق: {inj_roads_str}\n"
+            f"   - عدد المصابين: ({tot_injured})\n"
+            f"   - أرقام أبشر: [{inj_absher}]\n\n"
+            f"3) حوادث الوفيات: ({tot_fat_acc})\n"
+            f"   - الطريق: {fat_roads_str}\n"
+            f"   - عدد المتوفين: ({tot_deaths}) | عدد المصابين في الحادث: ({tot_fat_inj})\n"
+            f"   - أرقام أبشر: [{fat_absher}]\n"
+            f"----------------------------------------\n"
+            f"تفصيل حوادث الوفيات:\n{fatal_breakdown}"
+        )
+        st.markdown("** بيان رسمي جاهز للنسخ والإرسال لمدير الإدارة (اضغط أيقونة النسخ أعلى المربع):**")
+        st.code(director_msg, language=None)
+
+        with st.expander(" طباعة كشف رسمي A4 لمدير الإدارة (خلفية بيضاء بهوية أخضر وذهبي)"):
+            detail_rows_html = ""
+            serious_or_alloc = sub[sub["road_allocated"] == True] if not sub.empty else pd.DataFrame()
+            for idx_r, (_, r_it) in enumerate(serious_or_alloc.iterrows(), start=1):
+                ab_combined = " | ".join([x for x in (r_it["absher_fatal"], r_it["absher_injury"], r_it["absher_damage"]) if x]) or ""
+                detail_rows_html += (
+                    f"<tr><td>{idx_r}</td><td>{html.escape(str(r_it['date']))}</td>"
+                    f"<td>{html.escape(str(r_it['road']))}</td>"
+                    f"<td>{int(r_it['damages'])}</td>"
+                    f"<td>{int(r_it['injury_acc'])} ({int(r_it['injured'])} مصاب)</td>"
+                    f"<td>{int(r_it['fatal_acc'])} ({int(r_it['deaths'])} متوفى / {int(r_it['fatal_injured'])} مصاب)</td>"
+                    f"<td>{int(r_it['drivers'])}</td>"
+                    f"<td><b>{html.escape(ab_combined)}</b></td></tr>"
+                )
+            if not detail_rows_html:
+                detail_rows_html = "<tr><td colspan='8'>لا توجد حوادث مفصلة مسجلة لهذا النطاق في الفترة المحددة</td></tr>"
+
+            a4_html = f"""
+            <div dir="rtl" style="font-family: Tahoma, Arial, sans-serif; background:#FFFFFF; color:#111; padding:18px; border:2px solid #14532d; border-top:6px solid #c5a059;">
+                <style>
+                    @media print {{ .no-print {{ display:none !important; }} body {{ background:#FFFFFF !important; }} }}
+                    table.pt {{ width:100%; border-collapse:collapse; margin-top:12px; font-size:12.5px; }}
+                    table.pt th {{ background:#FFFFFF; color:#14532d; border:1.5px solid #14532d; border-bottom:3px solid #c5a059; padding:6px; }}
+                    table.pt td {{ border:1px solid #777; padding:5px; text-align:center; }}
+                </style>
+                <div class="no-print" style="text-align:left; margin-bottom:8px;">
+                    <button onclick="window.print()" style="background:#14532d; color:#fff; border:2px solid #c5a059; padding:7px 16px; border-radius:6px; cursor:pointer; font-weight:bold;">
+                         طباعة تقرير الطريق (A4)
+                    </button>
                 </div>
-                """
-                components.html(a4_html, height=520, scrolling=True)
+                <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #c5a059; padding-bottom:10px;">
+                    <div style="line-height:1.6; font-weight:bold; color:#14532d; font-size:13.5px;">
+                        المملكة العربية السعودية<br>وزارة الداخلية - الأمن العام<br>إدارة مرور منطقة جازان<br>قسم مرور محافظة العارضة - وحدة الحوادث
+                    </div>
+                    <div style="text-align:center;">
+                        <h3 style="margin:0; color:#14532d;">إحصائية الحوادث المرورية المرصودة في نظام أبشر</h3>
+                        <p style="margin:5px 0 0 0; color:#9a7b2c; font-weight:bold;">الطريق: {html.escape(sel_q_road)} | من {d_from} إلى {d_to}</p>
+                    </div>
+                </div>
+                <table class="pt">
+                    <thead>
+                        <tr><th>الفئة</th><th>عدد الحوادث</th><th>الطريق</th><th>التفصيل البشري</th><th>أرقام الحوادث في أبشر</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td><b>حوادث التلفيات</b></td><td>{tot_dmg}</td><td>{html.escape(dmg_roads_str)}</td><td></td><td>{html.escape(dmg_absher)}</td></tr>
+                        <tr><td><b>حوادث الإصابات</b></td><td>{tot_inj_acc}</td><td>{html.escape(inj_roads_str)}</td><td>المصابين: ({tot_injured})</td><td>{html.escape(inj_absher)}</td></tr>
+                        <tr><td><b>حوادث الوفيات</b></td><td>{tot_fat_acc}</td><td>{html.escape(fat_roads_str)}</td><td>المتوفين: ({tot_deaths}) | المصابين بالحادث: ({tot_fat_inj})</td><td>{html.escape(fat_absher)}</td></tr>
+                    </tbody>
+                </table>
+                <h4 style="color:#14532d; margin:14px 0 4px 0;">بيان الحوادث التفصيلي (إجمالي السائقين: {tot_drivers}):</h4>
+                <table class="pt">
+                    <thead>
+                        <tr><th>م</th><th>التاريخ</th><th>الطريق</th><th>التلفيات</th><th>الإصابات</th><th>الوفيات</th><th>السائقين</th><th>رقم الحادث (أبشر)</th></tr>
+                    </thead>
+                    <tbody>{detail_rows_html}</tbody>
+                </table>
+            </div>
+            """
+            components.html(a4_html, height=520, scrolling=True)
 
     # ------------------------------------------------------------------
-    # التبويب الثالث: الجدول الشهري (1-31) والأرباع ومقارنة الأعوام (بديل الإكسل)
+    # التبويب الثالث: الجدول الشهري (1-31) والأرباع ومقارنة الأعوام
     # ------------------------------------------------------------------
     with tab_official:
         records = load_all_records(db_path)
@@ -1162,7 +1454,6 @@ def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="
             key="ra_official_view"
         )
 
-        # 1) الكشف الشهري اليومي 1 - 31 مطابق لملف الإكسل
         if view_mode == " الكشف الشهري اليومي (1 - 31)":
             mc1, mc2 = st.columns(2)
             with mc1:
@@ -1176,9 +1467,7 @@ def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="
             month_rows = []
             for d_num in range(1, days_in_mo + 1):
                 d_grp = sub_m[sub_m["day"] == d_num] if not sub_m.empty else pd.DataFrame()
-                locs = []
-                ab_f_list = []
-                ab_i_list = []
+                locs, ab_f_list, ab_i_list = [], [], []
                 if not d_grp.empty:
                     locs = [str(r) for r in d_grp[d_grp["road_allocated"] == True]["road"].unique().tolist() if str(r).strip()]
                     ab_f_list = [str(x) for x in d_grp["absher_fatal"].tolist() if str(x).strip()]
@@ -1203,10 +1492,8 @@ def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="
             tot_row = {c: int(df_m_view[c].sum()) for c in num_cols}
             tot_row.update({"اليوم": "المجموع", "الموقع": "", "رقم حادث الوفاة": "", "رقم حادث الإصابة": ""})
             df_m_full = pd.concat([df_m_view, pd.DataFrame([tot_row])], ignore_index=True)
-
             st.dataframe(df_m_full, use_container_width=True, height=520)
 
-        # 2) إحصاء الأرباع الأربعة
         elif view_mode == " إحصاء الأرباع الأربعة":
             q_yr = st.selectbox("اختر السنة لعرض الأرباع الأربعة", avail_years, key="ra_q_yr")
             sub_y = df_all[df_all["year"] == q_yr] if not df_all.empty else pd.DataFrame()
@@ -1243,16 +1530,12 @@ def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="
 
             df_q_view = pd.DataFrame(q_rows)
             st.dataframe(df_q_view, use_container_width=True, height=580)
-
             xl_bytes, xl_name, xl_mime = _build_clean_excel_bytes(df_q_view, df_q_view, q_yr)
             st.download_button(
                 " تحميل كشف الأرباع كملف Excel نظيف (بدون مراجع خارجية)",
-                data=xl_bytes,
-                file_name=xl_name,
-                mime=xl_mime,
+                data=xl_bytes, file_name=xl_name, mime=xl_mime,
             )
 
-        # 3) مقارنة الأعوام ونسب التغير %
         else:
             baselines = _load_meta(db_path, META_BASELINES_KEY, {})
             all_cmp_years = sorted(set(avail_years) | {int(k) for k in baselines.keys()}, reverse=True)
@@ -1304,8 +1587,7 @@ def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="
                     "الفرق": diff,
                     "نسبة التغير %": pct,
                 })
-            df_cmp = pd.DataFrame(cmp_rows)
-            st.dataframe(df_cmp, use_container_width=True)
+            st.dataframe(pd.DataFrame(cmp_rows), use_container_width=True)
 
             chart_df = pd.DataFrame({
                 f"عام {yr_base}": [t_base[k] for k in ["التلفيات", "حوادث الإصابات", "المصابين", "حوادث الوفيات", "المتوفين"]],
@@ -1341,52 +1623,44 @@ def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="
     # التبويب الرابع: استيراد ملف الإكسل الحالي + إدارة السجل والطرق
     # ------------------------------------------------------------------
     with tab_excel:
-        st.markdown("#####  استيراد ملف الإكسل المعتمد (`إحصاء يومي شهري سنوي العارضة.xlsx`)")
-        st.caption("ارفع ملف الإكسل الخاص بأي سنة (2024، 2025، 2026...) وسيقرأ التطبيق الشهور من يناير إلى ديسمبر وأرقام حوادث أبشر والسائقين والمواقع تلقائياً بدون أي تكرار.")
+        st.markdown('<div class="ra-sec-title"> استيراد ملف الإكسل المعتمد (إحصاء يومي شهري سنوي العارضة.xlsx)</div>', unsafe_allow_html=True)
+        st.caption("ارفع ملف الإكسل من سطح المكتب؛ سيقرأ التطبيق الشهور من يناير إلى ديسمبر ويفصل المواقع المكتوبة بعلامة ( / ) تلقائياً بدون أي تكرار.")
         up_c1, up_c2 = st.columns([3, 1])
         with up_c2:
-            xl_default_yr = st.number_input("سنة الملف (في حال لم تكن مكتوبة بالاسم)", min_value=2020, max_value=2035, value=date.today().year, step=1, key="ra_xl_yr")
+            xl_default_yr = st.number_input("سنة الملف (إذا لم تكن مكتوبة بالاسم)", min_value=2020, max_value=2035, value=2024, step=1, key="ra_xl_yr")
         with up_c1:
             xl_file = st.file_uploader("اختر ملف الإكسل (.xlsx)", type=["xlsx"], key="ra_xl_uploader")
 
         if xl_file is not None and st.button(" بدء استيراد بيانات الإكسل الآن", key="ra_xl_import_btn"):
             try:
                 f_bytes = xl_file.read()
-                parsed_recs, new_roads, months_list = parse_aridah_excel(f_bytes, xl_file.name, int(xl_default_yr))
+                parsed_recs, new_roads, months_list = parse_aridah_excel(f_bytes, xl_file.name, int(xl_default_yr), roads_list)
                 if not parsed_recs:
                     st.warning("لم يتم العثور على صفوف أيام تحتوي على بيانات داخل أوراق الشهور. تأكد من اختيار ملف الإحصاء الصحيح.")
                 else:
                     add_x, upd_x, _ = upsert_records(db_path, parsed_recs)
-                    custom_r = _load_meta(db_path, META_ROADS_KEY, [])
-                    for nr in new_roads:
-                        if nr and nr not in roads_list and nr not in custom_r:
-                            custom_r.append(nr)
-                    _save_meta(db_path, META_ROADS_KEY, custom_r)
+                    _register_discovered_roads(db_path, new_roads)
                     st.success(
                         f" تم استيراد ({len(months_list)}) شهراً بنجاح ({' ، '.join(months_list)})  "
-                        f"سجلات جديدة: ({add_x}) | سجلات محدثة: ({upd_x}) | مواقع مضافة للقائمة: ({len(new_roads)})"
+                        f"سجلات جديدة: ({add_x}) | سجلات محدثة: ({upd_x}) | مواقع مفصولة ومعتمدة: ({len(new_roads)})"
                     )
             except Exception as xl_err:
                 st.error(f"تعذر قراءة الملف: {xl_err}")
 
-        st.markdown("---")
-        st.markdown("#####  إضافة موقع / طريق جديد للقائمة المنسدلة")
+        st.markdown('<div class="ra-sec-title"> إضافة موقع / طريق جديد للقائمة المنسدلة (يدعم الفصل بعلامة /)</div>', unsafe_allow_html=True)
         nr_c1, nr_c2 = st.columns([3, 1])
         with nr_c1:
-            new_rd_txt = st.text_input("اسم الطريق أو الموقع الجديد", key="ra_manage_new_road").strip()
+            new_rd_txt = st.text_input("اسم الطريق أو الموقع الجديد (مثال: طريق العبادل / قرية دبير)", key="ra_manage_new_road").strip()
         with nr_c2:
             st.write("")
-            st.write("")
-            if st.button("إضافة الموقع", key="ra_manage_add_road_btn") and new_rd_txt:
-                custom_r = _load_meta(db_path, META_ROADS_KEY, [])
-                if new_rd_txt not in roads_list:
-                    custom_r.append(new_rd_txt)
-                    _save_meta(db_path, META_ROADS_KEY, custom_r)
-                    st.success(f"تمت إضافة ({new_rd_txt}).")
+            if st.button("إضافة للقائمة", key="ra_manage_add_road_btn") and new_rd_txt:
+                parts_to_add = split_and_canonicalize_roads(new_rd_txt, roads_list)
+                if parts_to_add:
+                    _register_discovered_roads(db_path, parts_to_add)
+                    st.success(f"تمت إضافة: ({' ، '.join(parts_to_add)}) كطرق مستقلة في القائمة.")
                     _rerun()
 
-        st.markdown("---")
-        st.markdown("#####  مراجعة السجل أو حذف قيد خاطئ")
+        st.markdown('<div class="ra-sec-title"> مراجعة السجل أو حذف قيد خاطئ</div>', unsafe_allow_html=True)
         all_recs = load_all_records(db_path)
         if all_recs:
             df_mng = pd.DataFrame(all_recs)
@@ -1397,7 +1671,7 @@ def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="
             )
             del_opts = ["اختر قيداً لحذفه..."] + [
                 f"{r['uid']} | {r['date']} | {r['road']} (تلفيات:{r['damages']} إصابات:{r['injury_acc']} وفيات:{r['fatal_acc']})"
-                for r in all_recs[:200]
+                for r in all_recs[:250]
             ]
             sel_del = st.selectbox("حذف قيد محدد", del_opts, key="ra_del_uid_sel")
             if sel_del != "اختر قيداً لحذفه..." and st.button(" تأكيد حذف القيد المحدد", key="ra_del_uid_btn"):
@@ -1406,4 +1680,3 @@ def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="
                 _save_meta(db_path, META_RECORDS_V2, kept)
                 st.success("تم حذف القيد بنجاح.")
                 _rerun()
-# sync-ts: 2026-12-07 17:57:40
