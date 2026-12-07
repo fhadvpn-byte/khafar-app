@@ -1391,3 +1391,4 @@ def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="
                 _save_meta(db_path, META_RECORDS_V2, kept)
                 st.success("تم حذف القيد بنجاح.")
                 _rerun()
+# sync-ts: 2026-12-07 17:57:40
