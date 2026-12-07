@@ -13057,12 +13057,11 @@ elif st.session_state.nav_tab == "الإحصائيات":
             khafar_cloud_vault.render_vault_status_badge(key_prefix="stats_vault")
         except Exception:
             pass
-        _st_tab_general, _st_tab_roads = st.tabs([" الإحصائيات العامة", " حوادث الطرق (أبشر)"])
+        _st_tab_general, _st_tab_roads = st.tabs([" الإحصائيات العامة", " إحصاء الطرق والأرباع (أبشر)"])
         with _st_tab_general:
             khafar_stats.render_stats_dashboard(
                 archive_records=all_archived,
                 current_officer_name=unit_display,
-                    archive_records=all_archived,
             )
         with _st_tab_roads:
             try:

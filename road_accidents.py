@@ -692,7 +692,7 @@ def _scan_internal_app_records(db_path, archive_records, roads_list) -> list:
 
     def _extract_from_blob(blob_text: str, rec_date: str, src_label: str, uid_seed: str):
         txt_en = to_en_digits(blob_text)
-        ab_list = re.findall(r"\b60\d{7,10}\b", txt_en)
+        ab_list = re.findall(r"\b600\d{6,9}\b", txt_en)
         txt_n = norm_ar(txt_en)
         is_accident = bool(ab_list) or ("حادث" in txt_n and any(w in txt_n for w in ("تلفيات", "اصابه", "مصاب", "وفاه", "متوفي")))
         if not is_accident:
@@ -726,7 +726,7 @@ def _scan_internal_app_records(db_path, archive_records, roads_list) -> list:
                     continue
                 if any(k in t_low for k in ("takmeel", "sair", "accident", "incident", "hawadeth")):
                     rows = conn.execute(f'SELECT * FROM "{t_name}" LIMIT 500').fetchall()
-                    cols = [d[0] for d in conn.execute(f'PRAGMA table_info("{t_name}")').fetchall()]
+                    cols = [d[1] for d in conn.execute(f'PRAGMA table_info("{t_name}")').fetchall()]
                     for r_idx, r_vals in enumerate(rows):
                         row_dict = dict(zip([c[1] if isinstance(c, tuple) and len(c) > 1 else str(c) for c in cols], r_vals))
                         r_date = to_en_digits(row_dict.get("date") or row_dict.get("created_at") or "")
