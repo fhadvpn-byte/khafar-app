@@ -754,27 +754,226 @@ def _build_clean_excel_bytes(df_monthly: pd.DataFrame, df_quarters: pd.DataFrame
 # ================= الواجهة الرئيسية للوحدة =================
 def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="", archive_records=None):
     st.markdown("""
+        <div id="ra-theme-scope" style="display:none;"></div>
         <style>
-        .ra-box {
-            background-color: #FFFFFF;
-            border: 2px solid #14532d;
-            border-top: 6px solid #c5a059;
-            border-radius: 8px;
-            padding: 16px;
-            margin-bottom: 14px;
-            direction: rtl;
-            text-align: right;
-            color: #111111;
+        /* . العناوين والنصوص العامة فوق الخلفية البيضاء */
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) h1,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) h2,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) h3,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) h4,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) h5,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) h6 {
+            color: #14532d !important;
+            -webkit-text-fill-color: #14532d !important;
+            font-weight: 800 !important;
         }
-        .ra-gold { color: #9a7b2c; font-weight: bold; }
-        .ra-kpi {
-            background: #FFFFFF;
-            border: 1.5px solid #14532d;
-            border-right: 5px solid #c5a059;
-            border-radius: 6px;
-            padding: 10px;
-            text-align: center;
-            color: #111111;
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stMarkdownContainer"] p,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stMarkdownContainer"] li,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stMarkdownContainer"] span,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stMarkdownContainer"] strong,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stMarkdownContainer"] b,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stCaptionContainer"],
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stCaptionContainer"] *,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stText"] {
+            color: #111827 !important;
+            -webkit-text-fill-color: #111827 !important;
+            opacity: 1 !important;
+        }
+
+        /* . عناوين الحقول وخيارات الفلترة */
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stWidgetLabel"],
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stWidgetLabel"] *,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) label {
+            color: #14532d !important;
+            -webkit-text-fill-color: #14532d !important;
+            font-weight: 700 !important;
+            opacity: 1 !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stRadio"] div[role="radiogroup"] *,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stCheckbox"] * {
+            color: #111827 !important;
+            -webkit-text-fill-color: #111827 !important;
+            font-weight: 600 !important;
+        }
+
+        /* . مربعات النص والتاريخ والأرقام والقوائم المنسدلة */
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-baseweb="input"],
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-baseweb="base-input"],
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-baseweb="textarea"],
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-baseweb="select"] > div {
+            background: #FFFFFF !important;
+            border: 1.5px solid #14532d !important;
+            border-radius: 8px !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) input,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) textarea,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-baseweb="select"] span,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-baseweb="select"] div {
+            background: transparent !important;
+            color: #111827 !important;
+            -webkit-text-fill-color: #111827 !important;
+            caret-color: #14532d !important;
+            font-weight: 600 !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) input::placeholder,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) textarea::placeholder {
+            color: #6b7280 !important;
+            -webkit-text-fill-color: #6b7280 !important;
+            opacity: 1 !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-baseweb="select"] svg,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stNumberInput"] button svg,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stCode"] button svg {
+            fill: #14532d !important;
+            color: #14532d !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stNumberInput"] button {
+            background: #f0fdf4 !important;
+            color: #14532d !important;
+            border: 1px solid #14532d !important;
+        }
+
+        /* . القوائم المطوية والتنبيهات ومربع النسخ وصندوق رفع الإكسل */
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stExpander"],
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stExpander"] details {
+            background: #FFFFFF !important;
+            border: 1.5px solid #14532d !important;
+            border-radius: 8px !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stExpanderDetails"] {
+            background: #FFFFFF !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stExpander"] summary {
+            background: linear-gradient(135deg, #059669 0%, #14532d 100%) !important;
+            border-radius: 6px !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stExpander"] summary,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stExpander"] summary *,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stExpander"] summary svg {
+            color: #FFFFFF !important;
+            -webkit-text-fill-color: #FFFFFF !important;
+            fill: #FFFFFF !important;
+            font-weight: 700 !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stAlert"] {
+            background: #f0fdf4 !important;
+            border: 1.5px solid #14532d !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stAlert"] * {
+            color: #111827 !important;
+            -webkit-text-fill-color: #111827 !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) pre,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) code {
+            background: #f8fafc !important;
+            color: #111827 !important;
+            -webkit-text-fill-color: #111827 !important;
+            border: 1.5px solid #c5a059 !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stFileUploaderDropzone"] {
+            background: #f8fafc !important;
+            border: 2px dashed #14532d !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stFileUploaderDropzone"] span,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stFileUploaderDropzone"] small,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stFileUploaderDropzone"] div,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stFileUploaderFile"] * {
+            color: #14532d !important;
+            -webkit-text-fill-color: #14532d !important;
+        }
+
+        /* . بطاقة التقرير الرسمي لمدير الإدارة */
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) .ra-box {
+            background: #FFFFFF !important;
+            border: 2px solid #14532d !important;
+            border-top: 6px solid #c5a059 !important;
+            border-radius: 8px !important;
+            padding: 16px !important;
+            margin-bottom: 14px !important;
+            direction: rtl !important;
+            text-align: right !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) .ra-box,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) .ra-box p,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) .ra-box span,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) .ra-box b,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) .ra-box small {
+            color: #111827 !important;
+            -webkit-text-fill-color: #111827 !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) .ra-box .ra-gold {
+            color: #9a7b2c !important;
+            -webkit-text-fill-color: #9a7b2c !important;
+            font-weight: bold !important;
+        }
+
+        /* . تثبيت النص الأبيض داخل الأزرار والتبويبات الخضراء فقط */
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) .stFormSubmitButton > button,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) .stDownloadButton > button,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stFileUploaderDropzone"] button {
+            background: linear-gradient(135deg, #059669 0%, #14532d 100%) !important;
+            border: 1.5px solid #c5a059 !important;
+        }
+
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) button[data-baseweb="tab"],
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) button[data-baseweb="tab"] *,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) .stButton > button,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) .stButton > button *,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) .stFormSubmitButton > button,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) .stFormSubmitButton > button *,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) .stDownloadButton > button,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) .stDownloadButton > button *,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stPopover"] button,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stPopover"] button *,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stPopoverButton"],
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stPopoverButton"] *,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stFileUploaderDropzone"] button,
+        html body .stApp [data-baseweb="tab-panel"]:has(#ra-theme-scope) [data-testid="stFileUploaderDropzone"] button * {
+            color: #FFFFFF !important;
+            -webkit-text-fill-color: #FFFFFF !important;
+        }
+
+        /* . القوائم المنسدلة وتقويم التاريخ المنبثق */
+        html body [data-baseweb="popover"] [data-baseweb="menu"],
+        html body [data-baseweb="popover"] ul[role="listbox"],
+        html body [data-baseweb="popover"] li[role="option"] {
+            background: #FFFFFF !important;
+            color: #111827 !important;
+            -webkit-text-fill-color: #111827 !important;
+        }
+
+        html body [data-baseweb="popover"] li[role="option"] * {
+            color: #111827 !important;
+            -webkit-text-fill-color: #111827 !important;
+        }
+
+        html body [data-baseweb="popover"] li[role="option"]:hover,
+        html body [data-baseweb="popover"] li[role="option"][aria-selected="true"] {
+            background: #dcfce7 !important;
+            color: #14532d !important;
+            -webkit-text-fill-color: #14532d !important;
+        }
+
+        html body [data-baseweb="popover"] [data-baseweb="calendar"],
+        html body [data-baseweb="popover"] [data-baseweb="calendar"] div,
+        html body [data-baseweb="popover"] [data-baseweb="calendar"] button {
+            color: #111827 !important;
         }
         </style>
     """, unsafe_allow_html=True)
