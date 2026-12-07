@@ -20,6 +20,7 @@ META_BASELINES_KEY = "khafar_road_year_baselines_v1"
 
 DEFAULT_ROADS = [
     "الحزام الجنوبي",
+    "طريق عرق",
     "طريق الأمير سلطان",
     "قائم أحمديني",
     "الحنبكة",
@@ -109,6 +110,31 @@ def _save_meta(db_path, key, payload):
     finally:
         conn.close()
 
+EXTENDED_MONTH_MAP = {
+    "يناير": 1, "ينابر": 1, "كانون الثاني": 1,
+    "فبراير": 2, "فبرير": 2, "فيراير": 2, "شباط": 2,
+    "مارس": 3, "اذار": 3,
+    "ابريل": 4, "ابرايل": 4, "نيسان": 4,
+    "مايو": 5, "ماي": 5, "ايار": 5,
+    "يونيو": 6, "يونيه": 6, "حزيران": 6,
+    "يوليو": 7, "يوليه": 7, "تموز": 7,
+    "اغسطس": 8, "اغصطس": 8, "اب": 8,
+    "سبتمبر": 9, "سبتبر": 9, "سبتمير": 9, "ايلول": 9,
+    "اكتوبر": 10, "اكتوير": 10,
+    "نوفمبر": 11, "نوفبر": 11, "نوفمير": 11,
+    "ديسمبر": 12, "ديسمير": 12, "ديسبر": 12,
+}
+
+def _strip_road_notes(s: str) -> str:
+    s = re.sub(r"\([^)]*(?:وفا|اصاب|تلفي|مصاب|متوف)[^)]*\)", " ", s)
+    s = re.sub(r"\b(?:حادث\s*)?(?:وفاه|وفاة|وفيات|اصابه|اصابة|إصابة|إصابات|تلفيات)\b", " ", s)
+    return re.sub(r"\s+", " ", s).strip(" -،,/\\")
+
+def _road_core_key(s: str) -> str:
+    n = norm_ar(_strip_road_notes(s))
+    stripped = re.sub(r"^(?:طريق\s+قريه|طريق\s+مفرق|طريق|شارع|قريه|مفرق|مدخل|مثلث|كوبري)\s+", "", n).strip()
+    return stripped if len(stripped) >= 2 else n
+
 def split_and_canonicalize_roads(raw_road: str, known_roads: list = None) -> list:
     if raw_road is None:
         return []
@@ -116,21 +142,28 @@ def split_and_canonicalize_roads(raw_road: str, known_roads: list = None) -> lis
     if not txt:
         return []
     canon_map = {}
+    core_map = {}
     for kr in (known_roads or DEFAULT_ROADS):
         nk = norm_ar(kr)
+        ck = _road_core_key(kr)
         if nk and nk not in canon_map:
             canon_map[nk] = kr
+        if ck and ck not in core_map:
+            core_map[ck] = kr
 
-    raw_parts = re.split(r"[/\\]+", txt)
+    raw_parts = re.split(r"[/\\\r\n،,+|]+", txt)
     out = []
     for part in raw_parts:
-        p = part.strip().strip("،,.- ")
+        p = _strip_road_notes(part.strip().strip("،,.- "))
         if not p or norm_ar(p).lower() in _IGNORE_ROAD_TOKENS or p.startswith("#"):
             continue
         np = norm_ar(p)
-        final_name = canon_map.get(np, p)
+        cp = _road_core_key(p)
+        final_name = canon_map.get(np) or core_map.get(cp) or p
         if np not in canon_map:
             canon_map[np] = final_name
+        if cp and cp not in core_map:
+            core_map[cp] = final_name
         if final_name not in out:
             out.append(final_name)
     return out
@@ -194,7 +227,7 @@ def _normalize_record(r: dict, known_roads: list = None) -> dict:
     d_str = str(r.get("date", str(date.today())))[:10]
     allocated = bool(r.get("road_allocated", True))
     raw_road = str(r.get("road", "")).strip()
-    if allocated and raw_road and "/" not in raw_road and "\\" not in raw_road:
+    if allocated and raw_road and not re.search(r"[/\\\r\n،,+|]", raw_road):
         c_parts = split_and_canonicalize_roads(raw_road, known_roads)
         road_val = c_parts[0] if c_parts else raw_road
     else:
@@ -234,10 +267,11 @@ def _normalize_record(r: dict, known_roads: list = None) -> dict:
     }
 
 def expand_record_by_slash(raw_rec: dict, known_roads: list = None) -> list:
+    orig_road_text = str(raw_rec.get("road", ""))
     rec = _normalize_record(raw_rec, known_roads)
     if not rec["road_allocated"]:
         return [rec]
-    roads = split_and_canonicalize_roads(rec["road"], known_roads)
+    roads = split_and_canonicalize_roads(orig_road_text, known_roads)
     for er in rec.get("extra_roads", []):
         for ep in split_and_canonicalize_roads(er, known_roads):
             if ep not in roads:
@@ -254,7 +288,6 @@ def expand_record_by_slash(raw_rec: dict, known_roads: list = None) -> list:
     dmg = rec["damages"]
     tot_acc = fat_acc + inj_acc + dmg
 
-    # إذا كان حادثاً واحداً فقط ومكتوباً بتقاطع مثل (طريق أ / طريق ب) يفصل الاسمين في القائمة دون مضاعفة المجموع
     if tot_acc <= 1:
         rec["road"] = roads[0]
         rec["extra_roads"] = roads[1:]
@@ -266,33 +299,37 @@ def expand_record_by_slash(raw_rec: dict, known_roads: list = None) -> list:
     ab_inj = re.findall(r"\d{7,12}", rec["absher_injury"])
     ab_dmg = re.findall(r"\d{7,12}", rec["absher_damage"])
 
-    units = []
-    for i in range(fat_acc):
-        units.append({
-            "damages": 0, "injury_acc": 0, "injured": 0,
-            "fatal_acc": 1,
-            "deaths": _int_part(rec["deaths"], fat_acc, i),
-            "fatal_injured": _int_part(rec["fatal_injured"], fat_acc, i),
-            "absher_damage": "", "absher_injury": "",
-            "absher_fatal": _absher_slice(ab_fat, fat_acc, i),
-        })
-    for i in range(inj_acc):
-        units.append({
-            "damages": 0,
-            "injury_acc": 1,
-            "injured": _int_part(rec["injured"], inj_acc, i),
-            "fatal_acc": 0, "deaths": 0, "fatal_injured": 0,
-            "absher_damage": "",
-            "absher_injury": _absher_slice(ab_inj, inj_acc, i),
-            "absher_fatal": "",
-        })
-    for i in range(dmg):
-        units.append({
-            "damages": 1, "injury_acc": 0, "injured": 0,
-            "fatal_acc": 0, "deaths": 0, "fatal_injured": 0,
-            "absher_damage": _absher_slice(ab_dmg, dmg, i),
-            "absher_injury": "", "absher_fatal": "",
-        })
+    # مطابقة ترتيب الإكسل من اليمين لليسار (إصابات ثم وفيات ثم تلفيات) ما لم يذكر نص الوفاة صراحة مع الطريق الأول
+    first_seg_norm = norm_ar(re.split(r"[/\\\r\n،,+|]+", orig_road_text)[0])
+    fatal_first = ("وفا" in first_seg_norm or "متوف" in first_seg_norm)
+
+    fat_units = [{
+        "damages": 0, "injury_acc": 0, "injured": 0,
+        "fatal_acc": 1,
+        "deaths": _int_part(rec["deaths"], fat_acc, i),
+        "fatal_injured": _int_part(rec["fatal_injured"], fat_acc, i),
+        "absher_damage": "", "absher_injury": "",
+        "absher_fatal": _absher_slice(ab_fat, fat_acc, i),
+    } for i in range(fat_acc)]
+
+    inj_units = [{
+        "damages": 0,
+        "injury_acc": 1,
+        "injured": _int_part(rec["injured"], inj_acc, i),
+        "fatal_acc": 0, "deaths": 0, "fatal_injured": 0,
+        "absher_damage": "",
+        "absher_injury": _absher_slice(ab_inj, inj_acc, i),
+        "absher_fatal": "",
+    } for i in range(inj_acc)]
+
+    dmg_units = [{
+        "damages": 1, "injury_acc": 0, "injured": 0,
+        "fatal_acc": 0, "deaths": 0, "fatal_injured": 0,
+        "absher_damage": _absher_slice(ab_dmg, dmg, i),
+        "absher_injury": "", "absher_fatal": "",
+    } for i in range(dmg)]
+
+    units = (fat_units + inj_units + dmg_units) if fatal_first else (inj_units + fat_units + dmg_units)
 
     grouped = {}
     for idx, u in enumerate(units):
@@ -365,7 +402,7 @@ def load_all_records(db_path) -> list:
     for raw in (recs or []):
         raw_rd = str(raw.get("road", ""))
         expanded = expand_record_by_slash(raw, known_roads)
-        if len(expanded) > 1 or "/" in raw_rd or "\\" in raw_rd or (expanded and expanded[0]["road"] != raw_rd and raw.get("road_allocated", True)):
+        if len(expanded) > 1 or re.search(r"[/\\\r\n،,+|]", raw_rd) or (expanded and expanded[0]["road"] != raw_rd and raw.get("road_allocated", True)):
             migrated = True
         for ex in expanded:
             final_recs.append(ex)
@@ -417,7 +454,7 @@ def upsert_records(db_path, new_items: list) -> tuple:
     _save_meta(db_path, META_RECORDS_V2, merged)
     return added, updated, skipped
 
-# ================= محرك قراءة ملفات الإكسل (.xlsx) =================
+# ================= محرك قراءة ملفات الإكسل (.xlsx) للأعوام 2023-2026 =================
 def _col_letters_to_idx(cell_ref: str) -> int:
     m = re.match(r"([A-Za-z]+)", cell_ref or "")
     if not m:
@@ -468,7 +505,7 @@ def _read_xlsx_pure_python(file_bytes: bytes) -> dict:
         for s_name, xml_path in sheet_entries:
             if not xml_path or xml_path not in names:
                 continue
-            ws_root = ET.fromstring(zf.read("xml_path") if False else zf.read(xml_path))
+            ws_root = ET.fromstring(zf.read(xml_path))
             rows_out = []
             for row_el in ws_root.iter():
                 if not (row_el.tag.endswith("}row") or row_el.tag == "row"):
@@ -531,6 +568,65 @@ def read_excel_workbook_any(file_bytes: bytes) -> dict:
     except Exception:
         return _read_xlsx_pure_python(file_bytes)
 
+def _match_sheet_month(sheet_name: str) -> int:
+    sn = norm_ar(sheet_name)
+    if any(skip_w in sn for skip_w in ("مقارن", "اجمالي", "مجموع")):
+        return 0
+    if sn in EXTENDED_MONTH_MAP:
+        return EXTENDED_MONTH_MAP[sn]
+    for k_m, v_m in EXTENDED_MONTH_MAP.items():
+        if len(k_m) >= 3 and k_m in sn:
+            return v_m
+    m_num = re.match(r"^(?:شهر\s*)?(1[0-2]|0?[1-9])$", sn)
+    if m_num:
+        return int(m_num.group(1))
+    return 0
+
+def detect_workbook_year(file_bytes: bytes, filename: str, fallback_year: int) -> int:
+    base_name = re.sub(r"\.xlsx?$", "", to_en_digits(filename), flags=re.IGNORECASE)
+    m4 = re.search(r"(20[1-3]\d)", base_name)
+    if m4:
+        return int(m4.group(1))
+    m2 = re.search(r"(?:^|[^\d])(2[2-9])(?:[^\d]|$)", base_name)
+    if m2:
+        return 2000 + int(m2.group(1))
+    try:
+        sheets = read_excel_workbook_any(file_bytes)
+        absher_nums = []
+        sheet_years = []
+        for s_name, rows in sheets.items():
+            if not _match_sheet_month(s_name):
+                continue
+            for r in rows[:45]:
+                for cell in r[:14]:
+                    if cell is None:
+                        continue
+                    if isinstance(cell, (datetime, date)):
+                        if 2020 <= cell.year <= date.today().year + 1:
+                            sheet_years.append(cell.year)
+                    else:
+                        cs = to_en_digits(cell)
+                        for ab in re.findall(r"\b(600\d{7})\b", cs):
+                            absher_nums.append(int(ab))
+                        ym = re.search(r"\b(202[0-9])\b", cs)
+                        if ym and int(ym.group(1)) <= date.today().year + 1:
+                            sheet_years.append(int(ym.group(1)))
+        if absher_nums:
+            absher_nums.sort()
+            med = absher_nums[len(absher_nums) // 2]
+            if med < 6002750000:
+                return 2023
+            if med < 6003680000:
+                return 2024
+            if med < 6004350000:
+                return 2025
+            return 2026
+        if sheet_years:
+            return max(sheet_years)
+    except Exception:
+        pass
+    return int(fallback_year)
+
 def _cell_int(row: list, idx: int) -> int:
     if idx < 0 or idx >= len(row) or row[idx] is None:
         return 0
@@ -563,46 +659,35 @@ def _cell_absher(row: list, idx: int) -> str:
     ids = re.findall(r"\d{7,12}", s)
     return " - ".join(ids) if ids else s
 
-def _parse_excel_day(raw_val, default_year: int, month_num: int):
+def _extract_day_num(raw_val) -> int:
     if raw_val is None:
-        return None
-    if isinstance(raw_val, datetime):
-        return raw_val.date()
-    if isinstance(raw_val, date):
-        return raw_val
+        return 0
+    if isinstance(raw_val, (datetime, date)):
+        return int(raw_val.day)
     if isinstance(raw_val, (int, float)):
         num = int(round(raw_val))
         if 38000 <= num <= 55000:
-            return date(1899, 12, 30) + timedelta(days=num)
+            return (date(1899, 12, 30) + timedelta(days=num)).day
         if 1 <= num <= 31:
-            try:
-                return date(default_year, month_num, num)
-            except ValueError:
-                return None
+            return num
     s = to_en_digits(raw_val)
     if not s:
-        return None
+        return 0
     for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%Y/%m/%d", "%d-%m-%Y"):
         try:
-            return datetime.strptime(s[:10], fmt).date()
+            return datetime.strptime(s[:10], fmt).day
         except ValueError:
             pass
-    yr_m = re.search(r"(20\d{2})", s)
-    yr = int(yr_m.group(1)) if yr_m else default_year
     s_no_yr = re.sub(r"20\d{2}", " ", s)
     day_m = re.search(r"\b(\d{1,2})\b", s_no_yr)
     if day_m:
-        d_num = int(day_m.group(1))
-        if 1 <= d_num <= 31:
-            try:
-                return date(yr, month_num, d_num)
-            except ValueError:
-                return None
-    return None
+        dn = int(day_m.group(1))
+        if 1 <= dn <= 31:
+            return dn
+    return 0
 
-def parse_aridah_excel(file_bytes: bytes, filename: str, fallback_year: int, known_roads: list = None) -> tuple:
-    yr_match = re.search(r"(20\d{2})", to_en_digits(filename))
-    workbook_year = int(yr_match.group(1)) if yr_match else int(fallback_year)
+def parse_aridah_excel(file_bytes: bytes, filename: str, fallback_year: int, known_roads: list = None, force_year: bool = False) -> tuple:
+    workbook_year = int(fallback_year) if force_year else detect_workbook_year(file_bytes, filename, int(fallback_year))
     sheets = read_excel_workbook_any(file_bytes)
     raw_extracted = []
     found_roads = []
@@ -610,19 +695,13 @@ def parse_aridah_excel(file_bytes: bytes, filename: str, fallback_year: int, kno
     base_roads = list(known_roads or DEFAULT_ROADS)
 
     for s_name, rows in sheets.items():
-        s_norm = norm_ar(s_name)
-        month_num = MONTH_NAME_MAP.get(s_norm)
-        if not month_num:
-            for k_m, v_m in MONTH_NAME_MAP.items():
-                if k_m in s_norm:
-                    month_num = v_m
-                    break
+        month_num = _match_sheet_month(s_name)
         if not month_num or not rows:
             continue
 
         day_col = -1
         header_row_idx = -1
-        for r_i in range(min(15, len(rows))):
+        for r_i in range(min(25, len(rows))):
             for c_i, cell in enumerate(rows[r_i]):
                 if cell is not None and norm_ar(str(cell)) in ("اليوم", "التاريخ"):
                     header_row_idx = r_i
@@ -634,68 +713,127 @@ def parse_aridah_excel(file_bytes: bytes, filename: str, fallback_year: int, kno
         if header_row_idx < 0:
             continue
 
-        # اكتشاف مرن لمواضع الأعمدة من صف العناوين مع مطابقة ترتيب ملف العارضة الافتراضي
         hdr_row = rows[header_row_idx]
-        c_dmg, c_iacc, c_inj, c_facc, c_dth, c_finj, c_drv, c_loc, c_ab_fat, c_ab_inj = (
-            day_col + 1, day_col + 2, day_col + 3, day_col + 4, day_col + 5,
-            day_col + 6, day_col + 7, day_col + 8, day_col + 9, day_col + 10
-        )
+        c_dmg = day_col + 1
+        c_iacc = day_col + 2
+        c_inj = day_col + 3
+        c_facc = day_col + 4
+        c_dth = day_col + 5
+        c_finj = -1  # لا يُقرأ إلا إذا وُجد عمود مستقل لمصابي حوادث الوفاة
+        c_drv = -1
+        c_loc = -1
+        c_ab_fat = -1
+        c_ab_inj = -1
+        c_ab_any = -1
+
         inj_cols_seen = []
-        for c_idx in range(day_col + 1, min(len(hdr_row), day_col + 15)):
+        for c_idx in range(day_col + 1, min(len(hdr_row), day_col + 16)):
             hn = norm_ar(str(hdr_row[c_idx] or ""))
             if not hn:
                 continue
             if "تلفيات" in hn:
                 c_dmg = c_idx
-            elif "حوادث" in hn and "اصاب" in hn:
+            elif ("حوادث" in hn or "ح/" in hn or "عدد الاصا" in hn) and "اصاب" in hn:
                 c_iacc = c_idx
-            elif "حوادث" in hn and ("وفيات" in hn or "وفاه" in hn):
+            elif ("حوادث" in hn or "ح/" in hn or "عدد الوف" in hn) and ("وفيات" in hn or "وفاه" in hn):
                 c_facc = c_idx
             elif "متوف" in hn:
                 c_dth = c_idx
             elif "سائق" in hn:
                 c_drv = c_idx
-            elif "موقع" in hn or "طريق" in hn:
+            elif "موقع" in hn or "طريق" in hn or "مكان" in hn:
                 c_loc = c_idx
-            elif "رقم" in hn and ("وفاه" in hn or "وفيات" in hn):
+            elif "رقم" in hn and ("وفا" in hn or "متوف" in hn):
                 c_ab_fat = c_idx
-            elif "رقم" in hn and "اصاب" in hn:
+            elif "رقم" in hn and ("اصاب" in hn or "مصاب" in hn):
                 c_ab_inj = c_idx
+            elif "رقم" in hn and "حادث" in hn:
+                c_ab_any = c_idx
             elif "مصاب" in hn:
-                inj_cols_seen.append(c_idx)
+                if "وفا" in hn or "وفيات" in hn:
+                    c_finj = c_idx
+                else:
+                    inj_cols_seen.append(c_idx)
+
         if len(inj_cols_seen) >= 2:
-            c_inj, c_finj = inj_cols_seen[0], inj_cols_seen[1]
+            c_inj = inj_cols_seen[0]
+            if c_finj < 0:
+                c_finj = inj_cols_seen[1]
         elif len(inj_cols_seen) == 1:
             c_inj = inj_cols_seen[0]
 
-        months_imported.append(AR_MONTHS[month_num])
+        if c_drv < 0:
+            c_drv = (day_col + 7) if c_finj >= 0 else (day_col + 6)
+        if c_loc < 0:
+            c_loc = c_drv + 1
+        if c_ab_fat < 0 and c_ab_any < 0:
+            c_ab_fat = c_loc + 1
+        if c_ab_inj < 0 and c_ab_any < 0:
+            c_ab_inj = c_loc + 2
+
+        if AR_MONTHS[month_num] not in months_imported:
+            months_imported.append(AR_MONTHS[month_num])
+
+        max_month_day = calendar.monthrange(workbook_year, month_num)[1]
+        last_day_num = 1
+        explicit_days_seen = 0
+        seq_counter = 0
+
         for r_i in range(header_row_idx + 1, len(rows)):
             row = rows[r_i]
-            if day_col >= len(row):
+            if not row:
                 continue
-            raw_day = row[day_col]
-            if raw_day is not None:
-                raw_day_norm = norm_ar(str(raw_day))
-                if "مجموع" in raw_day_norm or "اجمالي" in raw_day_norm:
-                    break
+            head_txt = " ".join(
+                norm_ar(str(row[c]))
+                for c in range(max(0, day_col - 1), min(len(row), day_col + 2))
+                if c < len(row) and row[c] is not None
+            )
+            if "مجموع" in head_txt or "اجمالي" in head_txt:
+                break
 
-            row_date = _parse_excel_day(raw_day, workbook_year, month_num)
-            if not row_date:
-                continue
+            raw_day = row[day_col] if day_col < len(row) else None
+            d_num = _extract_day_num(raw_day)
 
             dmg = _cell_int(row, c_dmg)
             inj_acc = _cell_int(row, c_iacc)
             inj_cnt = _cell_int(row, c_inj)
             fat_acc = _cell_int(row, c_facc)
             fat_cnt = _cell_int(row, c_dth)
-            fat_inj = _cell_int(row, c_finj)
+            fat_inj = _cell_int(row, c_finj) if c_finj >= 0 else 0
             drv_cnt = _cell_int(row, c_drv)
             loc_str = _cell_str(row, c_loc)
             ab_fat = _cell_absher(row, c_ab_fat)
             ab_inj = _cell_absher(row, c_ab_inj)
+            if c_ab_any >= 0 and not ab_fat and not ab_inj:
+                ab_any_val = _cell_absher(row, c_ab_any)
+                if fat_acc > 0 or fat_cnt > 0:
+                    ab_fat = ab_any_val
+                else:
+                    ab_inj = ab_any_val
 
-            if dmg == 0 and inj_acc == 0 and inj_cnt == 0 and fat_acc == 0 and fat_cnt == 0 and fat_inj == 0 and drv_cnt == 0 and not ab_fat and not ab_inj and not loc_str:
+            has_any_data = (dmg > 0 or inj_acc > 0 or inj_cnt > 0 or fat_acc > 0 or fat_cnt > 0 or fat_inj > 0 or drv_cnt > 0 or bool(ab_fat) or bool(ab_inj) or bool(loc_str))
+            if d_num > 0:
+                explicit_days_seen += 1
+                last_day_num = d_num
+                seq_counter = d_num
+            else:
+                if not has_any_data:
+                    continue
+                if explicit_days_seen > 1:
+                    d_num = last_day_num  # صف فرعي مضاف لنفس اليوم
+                else:
+                    seq_counter += 1
+                    if seq_counter > 31:
+                        break
+                    d_num = seq_counter
+
+            if not has_any_data:
                 continue
+
+            safe_day = min(max(1, d_num), max_month_day)
+            row_date = date(workbook_year, month_num, safe_day)
+            d_iso = str(row_date)
+            row_uid_base = f"xl_{workbook_year}_{month_num:02d}_r{r_i}"
 
             split_locs = split_and_canonicalize_roads(loc_str, base_roads)
             for sl in split_locs:
@@ -704,70 +842,85 @@ def parse_aridah_excel(file_bytes: bytes, filename: str, fallback_year: int, kno
                 if sl not in base_roads:
                     base_roads.append(sl)
 
-            clean_loc_joined = " / ".join(split_locs)
-            d_iso = str(row_date)
-            has_serious = (inj_acc > 0 or inj_cnt > 0 or fat_acc > 0 or fat_cnt > 0 or fat_inj > 0 or bool(ab_fat) or bool(ab_inj))
+            # حفظ النص الأصلي قبل التجريد ليقرأ expand_record_by_slash أي ملاحظة (وفاة/إصابة) بجانب الطريق
+            loc_for_expand = loc_str if split_locs else ""
+
+            ab_fat_cnt = len(re.findall(r"\d{7,12}", ab_fat))
+            ab_inj_cnt = len(re.findall(r"\d{7,12}", ab_inj))
+            eff_fat_acc = max(fat_acc, ab_fat_cnt, 1 if (fat_cnt > 0 or ab_fat) else 0)
+
+            # إذا كان الحادث وفاة بدون حوادث إصابات مستقلة ووُجد رقم في عمود المصابين فهو مصاب في حادث الوفاة
+            if c_finj < 0 and eff_fat_acc > 0 and inj_acc == 0 and ab_inj_cnt == 0 and inj_cnt > 0:
+                fat_inj = inj_cnt
+                inj_cnt = 0
+                eff_inj_acc = 0
+            else:
+                eff_inj_acc = max(inj_acc, ab_inj_cnt, 1 if (inj_cnt > 0 or ab_inj) and eff_fat_acc == 0 else 0)
+
+            has_serious = (eff_inj_acc > 0 or inj_cnt > 0 or eff_fat_acc > 0 or fat_cnt > 0 or fat_inj > 0 or bool(ab_fat) or bool(ab_inj))
 
             if not has_serious:
                 if dmg > 0 or drv_cnt > 0:
                     raw_extracted.append({
-                        "uid": f"xl_{d_iso}_dmg_only",
+                        "uid": f"{row_uid_base}_dmg",
                         "date": d_iso,
-                        "road": clean_loc_joined if clean_loc_joined else "إجمالي تلفيات يومي (إكسل)",
-                        "road_allocated": bool(clean_loc_joined),
+                        "road": loc_for_expand if loc_for_expand else "إجمالي تلفيات يومي (إكسل)",
+                        "road_allocated": bool(split_locs),
                         "damages": dmg,
                         "injury_acc": 0, "injured": 0,
                         "fatal_acc": 0, "deaths": 0, "fatal_injured": 0,
                         "drivers": drv_cnt,
                         "absher_damage": "", "absher_injury": "", "absher_fatal": "",
-                        "source": f"إكسل ({s_name})",
+                        "source": f"إكسل {workbook_year} ({s_name})",
                         "notes": "",
                     })
             else:
-                eff_inj_acc = max(inj_acc, 1 if (inj_cnt > 0 or ab_inj) and fat_acc == 0 and fat_cnt == 0 else 0)
-                eff_fat_acc = max(fat_acc, 1 if (fat_cnt > 0 or ab_fat) else 0)
-                if dmg == 0:
+                serious_cnt = max(1, eff_inj_acc + eff_fat_acc)
+                extra_named_dmg = min(dmg, max(0, len(split_locs) - serious_cnt)) if dmg > 0 else 0
+                unalloc_dmg = max(0, dmg - extra_named_dmg)
+
+                if unalloc_dmg == 0:
                     raw_extracted.append({
-                        "uid": f"xl_{d_iso}_serious",
+                        "uid": f"{row_uid_base}_ser",
                         "date": d_iso,
-                        "road": clean_loc_joined if clean_loc_joined else "غير محدد الموقع (إكسل)",
-                        "road_allocated": bool(clean_loc_joined),
-                        "damages": 0,
+                        "road": loc_for_expand if loc_for_expand else "غير محدد الموقع (إكسل)",
+                        "road_allocated": bool(split_locs),
+                        "damages": extra_named_dmg,
                         "injury_acc": eff_inj_acc, "injured": inj_cnt,
                         "fatal_acc": eff_fat_acc, "deaths": fat_cnt, "fatal_injured": fat_inj,
                         "drivers": drv_cnt,
                         "absher_damage": "", "absher_injury": ab_inj, "absher_fatal": ab_fat,
-                        "source": f"إكسل ({s_name})",
+                        "source": f"إكسل {workbook_year} ({s_name})",
                         "notes": "",
                     })
                 else:
-                    s_count = max(1, eff_inj_acc + eff_fat_acc)
-                    s_drivers = min(drv_cnt, s_count * 2) if drv_cnt > 0 else 0
+                    alloc_acc = serious_cnt + extra_named_dmg
+                    s_drivers = min(drv_cnt, alloc_acc * 2) if drv_cnt > 0 else 0
                     rem_drivers = max(0, drv_cnt - s_drivers)
                     raw_extracted.append({
-                        "uid": f"xl_{d_iso}_serious",
+                        "uid": f"{row_uid_base}_ser",
                         "date": d_iso,
-                        "road": clean_loc_joined if clean_loc_joined else "غير محدد الموقع (إكسل)",
-                        "road_allocated": bool(clean_loc_joined),
-                        "damages": 0,
+                        "road": loc_for_expand if loc_for_expand else "غير محدد الموقع (إكسل)",
+                        "road_allocated": bool(split_locs),
+                        "damages": extra_named_dmg,
                         "injury_acc": eff_inj_acc, "injured": inj_cnt,
                         "fatal_acc": eff_fat_acc, "deaths": fat_cnt, "fatal_injured": fat_inj,
                         "drivers": s_drivers,
                         "absher_damage": "", "absher_injury": ab_inj, "absher_fatal": ab_fat,
-                        "source": f"إكسل ({s_name})",
+                        "source": f"إكسل {workbook_year} ({s_name})",
                         "notes": "",
                     })
                     raw_extracted.append({
-                        "uid": f"xl_{d_iso}_daily_dmg",
+                        "uid": f"{row_uid_base}_unalloc_dmg",
                         "date": d_iso,
                         "road": "إجمالي تلفيات يومي (إكسل)",
                         "road_allocated": False,
-                        "damages": dmg,
+                        "damages": unalloc_dmg,
                         "injury_acc": 0, "injured": 0,
                         "fatal_acc": 0, "deaths": 0, "fatal_injured": 0,
                         "drivers": rem_drivers,
                         "absher_damage": "", "absher_injury": "", "absher_fatal": "",
-                        "source": f"إكسل ({s_name})",
+                        "source": f"إكسل {workbook_year} ({s_name})",
                         "notes": "",
                     })
 
@@ -776,7 +929,6 @@ def parse_aridah_excel(file_bytes: bytes, filename: str, fallback_year: int, kno
         expanded_all.extend(expand_record_by_slash(item, base_roads))
 
     return expanded_all, found_roads, months_imported
-
 # ================= محرك الذكاء الاصطناعي (Groq) + المحلل الفوري =================
 def _discover_groq_key() -> str:
     env_k = os.environ.get("GROQ_API_KEY", "").strip()
@@ -1623,29 +1775,83 @@ def render_road_accidents(db_path=None, cloud_vault=None, current_officer_name="
     # التبويب الرابع: استيراد ملف الإكسل الحالي + إدارة السجل والطرق
     # ------------------------------------------------------------------
     with tab_excel:
-        st.markdown('<div class="ra-sec-title"> استيراد ملف الإكسل المعتمد (إحصاء يومي شهري سنوي العارضة.xlsx)</div>', unsafe_allow_html=True)
-        st.caption("ارفع ملف الإكسل من سطح المكتب؛ سيقرأ التطبيق الشهور من يناير إلى ديسمبر ويفصل المواقع المكتوبة بعلامة ( / ) تلقائياً بدون أي تكرار.")
-        up_c1, up_c2 = st.columns([3, 1])
-        with up_c2:
-            xl_default_yr = st.number_input("سنة الملف (إذا لم تكن مكتوبة بالاسم)", min_value=2020, max_value=2035, value=2024, step=1, key="ra_xl_yr")
-        with up_c1:
-            xl_file = st.file_uploader("اختر ملف الإكسل (.xlsx)", type=["xlsx"], key="ra_xl_uploader")
+        st.markdown('<div class="ra-sec-title"> استيراد ملفات الإكسل للأعوام (2023 - 2026) دفعة واحدة أو منفردة</div>', unsafe_allow_html=True)
+        st.caption("اختر جميع ملفات الإكسل (2023، 2024، 2025، 2026) معاً وتأكد من سنة كل ملف؛ يوحّد النظام المسميات مثل (عرق / طريق عرق / قرية عرق) ويفصل المواقع المكتوبة بعلامة ( / أو فاصلة أو سطر جديد ) تلقائياً.")
 
-        if xl_file is not None and st.button(" بدء استيراد بيانات الإكسل الآن", key="ra_xl_import_btn"):
-            try:
-                f_bytes = xl_file.read()
-                parsed_recs, new_roads, months_list = parse_aridah_excel(f_bytes, xl_file.name, int(xl_default_yr), roads_list)
-                if not parsed_recs:
-                    st.warning("لم يتم العثور على صفوف أيام تحتوي على بيانات داخل أوراق الشهور. تأكد من اختيار ملف الإحصاء الصحيح.")
-                else:
-                    add_x, upd_x, _ = upsert_records(db_path, parsed_recs)
-                    _register_discovered_roads(db_path, new_roads)
-                    st.success(
-                        f" تم استيراد ({len(months_list)}) شهراً بنجاح ({' ، '.join(months_list)})  "
-                        f"سجلات جديدة: ({add_x}) | سجلات محدثة: ({upd_x}) | مواقع مفصولة ومعتمدة: ({len(new_roads)})"
+        wipe_old_xl = st.checkbox(
+            " مسح بيانات الإكسل السابقة المتداخلة قبل الاستيراد الجديد (موصى به لتصحيح التواريخ)",
+            value=True,
+            key="ra_wipe_old_xl"
+        )
+
+        xl_files = st.file_uploader(
+            "اختر ملف أو أكثر من ملفات الإكسل (.xlsx)",
+            type=["xlsx"],
+            accept_multiple_files=True,
+            key="ra_xl_multi_uploader"
+        )
+
+        file_configs = []
+        if xl_files:
+            st.markdown("**تأكيد سنة كل ملف قبل الاستيراد:**")
+            for idx_f, uf in enumerate(xl_files):
+                f_bytes = uf.getvalue()
+                guessed_yr = detect_workbook_year(f_bytes, uf.name, date.today().year)
+                fc1, fc2 = st.columns([3, 1])
+                with fc1:
+                    st.write(f" **{uf.name}**")
+                with fc2:
+                    chosen_yr = st.number_input(
+                        f"سنة الملف #{idx_f + 1}",
+                        min_value=2018,
+                        max_value=2035,
+                        value=int(guessed_yr),
+                        step=1,
+                        key=f"ra_yr_file_{idx_f}_{uf.name}"
                     )
-            except Exception as xl_err:
-                st.error(f"تعذر قراءة الملف: {xl_err}")
+                file_configs.append((uf.name, f_bytes, int(chosen_yr)))
+
+            if st.button(" بدء استيراد وفحص جميع الملفات المختارة الآن", key="ra_xl_import_btn"):
+                if wipe_old_xl:
+                    kept_non_xl = [
+                        r for r in _load_meta(db_path, META_RECORDS_V2, [])
+                        if not str(r.get("uid", "")).startswith("xl_")
+                    ]
+                    _save_meta(db_path, META_RECORDS_V2, kept_non_xl)
+                    _save_meta(db_path, META_ROADS_KEY, [])
+                    roads_list = get_roads_list(db_path)
+
+                summary_rows = []
+                all_batch_recs = []
+                all_batch_roads = []
+                for f_name, f_bytes, f_yr in file_configs:
+                    try:
+                        p_recs, p_roads, p_months = parse_aridah_excel(f_bytes, f_name, f_yr, roads_list, force_year=True)
+                        all_batch_recs.extend(p_recs)
+                        for rd in p_roads:
+                            if rd not in all_batch_roads:
+                                all_batch_roads.append(rd)
+                        summary_rows.append({
+                            "الملف": f_name,
+                            "السنة المعتمدة": f_yr,
+                            "الشهور المقروءة": len(p_months),
+                            "إجمالي التلفيات": sum(int(x.get("damages", 0)) for x in p_recs),
+                            "حوادث الإصابات": sum(int(x.get("injury_acc", 0)) for x in p_recs),
+                            "المصابين": sum(int(x.get("injured", 0)) for x in p_recs),
+                            "حوادث الوفيات": sum(int(x.get("fatal_acc", 0)) for x in p_recs),
+                            "المتوفين": sum(int(x.get("deaths", 0)) for x in p_recs),
+                            "مصابين حوادث الوفاة": sum(int(x.get("fatal_injured", 0)) for x in p_recs),
+                        })
+                    except Exception as xl_err:
+                        st.error(f"تعذر قراءة الملف ({f_name}): {xl_err}")
+
+                if all_batch_recs:
+                    add_x, upd_x, _ = upsert_records(db_path, all_batch_recs)
+                    _register_discovered_roads(db_path, all_batch_roads)
+                    st.success(f" اكتمل الاستيراد النظيف بنجاح! السجلات المضافة: ({add_x}) | المحدثة: ({upd_x}) | المواقع المعتمدة: ({len(all_batch_roads)})")
+                    st.dataframe(pd.DataFrame(summary_rows), use_container_width=True)
+                elif summary_rows:
+                    st.warning("لم يتم العثور على صفوف حوادث داخل أوراق الشهور في الملفات المرفوعة.")
 
         st.markdown('<div class="ra-sec-title"> إضافة موقع / طريق جديد للقائمة المنسدلة (يدعم الفصل بعلامة /)</div>', unsafe_allow_html=True)
         nr_c1, nr_c2 = st.columns([3, 1])
