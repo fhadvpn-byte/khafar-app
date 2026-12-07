@@ -13057,10 +13057,22 @@ elif st.session_state.nav_tab == "الإحصائيات":
             khafar_cloud_vault.render_vault_status_badge(key_prefix="stats_vault")
         except Exception:
             pass
-        khafar_stats.render_stats_dashboard(
-            archive_records=all_archived,
-            current_officer_name=unit_display,
-        )
+        _st_tab_general, _st_tab_roads = st.tabs([" الإحصائيات العامة", " حوادث الطرق (أبشر)"])
+        with _st_tab_general:
+            khafar_stats.render_stats_dashboard(
+                archive_records=all_archived,
+                current_officer_name=unit_display,
+            )
+        with _st_tab_roads:
+            try:
+                import road_accidents
+                road_accidents.render_road_accidents(
+                    db_path=DB_PATH,
+                    cloud_vault=khafar_cloud_vault,
+                    current_officer_name=unit_display,
+                )
+            except Exception as _ra_err:
+                st.error(f"خطأ في تحميل وحدة حوادث الطرق: {_ra_err}")
     except Exception as _stats_exc:
         st.error(f"تعذّر فتح لوحة الإحصائيات: {_stats_exc}")
 
