@@ -2506,3 +2506,11 @@ def render_takmeel_form(fid: str, logo_b64: str, shift: dict | None = None) -> N
         st.error("نموذج تكميل غير معروف.")
 
 khafar_box_fix.patch_takmeel(globals())
+
+# === KHAFAR_AI_TAKMEEL_HOOK ===
+try:
+    import khafar_ai_takmeel as _khai_tak
+    render_takmeel_form = _khai_tak.wrap_takmeel_form(render_takmeel_form)
+    register_archive_saver = _khai_tak.wrap_takmeel_form(register_archive_saver)
+except Exception:
+    pass

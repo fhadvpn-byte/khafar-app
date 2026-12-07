@@ -1096,6 +1096,11 @@ def _active_form_scope() -> str:
 
 def install_inline_hooks() -> None:
     try:
+        import khafar_ai_takmeel as _khai_tak_mod
+        _khai_tak_mod.on_app_rerun()
+    except Exception:
+        pass
+    try:
         import khafar_ai_sair as _khai_sair_mod
         _khai_sair_mod.on_app_rerun()
     except Exception:
