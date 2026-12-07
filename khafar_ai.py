@@ -1096,6 +1096,11 @@ def _active_form_scope() -> str:
 
 def install_inline_hooks() -> None:
     try:
+        import khafar_ai_sair as _khai_sair_mod
+        _khai_sair_mod.on_app_rerun()
+    except Exception:
+        pass
+    try:
         cur_scope = _active_form_scope()
         prev_scope = st.session_state.get("_khai_last_scope")
         if prev_scope is not None and cur_scope != prev_scope:
