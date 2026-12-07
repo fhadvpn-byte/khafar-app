@@ -50,7 +50,7 @@ MONTH_NAME_MAP = {
     "اغسطس": 8, "سبتمبر": 9, "اكتوبر": 10, "نوفمبر": 11, "ديسمبر": 12
 }
 
-_AR_DIGITS_MAP = str.maketrans("", "01234567890123456789")
+_AR_DIGITS_MAP = str.maketrans("\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669\u06f0\u06f1\u06f2\u06f3\u06f4\u06f5\u06f6\u06f7\u06f8\u06f9", "01234567890123456789")
 
 def to_en_digits(val) -> str:
     if val is None:
@@ -627,7 +627,7 @@ def _parse_with_smart_regex(text: str, default_date: date, roads_list: list) -> 
         if not matched_road:
             matched_road = roads_list[0]
 
-        absher_ids = re.findall(r"\b60\d{6,10}\b|\b\d{8,12}\b", seg)
+        absher_ids = re.findall(r"\b60\d{6,10}\b", seg)
         ab_joined = " - ".join(absher_ids)
 
         deaths = 0
@@ -694,7 +694,7 @@ def _scan_internal_app_records(db_path, archive_records, roads_list) -> list:
         txt_en = to_en_digits(blob_text)
         ab_list = re.findall(r"\b600\d{6,9}\b", txt_en)
         txt_n = norm_ar(txt_en)
-        is_accident = bool(ab_list) or ("حادث" in txt_n and any(w in txt_n for w in ("تلفيات", "اصابه", "مصاب", "وفاه", "متوفي")))
+        is_accident = bool(ab_list)
         if not is_accident:
             return
         if ab_list and all(a in seen_absher for a in ab_list):
@@ -714,7 +714,7 @@ def _scan_internal_app_records(db_path, archive_records, roads_list) -> list:
                 continue
             r_date = to_en_digits(rec.get("date") or rec.get("created_at") or rec.get("timestamp") or "")
             r_id = str(rec.get("id") or rec.get("doc_id") or idx)
-            _extract_from_blob(json.dumps(rec, ensure_ascii=False, default=str), r_date, "سحب تلقائي (الأرشيف)", f"arch_{r_id}")
+            _extract_from_blob(json.dumps({k: v for k, v in rec.items() if len(str(v)) < 500}, ensure_ascii=False, default=str), r_date, "سحب تلقائي (الأرشيف)", f"arch_{r_id}")
 
     if db_path and os.path.exists(db_path):
         conn = sqlite3.connect(db_path, timeout=10)
