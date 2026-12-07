@@ -60,6 +60,8 @@ if getattr(__import__('khafar_cloud_vault'), 'IS_DEV_SANDBOX', False):
 try:
     import khafar_ai as _khafar_ai
     _khafar_ai.install_inline_hooks()
+    import khafar_theme as _khafar_theme
+    _khafar_theme.apply_theme()
 except Exception:
     pass
 from sig_pad_component import sig_pad

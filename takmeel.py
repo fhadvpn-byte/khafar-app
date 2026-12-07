@@ -2510,7 +2510,9 @@ khafar_box_fix.patch_takmeel(globals())
 # === KHAFAR_AI_TAKMEEL_HOOK ===
 try:
     import khafar_ai_takmeel as _khai_tak
-    render_takmeel_form = _khai_tak.wrap_takmeel_form(render_takmeel_form)
-    register_archive_saver = _khai_tak.wrap_takmeel_form(register_archive_saver)
+    render_daily_incidents = _khai_tak.wrap_takmeel_form(render_daily_incidents)
+    render_accidents_daily = _khai_tak.wrap_takmeel_form(render_accidents_daily)
+    render_violations_daily = _khai_tak.wrap_takmeel_form(render_violations_daily)
+    render_injured_monthly = _khai_tak.wrap_takmeel_form(render_injured_monthly)
 except Exception:
     pass
