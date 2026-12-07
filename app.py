@@ -59,8 +59,7 @@ if getattr(__import__('khafar_cloud_vault'), 'IS_DEV_SANDBOX', False):
 
 try:
     import khafar_ai as _khafar_ai
-    _khafar_ai.apply_pending_patches()
-    _khafar_ai.render_ai_assistant()
+    _khafar_ai.install_inline_hooks()
 except Exception:
     pass
 from sig_pad_component import sig_pad
