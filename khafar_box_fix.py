@@ -27,16 +27,15 @@ CAUSES += [
 def _mrg(o,e):
  b=[str(x)for x in o if str(x)not in("أخرى","اخرى")]
  return b+[x for x in e if x not in b and x!="أخرى"]+["أخرى"]
-if not hasattr(DG,"_ks"):
- DG._ks=DG.selectbox
- def _sl(self,label,options=(),index=0,*a,**k):
-  o=list(options or[])
-  if "انحراف مفاجئ" in o:
-   options=_mrg(o,CAUSES)
-   if isinstance(index,int)and 0<=index<len(o)and str(o[index])in options:index=options.index(str(o[index]))
-  return DG._ks(self,label,options,index,*a,**k)
- DG.selectbox=_sl
- if hasattr(st,"_main"):st.selectbox=st._main.selectbox
+def _box_fix_pre_sel(options, index, kw):
+ o = list(options or [])
+ if "انحراف مفاجئ" in o:
+  options = _mrg(o, CAUSES)
+  if isinstance(index, int) and 0 <= index < len(o) and str(o[index]) in options:
+   index = options.index(str(o[index]))
+ return options, index, kw, None
+import khafar_widget_hub as _kwh
+_kwh.register_selectbox_hook("10_box_fix", pre_fn=_box_fix_pre_sel)
 TAG = """<style id="kh-box-fix">
 canvas{touch-action:none!important;-ms-touch-action:none!important;-webkit-user-select:none!important;user-select:none!important}
 table:not(.sig-dock-tbl):not(.sig-tbl){width:100%!important;max-width:100%!important;table-layout:fixed!important;border-collapse:collapse!important}
@@ -64,7 +63,7 @@ if(/^[0-9\u0660-\u0669A-Za-z\\-\\/.#+:]{6,}$/.test(t)){
 });
 }try{fit(document);}catch(e){}setTimeout(function(){try{fit(document);}catch(e){}},200);addEventListener('beforeprint',function(){try{fit(document);}catch(e){}});})();</script>"""
 def inject_box(h):
- if not isinstance(h,str)or"kh-box-fix"in h or("<table"not in h and"</html>"not in h):return h
+ if not isinstance(h,str)or"kh-box-fix"in h or("kh-sair-a4-sheet"in h or("<table"not in h.lower()and"<canvas"not in h.lower())):return h
  # حقن قبل آخر </body> فقط — تجنّب مطابقة </body> داخل سلاسل JS (buildCleanPrintHtml)
  matches=list(re.finditer(r"</body>",h,flags=re.I))
  if not matches:return h+TAG

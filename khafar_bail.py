@@ -378,19 +378,17 @@ def wrap_catalog_fn(fn, g):
         return r
     _w._kh_raw_cat_fn = raw
     return _w
-if not hasattr(DG, "_kh_bail_raw_btn"): DG._kh_bail_raw_btn = DG.button
-if not hasattr(st, "_kh_bail_raw_btn"): st._kh_bail_raw_btn = st.button
 def _fix_lbl(l):
     if not _STATE["cleared"]:
         _STATE["cleared"] = True
-        try: st.cache_data.clear()
-        except Exception: pass
+        if not getattr(DG, "_kh_bail_cache_cleared_once", False):
+            DG._kh_bail_cache_cleared_once = True
+            try: st.cache_data.clear()
+            except Exception: pass
     return l.replace("الإقرارات الميدانية (7)", "الإقرارات الميدانية (8)") if isinstance(l, str) else l
-DG.button = lambda self, label, *a, **kw: DG._kh_bail_raw_btn(self, _fix_lbl(label), *a, **kw)
-st.button = lambda label, *a, **kw: st._kh_bail_raw_btn(_fix_lbl(label), *a, **kw)
+import khafar_widget_hub as _kwh
+_kwh.register_button_label_hook("20_bail", _fix_lbl)
 
-if not hasattr(DG, "_kh_bail_raw_sel"): DG._kh_bail_raw_sel = DG.selectbox
-if not hasattr(st, "_kh_bail_raw_sel"): st._kh_bail_raw_sel = st.selectbox
 def _prep_s(options, index, kw):
     opts = list(options) if options is not None else []
     ff = kw.get("format_func")
@@ -410,8 +408,11 @@ def _trk_s(ret, kw, is_dm):
         lbl = str(ff(ret)) if (callable(ff) and ret is not None) else str(ret or "")
         _STATE["sel"] = (ret == BAIL_ID) or ("كفالة" in lbl and "حادث" in lbl)
     return ret
-DG.selectbox = lambda self, label, options=(), index=0, *a, **kw: (lambda o, i, k, m: _trk_s(DG._kh_bail_raw_sel(self, label, o, i, *a, **k), k, m))(*_prep_s(options, index, kw))
-st.selectbox = lambda label, options=(), index=0, *a, **kw: (lambda o, i, k, m: _trk_s(st._kh_bail_raw_sel(label, o, i, *a, **k), k, m))(*_prep_s(options, index, kw))
+_kwh.register_selectbox_hook(
+    "20_bail",
+    pre_fn=_prep_s,
+    post_fn=lambda ret, _opts, kw, is_dm: _trk_s(ret, kw, bool(is_dm)),
+)
 
 def bind_functions(g):
     register_catalog(g)
