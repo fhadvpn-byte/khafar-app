@@ -294,90 +294,211 @@ _THEME_CSS = r'''
         border-bottom: 1px solid #D1FAE5 !important;
     }
 
-    /* === 6) Category Icons & Pill/Link Buttons Fix === */
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] {
-        background: linear-gradient(135deg, #064E3B 0%, #0B5D46 100%) !important;
-        border: 2px solid #EAB308 !important;
-        border-radius: 14px !important;
-        padding: 10px !important;
+    /* === 6) Category Icons Exact Contrast & Anti-Fade Fix === */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stVerticalBlockBorderWrapper'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stVerticalBlockBorderWrapper'] [data-testid='stColumn'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stVerticalBlockBorderWrapper'] [data-testid='column'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stVerticalBlockBorderWrapper'] [data-testid='stElementContainer'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stVerticalBlockBorderWrapper'] .element-container {
+        opacity: 1 !important;
+        filter: none !important;
     }
 
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stPills'] button,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stSegmentedControl'] button,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid^='stBaseButton-pills'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid^='stBaseButton-segmented'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind^='pills'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind^='segmented'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMainBlockContainer'] [data-testid='stBaseButton-tertiary'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMainBlockContainer'] button[kind='tertiary'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] button,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[class],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[style*='background' i],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[style*='border' i] {
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stAppViewContainer'] [data-testid='stMain'] button:not([data-baseweb='tab']):not([data-baseweb='input'] button):not([data-baseweb='select'] button) {
+        --text-color: #FFFFFF !important;
         background: linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%) !important;
         background-color: #0B5D46 !important;
         border: 2px solid #EAB308 !important;
         color: #FFFFFF !important;
         -webkit-text-fill-color: #FFFFFF !important;
-        border-radius: 12px !important;
-        font-weight: 700 !important;
-        text-decoration: none !important;
         opacity: 1 !important;
-        box-shadow: 0 3px 10px rgba(11, 93, 70, 0.16) !important;
+        filter: none !important;
     }
 
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stBaseButton-pillsActive'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stBaseButton-segmented_controlActive'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind='pillsActive'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind='segmented_controlActive'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button[aria-pressed='true'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button[aria-checked='true'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button[aria-selected='true'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[class*='active' i],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] button[class*='active' i] {
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stAppViewContainer'] [data-testid='stMain'] :is(button[kind='primary'], [data-testid='stBaseButton-primary'], [data-testid='baseButton-primary']) {
         background: linear-gradient(135deg, #059669 0%, #10B981 100%) !important;
         background-color: #059669 !important;
         border: 2.5px solid #FACC15 !important;
-        color: #FFFFFF !important;
-        -webkit-text-fill-color: #FFFFFF !important;
-        box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.34), 0 4px 14px rgba(5, 150, 105, 0.28) !important;
-        opacity: 1 !important;
+        box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.35), 0 4px 14px rgba(5, 150, 105, 0.28) !important;
     }
 
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stPills'] button *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stSegmentedControl'] button *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid^='stBaseButton-pills'] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid^='stBaseButton-segmented'] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind^='pills'] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind^='segmented'] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMainBlockContainer'] [data-testid='stBaseButton-tertiary'] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMainBlockContainer'] button[kind='tertiary'] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] button *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[class] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[style*='background' i] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[style*='border' i] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stBaseButton-pillsActive'] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stBaseButton-segmented_controlActive'] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind='pillsActive'] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind='segmented_controlActive'] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button[aria-pressed='true'] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button[aria-checked='true'] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button[aria-selected='true'] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[class*='active' i] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] button[class*='active' i] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] [style*='background' i] a,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] [style*='background' i] a * {
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stAppViewContainer'] [data-testid='stMain'] button:not([data-baseweb='input'] button):not([data-baseweb='select'] button) * {
+        --text-color: #FFFFFF !important;
         color: #FFFFFF !important;
         -webkit-text-fill-color: #FFFFFF !important;
-        text-decoration: none !important;
+        -webkit-background-clip: border-box !important;
+        background-clip: border-box !important;
         opacity: 1 !important;
+        filter: none !important;
     }
 }
 </style>
 '''
 
+_CAT_INLINE_FIX_HTML = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<script>
+(function() {
+  try {
+    var fe = window.frameElement;
+    if (fe) {
+      fe.style.cssText = 'position:fixed!important;width:0!important;height:0!important;border:0!important;opacity:0!important;pointer-events:none!important;';
+      var wr = fe.closest('[data-testid="stElementContainer"], .element-container');
+      if (wr) {
+        wr.style.cssText = 'position:fixed!important;top:-9999px!important;left:-9999px!important;width:0!important;height:0!important;margin:0!important;padding:0!important;overflow:hidden!important;pointer-events:none!important;';
+      }
+    }
+  } catch (e) {}
+
+  var CHECKS = [
+    function(s) { return s.indexOf('\u0627\u0644\u0625\u0642\u0631\u0627\u0631\u0627\u062a \u0627\u0644\u0645\u064a\u062f\u0627\u0646\u064a\u0629') !== -1 || s.indexOf('\u0627\u0644\u0627\u0642\u0631\u0627\u0631\u0627\u062a \u0627\u0644\u0645\u064a\u062f\u0627\u0646\u064a\u0629') !== -1; },
+    function(s) { return s.indexOf('\u0627\u0644\u0645\u062d\u0627\u0636\u0631 \u0627\u0644\u0646\u0638\u0627\u0645\u064a\u0629') !== -1; },
+    function(s) { return s.indexOf('\u0627\u0644\u0637\u0628\u064a\u0629 \u0648\u0627\u0644\u062c\u0646\u0627\u0626\u064a\u0629') !== -1; },
+    function(s) { return /^[^\u0600-\u06FFA-Za-z0-9]*\u0627\u0644\u062a\u0643\u0645\u064a\u0644(?:\s*\(\d+\))?$/.test(s); },
+    function(s) { return /^[^\u0600-\u06FFA-Za-z0-9]*\u0627\u0644\u0633\u064a\u0631(?:\s*\(\d+\))?$/.test(s); }
+  ];
+
+  function countMatches(txt) {
+    if (!txt || txt.length > 42) return 0;
+    var c = 0;
+    for (var i = 0; i < CHECKS.length; i++) {
+      if (CHECKS[i](txt)) c++;
+    }
+    return c;
+  }
+
+  function setImp(el, prop, val) {
+    if (!el || !el.style) return;
+    if (el.style.getPropertyValue(prop) !== val || el.style.getPropertyPriority(prop) !== 'important') {
+      el.style.setProperty(prop, val, 'important');
+    }
+  }
+
+  function isCardActive(el) {
+    var k = (el.getAttribute('kind') || '').toLowerCase();
+    var tid = (el.getAttribute('data-testid') || '').toLowerCase();
+    var cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+    if (k === 'primary' || k.indexOf('active') !== -1) return true;
+    if (tid.indexOf('primary') !== -1 || tid.indexOf('active') !== -1) return true;
+    if (el.getAttribute('aria-pressed') === 'true' || el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-checked') === 'true') return true;
+    if (/\b(active|selected|current)\b/.test(cls)) return true;
+    if (!el.hasAttribute('kind') && !el.hasAttribute('data-testid')) {
+      if (!el.dataset.khOrigChecked) {
+        var inl = (el.getAttribute('style') || '').toLowerCase();
+        el.dataset.khOrigActive = (inl.indexOf('#10b981') !== -1 || inl.indexOf('#059669') !== -1 || inl.indexOf('#facc15') !== -1) ? '1' : '0';
+        el.dataset.khOrigChecked = '1';
+      }
+      return el.dataset.khOrigActive === '1';
+    }
+    return false;
+  }
+
+  function fixDoc(doc) {
+    if (!doc || !doc.querySelectorAll) return;
+    var cands = doc.querySelectorAll('button, [role="button"], [role="tab"], [role="option"], a, label, div');
+    var touched = [];
+    for (var i = 0; i < cands.length; i++) {
+      var node = cands[i];
+      if (node.closest && node.closest('[data-baseweb="select"], [data-baseweb="popover"], ul[role="listbox"]')) continue;
+      var txt = (node.textContent || '').replace(/\s+/g, ' ').trim();
+      if (countMatches(txt) !== 1) continue;
+
+      var target = (node.closest && node.closest('button, [role="button"], [role="tab"], [role="option"], a')) || null;
+      if (!target) {
+        if (node.tagName === 'DIV') {
+          var cs = doc.defaultView ? doc.defaultView.getComputedStyle(node) : null;
+          if (!cs || (cs.cursor !== 'pointer' && cs.borderStyle === 'none')) continue;
+          target = node;
+        } else {
+          target = node;
+        }
+      }
+      var tTxt = (target.textContent || '').replace(/\s+/g, ' ').trim();
+      if (countMatches(tTxt) !== 1) continue;
+      if (touched.indexOf(target) !== -1) continue;
+      touched.push(target);
+
+      var act = isCardActive(target);
+      setImp(target, 'background', act ? 'linear-gradient(135deg, #059669 0%, #10B981 100%)' : 'linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%)');
+      setImp(target, 'background-color', act ? '#059669' : '#0B5D46');
+      setImp(target, 'border', act ? '2.5px solid #FACC15' : '2px solid #EAB308');
+      setImp(target, 'border-radius', '12px');
+      setImp(target, 'color', '#FFFFFF');
+      setImp(target, '-webkit-text-fill-color', '#FFFFFF');
+      setImp(target, 'opacity', '1');
+      setImp(target, 'filter', 'none');
+      setImp(target, 'box-shadow', act ? '0 0 0 2px rgba(250, 204, 21, 0.35), 0 4px 14px rgba(5, 150, 105, 0.28)' : '0 3px 10px rgba(11, 93, 70, 0.18)');
+
+      var kids = target.querySelectorAll('*');
+      for (var k = 0; k < kids.length; k++) {
+        var kd = kids[k];
+        setImp(kd, 'color', '#FFFFFF');
+        setImp(kd, '-webkit-text-fill-color', '#FFFFFF');
+        setImp(kd, '-webkit-background-clip', 'border-box');
+        setImp(kd, 'background-clip', 'border-box');
+        setImp(kd, 'background', 'transparent');
+        setImp(kd, 'opacity', '1');
+        setImp(kd, 'filter', 'none');
+        setImp(kd, 'font-weight', '700');
+      }
+
+      var anc = target.parentElement;
+      for (var up = 0; up < 6 && anc && anc !== doc.body; up++) {
+        var tidA = anc.getAttribute('data-testid') || '';
+        if (tidA === 'stMainBlockContainer' || tidA === 'stAppViewContainer') break;
+        setImp(anc, 'opacity', '1');
+        setImp(anc, 'filter', 'none');
+        anc = anc.parentElement;
+      }
+    }
+  }
+
+  function runAll() {
+    try {
+      var pdoc = window.parent && window.parent.document;
+      if (!pdoc) return;
+      fixDoc(pdoc);
+      var ifs = pdoc.querySelectorAll('iframe');
+      for (var j = 0; j < ifs.length; j++) {
+        if (ifs[j] === window.frameElement) continue;
+        try {
+          if (ifs[j].contentDocument) fixDoc(ifs[j].contentDocument);
+        } catch (e) {}
+      }
+    } catch (e) {}
+  }
+
+  runAll();
+  [60, 180, 450, 1000, 2200].forEach(function(ms) { setTimeout(runAll, ms); });
+
+  try {
+    var pdoc = window.parent && window.parent.document;
+    if (pdoc && pdoc.body) {
+      if (window.parent.__khCatObs) {
+        try { window.parent.__khCatObs.disconnect(); } catch (e) {}
+      }
+      var timer = null;
+      var obs = new MutationObserver(function() {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(runAll, 35);
+      });
+      obs.observe(pdoc.body, { childList: true, subtree: true });
+      window.parent.__khCatObs = obs;
+      pdoc.addEventListener('click', function() {
+        setTimeout(runAll, 40);
+        setTimeout(runAll, 180);
+      }, true);
+    }
+  } catch (e) {}
+})();
+</script>
+</body></html>"""
+
 
 def apply_theme() -> None:
     st.markdown(_THEME_CSS, unsafe_allow_html=True)
+    try:
+        import streamlit.components.v1 as _stc
+        _stc.html(_CAT_INLINE_FIX_HTML, height=0, scrolling=False)
+    except Exception:
+        pass
