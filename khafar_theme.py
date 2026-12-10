@@ -547,7 +547,8 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
         pw.__khWorkLockInstalled = true;
         var markBusy = function(ev) {
           var tEl = ev && ev.target;
-                    pw.__khOfficerWorking = true;
+          if (tEl && tEl.id === 'khafar-gps-btn') return;
+          pw.__khOfficerWorking = true;
         };
         pdoc.addEventListener('pointerdown', markBusy, { capture: true, passive: true });
         pdoc.addEventListener('keydown', markBusy, { capture: true, passive: true });
