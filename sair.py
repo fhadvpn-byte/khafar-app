@@ -1664,3 +1664,10 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
 
     st.markdown("#### 📄 معاينة محضر إثبات حالة (A4)")
     components.html(a4_html, height=1180, scrolling=True)
+
+# === KHAFAR_SAIR_SUITE_HOOK ===
+try:
+    import sair_field_forms as _sff
+    render_sair_section = _sff.wrap_sair_entry(render_sair_section)
+except Exception:
+    pass

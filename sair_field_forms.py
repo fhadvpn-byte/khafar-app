@@ -1,0 +1,1504 @@
+from __future__ import annotations
+
+import base64
+import datetime
+import html
+import inspect
+import json
+import os
+import re
+import sqlite3
+import sys
+import urllib.parse
+from pathlib import Path
+
+import streamlit as st
+import streamlit.components.v1 as components
+
+_APP_DIR = Path(__file__).resolve().parent
+_SHEET_CLASSES = "page a4-page print-page doc-page sheet a4-sheet"
+
+_ARABIC_INDIC = ("", "", "", "", "", "", "", "", "", "")
+
+VIOLATION_TAKMEEL_ITEMS: list[tuple[str, str]] = [
+    ("", "مخالفة عدم وجود رخصة قيادة"),
+    ("", "رخصة لاتتناسب"),
+    ("", "مخالفة عدم تقديم المركبة للفحص الدوري"),
+    ("", "مخالفة عدم وجود إنارة جانبية أو عواكس أو سواتر للشاحنات والمقطورات"),
+    ("", "مخالفة تغطية الحمولة وتثبيتها"),
+    ("", "تجهيزات"),
+    ("", "مخالفة عدم التزام الشاحنات بالمسار الايمن"),
+    ("", "تنظيمات السير"),
+    ("", "استخدام الجوال"),
+    ("", "عدم اعطاء الافضلية لمن داخل الدوار"),
+    ("", "ذروة"),
+    ("", "مخالفة اللوحات بجميع انواعها"),
+    ("", "عدم ترك مسافة كافية"),
+]
+
+CAMPAIGN_PRESETS: dict[str, str] = {
+    "مخالفات الشاحنات (الصيغة المعتمدة)": "أفيد سعادتكم بأن دورياتنا بالميدان ضبطت مخالفات الشاحنات",
+    "المخالفات المرورية الميدانية": "أفيد سعادتكم بأن دورياتنا بالميدان ضبطت المخالفات المرورية الميدانية",
+    "مخالفات الدراجات الآلية": "أفيد سعادتكم بأن دورياتنا بالميدان ضبطت مخالفات الدراجات الآلية",
+    "حملة الضبط المروري الشاملة": "أفيد سعادتكم بأن دورياتنا بالميدان نفذت حملة الضبط المروري وضبطت المخالفات الآتية",
+    "صياغة مخصصة...": "",
+}
+
+SAIR_TOOLS: list[tuple[str, str]] = [
+    ("takmeel_v", " تكميل المخالفات (واتساب + طباعة)"),
+    ("orig_sair", " محضر ضبط سير (الأساسي)"),
+    ("wrong_v", " محضر مخالفة بالخطأ"),
+    ("seizure", " محضر قبض مركبة / دراجة"),
+    ("checkpoint", " تقرير نقطة تفتيش / حملة"),
+    ("fleeing", " محضر هروب / عدم انصياع"),
+    ("refusal", " محضر امتناع / عرقلة ضبط"),
+    ("hazard", " محضر عائق / خطر طريق"),
+]
+
+
+def _to_arabic_indic(num: int) -> str:
+    return "".join(_ARABIC_INDIC[int(ch)] if ch.isdigit() else ch for ch in str(num))
+
+
+def _norm_digits(val: str) -> str:
+    out = []
+    for ch in str(val or ""):
+        o = ord(ch)
+        if 0x0660 <= o <= 0x0669:
+            out.append(chr(48 + (o - 0x0660)))
+        elif 0x06F0 <= o <= 0x06F9:
+            out.append(chr(48 + (o - 0x06F0)))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _ksa_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3)))
+
+
+def _today_hijri_str() -> str:
+    for sk in ("sair_hijri", "hijri_date", "today_hijri"):
+        v = str(st.session_state.get(sk) or "").strip()
+        if v and "/" in v:
+            return _norm_digits(v)
+
+    now = _ksa_now()
+    try:
+        from hijri_converter import Gregorian
+        h = Gregorian(now.year, now.month, now.day).to_hijri()
+        return f"{h.year}/{h.month}/{h.day}"
+    except Exception:
+        pass
+
+    for mod_name in ("sair", "__main__"):
+        mod = sys.modules.get(mod_name)
+        if mod is not None:
+            for fn_name in ("get_hijri_today", "_get_hijri_today", "hijri_today", "get_current_hijri"):
+                fn = getattr(mod, fn_name, None)
+                if callable(fn):
+                    try:
+                        res = str(fn() or "").strip()
+                        if res and "/" in res:
+                            return _norm_digits(res)
+                    except Exception:
+                        pass
+
+    # Pure-Python Islamic calendar fallback
+    y, m, d = now.year, now.month, now.day
+    a = (14 - m) // 12
+    yy = y + 4800 - a
+    mm = m + 12 * a - 3
+    jdn = d + (153 * mm + 2) // 5 + 365 * yy + yy // 4 - yy // 100 + yy // 400 - 32045
+    l = jdn - 1948440 + 10632
+    n = (l - 1) // 10631
+    l = l - 10631 * n + 354
+    j = ((10985 - l) // 5316) * ((50 * l) // 17719) + (l // 5670) * ((43 * l) // 15238)
+    l = l - ((30 - j) // 15) * ((17719 * j) // 50) - (j // 16) * ((15238 * j) // 43) + 29
+    hm = (24 * l) // 709
+    hd = l - (709 * hm) // 24
+    hy = 30 * n + j - 30
+    return f"{hy}/{hm}/{hd}"
+
+
+def _default_officer_info(bound_kwargs: dict | None = None) -> tuple[str, str, str]:
+    bk = bound_kwargs or {}
+    name = str(
+        bk.get("officer_name")
+        or bk.get("duty_officer")
+        or st.session_state.get("sair_officer_name")
+        or st.session_state.get("duty_officer_name")
+        or st.session_state.get("officer_name")
+        or ""
+    ).strip()
+    rank = str(
+        bk.get("officer_rank")
+        or st.session_state.get("sair_officer_rank")
+        or st.session_state.get("duty_officer_rank")
+        or st.session_state.get("officer_rank")
+        or "رقيب"
+    ).strip()
+    mil_id = str(
+        bk.get("officer_id")
+        or st.session_state.get("sair_officer_id")
+        or st.session_state.get("duty_officer_id")
+        or st.session_state.get("officer_id")
+        or ""
+    ).strip()
+    return name, rank, _norm_digits(mil_id)
+
+
+@st.cache_resource(show_spinner=False)
+def _discover_logo_data_uri() -> str:
+    for mod_name in ("sair", "__main__"):
+        mod = sys.modules.get(mod_name)
+        if mod is None:
+            continue
+        for attr, val in list(vars(mod).items()):
+            if isinstance(val, str):
+                s = val.strip()
+                if s.startswith("data:image/") and len(s) > 400:
+                    return s
+                if (s.startswith("iVBORw0KGgo") or s.startswith("/9j/")) and len(s) > 400 and " " not in s[:100]:
+                    mime = "image/png" if s.startswith("iVBOR") else "image/jpeg"
+                    return f"data:{mime};base64,{s}"
+            elif callable(val) and any(k in attr.lower() for k in ("logo", "emblem", "shiar")):
+                try:
+                    sig = inspect.signature(val)
+                    if all(p.default is not inspect.Parameter.empty for p in sig.parameters.values()):
+                        res = str(val() or "").strip()
+                        if res.startswith("data:image/"):
+                            return res
+                        if res.startswith("iVBORw0KGgo"):
+                            return f"data:image/png;base64,{res}"
+                except Exception:
+                    pass
+
+    patterns = ("*traffic*logo*", "*logo*", "*shiar*", "*emblem*", "*.png", "*.webp")
+    for pat in patterns:
+        for p in sorted(_APP_DIR.glob(pat)):
+            if p.is_file() and p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp") and 500 < p.stat().st_size < 900_000:
+                if pat in ("*.png", "*.webp") and not any(w in p.stem.lower() for w in ("logo", "traffic", "moi", "amn", "emblem", "shiar", "meroor", "moroor")):
+                    continue
+                b64 = base64.b64encode(p.read_bytes()).decode("ascii")
+                ext = p.suffix.lower().lstrip(".")
+                mime = "image/jpeg" if ext == "jpg" else f"image/{ext}"
+                return f"data:{mime};base64,{b64}"
+    return ""
+
+
+def _local_log_db_path() -> Path:
+    return Path.home() / ".khafar_sair_field_logs.db"
+
+
+def _save_sair_log(form_type: str, title: str, ref_no: str, hijri_date: str, wa_text: str, payload: dict) -> None:
+    try:
+        dbp = _local_log_db_path()
+        con = sqlite3.connect(str(dbp))
+        con.execute(
+            "CREATE TABLE IF NOT EXISTS sair_logs ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+            "created_at TEXT, form_type TEXT, title TEXT, ref_no TEXT, "
+            "hijri_date TEXT, wa_text TEXT, payload_json TEXT)"
+        )
+        con.execute(
+            "INSERT INTO sair_logs (created_at, form_type, title, ref_no, hijri_date, wa_text, payload_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                _ksa_now().strftime("%Y-%m-%d %H:%M"),
+                form_type,
+                title,
+                ref_no,
+                hijri_date,
+                wa_text,
+                json.dumps(payload, ensure_ascii=False),
+            ),
+        )
+        con.commit()
+        con.close()
+    except Exception:
+        pass
+
+
+def _load_recent_sair_logs(limit: int = 20) -> list[dict]:
+    try:
+        dbp = _local_log_db_path()
+        if not dbp.exists():
+            return []
+        con = sqlite3.connect(str(dbp))
+        rows = con.execute(
+            "SELECT id, created_at, form_type, title, ref_no, hijri_date, wa_text, payload_json "
+            "FROM sair_logs ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        con.close()
+        out = []
+        for r in rows:
+            out.append({
+                "id": r[0], "created_at": r[1], "form_type": r[2], "title": r[3],
+                "ref_no": r[4], "hijri_date": r[5], "wa_text": r[6], "payload_json": r[7],
+            })
+        return out
+    except Exception:
+        return []
+
+
+def build_violations_whatsapp_text(
+    unit_header: str,
+    recipient: str,
+    intro_line: str,
+    location: str,
+    hijri_date: str,
+    items_with_counts: list[tuple[str, str, int]],
+    closing_line: str = "آمل العلم و الإحاطة ولسعادتكم تحياتي وتقديري",
+) -> tuple[str, int]:
+    u_hdr = unit_header.strip().strip("").strip("\ufe0f").strip()
+    total = sum(max(0, int(c)) for _n, _lbl, c in items_with_counts)
+    lines = [
+        f"{u_hdr} ",
+        "",
+        recipient.strip(),
+        "السلام عليكم ورحمة الله و بركاته",
+        intro_line.strip(),
+        f"الموقع : {location.strip()}",
+        f"التاريخ : {_norm_digits(hijri_date.strip())}",
+        "نوع المخالفات :- ",
+    ]
+    for ar_num, lbl, cnt in items_with_counts:
+        lines.append(f"{ar_num}- {lbl.strip()} ({max(0, int(cnt))})")
+    lines.append(f"*مجموع المخالفات({total})مخالفة*")
+    if closing_line.strip():
+        lines.append(closing_line.strip())
+    return "\n".join(lines), total
+
+
+def _render_whatsapp_bar(wa_text: str, key_tag: str) -> None:
+    js_txt = json.dumps(wa_text, ensure_ascii=False)
+    wa_url = "https://wa.me/?text=" + urllib.parse.quote(wa_text)
+    bar_html = (
+        '<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8">'
+        "<style>"
+        "body{margin:0;padding:2px;font-family:'Tajawal','Cairo',Arial,sans-serif;background:transparent;direction:rtl;}"
+        ".row{display:flex;gap:10px;width:100%;box-sizing:border-box;}"
+        ".btn{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:8px;"
+        "height:46px;border-radius:12px;border:2px solid #EAB308;cursor:pointer;font-size:15px;"
+        "font-weight:800;color:#FFFFFF;text-decoration:none;box-sizing:border-box;"
+        "background:linear-gradient(135deg,#0B5D46 0%,#0E7A5B 100%);"
+        "box-shadow:0 3px 10px rgba(6,78,59,0.18);transition:all 0.15s ease;}"
+        ".btn:hover{background:linear-gradient(135deg,#059669 0%,#10B981 100%);border-color:#FACC15;}"
+        ".btn-wa{background:linear-gradient(135deg,#065F46 0%,#15803D 100%);}"
+        "</style></head><body>"
+        '<div class="row">'
+        '<button type="button" id="cpBtn" class="btn" onclick="copyWA()"> نسخ النص للواتساب بضغطة واحدة</button>'
+        f'<a class="btn btn-wa" href="{html.escape(wa_url)}" target="_blank" rel="noopener"> فتح وإرسال في واتساب</a>'
+        "</div>"
+        "<script>"
+        f"var WA_TEXT = {js_txt};"
+        "function fallbackCopy(t){"
+        "  var ta=document.createElement('textarea');ta.value=t;"
+        "  ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);"
+        "  ta.focus();ta.select();"
+        "  try{document.execCommand('copy');}catch(e){}"
+        "  document.body.removeChild(ta);"
+        "}"
+        "function copyWA(){"
+        "  var b=document.getElementById('cpBtn');"
+        "  if(navigator.clipboard && navigator.clipboard.writeText){"
+        "    navigator.clipboard.writeText(WA_TEXT).then(function(){ok(b);}).catch(function(){fallbackCopy(WA_TEXT);ok(b);});"
+        "  }else{fallbackCopy(WA_TEXT);ok(b);}"
+        "}"
+        "function ok(b){"
+        "  b.innerHTML=' تم النسخ  الصق الآن في مجموعة الواتساب';"
+        "  b.style.background='linear-gradient(135deg,#059669 0%,#10B981 100%)';"
+        "  setTimeout(function(){b.innerHTML=' نسخ النص للواتساب بضغطة واحدة';b.style.background='';},3200);"
+        "}"
+        "</script></body></html>"
+    )
+    components.html(bar_html, height=56, scrolling=False)
+
+
+def _build_a4_shell(
+    doc_title: str,
+    doc_subtitle: str,
+    hijri_date: str,
+    ref_no: str,
+    unit_name: str,
+    meta_line: str,
+    body_html: str,
+    sig_blocks: list[tuple[str, str, str]],
+) -> str:
+    logo_uri = _discover_logo_data_uri()
+    if logo_uri:
+        logo_html = f'<img src="{logo_uri}" alt="شعار المرور" style="width:66px;height:66px;object-fit:contain;display:block;margin:0 auto 4px auto;" />'
+    else:
+        logo_html = (
+            '<div style="width:58px;height:58px;margin:0 auto 4px auto;border-radius:50%;'
+            'border:2.5px solid #064E3B;background:#ECFDF5;display:flex;align-items:center;'
+            'justify-content:center;font-weight:900;font-size:13px;color:#064E3B;">المرور</div>'
+        )
+
+    sig_cols_html = ""
+    col_w = f"{100 // max(1, len(sig_blocks))}%"
+    for role_lbl, person_line, extra_line in sig_blocks:
+        sig_cols_html += (
+            f'<td style="width:{col_w};text-align:center;vertical-align:top;padding:6px 8px;border:none;">'
+            f'<div style="font-weight:800;color:#064E3B;font-size:12.5px;margin-bottom:4px;">{html.escape(role_lbl)}</div>'
+            f'<div style="font-weight:700;color:#111827;font-size:12px;margin-bottom:3px;">{html.escape(person_line)}</div>'
+            + (f'<div style="font-size:11px;color:#374151;margin-bottom:4px;">{html.escape(extra_line)}</div>' if extra_line else "")
+            + '<div style="margin-top:16px;font-size:11px;color:#4B5563;">التوقيع: ............................</div>'
+            + "</td>"
+        )
+
+    template = """<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>__DOC_TITLE__</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@500;700;800;900&display=swap');
+  @page {
+    size: A4 portrait;
+    margin: 9mm;
+  }
+  * {
+    box-sizing: border-box;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #F3F4F6;
+    font-family: 'Tajawal', 'Cairo', 'Arial', sans-serif;
+    color: #111827;
+    direction: rtl;
+  }
+  .a4-outer-sheet {
+    width: 210mm;
+    max-width: 100%;
+    min-height: 276mm;
+    margin: 8px auto;
+    background: #FFFFFF;
+    padding: 9mm 10mm;
+    border: 2px solid #064E3B;
+    outline: 1px solid #D4AF37;
+    outline-offset: -5px;
+    position: relative;
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.10);
+  }
+  .hdr-tbl {
+    width: 100%;
+    border-collapse: collapse;
+    border-bottom: 2.5px solid #064E3B;
+    margin-bottom: 8px;
+    padding-bottom: 6px;
+  }
+  .hdr-tbl td {
+    vertical-align: middle;
+    padding: 2px 4px;
+    border: none;
+  }
+  .hdr-right {
+    width: 37%;
+    text-align: right;
+    font-size: 12px;
+    line-height: 1.55;
+    font-weight: 800;
+    color: #064E3B;
+  }
+  .hdr-center {
+    width: 28%;
+    text-align: center;
+  }
+  .hdr-left {
+    width: 35%;
+    text-align: right;
+    font-size: 11.5px;
+    line-height: 1.6;
+    font-weight: 700;
+    color: #111827;
+    padding-right: 16px !important;
+  }
+  .doc-badge {
+    display: inline-block;
+    background: #064E3B;
+    color: #FFFFFF;
+    border: 1.5px solid #D4AF37;
+    border-radius: 7px;
+    padding: 4px 14px;
+    font-size: 13.5px;
+    font-weight: 800;
+    margin-top: 2px;
+  }
+  .doc-sub {
+    font-size: 11px;
+    color: #065F46;
+    font-weight: 700;
+    margin-top: 2px;
+  }
+  .sec-title {
+    background: #ECFDF5;
+    color: #064E3B;
+    border-right: 4px solid #064E3B;
+    border-top: 1px solid #A7F3D0;
+    border-bottom: 1px solid #A7F3D0;
+    border-left: 1px solid #A7F3D0;
+    padding: 4px 10px;
+    font-size: 12.5px;
+    font-weight: 800;
+    margin: 8px 0 5px 0;
+    border-radius: 4px;
+  }
+  .grid-tbl {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 6px;
+    font-size: 12px;
+  }
+  .grid-tbl th {
+    background: #064E3B;
+    color: #FFFFFF;
+    border: 1px solid #064E3B;
+    padding: 5px 8px;
+    font-weight: 800;
+    text-align: right;
+  }
+  .grid-tbl td {
+    border: 1px solid #9CA3AF;
+    padding: 4.5px 8px;
+    color: #111827;
+    font-weight: 600;
+    vertical-align: middle;
+  }
+  .grid-tbl tr:nth-child(even) td {
+    background: #F9FAFB;
+  }
+  .lbl-cell {
+    background: #F0FDF4 !important;
+    color: #064E3B !important;
+    font-weight: 800 !important;
+    width: 20%;
+    white-space: nowrap;
+  }
+  .note-box {
+    border: 1px solid #9CA3AF;
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 12.2px;
+    line-height: 1.7;
+    background: #FFFFFF;
+    color: #111827;
+    font-weight: 600;
+    margin-bottom: 6px;
+    white-space: pre-wrap;
+  }
+  .sig-tbl {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 10px;
+    border-top: 1.5px solid #064E3B;
+    padding-top: 6px;
+  }
+  @media print {
+    html, body {
+      background: #FFFFFF !important;
+    }
+    .a4-outer-sheet {
+      margin: 0 !important;
+      width: 100% !important;
+      min-height: auto !important;
+      box-shadow: none !important;
+      page-break-inside: avoid;
+    }
+    .no-print {
+      display: none !important;
+    }
+  }
+</style>
+</head>
+<body>
+<div id="print-area" class="a4-outer-sheet __SHEET_CLASSES__">
+  <table class="hdr-tbl">
+    <tr>
+      <td class="hdr-right">
+        <div>المملكة العربية السعودية</div>
+        <div>وزارة الداخلية  الأمن العام</div>
+        <div>إدارة مرور منطقة جازان</div>
+        <div>__UNIT_NAME__  قسم السير</div>
+      </td>
+      <td class="hdr-center">
+        __LOGO_HTML__
+        <div class="doc-badge">__DOC_TITLE__</div>
+        <div class="doc-sub">__DOC_SUBTITLE__</div>
+      </td>
+      <td class="hdr-left">
+        <div>الرقم المرجعي: <span>__REF_NO__</span></div>
+        <div>التاريخ: <span>__HIJRI_DATE__ هـ</span></div>
+        <div>__META_LINE__</div>
+      </td>
+    </tr>
+  </table>
+
+  __BODY_HTML__
+
+  <table class="sig-tbl">
+    <tr>__SIG_COLS_HTML__</tr>
+  </table>
+</div>
+</body>
+</html>"""
+
+    return (
+        template
+        .replace("__SHEET_CLASSES__", html.escape(_SHEET_CLASSES))
+        .replace("__DOC_TITLE__", html.escape(doc_title))
+        .replace("__DOC_SUBTITLE__", html.escape(doc_subtitle))
+        .replace("__UNIT_NAME__", html.escape(unit_name))
+        .replace("__LOGO_HTML__", logo_html)
+        .replace("__REF_NO__", html.escape(ref_no))
+        .replace("__HIJRI_DATE__", html.escape(_norm_digits(hijri_date)))
+        .replace("__META_LINE__", html.escape(meta_line))
+        .replace("__BODY_HTML__", body_html)
+        .replace("__SIG_COLS_HTML__", sig_cols_html)
+    )
+
+
+def _render_via_existing_print_portal(html_doc: str) -> None:
+    """Uses the app's existing khafar_print_portal without modifying a single line of it."""
+    portal_fn = None
+    for mod_name in ("khafar_print_portal", "sair", "__main__"):
+        mod = sys.modules.get(mod_name)
+        if mod is None and mod_name == "khafar_print_portal":
+            try:
+                import khafar_print_portal as mod  # type: ignore
+            except Exception:
+                mod = None
+        if mod is not None:
+            cand = getattr(mod, "inject_print_portal", None)
+            if callable(cand):
+                portal_fn = cand
+                break
+
+    final_html = html_doc
+    if callable(portal_fn):
+        try:
+            injected = portal_fn(html_doc)
+            if isinstance(injected, str) and "<html" in injected.lower():
+                final_html = injected
+            elif injected is None:
+                # In case a portal function already rendered via components.html internally
+                return
+        except Exception:
+            final_html = html_doc
+
+    components.html(final_html, height=880, scrolling=True)
+
+
+# ==============================================================================
+# HTML BUILDERS FOR ALL 7 NEW SAIR REPORTS (SINGLE-PAGE A4)
+# ==============================================================================
+def build_takmeel_a4_html(
+    unit_name: str,
+    recipient: str,
+    intro_line: str,
+    location: str,
+    hijri_date: str,
+    shift_lbl: str,
+    ref_no: str,
+    items_with_counts: list[tuple[str, str, int]],
+    officer_name: str,
+    officer_rank: str,
+    director_name: str,
+    director_rank: str,
+) -> str:
+    total = sum(max(0, int(c)) for _n, _l, c in items_with_counts)
+    rows_html = ""
+    for ar_num, lbl, cnt in items_with_counts:
+        c_int = max(0, int(cnt))
+        cnt_style = "font-weight:900;color:#064E3B;background:#ECFDF5;" if c_int > 0 else "color:#374151;"
+        rows_html += (
+            "<tr>"
+            f'<td style="width:8%;text-align:center;font-weight:800;">{html.escape(ar_num)}</td>'
+            f'<td style="width:74%;">{html.escape(lbl)}</td>'
+            f'<td style="width:18%;text-align:center;font-size:13px;{cnt_style}">{c_int}</td>'
+            "</tr>"
+        )
+    rows_html += (
+        "<tr>"
+        '<td colspan="2" style="background:#064E3B;color:#FFFFFF;font-weight:900;text-align:center;font-size:13px;padding:6px;">'
+        "مجموع المخالفات المضبوطة"
+        "</td>"
+        f'<td style="background:#FEF9C3;color:#064E3B;font-weight:900;text-align:center;font-size:14px;border:1.5px solid #064E3B;">{total} مخالفة</td>'
+        "</tr>"
+    )
+
+    body = (
+        '<div style="margin:6px 0 8px 0;font-size:12.8px;line-height:1.75;font-weight:700;">'
+        f'<div style="font-size:13.5px;font-weight:900;color:#064E3B;">{html.escape(recipient)} &nbsp;&nbsp; حفظه الله</div>'
+        "<div>السلام عليكم ورحمة الله وبركاته،،،</div>"
+        f"<div>{html.escape(intro_line)}، بالموقع: (<b>{html.escape(location)}</b>) بتاريخ (<b>{html.escape(_norm_digits(hijri_date))} هـ</b>)، وفق البيان الآتي:</div>"
+        "</div>"
+        '<table class="grid-tbl">'
+        '<thead><tr><th style="width:8%;text-align:center;">م</th><th>نوع المخالفة المرورية</th><th style="width:18%;text-align:center;">العدد المضبوط</th></tr></thead>'
+        f"<tbody>{rows_html}</tbody></table>"
+        '<div style="margin-top:6px;font-size:12.5px;font-weight:800;text-align:center;color:#064E3B;">'
+        "آمل العلم والإحاطة، ولسعادتكم تحياتي وتقديري،،،"
+        "</div>"
+    )
+    sigs = [
+        ("معد التكميل / مستلم السير", f"{officer_rank} / {officer_name}".strip(" /"), ""),
+    ]
+    if director_name.strip():
+        sigs.append((f"مدير {unit_name}", f"{director_rank} / {director_name}".strip(" /"), ""))
+
+    return _build_a4_shell(
+        doc_title="تكميل ضبط المخالفات الميداني",
+        doc_subtitle=f"الفترة: {shift_lbl}",
+        hijri_date=hijri_date,
+        ref_no=ref_no,
+        unit_name=unit_name,
+        meta_line=f"الموقع: {location}",
+        body_html=body,
+        sig_blocks=sigs,
+    )
+
+
+def build_wrong_violation_a4_html(d: dict) -> str:
+    body = (
+        '<div class="sec-title">أولاً: بيانات المخالفة المرصودة وتصنيف الخطأ</div>'
+        '<table class="grid-tbl">'
+        "<tr>"
+        f'<td class="lbl-cell">رقم المخالفة</td><td>{html.escape(d["v_no"] or "")}</td>'
+        f'<td class="lbl-cell">تاريخ ووقت الرصد</td><td>{html.escape(d["v_date"])}  {html.escape(d["v_time"])}</td>'
+        "</tr><tr>"
+        f'<td class="lbl-cell">موقع الرصد</td><td>{html.escape(d["location"] or "")}</td>'
+        f'<td class="lbl-cell">وسيلة الرصد</td><td>{html.escape(d["tool"])}</td>'
+        "</tr><tr>"
+        f'<td class="lbl-cell">نوع الخطأ</td><td>{html.escape(d["err_type"])}</td>'
+        f'<td class="lbl-cell">الإجراء المطلوب</td><td><b>{html.escape(d["req_action"])}</b></td>'
+        "</tr></table>"
+        '<div class="sec-title">ثانياً: جدول مطابقة البيانات (المسجل بالخطأ مقابل الصحيح الفعلي)</div>'
+        '<table class="grid-tbl">'
+        "<thead><tr>"
+        '<th style="width:24%;">البيان</th>'
+        '<th style="width:38%;background:#991B1B;">البيان المسجل بالخطأ</th>'
+        '<th style="width:38%;background:#065F46;">البيان الصحيح الفعلي</th>'
+        "</tr></thead><tbody>"
+        f'<tr><td class="lbl-cell">رقم وفئة اللوحة</td><td>{html.escape(d["w_plate"] or "")}</td><td><b>{html.escape(d["c_plate"] or "")}</b></td></tr>'
+        f'<tr><td class="lbl-cell">نوع المركبة ولونها</td><td>{html.escape(d["w_veh"] or "")}</td><td><b>{html.escape(d["c_veh"] or "")}</b></td></tr>'
+        f'<tr><td class="lbl-cell">اسم المخالف / الهوية</td><td>{html.escape(d["w_person"] or "")}</td><td><b>{html.escape(d["c_person"] or "")}</b></td></tr>'
+        f'<tr><td class="lbl-cell">وصف / رمز المخالفة</td><td>{html.escape(d["w_desc"] or "")}</td><td><b>{html.escape(d["c_desc"] or "")}</b></td></tr>'
+        "</tbody></table>"
+        '<div class="sec-title">ثالثاً: إفادة وإقرار رجل المرور راصد المخالفة</div>'
+        f'<div class="note-box">{html.escape(d["statement"])}</div>'
+    )
+    sigs = [
+        ("رجل المرور راصد المخالفة", f'{d["off_rank"]} / {d["off_name"]}'.strip(" /"), f'الرقم العسكري: {d["off_id"]}' if d["off_id"] else ""),
+    ]
+    if d.get("dir_name", "").strip():
+        sigs.append(("مصادقة مدير القسم / رئيس السير", f'{d["dir_rank"]} / {d["dir_name"]}'.strip(" /"), "يرفع لجهة الاختصاص لاتخاذ اللازم نظاماً"))
+
+    return _build_a4_shell(
+        doc_title="محضر مخالفة مرورية مسجلة بالخطأ",
+        doc_subtitle="طلب معالجة / إلغاء مخالفة ميدانية",
+        hijri_date=d["hijri_date"],
+        ref_no=d["ref_no"],
+        unit_name=d["unit_name"],
+        meta_line=f'رقم المخالفة: {d["v_no"] or ""}',
+        body_html=body,
+        sig_blocks=sigs,
+    )
+
+
+def build_seizure_a4_html(d: dict) -> str:
+    reasons_txt = " ، ".join(d["reasons"]) if d["reasons"] else "مخالفة أنظمة وتعليمات المرور الموجبة للحجز"
+    body = (
+        '<div class="sec-title">أولاً: بيانات واقعة القبض والمركبة / الدراجة المضبوطة</div>'
+        '<table class="grid-tbl">'
+        "<tr>"
+        f'<td class="lbl-cell">تصنيف المضبوط</td><td><b>{html.escape(d["cat"])}</b></td>'
+        f'<td class="lbl-cell">وقت وموقع الضبط</td><td>{html.escape(d["time"])}  {html.escape(d["location"] or "")}</td>'
+        "</tr><tr>"
+        f'<td class="lbl-cell">النوع والطراز واللون</td><td>{html.escape(d["veh_desc"] or "")}</td>'
+        f'<td class="lbl-cell">حالة ورقم اللوحة</td><td>{html.escape(d["plate_status"])} ({html.escape(d["plate_no"] or "بدون")})</td>'
+        "</tr><tr>"
+        f'<td class="lbl-cell">رقم الهيكل (الشاصي)</td><td colspan="3" style="font-family:monospace;font-size:13px;font-weight:800;">{html.escape(d["chassis"] or "غير ظاهر / يطابق بالحجز")}</td>'
+        "</tr></table>"
+        '<div class="sec-title">ثانياً: بيانات القائد / الحائز وقت القبض</div>'
+        '<table class="grid-tbl">'
+        "<tr>"
+        f'<td class="lbl-cell">حالة القائد</td><td><b>{html.escape(d["driver_status"])}</b></td>'
+        f'<td class="lbl-cell">الاسم الرباعي</td><td>{html.escape(d["driver_name"] or "")}</td>'
+        "</tr><tr>"
+        f'<td class="lbl-cell">رقم الهوية / الإقامة</td><td>{html.escape(d["driver_id"] or "")}</td>'
+        f'<td class="lbl-cell">الجنسية ورقم الجوال</td><td>{html.escape(d["nationality"] or "")} / {html.escape(d["phone"] or "")}</td>'
+        "</tr></table>"
+        '<div class="sec-title">ثالثاً: أسباب القبض والحجز النظامي</div>'
+        f'<div class="note-box"> المخالفات المرصودة: {html.escape(reasons_txt)}\n تفاصيل المحضر: {html.escape(d["details"])}</div>'
+        '<div class="sec-title">رابعاً: الحالة الظاهرية وإجراءات السحب والإيداع</div>'
+        '<table class="grid-tbl">'
+        "<tr>"
+        f'<td class="lbl-cell">الحالة الظاهرية والمقتنيات</td><td colspan="3">{html.escape(d["condition"] or "بحالتها الراهنة وقت الضبط ولا توجد مقتنيات ثمينة")}</td>'
+        "</tr><tr>"
+        f'<td class="lbl-cell">واسطة السحب (السطحة)</td><td>{html.escape(d["tow_info"] or "سطحة الحجز المعتمدة")}</td>'
+        f'<td class="lbl-cell">جهة الإيداع والتسليم</td><td><b>{html.escape(d["yard"])}</b></td>'
+        "</tr></table>"
+    )
+    sigs = [
+        ("رجل المرور القابض / المحرر", f'{d["off_rank"]} / {d["off_name"]}'.strip(" /"), f'الرقم العسكري: {d["off_id"]}' if d["off_id"] else ""),
+    ]
+    if d.get("partner_name", "").strip():
+        sigs.append(("عضو الدورية المشارك", d["partner_name"], ""))
+    sigs.append(("مستلم السحب / مسؤول الحجز", d["tow_info"] or "مسؤول الحجز المناوب", ""))
+
+    return _build_a4_shell(
+        doc_title=f'محضر قبض وحجز ({d["cat"]})',
+        doc_subtitle="ضبط ميداني  وحدة السير",
+        hijri_date=d["hijri_date"],
+        ref_no=d["ref_no"],
+        unit_name=d["unit_name"],
+        meta_line=f'وقت الضبط: {d["time"]}',
+        body_html=body,
+        sig_blocks=sigs,
+    )
+
+
+def build_generic_sair_report_a4_html(
+    doc_title: str,
+    doc_subtitle: str,
+    unit_name: str,
+    hijri_date: str,
+    ref_no: str,
+    meta_line: str,
+    info_rows: list[tuple[str, str, str, str]],
+    narrative_title: str,
+    narrative_body: str,
+    action_title: str,
+    action_body: str,
+    sigs: list[tuple[str, str, str]],
+) -> str:
+    tbl_rows = ""
+    for l1, v1, l2, v2 in info_rows:
+        tbl_rows += (
+            "<tr>"
+            f'<td class="lbl-cell">{html.escape(l1)}</td><td>{html.escape(v1 or "")}</td>'
+            f'<td class="lbl-cell">{html.escape(l2)}</td><td>{html.escape(v2 or "")}</td>'
+            "</tr>"
+        )
+    body = (
+        '<div class="sec-title">أولاً: البيانات الأساسية للواقعة / المهمة الميدانية</div>'
+        f'<table class="grid-tbl">{tbl_rows}</table>'
+        f'<div class="sec-title">ثانياً: {html.escape(narrative_title)}</div>'
+        f'<div class="note-box">{html.escape(narrative_body)}</div>'
+        f'<div class="sec-title">ثالثاً: {html.escape(action_title)}</div>'
+        f'<div class="note-box">{html.escape(action_body)}</div>'
+    )
+    return _build_a4_shell(
+        doc_title=doc_title,
+        doc_subtitle=doc_subtitle,
+        hijri_date=hijri_date,
+        ref_no=ref_no,
+        unit_name=unit_name,
+        meta_line=meta_line,
+        body_html=body,
+        sig_blocks=sigs,
+    )
+
+
+# ==============================================================================
+# STREAMLIT UI RENDERERS FOR EACH SAIR TOOL
+# ==============================================================================
+def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijri: str) -> None:
+    st.markdown(
+        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
+        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
+        '<div style="font-size:17px;font-weight:800;color:#FACC15;"> تكميل ضبط المخالفات الميداني (نسخ واتساب + طباعة رسمية A4)</div>'
+        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">أدخل أعداد المخالفات المضبوطة ليتم احتساب المجموع وتجهيز رسالة الواتساب وكشف الطباعة تلقائياً.</div>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+    c1, c2, c3 = st.columns(3)
+    unit_hdr = c1.text_input("الجهة في ترويسة التكميل", value="قسم مرور محافظة العارضة", key="_sff_vt_unit")
+    location = c2.text_input("الموقع", value="محافظة العارضة", key="_sff_vt_loc")
+    hijri_dt = c3.text_input("التاريخ الهجري", value=def_hijri, key="_sff_vt_date")
+
+    c4, c5, c6 = st.columns([1.3, 1.4, 0.8])
+    recipient = c4.text_input("الموجّه إليه", value="سعادة مدير ادارة مرور منطقة جازان", key="_sff_vt_rec")
+    preset_k = c5.selectbox("نوع الضبط / الحملة", list(CAMPAIGN_PRESETS.keys()), index=0, key="_sff_vt_preset")
+    shift_lbl = c6.selectbox("الفترة (للطباعة)", ["اليوم الكامل", "الفترة الصباحية", "الفترة المسائية", "الفترة الليلية"], key="_sff_vt_shift")
+
+    if CAMPAIGN_PRESETS[preset_k]:
+        intro_line = CAMPAIGN_PRESETS[preset_k]
+    else:
+        intro_line = st.text_input(
+            "نص سطر الإفادة",
+            value="أفيد سعادتكم بأن دورياتنا بالميدان ضبطت مخالفات الشاحنات",
+            key="_sff_vt_custom_intro",
+        )
+
+    top_b1, top_b2 = st.columns([3, 1])
+    with top_b2:
+        if st.button(" تصفير الأعداد", use_container_width=True, key="_sff_vt_reset"):
+            for idx in range(len(VIOLATION_TAKMEEL_ITEMS) + 3):
+                st.session_state[f"_sff_vt_n_{idx}"] = 0
+            st.rerun()
+
+    cols = st.columns(2)
+    collected: list[tuple[str, str, int]] = []
+    for idx, (ar_num, v_label) in enumerate(VIOLATION_TAKMEEL_ITEMS):
+        with cols[idx % 2]:
+            cnt_val = st.number_input(
+                f"{ar_num}- {v_label}",
+                min_value=0,
+                max_value=9999,
+                value=int(st.session_state.get(f"_sff_vt_n_{idx}", 0)),
+                step=1,
+                key=f"_sff_vt_n_{idx}",
+            )
+            collected.append((ar_num, v_label, int(cnt_val)))
+
+    with st.expander(" إضافة بند مخالفة إضافي للتكميل (اختياري  للبند  وما بعده)", expanded=False):
+        for ex_i in range(3):
+            ec1, ec2 = st.columns([3, 1])
+            ex_num = _to_arabic_indic(14 + ex_i)
+            ex_lbl = ec1.text_input(f"مسمى البند الإضافي ({ex_num})", value="", key=f"_sff_vt_exlbl_{ex_i}")
+            ex_cnt = ec2.number_input(
+                f"العدد ({ex_num})",
+                min_value=0,
+                max_value=9999,
+                value=0,
+                step=1,
+                key=f"_sff_vt_n_{13 + ex_i}",
+            )
+            if ex_lbl.strip():
+                collected.append((ex_num, ex_lbl.strip(), int(ex_cnt)))
+
+    s1, s2, s3, s4 = st.columns(4)
+    off_rank = s1.text_input("رتبة معد التكميل (للطباعة)", value=def_off_rank, key="_sff_vt_orank")
+    off_name = s2.text_input("اسم معد التكميل (للطباعة)", value=def_off_name, key="_sff_vt_oname")
+    dir_rank = s3.text_input("رتبة مدير القسم (للطباعة)", value="رئيس رقباء", key="_sff_vt_drank")
+    dir_name = s4.text_input("اسم مدير القسم (للطباعة  اتركه فارغاً لإخفائه)", value="سلمان بن علي دوشي", key="_sff_vt_dname")
+
+    wa_text, total_v = build_violations_whatsapp_text(
+        unit_header=unit_hdr,
+        recipient=recipient,
+        intro_line=intro_line,
+        location=location,
+        hijri_date=hijri_dt,
+        items_with_counts=collected,
+    )
+
+    st.markdown(
+        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
+        'border-radius:12px;padding:10px 16px;margin:10px 0;display:flex;justify-content:space-between;align-items:center;color:#FFFFFF;">'
+        '<span style="font-size:15px;font-weight:800;"> إجمالي المخالفات المضبوطة في التكميل:</span>'
+        f'<span style="font-size:20px;font-weight:900;color:#FACC15;">({total_v}) مخالفة</span>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+    _render_whatsapp_bar(wa_text, "takmeel_v")
+    st.code(wa_text, language=None)
+
+    ref_no = f"TK-S-{_ksa_now().strftime('%m%d-%H%M')}"
+    if st.button(" حفظ نسخة في سجل السير السريع", use_container_width=True, key="_sff_vt_save"):
+        _save_sair_log("takmeel_v", f"تكميل مخالفات ({total_v})", ref_no, hijri_dt, wa_text, {"total": total_v})
+        st.success(" تم حفظ التكميل في سجل السير السريع.")
+
+    a4_html = build_takmeel_a4_html(
+        unit_name=unit_hdr,
+        recipient=recipient,
+        intro_line=intro_line,
+        location=location,
+        hijri_date=hijri_dt,
+        shift_lbl=shift_lbl,
+        ref_no=ref_no,
+        items_with_counts=collected,
+        officer_name=off_name,
+        officer_rank=off_rank,
+        director_name=dir_name,
+        director_rank=dir_rank,
+    )
+    st.markdown("####  المعاينة الرسمية والطباعة (A4  آيفون  أندرويد  كمبيوتر)")
+    _render_via_existing_print_portal(a4_html)
+
+
+def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id: str, def_hijri: str) -> None:
+    st.markdown(
+        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
+        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
+        '<div style="font-size:17px;font-weight:800;color:#FACC15;"> محضر مخالفة مرورية مسجلة بالخطأ (إلغاء / تعديل مخالفة)</div>'
+        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">لتوثيق الأخطاء المادية أثناء الرصد الميداني (باشر / السجل) ورفعها رسمياً للمعالجة أو الإلغاء.</div>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+    c1, c2, c3, c4 = st.columns(4)
+    v_no = _norm_digits(c1.text_input("رقم المخالفة", value="", placeholder="مثال: 1002938475", key="_sff_wv_no"))
+    v_date = c2.text_input("تاريخ الرصد (هجري)", value=def_hijri, key="_sff_wv_dt")
+    v_time = c3.text_input("وقت الرصد", value=_ksa_now().strftime("%H:%M"), key="_sff_wv_tm")
+    location = c4.text_input("موقع الرصد", value="محافظة العارضة", key="_sff_wv_loc")
+
+    c5, c6, c7 = st.columns(3)
+    tool = c5.selectbox("أداة الرصد", ["تطبيق باشر الميداني", "سجل المخالفات الورقي", "رصد ميداني مباشر"], key="_sff_wv_tool")
+    err_type = c6.selectbox(
+        "سبب وتصنيف الخطأ",
+        [
+            "خطأ في رقم أو أحرف اللوحة",
+            "خطأ في اختيار فئة اللوحة (خصوصي / نقل)",
+            "خطأ في اختيار مسمى / رمز المخالفة",
+            "خطأ في رقم الهوية أو السجل المدني",
+            "تكرار رصد نفس المخالفة بالخطأ",
+            "أخرى",
+        ],
+        key="_sff_wv_etype",
+    )
+    req_action = c7.selectbox(
+        "الإجراء النظامي المطلوب",
+        [
+            "إلغاء المخالفة المسجلة بالخطأ",
+            "إلغاء المخالفة الخاطئة بعد قيدها على اللوحة الصحيحة",
+            "تعديل بيانات المخالفة في النظام",
+        ],
+        key="_sff_wv_act",
+    )
+
+    col_w, col_c = st.columns(2)
+    with col_w:
+        st.markdown("** البيانات المسجلة بالخطأ في النظام**")
+        w_plate = st.text_input("رقم وفئة اللوحة (المسجل بالخطأ)", key="_sff_wv_wp")
+        w_veh = st.text_input("نوع المركبة ولونها (المسجل بالخطأ)", key="_sff_wv_wv")
+        w_person = st.text_input("اسم المخالف / رقم الهوية (المسجل بالخطأ)", key="_sff_wv_wper")
+        w_desc = st.text_input("مسمى المخالفة (المسجل بالخطأ)", key="_sff_wv_wd")
+    with col_c:
+        st.markdown("** البيانات الصحيحة الفعلية**")
+        c_plate = st.text_input("رقم وفئة اللوحة (الصحيح)", key="_sff_wv_cp")
+        c_veh = st.text_input("نوع المركبة ولونها (الصحيح)", key="_sff_wv_cv")
+        c_person = st.text_input("اسم المخالف / رقم الهوية (الصحيح)", key="_sff_wv_cper")
+        c_desc = st.text_input("مسمى المخالفة (الصحيح)", key="_sff_wv_cd")
+
+    auto_stmt = (
+        f"أفيدكم بأنه أثناء عملي الميداني في ({location}) بتاريخ ({v_date} هـ) الساعة ({v_time})، "
+        f"وعند رصد مخالفة عبر ({tool})، وقع خطأ مادي غير مقصود تمثل في ({err_type}) "
+        f"للمخالفة رقم ({v_no or '........'})؛ وعليه جرى تحرير هذا المحضر لإثبات الحالة والرفع بطلب ({req_action}) وفق الأنظمة والتعليمات."
+    )
+    statement = st.text_area("إفادة وإقرار رجل المرور راصد المخالفة", value=auto_stmt, height=95, key="_sff_wv_stmt")
+
+    o1, o2, o3, o4 = st.columns(4)
+    off_rank = o1.text_input("رتبة راصد المخالفة", value=def_off_rank, key="_sff_wv_or")
+    off_name = o2.text_input("اسم راصد المخالفة", value=def_off_name, key="_sff_wv_on")
+    off_id = o3.text_input("الرقم العسكري", value=def_off_id, key="_sff_wv_oid")
+    dir_name = o4.text_input("مصادقة مدير القسم", value="سلمان بن علي دوشي", key="_sff_wv_dn")
+
+    ref_no = f"ERR-{_ksa_now().strftime('%m%d-%H%M')}"
+    wa_summary = (
+        "قسم مرور محافظة العارضة  وحدة السير\n"
+        "*(محضر مخالفة مرورية مسجلة بالخطأ)*\n"
+        f" رقم المخالفة: {v_no or ''}\n"
+        f" التاريخ والوقت: {v_date} هـ ({v_time})\n"
+        f" نوع الخطأ: {err_type}\n"
+        f" المسجل بالخطأ: {w_plate or w_desc or ''}\n"
+        f" الصحيح الفعلي: {c_plate or c_desc or ''}\n"
+        f" الإجراء المطلوب: {req_action}\n"
+        f" راصد المخالفة: {off_rank} / {off_name}"
+    )
+    _render_whatsapp_bar(wa_summary, "wrong_v")
+
+    payload = {
+        "unit_name": "قسم مرور محافظة العارضة",
+        "hijri_date": v_date,
+        "ref_no": ref_no,
+        "v_no": v_no,
+        "v_date": v_date,
+        "v_time": v_time,
+        "location": location,
+        "tool": tool,
+        "err_type": err_type,
+        "req_action": req_action,
+        "w_plate": w_plate, "c_plate": c_plate,
+        "w_veh": w_veh, "c_veh": c_veh,
+        "w_person": w_person, "c_person": c_person,
+        "w_desc": w_desc, "c_desc": c_desc,
+        "statement": statement,
+        "off_rank": off_rank, "off_name": off_name, "off_id": off_id,
+        "dir_rank": "رئيس رقباء", "dir_name": dir_name,
+    }
+    if st.button(" حفظ المحضر في سجل السير", use_container_width=True, key="_sff_wv_save"):
+        _save_sair_log("wrong_v", f"محضر مخالفة بالخطأ ({v_no or 'بدون رقم'})", ref_no, v_date, wa_summary, payload)
+        st.success(" تم حفظ المحضر في سجل السير السريع.")
+
+    st.markdown("####  المعاينة الرسمية والطباعة (A4  آيفون  أندرويد  كمبيوتر)")
+    _render_via_existing_print_portal(build_wrong_violation_a4_html(payload))
+
+
+def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, def_hijri: str) -> None:
+    st.markdown(
+        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
+        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
+        '<div style="font-size:17px;font-weight:800;color:#FACC15;"> محضر قبض وحجز مركبة أو دراجة آلية مخالفة</div>'
+        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">شامل بيانات الهيكل (الشاصي)، حالة اللوحة والقائد، أسباب الحجز النظامية، السطحة وجهة الإيداع.</div>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+    c1, c2, c3, c4 = st.columns(4)
+    cat = c1.selectbox("تصنيف المضبوط", ["دراجة آلية (نارية)", "مركبة خصوصي", "مركبة نقل خاص / شاحنة", "مركبة أجرة", "معدة ثقيلة"], key="_sff_sz_cat")
+    hijri_dt = c2.text_input("التاريخ الهجري", value=def_hijri, key="_sff_sz_dt")
+    tm = c3.text_input("وقت القبض", value=_ksa_now().strftime("%H:%M"), key="_sff_sz_tm")
+    location = c4.text_input("موقع الضبط / الطريق", value="طريق العارضة العام", key="_sff_sz_loc")
+
+    v1, v2, v3, v4 = st.columns(4)
+    veh_desc = v1.text_input("النوع والطراز واللون", placeholder="مثال: دراجة سوزوكي أسود / كامري أبيض", key="_sff_sz_vdesc")
+    plate_status = v2.selectbox("حالة اللوحة", ["بدون لوحات نهائياً", "تحمل لوحة", "لوحة مطموسة / مخفية", "لوحة لا تخص المركبة"], key="_sff_sz_pst")
+    plate_no = v3.text_input("رقم وفئة اللوحة (إن وجدت)", placeholder="أ ب ج 1234 - خصوصي", key="_sff_sz_plt")
+    chassis = _norm_digits(v4.text_input("رقم الهيكل (الشاصي VIN)", placeholder="مهم للدراجات والمركبات بدون لوحة", key="_sff_sz_vin")).upper()
+
+    d1, d2, d3, d4 = st.columns(4)
+    driver_status = d1.selectbox("حالة القائد وقت الضبط", ["تم ضبطه في الموقع", "هروب القائد وضبط المركبة/الدراجة", "وقوف مخالف بدون قائد"], key="_sff_sz_dst")
+    driver_name = d2.text_input("اسم القائد / الحائز", key="_sff_sz_dname")
+    driver_id = _norm_digits(d3.text_input("رقم الهوية / الإقامة", key="_sff_sz_did"))
+    nat_phone = d4.text_input("الجنسية / الجوال", placeholder="سعودي - 05xxxxxxxx", key="_sff_sz_dnp")
+
+    reasons = st.multiselect(
+        "أسباب القبض والحجز النظامي (يمكن اختيار أكثر من سبب)",
+        [
+            "قيادة دراجة آلية بدون لوحات أو رخصة سير",
+            "إزعاج السكان وتعديل العادم (الدبة)",
+            "التفحيط أو الاستعراض المروري وتعريض السلامة للخطر",
+            "طمس أو إخفاء أو نزع لوحات المركبة",
+            "عكس اتجاه السير على طريق عام",
+            "عدم وجود إثبات ملكية للمركبة أو الدراجة",
+            "قيادة مركبة بدون رخصة قيادة",
+            "مركبة مطلوبة / عليها تعميم",
+            "مخالفة اشتراطات السلامة للشاحنات",
+        ],
+        default=["قيادة دراجة آلية بدون لوحات أو رخصة سير"] if "دراجة" in cat else [],
+        key="_sff_sz_rsn",
+    )
+
+    details = st.text_area(
+        "تفاصيل واقعة القبض والملاحظات الميدانية",
+        value=f"أثناء قيام دورية السير بمهامها الميدانية في ({location}) تم رصد وضبط ({cat}) الموضحة أوصافها أعلاه لارتكابها المخالفات المرورية الموجبة للحجز النظامي، وجرى استكمال إجراءات القبض والسحب وفق النظام.",
+        height=80,
+        key="_sff_sz_det",
+    )
+
+    t1, t2, t3 = st.columns(3)
+    condition = t1.text_input("الحالة الظاهرية والمقتنيات", value="بحالتها الراهنة ولا توجد مقتنيات ثمينة بداخلها", key="_sff_sz_cond")
+    tow_info = t2.text_input("واسطة السحب (السطحة / السائق)", value="سطحة الحجز المعتمدة", key="_sff_sz_tow")
+    yard = t3.selectbox("جهة الإيداع والتسليم", ["حجز مرور محافظة العارضة", "شرطة محافظة العارضة", "حجز بلدية محافظة العارضة", "جهة الاختصاص"], key="_sff_sz_yard")
+
+    o1, o2, o3, o4 = st.columns(4)
+    off_rank = o1.text_input("رتبة القابض / المحرر", value=def_off_rank, key="_sff_sz_or")
+    off_name = o2.text_input("اسم القابض / المحرر", value=def_off_name, key="_sff_sz_on")
+    off_id = o3.text_input("الرقم العسكري", value=def_off_id, key="_sff_sz_oid")
+    partner = o4.text_input("عضو الدورية المشارك (اختياري)", value="", key="_sff_sz_prt")
+
+    nat_part, ph_part = (nat_phone.split("-", 1) + [""])[:2] if "-" in nat_phone else (nat_phone, "")
+    ref_no = f"SZ-{_ksa_now().strftime('%m%d-%H%M')}"
+    rsn_joined = " + ".join(reasons) if reasons else "مخالفة موجبة للحجز"
+
+    wa_summary = (
+        "قسم مرور محافظة العارضة  وحدة السير\n"
+        f"*(محضر قبض وحجز {cat})*\n"
+        f" التاريخ والوقت: {hijri_dt} هـ ({tm})\n"
+        f" الموقع: {location}\n"
+        f" المضبوط: {veh_desc or cat} | اللوحة: {plate_no or plate_status}\n"
+        f" رقم الشاصي: {chassis or 'يطابق بالحجز'}\n"
+        f" القائد: {driver_name or driver_status} ({driver_id or ''})\n"
+        f" سبب القبض: {rsn_joined}\n"
+        f" جهة الإيداع: {yard}\n"
+        f" القابض: {off_rank} / {off_name}"
+    )
+    _render_whatsapp_bar(wa_summary, "seizure")
+
+    payload = {
+        "unit_name": "قسم مرور محافظة العارضة",
+        "hijri_date": hijri_dt,
+        "ref_no": ref_no,
+        "cat": cat, "time": tm, "location": location,
+        "veh_desc": veh_desc, "plate_status": plate_status, "plate_no": plate_no, "chassis": chassis,
+        "driver_status": driver_status, "driver_name": driver_name, "driver_id": driver_id,
+        "nationality": nat_part.strip(), "phone": _norm_digits(ph_part.strip()),
+        "reasons": reasons, "details": details, "condition": condition,
+        "tow_info": tow_info, "yard": yard,
+        "off_rank": off_rank, "off_name": off_name, "off_id": off_id, "partner_name": partner,
+    }
+    if st.button(" حفظ محضر القبض في سجل السير", use_container_width=True, key="_sff_sz_save"):
+        _save_sair_log("seizure", f"قبض {cat} ({plate_no or 'بدون لوحة'})", ref_no, hijri_dt, wa_summary, payload)
+        st.success(" تم حفظ محضر القبض في سجل السير السريع.")
+
+    st.markdown("####  المعاينة الرسمية والطباعة (A4  آيفون  أندرويد  كمبيوتر)")
+    _render_via_existing_print_portal(build_seizure_a4_html(payload))
+
+
+def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: str, def_off_id: str, def_hijri: str) -> None:
+    if mode == "checkpoint":
+        st.markdown(
+            '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
+            'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
+            '<div style="font-size:17px;font-weight:800;color:#FACC15;"> تقرير ومحضر نقطة تفتيش / حملة ضبط مروري</div>'
+            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">توثيق نتائج نقطة الضبط الميدانية والقوة المشاركة والمضبوطات (واتساب + طباعة A4).</div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        c1, c2, c3, c4 = st.columns(4)
+        camp_title = c1.selectbox("نوع المهمة", ["نقطة تفتيش وضبط مروري", "حملة ضبط الشاحنات", "حملة ضبط الدراجات الآلية", "تغطية ذروة وتنظيم سير"], key="_sff_cp_t")
+        loc = c2.text_input("الموقع / الطريق", value="مدخل محافظة العارضة", key="_sff_cp_loc")
+        h_dt = c3.text_input("التاريخ الهجري", value=def_hijri, key="_sff_cp_dt")
+        period = c4.text_input("وقت البداية والنهاية", value="16:00 إلى 19:00", key="_sff_cp_per")
+
+        n1, n2, n3, n4, n5 = st.columns(5)
+        patrols = n1.number_input("عدد الدوريات", 1, 50, 2, key="_sff_cp_p")
+        checked = n2.number_input("مركبات تم فحصها", 0, 5000, 35, key="_sff_cp_chk")
+        viols = n3.number_input("مخالفات مضبوطة", 0, 5000, 8, key="_sff_cp_v")
+        imp_cars = n4.number_input("مركبات محجوزة", 0, 500, 0, key="_sff_cp_ic")
+        imp_bikes = n5.number_input("دراجات مقبوضة", 0, 500, 0, key="_sff_cp_ib")
+
+        o1, o2, o3 = st.columns(3)
+        referrals = o1.text_input("حالات محالة لجهات أخرى", value="لا يوجد", key="_sff_cp_ref")
+        off_rank = o2.text_input("رتبة مسؤول النقطة", value=def_off_rank, key="_sff_cp_or")
+        off_name = o3.text_input("اسم مسؤول النقطة", value=def_off_name, key="_sff_cp_on")
+        notes = st.text_area("تفاصيل ونتائج الحملة / الملاحظات الميدانية", value=f"تم إقامة ({camp_title}) في ({loc}) في الوقت المحدد أعلاه، وجرى تطبيق أنظمة المرور وضبط المخالفات المؤثرة على السلامة العامة دون معوقات.", height=80, key="_sff_cp_nt")
+
+        ref_no = f"CP-{_ksa_now().strftime('%m%d-%H%M')}"
+        wa = (
+            "قسم مرور محافظة العارضة  وحدة السير\n"
+            f"*({camp_title})*\n"
+            f" الموقع: {loc}\n"
+            f" التاريخ والوقت: {h_dt} هـ ({period})\n"
+            f" الدوريات المشاركة: ({patrols}) | المركبات المفحوصة: ({checked})\n"
+            f" المخالفات المضبوطة: ({viols}) مخالفة\n"
+            f" المحجوزات: مركبات ({imp_cars}) | دراجات آلية ({imp_bikes})\n"
+            f" الإحالات الأمنية: {referrals}\n"
+            f" مسؤول النقطة: {off_rank} / {off_name}"
+        )
+        _render_whatsapp_bar(wa, "cp")
+        a4 = build_generic_sair_report_a4_html(
+            doc_title="تقرير نقطة تفتيش وحملة ضبط مروري",
+            doc_subtitle=camp_title,
+            unit_name="قسم مرور محافظة العارضة",
+            hijri_date=h_dt,
+            ref_no=ref_no,
+            meta_line=f"الفترة: {period}",
+            info_rows=[
+                ("نوع المهمة", camp_title, "الموقع / الطريق", loc),
+                ("عدد الدوريات المشاركة", str(patrols), "عدد المركبات المفحوصة", str(checked)),
+                ("إجمالي المخالفات المضبوطة", f"{viols} مخالفة", "المركبات / الدراجات المحجوزة", f"مركبات ({imp_cars})  دراجات ({imp_bikes})"),
+                ("الحالات المحالة", referrals, "مسؤول النقطة الميداني", f"{off_rank} / {off_name}"),
+            ],
+            narrative_title="وقائع وملخص المهمة الميدانية",
+            narrative_body=notes,
+            action_title="النتيجة والإجراء المتخذ",
+            action_body="تم إنهاء المهمة في وقتها المحدد بعد استكمال قيد المخالفات وإيداع المضبوطات حسب الاختصاص.",
+            sigs=[
+                ("مسؤول النقطة / الدورية", f"{off_rank} / {off_name}".strip(" /"), ""),
+                ("مدير قسم مرور محافظة العارضة", "رئيس رقباء / سلمان بن علي دوشي", ""),
+            ],
+        )
+        st.markdown("####  المعاينة الرسمية والطباعة (A4)")
+        _render_via_existing_print_portal(a4)
+
+    elif mode == "fleeing":
+        st.markdown(
+            '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
+            'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
+            '<div style="font-size:17px;font-weight:800;color:#FACC15;"> محضر هروب مركبة / عدم الانصياع لأمر الوقوف</div>'
+            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">إثبات حالة نظامي عند رفض الوقوف لدورية السير أو اختراق نقطة تفتيش وتمرير البلاغ للعمليات.</div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        c1, c2, c3, c4 = st.columns(4)
+        h_dt = c1.text_input("التاريخ الهجري", value=def_hijri, key="_sff_fl_dt")
+        tm = c2.text_input("وقت الواقعة", value=_ksa_now().strftime("%H:%M"), key="_sff_fl_tm")
+        loc = c3.text_input("موقع النقطة / الدورية", value="طريق العارضة العام", key="_sff_fl_loc")
+        escape_dir = c4.text_input("اتجاه الهروب", placeholder="باتجاه أبو عريش / وسط المحافظة", key="_sff_fl_dir")
+
+        v1, v2, v3 = st.columns(3)
+        veh_info = v1.text_input("نوع المركبة / الدراجة ولونها", placeholder="مثال: هايلوكس غمارتين أبيض", key="_sff_fl_veh")
+        plate_seen = v2.text_input("رقم اللوحة المرصود (كامل أو جزئي)", placeholder="أ ب ج 1234 أو بدون لوحة", key="_sff_fl_plt")
+        ops_note = v3.text_input("وقت إبلاغ العمليات / رقم البلاغ", value=f"تم إبلاغ العمليات الساعة {_ksa_now().strftime('%H:%M')}", key="_sff_fl_ops")
+
+        narrative = st.text_area(
+            "تفاصيل واقعة عدم الانصياع والهروب",
+            value=f"أثناء تمركز دورية السير في ({loc}) تم توجيه أمر الوقوف النظامي للمركبة الموضحة أعلاه، إلا أن قائدها تعمّد عدم الانصياع ولاذ بالفرار بسرعة عالية ({escape_dir or 'من الموقع'}) معرضاً السلامة المرورية للخطر.",
+            height=85,
+            key="_sff_fl_nar",
+        )
+        action_txt = st.text_area(
+            "الإجراء الميداني المتخذ",
+            value="التزاماً بالتعليمات المنظمة بعدم المطاردة الخطرة حفاظاً على الأرواح والممتلكات، جرى تدوين أوصاف المركبة وتمرير البلاغ فوراً لغرفة العمليات للتعميم والرصد واستكمال الإجراءات النظامية بحق مالكها/قائدها.",
+            height=75,
+            key="_sff_fl_act",
+        )
+        o1, o2, o3 = st.columns(3)
+        off_rank = o1.text_input("رتبة محرر المحضر", value=def_off_rank, key="_sff_fl_or")
+        off_name = o2.text_input("اسم محرر المحضر", value=def_off_name, key="_sff_fl_on")
+        witness = o3.text_input("عضو الدورية الشاهد (اختياري)", value="", key="_sff_fl_wt")
+
+        ref_no = f"FL-{_ksa_now().strftime('%m%d-%H%M')}"
+        wa = (
+            " *بلاغ هروب وعدم انصياع لدورية السير  مرور العارضة* \n"
+            f" الوقت والموقع: {tm}  {loc}\n"
+            f" المركبة وأوصافها: {veh_info or ''}\n"
+            f" اللوحة المرصودة: {plate_seen or 'بدون / غير واضحة'}\n"
+            f" اتجاه الهروب: {escape_dir or ''}\n"
+            f" الإجراء: {ops_note}\n"
+            f" الدورية المبلغة: {off_rank} / {off_name}"
+        )
+        _render_whatsapp_bar(wa, "fl")
+        sigs = [("رجل المرور محرر المحضر", f"{off_rank} / {off_name}".strip(" /"), f"الرقم العسكري: {def_off_id}" if def_off_id else "")]
+        if witness.strip():
+            sigs.append(("عضو الدورية المرافق / الشاهد", witness, ""))
+        sigs.append(("رئيس السير / مدير القسم", "رئيس رقباء / سلمان بن علي دوشي", ""))
+
+        a4 = build_generic_sair_report_a4_html(
+            doc_title="محضر هروب مركبة وعدم الانصياع لأمر الدورية",
+            doc_subtitle="إثبات واقعة ميدانية وتعميم",
+            unit_name="قسم مرور محافظة العارضة",
+            hijri_date=h_dt,
+            ref_no=ref_no,
+            meta_line=f"وقت الواقعة: {tm}",
+            info_rows=[
+                ("موقع الدورية / النقطة", loc, "اتجاه الهروب", escape_dir),
+                ("أوصاف المركبة / الدراجة", veh_info, "رقم اللوحة المرصود", plate_seen),
+                ("بلاغ غرفة العمليات", ops_note, "محرر المحضر", f"{off_rank} / {off_name}"),
+            ],
+            narrative_title="تفاصيل واقعة عدم الانصياع والهروب",
+            narrative_body=narrative,
+            action_title="الإجراءات النظامية المتخذة",
+            action_body=action_txt,
+            sigs=sigs,
+        )
+        st.markdown("####  المعاينة الرسمية والطباعة (A4)")
+        _render_via_existing_print_portal(a4)
+
+    elif mode == "refusal":
+        st.markdown(
+            '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
+            'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
+            '<div style="font-size:17px;font-weight:800;color:#FACC15;"> محضر امتناع سائق / عرقلة إجراء ضبط مروري</div>'
+            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">إثبات حالة عند رفض السائق إبراز الإثباتات أو الامتناع عن تسليم المركبة للحجز أو عرقلة رجل المرور.</div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        c1, c2, c3, c4 = st.columns(4)
+        h_dt = c1.text_input("التاريخ الهجري", value=def_hijri, key="_sff_rf_dt")
+        tm = c2.text_input("الوقت", value=_ksa_now().strftime("%H:%M"), key="_sff_rf_tm")
+        loc = c3.text_input("الموقع", value="محافظة العارضة", key="_sff_rf_loc")
+        ref_case = c4.selectbox(
+            "نوع الامتناع",
+            [
+                "الامتناع عن إبراز الهوية ورخصتي القيادة والسير",
+                "الامتناع عن تسليم المركبة للسطحة لتنفيذ الحجز",
+                "عرقلة رجل المرور أثناء أداء مهامه / تلفظ",
+            ],
+            key="_sff_rf_case",
+        )
+        p1, p2, p3 = st.columns(3)
+        drv_info = p1.text_input("اسم السائق ورقم الهوية (إن عُرف)", key="_sff_rf_drv")
+        veh_plt = p2.text_input("نوع المركبة ورقم اللوحة", key="_sff_rf_vp")
+        action_taken = p3.selectbox("الإجراء المتخذ", ["إحالة لشرطة محافظة العارضة بمحضر رسمي", "طلب مساندة دورية أمنية واستكمال الحجز", "ضبط الحالة وإحالتها لجهة الاختصاص"], key="_sff_rf_act")
+
+        narrative = st.text_area(
+            "تفاصيل الواقعة",
+            value=f"أثناء استيقاف المركبة ({veh_plt or 'الموضحة أعلاه'}) في ({loc}) لوجود مخالفة مرورية، طُلب من قائدها التجاوب النظامي إلا أنه قام بـ({ref_case}) رغم إفهامه بالأنظمة والتعليمات.",
+            height=85,
+            key="_sff_rf_nar",
+        )
+        o1, o2, o3 = st.columns(3)
+        off_rank = o1.text_input("رتبة محرر المحضر", value=def_off_rank, key="_sff_rf_or")
+        off_name = o2.text_input("اسم محرر المحضر", value=def_off_name, key="_sff_rf_on")
+        witness = o3.text_input("الشاهد المرافق (الرتبة والاسم)", value="", key="_sff_rf_wt")
+
+        ref_no = f"RF-{_ksa_now().strftime('%m%d-%H%M')}"
+        wa = (
+            "قسم مرور محافظة العارضة  وحدة السير\n"
+            f"*(محضر إثبات حالة: {ref_case})*\n"
+            f" الوقت والموقع: {tm}  {loc}\n"
+            f" المركبة واللوحة: {veh_plt or ''}\n"
+            f" السائق: {drv_info or 'امتنع عن الإبراز'}\n"
+            f" الإجراء المتخذ: {action_taken}\n"
+            f" المحرر: {off_rank} / {off_name}"
+        )
+        _render_whatsapp_bar(wa, "rf")
+        sigs = [("رجل المرور محرر المحضر", f"{off_rank} / {off_name}".strip(" /"), "")]
+        if witness.strip():
+            sigs.append(("الشاهد المرافق", witness, ""))
+        sigs.append(("مدير قسم مرور محافظة العارضة", "رئيس رقباء / سلمان بن علي دوشي", ""))
+
+        a4 = build_generic_sair_report_a4_html(
+            doc_title="محضر إثبات حالة امتناع سائق أثناء الضبط",
+            doc_subtitle=ref_case,
+            unit_name="قسم مرور محافظة العارضة",
+            hijri_date=h_dt,
+            ref_no=ref_no,
+            meta_line=f"الوقت: {tm}",
+            info_rows=[
+                ("الموقع", loc, "نوع الواقعة", ref_case),
+                ("المركبة ورقم اللوحة", veh_plt, "بيانات السائق", drv_info or "امتنع عن إبراز الإثبات"),
+            ],
+            narrative_title="وقائع المحضر بالتفصيل",
+            narrative_body=narrative,
+            action_title="الإجراء النظامي المتخذ في الموقع",
+            action_body=action_taken,
+            sigs=sigs,
+        )
+        st.markdown("####  المعاينة الرسمية والطباعة (A4)")
+        _render_via_existing_print_portal(a4)
+
+    else:  # hazard
+        st.markdown(
+            '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
+            'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
+            '<div style="font-size:17px;font-weight:800;color:#FACC15;"> محضر رصد عائق أو خطر على سلامة الطريق</div>'
+            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">لتوثيق الانهيارات الصخرية، الحفريات غير المؤمنة، أو الشاحنات المتعطلة في المنحنيات ومخاطبة الجهات المختصة.</div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        c1, c2, c3, c4 = st.columns(4)
+        h_dt = c1.text_input("التاريخ الهجري", value=def_hijri, key="_sff_hz_dt")
+        tm = c2.text_input("وقت الرصد", value=_ksa_now().strftime("%H:%M"), key="_sff_hz_tm")
+        road = c3.text_input("الطريق / الموقع الدقيق", value="طريق العارضة العام", key="_sff_hz_rd")
+        hz_type = c4.selectbox(
+            "نوع الخطر المرصود",
+            [
+                "تساقط صخور / أتربة على الطريق",
+                "حفريات وأعمال طريق بدون وسائل سلامة تحذيرية",
+                "شاحنة / مركبة متعطلة في منحنى أو مسار خطر",
+                "تلف سياج حماية أو لوحات إرشادية أو هبوط أسفلت",
+                "تجمع مياه أمطار / جريان وادي يؤثر على السير",
+            ],
+            key="_sff_hz_tp",
+        )
+        e1, e2, e3, e4 = st.columns(4)
+        impact = e1.selectbox("التأثير على حركة السير", ["إعاقة جزئية مع استمرار الحركة بحذر", "إغلاق مسار واحد", "إغلاق كلي للطريق"], key="_sff_hz_imp")
+        entity = e2.selectbox("الجهة المختصة المبلّغة", ["بلدية محافظة العارضة", "فرع وزارة النقل والخدمات اللوجستية", "الدفاع المدني + العمليات", "المقاول المنفذ للمشروع"], key="_sff_hz_ent")
+        off_rank = e3.text_input("رتبة الراصد", value=def_off_rank, key="_sff_hz_or")
+        off_name = e4.text_input("اسم الراصد", value=def_off_name, key="_sff_hz_on")
+
+        details = st.text_area(
+            "وصف العائق والإجراء التأميني المتخذ في الميدان",
+            value=f"أثناء الجولة الميدانية لدورية السير على ({road}) تم رصد ({hz_type}) مما يشكّل خطراً على سالكي الطريق ({impact})، وجرى فوراً تمركز الدورية وتأمين الموقع وتنبيه السائقين وإبلاغ ({entity}) لمباشرة الإزالة والمعالجة العاجلة.",
+            height=90,
+            key="_sff_hz_det",
+        )
+
+        ref_no = f"HZ-{_ksa_now().strftime('%m%d-%H%M')}"
+        wa = (
+            " *بلاغ سلامة طرق  قسم مرور محافظة العارضة* \n"
+            f" الوقت: {tm} ({h_dt} هـ)\n"
+            f" الطريق / الموقع: {road}\n"
+            f" نوع العائق: {hz_type}\n"
+            f" حالة الحركة: {impact}\n"
+            f" الجهة المبلّغة: {entity}\n"
+            f" الدورية المباشرة: {off_rank} / {off_name}"
+        )
+        _render_whatsapp_bar(wa, "hz")
+        a4 = build_generic_sair_report_a4_html(
+            doc_title="محضر رصد عائق وخطر على سلامة الطريق",
+            doc_subtitle="سلامة مرورية ميدانية",
+            unit_name="قسم مرور محافظة العارضة",
+            hijri_date=h_dt,
+            ref_no=ref_no,
+            meta_line=f"وقت الرصد: {tm}",
+            info_rows=[
+                ("الطريق / الموقع", road, "نوع العائق / الخطر", hz_type),
+                ("تأثيره على حركة السير", impact, "الجهة المختصة المبلّغة", entity),
+            ],
+            narrative_title="وصف الحالة المرصودة والإجراء التأميني في الموقع",
+            narrative_body=details,
+            action_title="التوصية والمتابعة",
+            action_body=f"إشعار ({entity}) بصفة عاجلة لإزالة الخطر وتأمين وسائل السلامة المرورية اللازمة حفاظاً على الأرواح والممتلكات.",
+            sigs=[
+                ("رجل المرور راصد الحالة", f"{off_rank} / {off_name}".strip(" /"), ""),
+                ("مدير قسم مرور محافظة العارضة", "رئيس رقباء / سلمان بن علي دوشي", ""),
+            ],
+        )
+        st.markdown("####  المعاينة الرسمية والطباعة (A4)")
+        _render_via_existing_print_portal(a4)
+
+
+# ==============================================================================
+# MAIN SAIR SUITE HUB & SAFE ENTRY WRAPPER
+# ==============================================================================
+def render_sair_suite(orig_fn, *args, **kwargs):
+    bound_kw = {}
+    try:
+        sig = inspect.signature(orig_fn)
+        ba = sig.bind_partial(*args, **kwargs)
+        bound_kw = dict(ba.arguments)
+    except Exception:
+        pass
+
+    def_name, def_rank, def_id = _default_officer_info(bound_kw)
+    def_hijri = _today_hijri_str()
+
+    cur_tool = str(st.session_state.get("_sff_active_tool") or "takmeel_v")
+    if cur_tool not in {k for k, _lbl in SAIR_TOOLS}:
+        cur_tool = "takmeel_v"
+
+    st.markdown(
+        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
+        'border-radius:14px;padding:10px 14px;margin-bottom:10px;color:#FFFFFF;">'
+        '<div style="font-size:16px;font-weight:800;color:#FACC15;"> منظومة أعمال ومحاضر قسم السير الميدانية  مرور محافظة العارضة</div>'
+        '<div style="font-size:12.5px;color:#FFFFFF;">اختر التكميل أو المحضر المطلوب لتجهيز رسالة الواتساب والطباعة الرسمية مباشرة:</div>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+    for row_start in (0, 4):
+        r_cols = st.columns(4)
+        for offset, (t_key, t_lbl) in enumerate(SAIR_TOOLS[row_start:row_start + 4]):
+            with r_cols[offset]:
+                if st.button(
+                    t_lbl,
+                    key=f"_sff_nav_{t_key}",
+                    type="primary" if cur_tool == t_key else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state["_sff_active_tool"] = t_key
+                    st.rerun()
+
+    saved_logs = _load_recent_sair_logs(15)
+    if saved_logs:
+        with st.expander(f" سجل محفوظات السير السريع ({len(saved_logs)})  لنسخ تكميل أو محضر سابق", expanded=False):
+            for row in saved_logs[:8]:
+                st.markdown(f"**{row['title']}**  `{row['hijri_date']} هـ` ({row['created_at']})")
+                st.code(row["wa_text"], language=None)
+
+    st.markdown("---")
+
+    if cur_tool == "orig_sair":
+        st.session_state["_sair_suite_in_orig"] = True
+        try:
+            return orig_fn(*args, **kwargs)
+        finally:
+            st.session_state["_sair_suite_in_orig"] = False
+    elif cur_tool == "takmeel_v":
+        _render_violations_takmeel_ui(def_name, def_rank, def_hijri)
+    elif cur_tool == "wrong_v":
+        _render_wrong_violation_ui(def_name, def_rank, def_id, def_hijri)
+    elif cur_tool == "seizure":
+        _render_seizure_ui(def_name, def_rank, def_id, def_hijri)
+    else:
+        _render_extra_field_report_ui(cur_tool, def_name, def_rank, def_id, def_hijri)
+    return None
+
+
+def wrap_sair_entry(orig_fn):
+    if getattr(orig_fn, "_sair_suite_wrapped", False):
+        return orig_fn
+
+    def _wrapped(*args, **kwargs):
+        if st.session_state.get("_sair_suite_in_orig"):
+            return orig_fn(*args, **kwargs)
+        try:
+            return render_sair_suite(orig_fn, *args, **kwargs)
+        except Exception:
+            return orig_fn(*args, **kwargs)
+
+    _wrapped._sair_suite_wrapped = True
+    return _wrapped
