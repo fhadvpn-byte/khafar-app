@@ -172,7 +172,7 @@
   var syncTimer = null;
   var lastClearToken = null;
   var initializedSize = false;
-  var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
   function setupCanvasSize(preserveImage) {
     var box = document.getElementById("canvasBox");
@@ -268,7 +268,7 @@
     isDrawing = false;
     padCard.classList.remove("drawing");
     if (syncTimer) clearTimeout(syncTimer);
-    syncTimer = setTimeout(commitNow, 900);
+    syncTimer = setTimeout(commitNow, 1100);
   }
 
   function exportCroppedPNG() {
