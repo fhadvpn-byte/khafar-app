@@ -352,21 +352,38 @@ def _clean_uploaded_signature_bytes(raw_bytes: bytes) -> str:
 def _generate_fingerprint_svg_uri(seed_text: str) -> tuple[str, str]:
     digest = hashlib.sha256(seed_text.encode("utf-8")).hexdigest().upper()
     fp_code = f"FP-{digest[:4]}-{digest[4:8]}"
-    svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 105" width="90" height="105">'
-        '<g fill="none" stroke="#064E3B" stroke-width="2.1" stroke-linecap="round">'
-        '<path d="M22 34 C30 14, 60 14, 68 34" stroke-dasharray="18 3 22 2"/>'
-        '<path d="M16 46 C22 10, 68 10, 74 46 C76 62, 71 78, 63 91" stroke-dasharray="28 3 19 3"/>'
-        '<path d="M21 54 C25 22, 65 22, 69 54 C70 68, 66 80, 57 93"/>'
-        '<path d="M27 58 C29 30, 61 30, 63 58 C64 71, 59 83, 50 95" stroke-dasharray="24 2 25 3"/>'
-        '<path d="M33 60 C34 38, 56 38, 57 60 C57 73, 52 84, 43 95"/>'
-        '<path d="M39 61 C39 46, 51 46, 51 61 C51 73, 46 83, 37 93"/>'
-        '<path d="M45 55 C45 67, 41 78, 31 89"/>'
-        '<path d="M17 62 C19 74, 23 84, 29 92" stroke-dasharray="14 3 16 2"/>'
-        "</g></svg>"
-    )
-    uri = "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode("ascii")
-    return uri, fp_code
+    try:
+        from PIL import Image, ImageDraw
+        im = Image.new("RGBA", (180, 210), (255, 255, 255, 0))
+        dr = ImageDraw.Draw(im)
+        col = (6, 78, 59, 235)
+        rings = [
+            (18, 16, 162, 194, 195, 345),
+            (28, 28, 152, 184, 175, 5),
+            (38, 40, 142, 174, 185, 355),
+            (48, 52, 132, 164, 165, 15),
+            (58, 64, 122, 152, 175, 5),
+            (68, 76, 112, 140, 180, 360),
+            (78, 88, 102, 126, 170, 10),
+        ]
+        for x0, y0, x1, y1, a0, a1 in rings:
+            dr.arc([x0, y0, x1, y1], start=a0, end=a1, fill=col, width=4)
+            dr.arc([x0, y0 + 10, x1, y1 + 8], start=20, end=160, fill=col, width=3)
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii"), fp_code
+    except Exception:
+        svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 105" width="90" height="105">'
+            '<g fill="none" stroke="#064E3B" stroke-width="2.2" stroke-linecap="round">'
+            '<path d="M16 46 C22 10, 68 10, 74 46 C76 62, 71 78, 63 91"/>'
+            '<path d="M27 58 C29 30, 61 30, 63 58 C64 71, 59 83, 50 95"/>'
+            '<path d="M39 61 C39 46, 51 46, 51 61 C51 73, 46 83, 37 93"/>'
+            "</g></svg>"
+        )
+        return "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode("ascii"), fp_code
+
+
 
 
 def render_accidents_style_signatures_section(
@@ -929,10 +946,238 @@ def _build_a4_shell(
     )
 
 
+_STAMP_USES_DATA_URI = False
+_SIGS_JSON_DEFAULT = '{}'
+_CREATED_AT_FMT = '%Y/%m/%d %H:%M'
+
+
+def _get_stable_ref_no(form_id: str, prefix: str) -> str:
+    rk = f"_sff_stable_ref_{form_id}"
+    if not st.session_state.get(rk):
+        st.session_state[rk] = f"{prefix}-{_ksa_now().strftime('%m%d-%H%M%S')}"
+    return str(st.session_state[rk])
+
+
+def _reset_sair_draft(form_id: str, prefix: str) -> None:
+    st.session_state[f"_sff_stable_ref_{form_id}"] = f"{prefix}-{_ksa_now().strftime('%m%d-%H%M%S')}"
+    st.session_state[f"_sff_locked_{form_id}"] = False
+    st.session_state.pop(f"_sff_seal_{form_id}", None)
+    st.session_state.pop(f"_sff_deftm_{form_id[:2]}", None)
+
+
+def _format_stamp_for_records(data_uri: str, sample_uses_uri: bool) -> str:
+    s = str(data_uri or "").strip()
+    if not s:
+        return ""
+    if sample_uses_uri:
+        return s if s.startswith("data:") else f"data:image/png;base64,{s}"
+    if "," in s and s.startswith("data:"):
+        return s.split(",", 1)[1]
+    return s
+
+
+def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: list, seal_info: dict | None) -> tuple[bool, str, str]:
+    doc_no = str(doc_pack.get("ref_no") or f"SAIR-{_ksa_now().strftime('%m%d-%H%M%S')}").strip()
+    form_type = str(doc_pack.get("form_type") or "sair_report").strip()
+    form_title = str(doc_pack.get("title") or "محضر قسم السير").strip()
+    hijri_dt = str(doc_pack.get("hijri_date") or _today_hijri_str()).strip()
+    location = str(doc_pack.get("location") or "محافظة العارضة").strip()
+    off_name = str(doc_pack.get("officer_name") or "").strip()
+    off_rank = str(doc_pack.get("officer_rank") or "رقيب").strip()
+    officer_full = f"{off_rank} / {off_name}".strip(" /") or "راصد الحالة  قسم السير"
+    party_name = str(doc_pack.get("party_name") or location).strip()
+    party_id = str(doc_pack.get("party_id") or "").strip()
+    plate_no = str(doc_pack.get("plate_no") or "").strip()
+    wa_text = str(doc_pack.get("wa_text") or "").strip()
+
+    sig_uri = ""
+    auth_mode = "توقيع ورقي"
+    if sig_blocks and len(sig_blocks[0]) > 3 and isinstance(sig_blocks[0][3], dict):
+        s_meta = sig_blocks[0][3]
+        raw_u = str(s_meta.get("data_uri") or "")
+        if raw_u.startswith("data:image/"):
+            sig_uri = raw_u
+            auth_mode = "بصمة رقمية" if s_meta.get("mode") == "fp" else "توقيع حي"
+
+    verify_hash = ""
+    if isinstance(seal_info, dict) and seal_info.get("code"):
+        verify_hash = str(seal_info["code"])
+    else:
+        verify_hash = "KH-SAIR-" + hashlib.sha256(f"{doc_no}|{form_title}|{_ksa_now().isoformat()}".encode("utf-8")).hexdigest().upper()[:8]
+
+    gps_coords = ""
+    for gk in ("sair_coords", "gps_coords", "current_gps", "officer_coords"):
+        gv = str(st.session_state.get(gk) or "").strip()
+        if gv:
+            gps_coords = gv
+            break
+
+    fields_payload = {
+        "القسم": "قسم مرور محافظة العارضة  وحدة السير",
+        "نوع الوثيقة": form_title,
+        "الرقم المرجعي": doc_no,
+        "التاريخ الهجري": f"{hijri_dt} هـ",
+        "الموقع / الطريق": location,
+        "راصد الحالة": officer_full,
+    }
+    if party_name and party_name != location:
+        fields_payload["الطرف / السائق"] = party_name
+    if party_id:
+        fields_payload["رقم الهوية / المرجع"] = party_id
+    if plate_no:
+        fields_payload["رقم اللوحة"] = plate_no
+
+    import khafar_cloud_vault as kcv
+    con = kcv.db_connect() if hasattr(kcv, "db_connect") else sqlite3.connect(str(kcv.get_unified_db_path()))
+    action_kind = "حفظ"
+    try:
+        cols_meta = con.execute("PRAGMA table_info(records)").fetchall()
+        table_cols = [r[1] for r in cols_meta]
+        if not table_cols:
+            raise RuntimeError("جدول الأرشيف records غير موجود في قاعدة البيانات الموحدة")
+
+        uses_uri = _STAMP_USES_DATA_URI
+        try:
+            probe = con.execute(
+                "SELECT citizen_stamp_b64, officer_stamp_b64 FROM records "
+                "WHERE (citizen_stamp_b64 IS NOT NULL AND citizen_stamp_b64 != '') "
+                "OR (officer_stamp_b64 IS NOT NULL AND officer_stamp_b64 != '') ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if probe:
+                p_str = str(probe[0] or probe[1] or "").strip()
+                uses_uri = p_str.startswith("data:")
+        except Exception:
+            pass
+
+        formatted_stamp = _format_stamp_for_records(sig_uri, uses_uri)
+        now_str = _ksa_now().strftime(_CREATED_AT_FMT)
+
+        sigs_obj = (
+            [{"role": "راصد الحالة", "name": officer_full, "mode": auth_mode, "stamp": formatted_stamp}]
+            if _SIGS_JSON_DEFAULT == "[]"
+            else {"officer": {"name": officer_full, "mode": auth_mode, "stamp": formatted_stamp}}
+        )
+
+        row_values = {
+            "doc_no": doc_no,
+            "form_id": f"sair_{form_type}",
+            "form_title": form_title,
+            "category": "السير",
+            "party_name": party_name,
+            "party_id": party_id,
+            "plate_no": plate_no,
+            "gps_coords": gps_coords,
+            "created_at": now_str,
+            "fields_json": json.dumps(fields_payload, ensure_ascii=False),
+            "legal_text": wa_text,
+            "citizen_stamp_b64": "",
+            "citizen_auth_mode": "",
+            "officer_stamp_b64": formatted_stamp,
+            "attachment_b64": "",
+            "officer_full": officer_full,
+            "duty_full": officer_full,
+            "dept_name": "قسم مرور محافظة العارضة  قسم السير",
+            "verify_hash": verify_hash,
+            "officer_auth_mode": auth_mode,
+            "duty_auth_mode": auth_mode,
+            "duty_stamp_b64": formatted_stamp,
+            "receiver_name": officer_full,
+            "receiver_role": "رجل المرور راصد الحالة",
+            "device_hash": "SAIR-UNIT",
+            "signatures_json": json.dumps(sigs_obj, ensure_ascii=False),
+            "archived_html": a4_html,
+        }
+
+        write_cols = [c for c in table_cols if c != "id" and c in row_values]
+        existing = con.execute("SELECT id FROM records WHERE doc_no = ? LIMIT 1", (doc_no,)).fetchone()
+        if existing:
+            upd_cols = [c for c in write_cols if c != "doc_no"]
+            set_clause = ", ".join(f'"{c}" = ?' for c in upd_cols)
+            con.execute(
+                f'UPDATE records SET {set_clause} WHERE id = ?',
+                [row_values[c] for c in upd_cols] + [existing[0]],
+            )
+            action_kind = "تحديث"
+        else:
+            col_csv = ", ".join(f'"{c}"' for c in write_cols)
+            ph_csv = ", ".join("?" for _ in write_cols)
+            con.execute(
+                f'INSERT INTO records ({col_csv}) VALUES ({ph_csv})',
+                [row_values[c] for c in write_cols],
+            )
+            action_kind = "إدراج"
+        con.commit()
+    finally:
+        try:
+            con.close()
+        except Exception:
+            pass
+
+    _save_sair_log(form_type, form_title, doc_no, hijri_dt, wa_text, fields_payload)
+
+    try:
+        st.cache_data.clear()
+    except Exception:
+        pass
+
+    cloud_note = "محفوظ في قاعدة الأرشيف الموحدة"
+    trig_fn = getattr(kcv, "trigger_vault_backup", None)
+    if callable(trig_fn):
+        try:
+            sig = inspect.signature(trig_fn)
+            kw_call = {}
+            for p_name, p_obj in sig.parameters.items():
+                if p_name in ("force", "immediate", "sync_now"):
+                    kw_call[p_name] = True
+                elif p_name in ("reason", "label", "source", "note"):
+                    kw_call[p_name] = f"sair archive {doc_no}"
+            trig_fn(**kw_call)
+            cloud_note = "تم الحفظ والمزامنة مع الخزنة السحابية"
+        except TypeError:
+            try:
+                trig_fn()
+                cloud_note = "تم الحفظ وطلب المزامنة السحابية"
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    return True, doc_no, f"{action_kind} في الأرشيف الرسمي  {cloud_note}"
+
+
 def _render_via_existing_print_portal(html_doc: str) -> None:
+    portal_fn = None
+    for mod_name in ("khafar_print_portal", "sair", "__main__"):
+        mod = sys.modules.get(mod_name)
+        if mod is None and mod_name == "khafar_print_portal":
+            try:
+                import khafar_print_portal as mod  # type: ignore
+            except Exception:
+                mod = None
+        if mod is not None:
+            cand = getattr(mod, "inject_print_portal", None)
+            if callable(cand):
+                portal_fn = cand
+                break
+
+    portal_out = ""
+    if callable(portal_fn):
+        try:
+            res = portal_fn(html_doc)
+            if isinstance(res, str) and len(res.strip()) > 60:
+                portal_out = res
+            elif res is None:
+                return
+        except Exception:
+            portal_out = ""
+
+    if portal_out and "<button" in portal_out.lower():
+        components.html(portal_out, height=940, scrolling=True)
+        return
+
     toolbar_block = (
         '<div class="no-print" style="max-width:210mm;margin:4px auto 8px auto;display:flex;gap:10px;flex-wrap:wrap;direction:rtl;">'
-        '<button type="button" onclick="khafarSmartPrint(false)" '
+        '<button type="button" class="print-btn" onclick="khafarSmartPrint(false)" '
         'style="flex:2;min-width:220px;height:46px;border-radius:12px;border:2px solid #EAB308;cursor:pointer;'
         'font-family:Tajawal,Cairo,Arial,sans-serif;font-size:15px;font-weight:800;color:#FFFFFF;'
         'background:linear-gradient(135deg,#064E3B 0%,#0E7A5B 100%);box-shadow:0 3px 10px rgba(6,78,59,0.20);">'
@@ -951,7 +1196,8 @@ def _render_via_existing_print_portal(html_doc: str) -> None:
         '    w.document.open();'
         '    w.document.write(fullHtml);'
         '    w.document.close();'
-        '    setTimeout(function(){ try{ w.focus(); w.print(); }catch(e){} }, 350);'
+        '    w.focus();'
+        '    setTimeout(function(){ try{ w.print(); }catch(e){} }, 220);'
         '    return true;'
         '  }'
         '  return false;'
@@ -979,7 +1225,8 @@ def _render_via_existing_print_portal(html_doc: str) -> None:
         '      var area = document.getElementById("print-area");'
         '      mount.innerHTML = area ? area.outerHTML : document.body.innerHTML;'
         '      pdoc.body.appendChild(mount);'
-        '      setTimeout(function(){ window.parent.focus(); window.parent.print(); }, 180);'
+        '      window.parent.focus();'
+        '      window.parent.print();'
         '      return;'
         '    }'
         '  }catch(e){}'
@@ -987,8 +1234,54 @@ def _render_via_existing_print_portal(html_doc: str) -> None:
         '}'
         '</script>'
     )
-    doc_with_btn = html_doc.replace("<body>", "<body>\n" + toolbar_block, 1) if "<body>" in html_doc else (toolbar_block + html_doc)
+    base_html = portal_out if portal_out else html_doc
+    doc_with_btn = base_html.replace("<body>", "<body>\n" + toolbar_block, 1) if "<body>" in base_html else (toolbar_block + base_html)
     components.html(doc_with_btn, height=940, scrolling=True)
+
+
+def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: dict | None) -> None:
+    doc_pack = dict(st.session_state.get("_sff_last_ready_doc") or {})
+    form_id = str(doc_pack.get("form_type") or "sair")
+    ref_no = str(doc_pack.get("ref_no") or "SAIR")
+    prefix = ref_no.split("-")[0] if "-" in ref_no else "SAIR"
+
+    flash_key = f"_sff_arch_flash_{form_id}"
+    flash_msg = st.session_state.pop(flash_key, "")
+    if flash_msg:
+        st.success(flash_msg)
+
+    st.markdown(
+        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
+        'border-radius:14px;padding:10px 16px;margin:12px 0 8px 0;color:#FFFFFF;">'
+        '<div style="font-size:15.5px;font-weight:800;color:#FACC15;"> الحفظ والرفع للأرشيف الرسمي والسحابة</div>'
+        '<div style="font-size:12.5px;color:#FFFFFF;">يرفع هذا المحضر مع التوقيع والنسخة المطبوعة مباشرة إلى تبويب ( الأرشيف) العام والخزنة السحابية.</div>'
+        "</div>",
+        unsafe_allow_html=True,
+    )
+
+    ab1, ab2 = st.columns([2.3, 1.0])
+    with ab1:
+        if st.button(
+            f" اعتماد ورفع للأرشيف الرسمي والسحابة ({ref_no})",
+            type="primary",
+            use_container_width=True,
+            key=f"_sff_arch_btn_{form_id}",
+        ):
+            try:
+                ok, saved_no, status_note = _archive_sair_to_official_vault(doc_pack, a4_html, sig_blocks, seal_info)
+                if ok:
+                    st.session_state[flash_key] = f" تم اعتماد الوثيقة ({saved_no}) بنجاح ({status_note})  ستجدها الآن في تبويب  الأرشيف أعلى المنظومة."
+                    st.rerun()
+            except Exception as exc:
+                st.error(f" تعذر الحفظ في الأرشيف: {exc}")
+    with ab2:
+        if st.button(" بدء محضر / رقم جديد", use_container_width=True, key=f"_sff_newdoc_{form_id}"):
+            _reset_sair_draft(form_id, prefix)
+            st.rerun()
+
+    _render_archive_and_print_tail(a4_html, sig_blocks, seal_info)
+
+
 
 
 
@@ -1311,7 +1604,7 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
     _render_whatsapp_bar(wa_text, "takmeel_v")
     st.code(wa_text, language=None)
 
-    ref_no = f"TK-S-{_ksa_now().strftime('%m%d-%H%M')}"
+    ref_no = _get_stable_ref_no("takmeel_v", "TK-S")
     sig_blocks, seal_info = render_accidents_style_signatures_section(
         "takmeel_v",
         ref_no,
@@ -1331,8 +1624,7 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
         director_name="", director_rank="", sig_blocks=sig_blocks, seal_info=seal_info,
     )
     st.session_state["_sff_last_ready_doc"]["a4_html"] = a4_html
-    st.markdown("####  المعاينة الرسمية والطباعة (A4  آيفون  أندرويد  كمبيوتر)")
-    _render_via_existing_print_portal(a4_html)
+    _render_archive_and_print_tail(a4_html, sig_blocks, seal_info)
 
 
 
@@ -1405,7 +1697,7 @@ def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id:
     off_id = o3.text_input("الرقم العسكري", value=def_off_id, key="_sff_wv_oid", disabled=is_locked)
     _remember_officer(off_name, off_rank)
 
-    ref_no = f"ERR-{_ksa_now().strftime('%m%d-%H%M')}"
+    ref_no = _get_stable_ref_no("wrong_v", "ERR")
     wa_summary = (
         "قسم مرور محافظة العارضة  وحدة السير\n"
         "*(محضر مخالفة مرورية مسجلة بالخطأ)*\n"
@@ -1446,8 +1738,7 @@ def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id:
         "ref_no": ref_no, "hijri_date": v_date, "location": location,
         "officer_name": off_name, "officer_rank": off_rank, "wa_text": wa_summary, "a4_html": a4_html,
     }
-    st.markdown("####  المعاينة الرسمية والطباعة (A4  آيفون  أندرويد  كمبيوتر)")
-    _render_via_existing_print_portal(a4_html)
+    _render_archive_and_print_tail(a4_html, sig_blocks, seal_info)
 
 
 
@@ -1519,7 +1810,7 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
     _remember_officer(off_name, off_rank)
 
     nat_part, ph_part = (nat_phone.split("-", 1) + [""])[:2] if "-" in nat_phone else (nat_phone, "")
-    ref_no = f"SZ-{_ksa_now().strftime('%m%d-%H%M')}"
+    ref_no = _get_stable_ref_no("seizure", "SZ")
 
     wa_summary = (
         "قسم مرور محافظة العارضة  وحدة السير\n"
@@ -1563,8 +1854,7 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
         "officer_name": off_name, "officer_rank": off_rank, "party_name": driver_name,
         "party_id": driver_id, "plate_no": plate_no, "wa_text": wa_summary, "a4_html": a4_html,
     }
-    st.markdown("####  المعاينة الرسمية والطباعة (A4  آيفون  أندرويد  كمبيوتر)")
-    _render_via_existing_print_portal(a4_html)
+    _render_archive_and_print_tail(a4_html, sig_blocks, seal_info)
 
 
 
@@ -1606,7 +1896,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
         )
         notes = _auto_sync_textarea("تفاصيل ونتائج الحملة / الملاحظات الميدانية", auto_notes, "_sff_cp_nt", height=75, disabled=is_locked)
 
-        ref_no = f"CP-{_ksa_now().strftime('%m%d-%H%M')}"
+        ref_no = _get_stable_ref_no("checkpoint", "CP")
         wa = (
             "قسم مرور محافظة العارضة  وحدة السير\n"
             f"*({camp_title})*\n"
@@ -1643,8 +1933,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             "ref_no": ref_no, "hijri_date": h_dt, "location": loc,
             "officer_name": off_name, "officer_rank": off_rank, "wa_text": wa, "a4_html": a4,
         }
-        st.markdown("####  المعاينة الرسمية والطباعة (A4)")
-        _render_via_existing_print_portal(a4)
+        _render_archive_and_print_tail(a4, sig_blocks, seal_info)
 
     elif mode == "fleeing":
         st.markdown(
@@ -1684,7 +1973,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
         off_name = o2.text_input("اسم راصد الحالة / المحرر", value=def_off_name, key="_sff_fl_on", disabled=is_locked)
         _remember_officer(off_name, off_rank)
 
-        ref_no = f"FL-{_ksa_now().strftime('%m%d-%H%M')}"
+        ref_no = _get_stable_ref_no("fleeing", "FL")
         wa = (
             " *بلاغ هروب وعدم انصياع لدورية السير  مرور العارضة* \n"
             f" الوقت والموقع: {tm}  {loc}\n"
@@ -1717,8 +2006,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             "ref_no": ref_no, "hijri_date": h_dt, "location": loc, "plate_no": plate_seen,
             "officer_name": off_name, "officer_rank": off_rank, "wa_text": wa, "a4_html": a4,
         }
-        st.markdown("####  المعاينة الرسمية والطباعة (A4)")
-        _render_via_existing_print_portal(a4)
+        _render_archive_and_print_tail(a4, sig_blocks, seal_info)
 
     elif mode == "refusal":
         st.markdown(
@@ -1759,7 +2047,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
         off_name = o2.text_input("اسم راصد الحالة / المحرر", value=def_off_name, key="_sff_rf_on", disabled=is_locked)
         _remember_officer(off_name, off_rank)
 
-        ref_no = f"RF-{_ksa_now().strftime('%m%d-%H%M')}"
+        ref_no = _get_stable_ref_no("refusal", "RF")
         wa = (
             "قسم مرور محافظة العارضة  وحدة السير\n"
             f"*(محضر إثبات حالة: {ref_case})*\n"
@@ -1791,8 +2079,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             "ref_no": ref_no, "hijri_date": h_dt, "location": loc, "party_name": drv_info,
             "plate_no": veh_plt, "officer_name": off_name, "officer_rank": off_rank, "wa_text": wa, "a4_html": a4,
         }
-        st.markdown("####  المعاينة الرسمية والطباعة (A4)")
-        _render_via_existing_print_portal(a4)
+        _render_archive_and_print_tail(a4, sig_blocks, seal_info)
 
     else:
         st.markdown(
@@ -1832,7 +2119,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
         )
         details = _auto_sync_textarea("وصف العائق والإجراء التأميني المتخذ في الميدان", auto_hz, "_sff_hz_det", height=85, disabled=is_locked)
 
-        ref_no = f"HZ-{_ksa_now().strftime('%m%d-%H%M')}"
+        ref_no = _get_stable_ref_no("hazard", "HZ")
         wa = (
             " *بلاغ سلامة طرق  قسم مرور محافظة العارضة* \n"
             f" الوقت: {tm} ({h_dt} هـ)\n"
@@ -1865,8 +2152,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             "ref_no": ref_no, "hijri_date": h_dt, "location": road,
             "officer_name": off_name, "officer_rank": off_rank, "wa_text": wa, "a4_html": a4,
         }
-        st.markdown("####  المعاينة الرسمية والطباعة (A4)")
-        _render_via_existing_print_portal(a4)
+        _render_archive_and_print_tail(a4, sig_blocks, seal_info)
 
 
 
