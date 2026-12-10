@@ -294,35 +294,46 @@ _THEME_CSS = r'''
         border-bottom: 1px solid #D1FAE5 !important;
     }
 
-    /* === 6) Category Icons Exact Contrast & Anti-Fade Fix === */
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stVerticalBlockBorderWrapper'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stVerticalBlockBorderWrapper'] [data-testid='stColumn'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stVerticalBlockBorderWrapper'] [data-testid='column'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stVerticalBlockBorderWrapper'] [data-testid='stElementContainer'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stVerticalBlockBorderWrapper'] .element-container {
+    /* === 6) Category Icons & Main Buttons Anti-Fade Fix (.stApp universal) === */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stVerticalBlockBorderWrapper'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stVerticalBlockBorderWrapper'] [data-testid='stColumn'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stVerticalBlockBorderWrapper'] [data-testid='column'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stVerticalBlockBorderWrapper'] [data-testid='stElementContainer'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stVerticalBlockBorderWrapper'] .element-container,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stButtonGroup'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stPills'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stSegmentedControl'] {
         opacity: 1 !important;
         filter: none !important;
     }
 
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stAppViewContainer'] [data-testid='stMain'] button:not([data-baseweb='tab']):not([data-baseweb='input'] button):not([data-baseweb='select'] button) {
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(section.main, [data-testid='stMain'], [data-testid='stAppViewContainer']) button:not([data-baseweb='tab']):not([data-baseweb='input'] button):not([data-baseweb='select'] button),
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stButtonGroup'] button,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stPills'] button,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stSegmentedControl'] button,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp button[kind='tertiary'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stBaseButton-tertiary'] {
         --text-color: #FFFFFF !important;
         background: linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%) !important;
         background-color: #0B5D46 !important;
         border: 2px solid #EAB308 !important;
+        border-radius: 12px !important;
         color: #FFFFFF !important;
         -webkit-text-fill-color: #FFFFFF !important;
+        font-weight: 700 !important;
         opacity: 1 !important;
         filter: none !important;
+        box-shadow: 0 3px 10px rgba(11, 93, 70, 0.18) !important;
     }
 
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stAppViewContainer'] [data-testid='stMain'] :is(button[kind='primary'], [data-testid='stBaseButton-primary'], [data-testid='baseButton-primary']) {
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(section.main, [data-testid='stMain'], [data-testid='stAppViewContainer']) :is(button[kind='primary'], [data-testid='stBaseButton-primary'], [data-testid='baseButton-primary'], [data-testid='stBaseButton-pillsActive'], [data-testid='stBaseButton-segmented_controlActive'], button[aria-pressed='true'], button[aria-checked='true']) {
         background: linear-gradient(135deg, #059669 0%, #10B981 100%) !important;
         background-color: #059669 !important;
         border: 2.5px solid #FACC15 !important;
-        box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.35), 0 4px 14px rgba(5, 150, 105, 0.28) !important;
+        box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.36), 0 4px 14px rgba(5, 150, 105, 0.30) !important;
     }
 
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8) body:not(#_k4) [data-testid='stAppViewContainer'] [data-testid='stMain'] button:not([data-baseweb='input'] button):not([data-baseweb='select'] button) * {
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(section.main, [data-testid='stMain'], [data-testid='stAppViewContainer']) button:not([data-baseweb='input'] button):not([data-baseweb='select'] button) * {
         --text-color: #FFFFFF !important;
         color: #FFFFFF !important;
         -webkit-text-fill-color: #FFFFFF !important;
@@ -330,17 +341,14 @@ _THEME_CSS = r'''
         background-clip: border-box !important;
         opacity: 1 !important;
         filter: none !important;
+        font-weight: 700 !important;
     }
 
-    /* === 7) Verification Headings & Texts Contrast Fix === */
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7) body:not(#_k4) [data-testid='stHeading'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7) body:not(#_k4) [data-testid='stHeading'] *,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7) body:not(#_k4) [data-testid='stHeadingWithActionElements'],
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7) body:not(#_k4) [data-testid='stHeadingWithActionElements'] * {
+    /* === 7) Verification Headings Contrast Fix === */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is([data-testid='stHeading'], [data-testid='stHeadingWithActionElements']),
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is([data-testid='stHeading'], [data-testid='stHeadingWithActionElements']) * {
         color: #064E3B !important;
         -webkit-text-fill-color: #064E3B !important;
-        -webkit-background-clip: border-box !important;
-        background-clip: border-box !important;
         text-shadow: none !important;
         opacity: 1 !important;
     }
@@ -393,7 +401,7 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
   }
 
   function countMatches(txt) {
-    if (!txt || txt.length > 42) return 0;
+    if (!txt || txt.length > 46) return 0;
     var c = 0;
     for (var i = 0; i < CHECKS.length; i++) {
       if (CHECKS[i](txt)) c++;
@@ -415,8 +423,80 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
     if (k === 'primary' || k.indexOf('active') !== -1) return true;
     if (tid.indexOf('primary') !== -1 || tid.indexOf('active') !== -1) return true;
     if (el.getAttribute('aria-pressed') === 'true' || el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-checked') === 'true') return true;
+    var inp = el.querySelector && el.querySelector('input[type="radio"], input[type="checkbox"]');
+    if (inp && inp.checked) return true;
     if (/\b(active|selected|current)\b/.test(cls)) return true;
-    return false;
+    if (!el.dataset.khOrigChecked) {
+      var inl = (el.getAttribute('style') || '').toLowerCase();
+      el.dataset.khOrigActive = (inl.indexOf('#eab308') !== -1 || inl.indexOf('#facc15') !== -1 || inl.indexOf('234, 179, 8') !== -1) ? '1' : '0';
+      el.dataset.khOrigChecked = '1';
+    }
+    return el.dataset.khOrigActive === '1';
+  }
+
+  function fixCategoryCards(doc) {
+    if (!doc || !doc.querySelectorAll) return;
+    var cands = doc.querySelectorAll('button, [role="button"], [role="tab"], [role="option"], [role="radio"], a, label, div');
+    var touched = [];
+    for (var i = 0; i < cands.length; i++) {
+      var node = cands[i];
+      if (node.closest && node.closest('#khafar-sair-print-mount, [data-baseweb="select"], [data-baseweb="popover"], ul[role="listbox"]')) continue;
+      var txt = (node.textContent || '').replace(/\s+/g, ' ').trim();
+      if (countMatches(txt) !== 1) continue;
+
+      var target = (node.closest && node.closest('button, [role="button"], [role="tab"], [role="option"], a, label')) || null;
+      if (!target) {
+        if (node.tagName === 'DIV') {
+          var cs = doc.defaultView ? doc.defaultView.getComputedStyle(node) : null;
+          if (!cs || (cs.cursor !== 'pointer' && cs.borderStyle === 'none')) continue;
+          target = node;
+        } else {
+          target = node;
+        }
+      }
+      var tTxt = (target.textContent || '').replace(/\s+/g, ' ').trim();
+      if (countMatches(tTxt) !== 1) continue;
+      if (touched.indexOf(target) !== -1) continue;
+      touched.push(target);
+
+      var act = isCardActive(target);
+      setImp(target, 'background', act ? 'linear-gradient(135deg, #059669 0%, #10B981 100%)' : 'linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%)');
+      setImp(target, 'background-color', act ? '#059669' : '#0B5D46');
+      setImp(target, 'border', act ? '2.5px solid #FACC15' : '2px solid #EAB308');
+      setImp(target, 'border-radius', '12px');
+      setImp(target, 'color', '#FFFFFF');
+      setImp(target, '-webkit-text-fill-color', '#FFFFFF');
+      setImp(target, 'opacity', '1');
+      setImp(target, 'filter', 'none');
+      setImp(target, 'box-shadow', act ? '0 0 0 2px rgba(250, 204, 21, 0.35), 0 4px 14px rgba(5, 150, 105, 0.28)' : '0 3px 10px rgba(11, 93, 70, 0.18)');
+
+      var kids = target.querySelectorAll('*');
+      for (var k = 0; k < kids.length; k++) {
+        var kd = kids[k];
+        setImp(kd, 'color', '#FFFFFF');
+        setImp(kd, '-webkit-text-fill-color', '#FFFFFF');
+        setImp(kd, '-webkit-background-clip', 'border-box');
+        setImp(kd, 'background-clip', 'border-box');
+        setImp(kd, 'background', 'transparent');
+        setImp(kd, 'opacity', '1');
+        setImp(kd, 'filter', 'none');
+        setImp(kd, 'font-weight', '800');
+      }
+
+      var anc = target.parentElement;
+      for (var up = 0; up < 6 && anc && anc !== doc.body; up++) {
+        if (anc.classList && anc.classList.contains('stApp')) break;
+        setImp(anc, 'opacity', '1');
+        setImp(anc, 'filter', 'none');
+        var ancTxt = (anc.textContent || '').replace(/\s+/g, ' ').trim();
+        if (ancTxt.length < 220 && countMatches(ancTxt) >= 4) {
+          setImp(anc, 'background', 'linear-gradient(135deg, #064E3B 0%, #0B5D46 100%)');
+          setImp(anc, 'border', '2px solid #EAB308');
+          setImp(anc, 'border-radius', '16px');
+        }
+        anc = anc.parentElement;
+      }
+    }
   }
 
   function setSairPersistence(pw, active, toolKey) {
@@ -444,11 +524,16 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
     } catch (e) {}
   }
 
-  function findSairButton(doc) {
-    var btns = doc.querySelectorAll('[data-testid="stMain"] button, [data-testid="stMain"] [role="button"], [data-testid="stMain"] label');
-    for (var i = 0; i < btns.length; i++) {
-      var t = (btns[i].textContent || '').replace(/\s+/g, ' ').trim();
-      if (isSairCatLabel(t)) return btns[i];
+  function findSairElement(doc) {
+    var els = doc.querySelectorAll('button, [role="button"], [role="radio"], label, a, div');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      var t = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (isSairCatLabel(t)) {
+        var clickable = (el.closest && el.closest('button, [role="button"], label, a')) || el;
+        var ct = (clickable.textContent || '').replace(/\s+/g, ' ').trim();
+        if (isSairCatLabel(ct)) return clickable;
+      }
     }
     return null;
   }
@@ -456,53 +541,29 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
   function autoRecoverSairIfResetByGPS(pw, pdoc) {
     try {
       if (pw.sessionStorage.getItem('kh_sair_active') !== '1') return;
-      if (pdoc.getElementById('kh-sair-suite-active-marker')) {
-        setSairPersistence(pw, true, pw.sessionStorage.getItem('kh_sair_tool') || '');
-        return;
-      }
-      var sairBtn = findSairButton(pdoc);
-      if (sairBtn && !isCardActive(sairBtn)) {
+      if (pdoc.getElementById('kh-sair-suite-active-marker')) return;
+      var sairEl = findSairElement(pdoc);
+      if (sairEl && !isCardActive(sairEl)) {
         var nowTs = Date.now();
         if (!pw.__khLastAutoRecoverTs || (nowTs - pw.__khLastAutoRecoverTs) > 1600) {
           pw.__khLastAutoRecoverTs = nowTs;
-          setSairPersistence(pw, true, pw.sessionStorage.getItem('kh_sair_tool') || 'takmeel_v');
-          sairBtn.click();
+          sairEl.click();
         }
       }
     } catch (e) {}
-  }
-
-  function styleCategoryButtons(doc) {
-    var btns = doc.querySelectorAll('[data-testid="stMain"] button, [data-testid="stMain"] [role="button"], [data-testid="stMain"] a');
-    for (var i = 0; i < btns.length; i++) {
-      var btn = btns[i];
-      var txt = (btn.textContent || '').replace(/\s+/g, ' ').trim();
-      if (countMatches(txt) !== 1) continue;
-      var act = isCardActive(btn);
-      setImp(btn, 'background', act ? 'linear-gradient(135deg, #059669 0%, #10B981 100%)' : 'linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%)');
-      setImp(btn, 'background-color', act ? '#059669' : '#0B5D46');
-      setImp(btn, 'border', act ? '2.5px solid #FACC15' : '2px solid #EAB308');
-      setImp(btn, 'border-radius', '12px');
-      setImp(btn, 'color', '#FFFFFF');
-      setImp(btn, '-webkit-text-fill-color', '#FFFFFF');
-      setImp(btn, 'opacity', '1');
-      var kids = btn.querySelectorAll('*');
-      for (var k = 0; k < kids.length; k++) {
-        setImp(kids[k], 'color', '#FFFFFF');
-        setImp(kids[k], '-webkit-text-fill-color', '#FFFFFF');
-        setImp(kids[k], 'opacity', '1');
-        setImp(kids[k], 'font-weight', '700');
-      }
-    }
   }
 
   try {
     var pw = window.parent;
     var pdoc = pw && pw.document;
     if (pdoc && pdoc.body) {
-      styleCategoryButtons(pdoc);
-      setTimeout(function() { styleCategoryButtons(pdoc); autoRecoverSairIfResetByGPS(pw, pdoc); }, 120);
-      setTimeout(function() { styleCategoryButtons(pdoc); autoRecoverSairIfResetByGPS(pw, pdoc); }, 550);
+      fixCategoryCards(pdoc);
+      [70, 220, 550, 1200, 2400].forEach(function(ms) {
+        setTimeout(function() {
+          fixCategoryCards(pdoc);
+          autoRecoverSairIfResetByGPS(pw, pdoc);
+        }, ms);
+      });
 
       if (pw.__khCatObs) {
         try { pw.__khCatObs.disconnect(); } catch (e) {}
@@ -512,20 +573,21 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
         if (timer) return;
         timer = setTimeout(function() {
           timer = null;
-          styleCategoryButtons(pdoc);
+          fixCategoryCards(pdoc);
           autoRecoverSairIfResetByGPS(pw, pdoc);
-        }, 180);
+        }, 110);
       });
       obs.observe(pdoc.body, { childList: true, subtree: true });
       pw.__khCatObs = obs;
 
-      if (!pw.__khNavGuardV3Installed) {
-        pw.__khNavGuardV3Installed = true;
+      if (!pw.__khNavGuardV5Installed) {
+        pw.__khNavGuardV5Installed = true;
         pdoc.addEventListener('click', function(ev) {
-          var btn = ev.target && ev.target.closest ? ev.target.closest('button, [role="button"], a, label') : null;
+          var btn = ev.target && ev.target.closest ? ev.target.closest('button, [role="button"], a, label, div') : null;
           if (!btn) return;
           var t = (btn.textContent || '').replace(/\s+/g, ' ').trim();
-          if (!t || t.length > 50) return;
+          if (!t || t.length > 48) return;
+          setTimeout(function() { fixCategoryCards(pdoc); }, 50);
 
           if (isSairCatLabel(t)) {
             setSairPersistence(pw, true, pw.sessionStorage.getItem('kh_sair_tool') || 'takmeel_v');
@@ -540,13 +602,6 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
               setSairPersistence(pw, false, '');
               return;
             }
-          }
-        }, true);
-
-        pdoc.addEventListener('input', function(ev) {
-          var inp = ev.target;
-          if (inp && inp.placeholder && inp.placeholder.indexOf('\u0628\u062d\u062b \u0633\u0631\u064a\u0639') !== -1 && inp.value) {
-            setSairPersistence(pw, false, '');
           }
         }, true);
       }
