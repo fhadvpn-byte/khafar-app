@@ -356,7 +356,11 @@ _THEME_CSS = r'''
 </style>
 '''
 
-_SAIR_STATIC_RESTORE_MAP: dict[str, object] = {}
+_SAIR_STATIC_RESTORE_MAP: dict[str, object] = {
+    "nav_tab": "النماذج الميدانية",
+    "forms_category_tab": " السير",
+    "active_category_tab": " السير",
+}
 _SAIR_RUNTIME_RESTORE_MAP: dict[str, object] = {}
 
 _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
@@ -374,6 +378,11 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
     }
   } catch (e) {}
 
+  var PY_CUR_NAV = __PY_CUR_NAV__;
+  var PY_CUR_CAT = __PY_CUR_CAT__;
+  var PY_CUR_TOOL = __PY_CUR_TOOL__;
+  var PY_CUR_FORM = __PY_CUR_FORM__;
+
   var CHECKS = [
     function(s) { return s.indexOf('\u0627\u0644\u0625\u0642\u0631\u0627\u0631\u0627\u062a \u0627\u0644\u0645\u064a\u062f\u0627\u0646\u064a\u0629') !== -1 || s.indexOf('\u0627\u0644\u0627\u0642\u0631\u0627\u0631\u0627\u062a \u0627\u0644\u0645\u064a\u062f\u0627\u0646\u064a\u0629') !== -1; },
     function(s) { return s.indexOf('\u0627\u0644\u0645\u062d\u0627\u0636\u0631 \u0627\u0644\u0646\u0638\u0627\u0645\u064a\u0629') !== -1; },
@@ -381,24 +390,6 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
     function(s) { return /^[^\u0600-\u06FFA-Za-z0-9]*\u0627\u0644\u062a\u0643\u0645\u064a\u0644(?:\s*\(\d+\))?$/.test(s); },
     function(s) { return /^[^\u0600-\u06FFA-Za-z0-9]*\u0627\u0644\u0633\u064a\u0631(?:\s*\(\d+\))?$/.test(s); }
   ];
-
-  var LEAVE_SAIR_WORDS = [
-    '\u0627\u0644\u0625\u0642\u0631\u0627\u0631\u0627\u062a \u0627\u0644\u0645\u064a\u062f\u0627\u0646\u064a\u0629',
-    '\u0627\u0644\u0627\u0642\u0631\u0627\u0631\u0627\u062a \u0627\u0644\u0645\u064a\u062f\u0627\u0646\u064a\u0629',
-    '\u0627\u0644\u0645\u062d\u0627\u0636\u0631 \u0627\u0644\u0646\u0638\u0627\u0645\u064a\u0629',
-    '\u0627\u0644\u0637\u0628\u064a\u0629 \u0648\u0627\u0644\u062c\u0646\u0627\u0626\u064a\u0629',
-    '\u0627\u0644\u0623\u0631\u0634\u064a\u0641',
-    '\u0627\u0644\u0625\u062d\u0635\u0627\u0626\u064a\u0627\u062a',
-    '\u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a'
-  ];
-
-  function isSairCatLabel(txt) {
-    return /^[^\u0600-\u06FFA-Za-z0-9]*\u0627\u0644\u0633\u064a\u0631(?:\s*\(\d+\))?$/.test(txt);
-  }
-
-  function isTakmeelCatLabel(txt) {
-    return /^[^\u0600-\u06FFA-Za-z0-9]*\u0627\u0644\u062a\u0643\u0645\u064a\u0644(?:\s*\(\d+\))?$/.test(txt);
-  }
 
   function countMatches(txt) {
     if (!txt || txt.length > 46) return 0;
@@ -426,12 +417,7 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
     var inp = el.querySelector && el.querySelector('input[type="radio"], input[type="checkbox"]');
     if (inp && inp.checked) return true;
     if (/\b(active|selected|current)\b/.test(cls)) return true;
-    if (!el.dataset.khOrigChecked) {
-      var inl = (el.getAttribute('style') || '').toLowerCase();
-      el.dataset.khOrigActive = (inl.indexOf('#eab308') !== -1 || inl.indexOf('#facc15') !== -1 || inl.indexOf('234, 179, 8') !== -1) ? '1' : '0';
-      el.dataset.khOrigChecked = '1';
-    }
-    return el.dataset.khOrigActive === '1';
+    return false;
   }
 
   function fixCategoryCards(doc) {
@@ -499,57 +485,34 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
     }
   }
 
-  function setSairPersistence(pw, active, toolKey) {
+  function syncNavToBrowser(pw, navVal, catVal, toolVal, formVal) {
     try {
-      if (active) {
-        pw.sessionStorage.setItem('kh_sair_active', '1');
-        if (toolKey) pw.sessionStorage.setItem('kh_sair_tool', toolKey);
-        var u = new URL(pw.location.href);
-        var savedT = toolKey || pw.sessionStorage.getItem('kh_sair_tool') || 'takmeel_v';
-        if (u.searchParams.get('kh_sair') !== '1' || u.searchParams.get('kh_tool') !== savedT) {
-          u.searchParams.set('kh_sair', '1');
-          u.searchParams.set('kh_tool', savedT);
-          pw.history.replaceState({}, '', u.toString());
-        }
-      } else {
-        pw.sessionStorage.removeItem('kh_sair_active');
-        pw.sessionStorage.removeItem('kh_sair_tool');
-        var u2 = new URL(pw.location.href);
-        if (u2.searchParams.has('kh_sair') || u2.searchParams.has('kh_tool')) {
-          u2.searchParams.delete('kh_sair');
-          u2.searchParams.delete('kh_tool');
-          pw.history.replaceState({}, '', u2.toString());
-        }
+      var u = new URL(pw.location.href);
+      var changed = false;
+      if (navVal) {
+        pw.sessionStorage.setItem('kh_nav', navVal);
+        if (u.searchParams.get('kh_nav') !== navVal) { u.searchParams.set('kh_nav', navVal); changed = true; }
       }
-    } catch (e) {}
-  }
-
-  function findSairElement(doc) {
-    var els = doc.querySelectorAll('button, [role="button"], [role="radio"], label, a, div');
-    for (var i = 0; i < els.length; i++) {
-      var el = els[i];
-      var t = (el.textContent || '').replace(/\s+/g, ' ').trim();
-      if (isSairCatLabel(t)) {
-        var clickable = (el.closest && el.closest('button, [role="button"], label, a')) || el;
-        var ct = (clickable.textContent || '').replace(/\s+/g, ' ').trim();
-        if (isSairCatLabel(ct)) return clickable;
+      if (catVal) {
+        pw.sessionStorage.setItem('kh_cat', catVal);
+        if (u.searchParams.get('kh_cat') !== catVal) { u.searchParams.set('kh_cat', catVal); changed = true; }
       }
-    }
-    return null;
-  }
-
-  function autoRecoverSairIfResetByGPS(pw, pdoc) {
-    try {
-      if (pw.sessionStorage.getItem('kh_sair_active') !== '1') return;
-      if (pdoc.getElementById('kh-sair-suite-active-marker')) return;
-      var sairEl = findSairElement(pdoc);
-      if (sairEl && !isCardActive(sairEl)) {
-        var nowTs = Date.now();
-        if (!pw.__khLastAutoRecoverTs || (nowTs - pw.__khLastAutoRecoverTs) > 1600) {
-          pw.__khLastAutoRecoverTs = nowTs;
-          sairEl.click();
+      if (toolVal) {
+        pw.sessionStorage.setItem('kh_tool', toolVal);
+        if (u.searchParams.get('kh_tool') !== toolVal) { u.searchParams.set('kh_tool', toolVal); changed = true; }
+      }
+      if (formVal !== null && formVal !== undefined) {
+        if (formVal) {
+          pw.sessionStorage.setItem('kh_form', formVal);
+          if (u.searchParams.get('kh_form') !== formVal) { u.searchParams.set('kh_form', formVal); changed = true; }
+        } else {
+          pw.sessionStorage.removeItem('kh_form');
+          if (u.searchParams.has('kh_form')) { u.searchParams.delete('kh_form'); changed = true; }
         }
       }
+      if (u.searchParams.has('kh_sair')) { u.searchParams.delete('kh_sair'); changed = true; }
+      pw.sessionStorage.removeItem('kh_sair_active');
+      if (changed) pw.history.replaceState({}, '', u.toString());
     } catch (e) {}
   }
 
@@ -557,12 +520,12 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
     var pw = window.parent;
     var pdoc = pw && pw.document;
     if (pdoc && pdoc.body) {
+      if (PY_CUR_NAV || PY_CUR_CAT) {
+        syncNavToBrowser(pw, PY_CUR_NAV, PY_CUR_CAT, PY_CUR_TOOL, PY_CUR_FORM);
+      }
       fixCategoryCards(pdoc);
-      [70, 220, 550, 1200, 2400].forEach(function(ms) {
-        setTimeout(function() {
-          fixCategoryCards(pdoc);
-          autoRecoverSairIfResetByGPS(pw, pdoc);
-        }, ms);
+      [80, 260, 750].forEach(function(ms) {
+        setTimeout(function() { fixCategoryCards(pdoc); }, ms);
       });
 
       if (pw.__khCatObs) {
@@ -574,14 +537,13 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
         timer = setTimeout(function() {
           timer = null;
           fixCategoryCards(pdoc);
-          autoRecoverSairIfResetByGPS(pw, pdoc);
-        }, 110);
+        }, 150);
       });
       obs.observe(pdoc.body, { childList: true, subtree: true });
       pw.__khCatObs = obs;
 
-      if (!pw.__khNavGuardV5Installed) {
-        pw.__khNavGuardV5Installed = true;
+      if (!pw.__khNavTrackerP1Installed) {
+        pw.__khNavTrackerP1Installed = true;
         pdoc.addEventListener('click', function(ev) {
           var btn = ev.target && ev.target.closest ? ev.target.closest('button, [role="button"], a, label, div') : null;
           if (!btn) return;
@@ -589,19 +551,24 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
           if (!t || t.length > 48) return;
           setTimeout(function() { fixCategoryCards(pdoc); }, 50);
 
-          if (isSairCatLabel(t)) {
-            setSairPersistence(pw, true, pw.sessionStorage.getItem('kh_sair_tool') || 'takmeel_v');
-            return;
-          }
-          if (isTakmeelCatLabel(t)) {
-            setSairPersistence(pw, false, '');
-            return;
-          }
-          for (var i = 0; i < LEAVE_SAIR_WORDS.length; i++) {
-            if (t.indexOf(LEAVE_SAIR_WORDS[i]) !== -1) {
-              setSairPersistence(pw, false, '');
-              return;
-            }
+          if (/^[^\u0600-\u06FFA-Za-z0-9]*\u0627\u0644\u0633\u064a\u0631(?:\s*\(\d+\))?$/.test(t)) {
+            syncNavToBrowser(pw, 'النماذج الميدانية', 'السير', pw.sessionStorage.getItem('kh_tool') || 'takmeel_v', '');
+          } else if (t.indexOf('الإقرارات الميدانية') !== -1 || t.indexOf('الاقرارات الميدانية') !== -1) {
+            syncNavToBrowser(pw, 'النماذج الميدانية', 'إقرار', '', '');
+          } else if (t.indexOf('المحاضر النظامية') !== -1) {
+            syncNavToBrowser(pw, 'النماذج الميدانية', 'محضر', '', '');
+          } else if (t.indexOf('الطبية والجنائية') !== -1) {
+            syncNavToBrowser(pw, 'النماذج الميدانية', 'إحالة طبية', '', '');
+          } else if (/^[^\u0600-\u06FFA-Za-z0-9]*\u0627\u0644\u062a\u0643\u0645\u064a\u0644(?:\s*\(\d+\))?$/.test(t)) {
+            syncNavToBrowser(pw, 'النماذج الميدانية', 'تكميل', '', '');
+          } else if (t.indexOf('الأرشيف') !== -1 && t.length < 25) {
+            syncNavToBrowser(pw, 'الأرشيف المحلي', '', '', '');
+          } else if (t.indexOf('الإحصائيات') !== -1 && t.length < 22) {
+            syncNavToBrowser(pw, 'الإحصائيات', '', '', '');
+          } else if (t.indexOf('الإعدادات') !== -1 && t.length < 22) {
+            syncNavToBrowser(pw, 'الإعدادات والبصمة', '', '', '');
+          } else if (t.indexOf('النماذج') !== -1 && t.length < 18) {
+            syncNavToBrowser(pw, 'النماذج الميدانية', '', '', '');
           }
         }, true);
       }
@@ -618,13 +585,13 @@ def register_sair_runtime_state(state_dict: dict[str, object]) -> None:
 
 
 def apply_theme() -> None:
+    import json as _json
     if not st.session_state.get("_kh_ws_session_alive"):
         st.session_state["_kh_ws_session_alive"] = True
         try:
             qp = st.query_params
-            if str(qp.get("kh_sair") or "") == "1":
-                merged_map = {**_SAIR_STATIC_RESTORE_MAP, **_SAIR_RUNTIME_RESTORE_MAP}
-                for _k, _v in merged_map.items():
+            if str(qp.get("kh_sair") or "") == "1" or str(qp.get("kh_cat") or "") in ("السير", " السير"):
+                for _k, _v in {**_SAIR_STATIC_RESTORE_MAP, **_SAIR_RUNTIME_RESTORE_MAP}.items():
                     st.session_state[_k] = _v
                 _saved_tool = str(qp.get("kh_tool") or "").strip()
                 if _saved_tool:
@@ -635,6 +602,17 @@ def apply_theme() -> None:
     st.markdown(_THEME_CSS, unsafe_allow_html=True)
     try:
         import streamlit.components.v1 as _stc
-        _stc.html(_FAST_CAT_AND_NAV_GUARD_HTML, height=0, scrolling=False)
+        cur_nav = str(st.session_state.get("nav_tab") or "")
+        cur_cat = str(st.session_state.get("forms_category_tab") or st.session_state.get("active_category_tab") or "")
+        cur_tool = str(st.session_state.get("_sff_active_tool") or "")
+        cur_form = str(st.session_state.get("opened_form_id") or "")
+        guard_doc = (
+            _FAST_CAT_AND_NAV_GUARD_HTML
+            .replace("__PY_CUR_NAV__", _json.dumps(cur_nav, ensure_ascii=False))
+            .replace("__PY_CUR_CAT__", _json.dumps(cur_cat, ensure_ascii=False))
+            .replace("__PY_CUR_TOOL__", _json.dumps(cur_tool, ensure_ascii=False))
+            .replace("__PY_CUR_FORM__", _json.dumps(cur_form, ensure_ascii=False))
+        )
+        _stc.html(guard_doc, height=0, scrolling=False)
     except Exception:
         pass

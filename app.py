@@ -4812,6 +4812,12 @@ def ensure_device_identity() -> tuple[str, str]:
 
     # مسار مساند للآيفون عندما تكون الكوكيز فارغة داخل iframe / ITP
     try:
+        # === KHAFAR_EARLY_QP_STASH ===
+        for _qp_k, _ss_k in (('kh_nav', '_kh_stash_nav'), ('kh_cat', '_kh_stash_cat'), ('kh_tool', '_kh_stash_tool'), ('kh_form', '_kh_stash_form')):
+            _qp_v = str(st.query_params.get(_qp_k) or '').strip()
+            if _qp_v:
+                st.session_state[_ss_k] = _qp_v
+        # === END_KHAFAR_EARLY_QP_STASH ===
         q_uid = str(st.query_params.get("duid") or "").strip()
     except Exception:
         q_uid = ""
@@ -10445,7 +10451,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
   }}
 
   function extractCleanPdfFileName() {{
-    var numMatch = (document.getElementById('a4Sheet') ? document.getElementById('a4Sheet').textContent : '').match(/\b(4\d{{7,11}}|KHF-[A-Z0-9]+|\d{{6,10}})\b/);
+    var numMatch = (document.getElementById('a4Sheet') ? document.getElementById('a4Sheet').textContent : '').match(/\b(4\\d{{7,11}}|KHF-[A-Z0-9]+|\\d{{6,10}})\b/);
     var suffix = numMatch ? numMatch[1] : String(Date.now()).slice(-6);
     return 'Maroor_AlArdah_' + suffix + '.pdf';
   }}
@@ -10739,7 +10745,9 @@ import khafar_bail; khafar_bail.bind_functions(globals())
 # =====================================================================
 init_db()
 try:
-    khafar_cloud_vault.merge_legacy_databases_into(DB_PATH)
+    if not st.session_state.get('_kh_legacy_merged_once'):
+        st.session_state['_kh_legacy_merged_once'] = True
+        khafar_cloud_vault.merge_legacy_databases_into(DB_PATH)
     _boot_cloud_vault()
 except Exception:
     pass
@@ -10827,6 +10835,30 @@ if st.session_state.get("active_category_tab") in CATEGORY_TAB_ALIASES:
     st.session_state.active_category_tab = CATEGORY_TAB_ALIASES[st.session_state.active_category_tab]
 if "opened_form_id" not in st.session_state:
     st.session_state.opened_form_id = None
+
+
+# === KHAFAR_PHASE1_NAV_RESTORE ===
+_p1_nav = str(st.session_state.pop('_kh_stash_nav', '') or st.query_params.get('kh_nav') or '').strip()
+_p1_cat = str(st.session_state.pop('_kh_stash_cat', '') or st.query_params.get('kh_cat') or '').strip()
+_p1_tool = str(st.session_state.pop('_kh_stash_tool', '') or st.query_params.get('kh_tool') or '').strip()
+_p1_form = str(st.session_state.pop('_kh_stash_form', '') or st.query_params.get('kh_form') or '').strip()
+if not st.session_state.get('_kh_p1_nav_restored') and (_p1_nav or _p1_cat or _p1_tool or _p1_form):
+    st.session_state['_kh_p1_nav_restored'] = True
+    if _p1_nav and _p1_nav in VALID_NAV_TABS:
+        st.session_state.nav_tab = _p1_nav
+    if _p1_cat:
+        for _c_lbl, _c_val in CATEGORY_TAB_MAP.items():
+            if _p1_cat in (_c_lbl, _c_val) or (_p1_cat == 'السير' and _c_val == 'السير'):
+                st.session_state.forms_category_tab = _c_lbl
+                st.session_state.active_category_tab = _c_lbl
+                break
+    if _p1_form and _p1_form in TRAFFIC_FORMS:
+        st.session_state.opened_form_id = _p1_form
+    if _p1_tool:
+        st.session_state['_sff_active_tool'] = _p1_tool
+    for _qk in ('kh_nav', 'kh_cat', 'kh_tool', 'kh_form'):
+        st.query_params.pop(_qk, None)
+# === END_KHAFAR_PHASE1_NAV_RESTORE ===
 # إزالة فلتر «جميع النماذج» القديم إن وُجد في الجلسة
 if "catalog_filter" in st.session_state:
     del st.session_state["catalog_filter"]
@@ -11435,6 +11467,7 @@ st.html(
       u.searchParams.set("gps_lon", String(lon));
       u.searchParams.set("gps_ts", String(Date.now()));
       u.searchParams.delete("gps_auto_done");
+      /* KHAFAR_P1_GPS_NAV_KEEP */ var _kss = (window.parent && window.parent.sessionStorage) ? window.parent.sessionStorage : window.sessionStorage; if (_kss && _kss.getItem("kh_nav")) u.searchParams.set("kh_nav", _kss.getItem("kh_nav")); if (_kss && _kss.getItem("kh_cat")) u.searchParams.set("kh_cat", _kss.getItem("kh_cat")); if (_kss && _kss.getItem("kh_tool")) u.searchParams.set("kh_tool", _kss.getItem("kh_tool")); if (_kss && _kss.getItem("kh_form")) u.searchParams.set("kh_form", _kss.getItem("kh_form"));
       root.location.assign(u.toString());
     }} catch (err) {{
       var u2 = new URL(window.location.href);
@@ -11442,6 +11475,7 @@ st.html(
       u2.searchParams.set("gps_lon", String(lon));
       u2.searchParams.set("gps_ts", String(Date.now()));
       u2.searchParams.delete("gps_auto_done");
+      /* KHAFAR_P1_GPS_NAV_KEEP */ var _kss = (window.parent && window.parent.sessionStorage) ? window.parent.sessionStorage : window.sessionStorage; if (_kss && _kss.getItem("kh_nav")) u2.searchParams.set("kh_nav", _kss.getItem("kh_nav")); if (_kss && _kss.getItem("kh_cat")) u2.searchParams.set("kh_cat", _kss.getItem("kh_cat")); if (_kss && _kss.getItem("kh_tool")) u2.searchParams.set("kh_tool", _kss.getItem("kh_tool")); if (_kss && _kss.getItem("kh_form")) u2.searchParams.set("kh_form", _kss.getItem("kh_form"));
       window.location.assign(u2.toString());
     }}
   }}
@@ -11457,11 +11491,13 @@ st.html(
       u.searchParams.set("gps_auto_done", "1");
       u.searchParams.delete("gps_lat");
       u.searchParams.delete("gps_lon");
+      /* KHAFAR_P1_GPS_NAV_KEEP */ var _kss = (window.parent && window.parent.sessionStorage) ? window.parent.sessionStorage : window.sessionStorage; if (_kss && _kss.getItem("kh_nav")) u.searchParams.set("kh_nav", _kss.getItem("kh_nav")); if (_kss && _kss.getItem("kh_cat")) u.searchParams.set("kh_cat", _kss.getItem("kh_cat")); if (_kss && _kss.getItem("kh_tool")) u.searchParams.set("kh_tool", _kss.getItem("kh_tool")); if (_kss && _kss.getItem("kh_form")) u.searchParams.set("kh_form", _kss.getItem("kh_form"));
       root.location.assign(u.toString());
     }} catch (err) {{
       try {{
         var u2 = new URL(window.location.href);
         u2.searchParams.set("gps_auto_done", "1");
+        /* KHAFAR_P1_GPS_NAV_KEEP */ var _kss = (window.parent && window.parent.sessionStorage) ? window.parent.sessionStorage : window.sessionStorage; if (_kss && _kss.getItem("kh_nav")) u2.searchParams.set("kh_nav", _kss.getItem("kh_nav")); if (_kss && _kss.getItem("kh_cat")) u2.searchParams.set("kh_cat", _kss.getItem("kh_cat")); if (_kss && _kss.getItem("kh_tool")) u2.searchParams.set("kh_tool", _kss.getItem("kh_tool")); if (_kss && _kss.getItem("kh_form")) u2.searchParams.set("kh_form", _kss.getItem("kh_form"));
         window.location.assign(u2.toString());
       }} catch (e2) {{}}
     }}
