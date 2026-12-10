@@ -90,38 +90,72 @@ def _ksa_now() -> datetime.datetime:
     return datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3)))
 
 
-def _today_hijri_str() -> str:
-    for sk in ("sair_hijri", "hijri_date", "today_hijri"):
-        v = str(st.session_state.get(sk) or "").strip()
-        if v and "/" in v:
-            return _norm_digits(v)
+_UMM_AL_QURA_MONTH_STARTS: list[tuple[datetime.date, int, int]] = [
+    # 1448 AH (Official Umm al-Qura Calendar)
+    (datetime.date(2026, 6, 16), 1448, 1),
+    (datetime.date(2026, 7, 15), 1448, 2),
+    (datetime.date(2026, 8, 14), 1448, 3),
+    (datetime.date(2026, 9, 12), 1448, 4),
+    (datetime.date(2026, 10, 12), 1448, 5),
+    (datetime.date(2026, 11, 11), 1448, 6),
+    (datetime.date(2026, 12, 10), 1448, 7),
+    (datetime.date(2027, 1, 9), 1448, 8),
+    (datetime.date(2027, 2, 8), 1448, 9),
+    (datetime.date(2027, 3, 9), 1448, 10),
+    (datetime.date(2027, 4, 8), 1448, 11),
+    (datetime.date(2027, 5, 7), 1448, 12),
+    # 1449 AH
+    (datetime.date(2027, 6, 6), 1449, 1),
+    (datetime.date(2027, 7, 5), 1449, 2),
+    (datetime.date(2027, 8, 3), 1449, 3),
+    (datetime.date(2027, 9, 2), 1449, 4),
+    (datetime.date(2027, 10, 1), 1449, 5),
+    (datetime.date(2027, 10, 31), 1449, 6),
+    (datetime.date(2027, 11, 29), 1449, 7),
+    (datetime.date(2027, 12, 29), 1449, 8),
+    (datetime.date(2028, 1, 28), 1449, 9),
+    (datetime.date(2028, 2, 26), 1449, 10),
+    (datetime.date(2028, 3, 27), 1449, 11),
+    (datetime.date(2028, 4, 26), 1449, 12),
+    # 1450 AH
+    (datetime.date(2028, 5, 25), 1450, 1),
+    (datetime.date(2028, 6, 24), 1450, 2),
+    (datetime.date(2028, 7, 23), 1450, 3),
+    (datetime.date(2028, 8, 22), 1450, 4),
+    (datetime.date(2028, 9, 20), 1450, 5),
+    (datetime.date(2028, 10, 19), 1450, 6),
+    (datetime.date(2028, 11, 18), 1450, 7),
+    (datetime.date(2028, 12, 17), 1450, 8),
+    (datetime.date(2029, 1, 16), 1450, 9),
+    (datetime.date(2029, 2, 14), 1450, 10),
+    (datetime.date(2029, 3, 16), 1450, 11),
+    (datetime.date(2029, 4, 15), 1450, 12),
+    (datetime.date(2029, 5, 14), 1451, 1),
+]
 
-    now = _ksa_now()
+
+def _clean_hijri_str(val: str) -> str:
+    s = _norm_digits(str(val or "").strip())
+    return s.replace("هـ", "").strip()
+
+
+def _umm_al_qura_from_date(gdate: datetime.date) -> str:
+    for idx in range(len(_UMM_AL_QURA_MONTH_STARTS) - 1):
+        start_d, hy, hm = _UMM_AL_QURA_MONTH_STARTS[idx]
+        next_d, _, _ = _UMM_AL_QURA_MONTH_STARTS[idx + 1]
+        if start_d <= gdate < next_d:
+            hd = (gdate - start_d).days + 1
+            return f"{hy}/{hm}/{hd}"
+
     try:
         from hijri_converter import Gregorian
-        h = Gregorian(now.year, now.month, now.day).to_hijri()
+        h = Gregorian(gdate.year, gdate.month, gdate.day).to_hijri()
         return f"{h.year}/{h.month}/{h.day}"
     except Exception:
         pass
 
-    for mod_name in ("sair", "__main__"):
-        mod = sys.modules.get(mod_name)
-        if mod is not None:
-            for fn_name in ("get_hijri_today", "_get_hijri_today", "hijri_today", "get_current_hijri"):
-                fn = getattr(mod, fn_name, None)
-                if callable(fn):
-                    try:
-                        res = str(fn() or "").strip()
-                        if res and "/" in res:
-                            return _norm_digits(res)
-                    except Exception:
-                        pass
-
-    y, m, d = now.year, now.month, now.day
-    a = (14 - m) // 12
-    yy = y + 4800 - a
-    mm = m + 12 * a - 3
-    jdn = d + (153 * mm + 2) // 5 + 365 * yy + yy // 4 - yy // 100 + yy // 400 - 32045
+    # Calibrated astronomical fallback outside table range
+    jdn = gdate.toordinal() + 1721425
     l = jdn - 1948440 + 10632
     n = (l - 1) // 10631
     l = l - 10631 * n + 354
@@ -131,6 +165,12 @@ def _today_hijri_str() -> str:
     hd = l - (709 * hm) // 24
     hy = 30 * n + j - 30
     return f"{hy}/{hm}/{hd}"
+
+
+def _today_hijri_str() -> str:
+    return _umm_al_qura_from_date(_ksa_now().date())
+
+
 
 
 def _read_officer_from_local_shift_db() -> tuple[str, str]:
@@ -623,7 +663,7 @@ def build_violations_whatsapp_text(
         "السلام عليكم ورحمة الله و بركاته",
         intro_line.strip(),
         f"الموقع : {location.strip()}",
-        f"التاريخ : {_norm_digits(hijri_date.strip())}",
+        f"التاريخ : {_clean_hijri_str(hijri_date)}",
         "نوع المخالفات :- ",
     ]
     for ar_num, lbl, cnt in items_with_counts:
@@ -981,7 +1021,7 @@ def _build_a4_shell(
         .replace("__UNIT_NAME__", html.escape(unit_name))
         .replace("__LOGO_HTML__", logo_html)
         .replace("__REF_NO__", html.escape(ref_no))
-        .replace("__HIJRI_DATE__", html.escape(_norm_digits(hijri_date)))
+        .replace("__HIJRI_DATE__", html.escape(_clean_hijri_str(hijri_date)))
         .replace("__META_LINE__", html.escape(meta_line))
         .replace("__BODY_HTML__", body_html)
         .replace("__SIG_COLS_HTML__", sig_cols_html)
@@ -1328,7 +1368,7 @@ def build_takmeel_a4_html(
         '<div style="margin:4px 0 6px 0;font-size:12.5px;line-height:1.68;font-weight:700;">'
         f'<div style="font-size:13.2px;font-weight:900;color:#064E3B;">{html.escape(recipient)} &nbsp;&nbsp; حفظه الله</div>'
         "<div>السلام عليكم ورحمة الله وبركاته،،،</div>"
-        f"<div>{html.escape(intro_line)}، بالموقع: (<b>{html.escape(location)}</b>) بتاريخ (<b>{html.escape(_norm_digits(hijri_date))} هـ</b>)، وفق البيان الآتي:</div>"
+        f"<div>{html.escape(intro_line)}، بالموقع: (<b>{html.escape(location)}</b>) بتاريخ (<b>{html.escape(_clean_hijri_str(hijri_date))} هـ</b>)، وفق البيان الآتي:</div>"
         "</div>"
         '<table class="grid-tbl">'
         '<thead><tr><th style="width:8%;text-align:center;">م</th><th>نوع المخالفة المرورية</th><th style="width:18%;text-align:center;">العدد المضبوط</th></tr></thead>'
@@ -2169,6 +2209,11 @@ def render_sair_suite(orig_fn, *args, **kwargs):
 
     def_name, def_rank, def_id = _default_officer_info(bound_kw)
     def_hijri = _today_hijri_str()
+    _day_sync = f"ummalqura_v2_{_ksa_now().strftime('%Y-%m-%d')}"
+    if st.session_state.get('_sff_date_sync_stamp') != _day_sync:
+        for _dk in ('_sff_vt_date', '_sff_wv_dt', '_sff_sz_dt', '_sff_cp_dt', '_sff_fl_dt', '_sff_rf_dt', '_sff_hz_dt'):
+            st.session_state[_dk] = def_hijri
+        st.session_state['_sff_date_sync_stamp'] = _day_sync
 
     cur_tool = str(st.session_state.get("_sff_active_tool") or "takmeel_v")
     if cur_tool not in {k for k, _lbl in SAIR_TOOLS}:
