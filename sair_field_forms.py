@@ -1052,12 +1052,12 @@ def _build_a4_shell(
     <table class="hdr-tbl">
       <tr>
         <td class="hdr-right">
-          <div>المملكة العربية السعودية</div>
-          <div>وزارة الداخلية - الأمن العام</div>
-          <div>إدارة مرور منطقة جازان</div>
-          <div>__UNIT_NAME__</div>
-          <div>قسم السير</div>
-        </td>
+        <div>المملكة العربية السعودية</div>
+        <div>وزارة الداخلية - الأمن العام</div>
+        <div>إدارة مرور منطقة جازان</div>
+        <div>__UNIT_NAME__</div>
+        <div>وحدة السير</div>
+      </td>
         <td class="hdr-center">
           __LOGO_HTML__
           <div class="doc-badge">__DOC_TITLE__</div>
