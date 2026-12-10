@@ -1053,7 +1053,7 @@ def _build_a4_shell(
 </head>
 <body>
 <div id="a4-preview-viewport">
-  <div id="print-area" class="a4-outer-sheet __SHEET_CLASSES__">
+  <div id="print-area" class="a4-outer-sheet kh-sair-a4-sheet">
     <div class="a4-top-zone">
       <table class="hdr-tbl">
         <tr>
@@ -1347,35 +1347,158 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
 
 
 def _render_instant_top_print_button(a4_html: str) -> None:
-    payload_json = json.dumps(a4_html, ensure_ascii=False)
-    btn_doc = r'''<!DOCTYPE html>
+    b64_a4 = base64.b64encode(a4_html.encode("utf-8")).decode("ascii")
+    btn_doc = r"""<!DOCTYPE html>
 <html dir="rtl" lang="ar"><head><meta charset="utf-8">
 <style>
-  html, body { margin: 0; padding: 2px; background: transparent; overflow: hidden; direction: rtl; font-family: 'Tajawal', 'Cairo', Arial, sans-serif; }
-  .p-btn {
-    width: 100%; height: 50px; border-radius: 12px; border: 2.5px solid #FACC15; cursor: pointer;
-    font-family: inherit; font-size: 16px; font-weight: 900; color: #FFFFFF;
-    background: linear-gradient(135deg, #059669 0%, #0E7A5B 100%);
-    box-shadow: 0 4px 12px rgba(5, 150, 105, 0.25);
-    display: flex; align-items: center; justify-content: center; gap: 8px;
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 2px; background: transparent; overflow: hidden;
+    direction: rtl; font-family: 'Tajawal', 'Cairo', Arial, sans-serif;
   }
-  .p-btn:active { transform: scale(0.99); }
+  .bar { display: flex; gap: 8px; width: 100%; }
+  .p-btn {
+    flex: 2; height: 50px; border-radius: 12px; border: 2.5px solid #FACC15; cursor: pointer;
+    font-family: inherit; font-size: 15px; font-weight: 900; color: #FFFFFF;
+    background: linear-gradient(135deg, #059669 0%, #0E7A5B 100%);
+    box-shadow: 0 4px 12px rgba(5, 150, 105, 0.24);
+    display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
+  }
+  .alt-btn {
+    flex: 1.1; height: 50px; border-radius: 12px; border: 2px solid #EAB308; cursor: pointer;
+    font-family: inherit; font-size: 13.5px; font-weight: 800; color: #FFFFFF;
+    background: linear-gradient(135deg, #064E3B 0%, #0B5D46 100%);
+    display: flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap;
+  }
+  .p-btn:active, .alt-btn:active { transform: scale(0.985); }
 </style></head><body>
-<button type="button" class="p-btn" onclick="khafarExecFullPageA4Print()">
-   طباعة الوثيقة الرسمية كاملة (A4) / حفظ PDF
-</button>
+<div class="bar">
+  <button type="button" id="khTopPrintBtn" class="p-btn" onclick="khafarExecFullPageA4Print(false)">
+     طباعة فورية (A4) / PDF
+  </button>
+  <button type="button" class="alt-btn" onclick="khafarExecFullPageA4Print(true)">
+     صفحة طباعة مستقلة
+  </button>
+</div>
 <script>
-var RAW_A4_DOC = __PAYLOAD_JSON__;
+var B64_A4_DOC = "__B64_PAYLOAD__";
 
-function khafarPrepareTopPrintMount() {
+function khafarDecodeUtf8B64(b64) {
+  var bin = atob(b64);
+  var bytes = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return new TextDecoder("utf-8").decode(bytes);
+}
+
+function khafarBuildFullPagePrintCss(baseCss, minHeightRule, zoomVal, scopePrefix) {
+  var NL = String.fromCharCode(10);
+  var pfx = scopePrefix ? (scopePrefix + " ") : "";
+  var scopedBase = scopePrefix ? baseCss.replace(/\.a4-outer-sheet/g, pfx + ".a4-outer-sheet") : baseCss;
+  return (
+    (scopePrefix ? (scopePrefix + " { display: none; }" + NL) : "") +
+    scopedBase + NL +
+    "@media print {" + NL +
+    "  @page { size: A4 portrait; margin: 6mm 7mm; }" + NL +
+    "  html, body {" + NL +
+    "    background: #FFFFFF !important; color: #111827 !important;" + NL +
+    "    margin: 0 !important; padding: 0 !important; width: 100% !important; min-width: 0 !important;" + NL +
+    "    height: auto !important; min-height: 0 !important; overflow: visible !important;" + NL +
+    "    zoom: 1 !important; transform: none !important;" + NL +
+    "    -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important;" + NL +
+    "  }" + NL +
+    (scopePrefix
+      ? ("  html body > *:not(" + scopePrefix + ") { display: none !important; height: 0 !important; overflow: hidden !important; }" + NL +
+         "  html body > " + scopePrefix + ", html body > " + scopePrefix + " * { visibility: visible !important; opacity: 1 !important; }" + NL +
+         "  html body > " + scopePrefix + " { display: block !important; position: static !important; width: 100% !important; margin: 0 !important; padding: 0 !important; background: #FFFFFF !important; direction: rtl !important; zoom: 1 !important; transform: none !important; }" + NL)
+      : "  .no-print { display: none !important; }" + NL) +
+    "  " + pfx + ".a4-outer-sheet {" + NL +
+    "    width: 100% !important; max-width: 100% !important; min-width: 0 !important;" + NL +
+    "    min-height: " + minHeightRule + " !important;" + NL +
+    "    margin: 0 !important; padding: 2.2vw 2.8vw !important;" + NL +
+    "    border: 0.32vw solid #064E3B !important; outline: 0.16vw solid #D4AF37 !important; outline-offset: -0.75vw !important;" + NL +
+    "    box-shadow: none !important; transform: none !important;" + NL +
+    "    display: flex !important; flex-direction: column !important; justify-content: space-between !important;" + NL +
+    "    zoom: " + zoomVal.toFixed(3) + " !important;" + NL +
+    "    page-break-inside: avoid !important; break-inside: avoid !important;" + NL +
+    "    page-break-after: avoid !important; break-after: avoid !important;" + NL +
+    "  }" + NL +
+    "  " + pfx + ".hdr-tbl { border-bottom-width: 0.3vw !important; margin-bottom: 1.1vw !important; padding-bottom: 0.6vw !important; }" + NL +
+    "  " + pfx + ".hdr-right { font-size: 1.72vw !important; line-height: 1.5 !important; }" + NL +
+    "  " + pfx + ".hdr-left { font-size: 1.62vw !important; line-height: 1.55 !important; padding-right: 1.8vw !important; }" + NL +
+    "  " + pfx + ".a4-logo-img { width: 7.8vw !important; height: 7.8vw !important; margin-bottom: 0.4vw !important; }" + NL +
+    "  " + pfx + ".doc-badge { font-size: 1.92vw !important; padding: 0.5vw 1.7vw !important; border-radius: 0.85vw !important; }" + NL +
+    "  " + pfx + ".doc-sub { font-size: 1.46vw !important; margin-top: 0.3vw !important; }" + NL +
+    "  " + pfx + ".intro-block { font-size: 1.72vw !important; line-height: 1.62 !important; margin: 0.5vw 0 1.1vw 0 !important; }" + NL +
+    "  " + pfx + ".intro-rec { font-size: 1.88vw !important; }" + NL +
+    "  " + pfx + ".closing-line { font-size: 1.72vw !important; margin-top: 1.1vw !important; }" + NL +
+    "  " + pfx + ".sec-title { font-size: 1.75vw !important; padding: 0.65vw 1.3vw !important; margin: 1.1vw 0 0.7vw 0 !important; }" + NL +
+    "  " + pfx + ".grid-tbl { font-size: 1.65vw !important; margin-bottom: 0.8vw !important; }" + NL +
+    "  " + pfx + ".grid-tbl th { font-size: 1.68vw !important; padding: 0.72vw 1.1vw !important; }" + NL +
+    "  " + pfx + ".grid-tbl td { font-size: 1.64vw !important; padding: 0.64vw 1.1vw !important; line-height: 1.36 !important; }" + NL +
+    "  " + pfx + ".note-box { font-size: 1.70vw !important; line-height: 1.78 !important; padding: 1.1vw 1.4vw !important; margin-bottom: 0.9vw !important; }" + NL +
+    "  " + pfx + ".sig-tbl { margin-top: 1.1vw !important; padding-top: 0.7vw !important; border-top-width: 0.24vw !important; }" + NL +
+    "  " + pfx + ".sig-role-txt { font-size: 1.70vw !important; margin-bottom: 0.3vw !important; }" + NL +
+    "  " + pfx + ".sig-person-txt { font-size: 1.64vw !important; margin-bottom: 0.3vw !important; }" + NL +
+    "  " + pfx + ".sig-extra-txt { font-size: 1.40vw !important; }" + NL +
+    "  " + pfx + ".sig-line-txt { font-size: 1.52vw !important; margin-top: 1.8vw !important; }" + NL +
+    "  " + pfx + ".sig-img { max-height: 6.5vw !important; max-width: 23vw !important; }" + NL +
+    "  " + pfx + ".fp-img { width: 4.6vw !important; height: 5.4vw !important; }" + NL +
+    "  " + pfx + ".sig-badge-txt { font-size: 1.25vw !important; }" + NL +
+    "  " + pfx + ".seal-bar { font-size: 1.30vw !important; padding: 0.55vw 1.2vw !important; margin-top: 0.8vw !important; }" + NL +
+    "}"
+  );
+}
+
+function khafarOpenStandalonePrintTab(parsedDoc, baseCss, areaHtml) {
+  var SC_OPEN = "<" + "scr" + "ipt>";
+  var SC_CLOSE = "</" + "scr" + "ipt>";
+  var printCss = khafarBuildFullPagePrintCss(baseCss, "134vw", 1.0, "");
+  var topBar =
+    '<div class="no-print" style="max-width:794px;margin:10px auto;padding:10px 14px;border-radius:12px;' +
+    'background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;' +
+    'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;direction:rtl;font-family:Tajawal,Arial,sans-serif;">' +
+    '<span style="color:#FACC15;font-weight:800;font-size:14px;"> وثيقة رسمية جاهزة للطباعة (A4 صفحة كاملة)</span>' +
+    '<div style="display:flex;gap:8px;">' +
+    '<button type="button" onclick="window.focus();window.print();" style="height:40px;padding:0 16px;border-radius:9px;border:1.5px solid #FACC15;background:#059669;color:#fff;font-weight:800;font-size:14px;cursor:pointer;"> طباعة / حفظ PDF</button>' +
+    '<button type="button" onclick="window.close();" style="height:40px;padding:0 12px;border-radius:9px;border:1.5px solid #FCA5A5;background:#FEF2F2;color:#991B1B;font-weight:800;font-size:13px;cursor:pointer;"> إغلاق</button>' +
+    '</div></div>';
+
+  var standalone =
+    "<!DOCTYPE html><html lang='ar' dir='rtl'><head><meta charset='utf-8'>" +
+    "<meta name='viewport' content='width=device-width, initial-scale=1.0'>" +
+    "<title>" + (parsedDoc.title || "وثيقة رسمية - وحدة السير") + "</title>" +
+    "<style>" + printCss + "</style></head><body style='background:#F3F4F6;margin:0;padding:8px;'>" +
+    topBar + areaHtml +
+    SC_OPEN + "setTimeout(function(){try{window.focus();window.print();}catch(e){}},320);" + SC_CLOSE +
+    "</body></html>";
+
+  try {
+    var blob = new Blob([standalone], { type: "text/html;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var w = window.open(url, "_blank");
+    if (w) return true;
+  } catch (e) {}
+
+  var w2 = window.open("", "_blank");
+  if (w2 && w2.document) {
+    w2.document.open();
+    w2.document.write(standalone);
+    w2.document.close();
+    return true;
+  }
+  return false;
+}
+
+function khafarMountInParent(parsed, baseCss, areaHtml) {
   try {
     var pw = window.parent;
     var pdoc = pw && pw.document;
     if (!pdoc || !pdoc.body || !pdoc.head) return false;
-    var NL = String.fromCharCode(10);
 
     if (!pdoc.getElementById("khafar-sair-top-engine")) {
-      var eng = pdoc.createElement("script");
+      var eng = pdoc.createElement("scr" + "ipt");
       eng.id = "khafar-sair-top-engine";
       eng.textContent =
         "window.__khafarTopExecPrint = function(){ try{ window.focus(); window.print(); }catch(e){} };" +
@@ -1383,22 +1506,9 @@ function khafarPrepareTopPrintMount() {
       pdoc.head.appendChild(eng);
     }
 
-    var parser = new DOMParser();
-    var parsed = parser.parseFromString(RAW_A4_DOC, "text/html");
-    var area = parsed.getElementById("print-area");
-    if (!area) return false;
-
-    var baseCssParts = [];
-    var stList = parsed.querySelectorAll("style");
-    for (var i = 0; i < stList.length; i++) {
-      baseCssParts.push(stList[i].textContent || "");
-    }
-    var baseCss = baseCssParts.join(NL).replace(/\.a4-outer-sheet/g, "#khafar-sair-print-mount .a4-outer-sheet");
-
-    // Measure natural height-to-width ratio at canonical 794px width to guard against multi-page overflow
     var probe = pdoc.createElement("div");
     probe.style.cssText = "position:fixed!important;left:-9999px!important;top:0!important;width:794px!important;visibility:hidden!important;pointer-events:none!important;";
-    probe.innerHTML = "<style>" + baseCssParts.join(NL) + "</style>" + area.outerHTML;
+    probe.innerHTML = "<style>" + baseCss + "</style>" + areaHtml;
     var pSheet = probe.querySelector("#print-area");
     if (pSheet) {
       pSheet.style.minHeight = "0";
@@ -1406,15 +1516,15 @@ function khafarPrepareTopPrintMount() {
       pSheet.style.width = "794px";
     }
     pdoc.body.appendChild(probe);
-    var natH = pSheet ? pSheet.offsetHeight : 900;
+    var natH = pSheet ? pSheet.offsetHeight : 880;
     probe.remove();
 
     var natRatio = natH / 794.0;
     var zoomVal = 1.0;
-    var minHeightVw = "137.5vw";
+    var minHeightRule = "134vw";
     if (natRatio > 1.38) {
       zoomVal = Math.max(0.70, 1.36 / natRatio);
-      minHeightVw = "0";
+      minHeightRule = "0";
     }
 
     var oldStyle = pdoc.getElementById("khafar-sair-print-style");
@@ -1422,71 +1532,15 @@ function khafarPrepareTopPrintMount() {
     var oldMount = pdoc.getElementById("khafar-sair-print-mount");
     if (oldMount) oldMount.remove();
 
-    // vw-proportional @media print CSS guarantees identical 95% FULL A4 PAGE (1/1) across Android (980px), Desktop (740px), and iPhone (680px)!
     var stEl = pdoc.createElement("style");
     stEl.id = "khafar-sair-print-style";
-    stEl.textContent =
-      "#khafar-sair-print-mount { display: none; }" + NL +
-      baseCss + NL +
-      "@media print {" + NL +
-      "  @page { size: A4 portrait; margin: 6mm 7mm; }" + NL +
-      "  html, body {" + NL +
-      "    background: #FFFFFF !important; color: #111827 !important;" + NL +
-      "    margin: 0 !important; padding: 0 !important; width: 100% !important;" + NL +
-      "    height: auto !important; min-height: 0 !important; overflow: visible !important;" + NL +
-      "    -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important;" + NL +
-      "  }" + NL +
-      "  html body > *:not(#khafar-sair-print-mount) {" + NL +
-      "    display: none !important; height: 0 !important; overflow: hidden !important;" + NL +
-      "  }" + NL +
-      "  html body > #khafar-sair-print-mount, html body > #khafar-sair-print-mount * {" + NL +
-      "    visibility: visible !important; opacity: 1 !important;" + NL +
-      "  }" + NL +
-      "  html body > #khafar-sair-print-mount {" + NL +
-      "    display: block !important; position: static !important; width: 100% !important;" + NL +
-      "    margin: 0 !important; padding: 0 !important; background: #FFFFFF !important; direction: rtl !important;" + NL +
-      "  }" + NL +
-      "  html body > #khafar-sair-print-mount .a4-outer-sheet {" + NL +
-      "    width: 100% !important; max-width: 100% !important;" + NL +
-      "    min-height: " + minHeightVw + " !important;" + NL +
-      "    margin: 0 !important; padding: 2.3vw 2.9vw !important;" + NL +
-      "    border: 0.32vw solid #064E3B !important; outline: 0.16vw solid #D4AF37 !important; outline-offset: -0.75vw !important;" + NL +
-      "    box-shadow: none !important; transform: none !important;" + NL +
-      "    display: flex !important; flex-direction: column !important; justify-content: space-between !important;" + NL +
-      "    zoom: " + zoomVal.toFixed(3) + " !important;" + NL +
-      "    page-break-inside: avoid !important; break-inside: avoid !important;" + NL +
-      "    page-break-after: avoid !important; break-after: avoid !important;" + NL +
-      "  }" + NL +
-      "  html body > #khafar-sair-print-mount .hdr-tbl { border-bottom-width: 0.3vw !important; margin-bottom: 1.2vw !important; padding-bottom: 0.7vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .hdr-right { font-size: 1.72vw !important; line-height: 1.5 !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .hdr-left { font-size: 1.62vw !important; line-height: 1.55 !important; padding-right: 2vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .a4-logo-img { width: 8.0vw !important; height: 8.0vw !important; margin-bottom: 0.5vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .doc-badge { font-size: 1.95vw !important; padding: 0.55vw 1.8vw !important; border-radius: 0.9vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .doc-sub { font-size: 1.48vw !important; margin-top: 0.35vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .intro-block { font-size: 1.74vw !important; line-height: 1.64 !important; margin: 0.6vw 0 1.2vw 0 !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .intro-rec { font-size: 1.9vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .closing-line { font-size: 1.74vw !important; margin-top: 1.2vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .sec-title { font-size: 1.76vw !important; padding: 0.7vw 1.4vw !important; margin: 1.2vw 0 0.8vw 0 !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .grid-tbl { font-size: 1.66vw !important; margin-bottom: 0.9vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .grid-tbl th { font-size: 1.70vw !important; padding: 0.78vw 1.2vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .grid-tbl td { font-size: 1.65vw !important; padding: 0.68vw 1.2vw !important; line-height: 1.38 !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .note-box { font-size: 1.72vw !important; line-height: 1.8 !important; padding: 1.2vw 1.5vw !important; margin-bottom: 1vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .sig-tbl { margin-top: 1.2vw !important; padding-top: 0.8vw !important; border-top-width: 0.25vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .sig-role-txt { font-size: 1.72vw !important; margin-bottom: 0.35vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .sig-person-txt { font-size: 1.66vw !important; margin-bottom: 0.35vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .sig-extra-txt { font-size: 1.42vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .sig-line-txt { font-size: 1.55vw !important; margin-top: 2vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .sig-img { max-height: 6.8vw !important; max-width: 24vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .fp-img { width: 4.8vw !important; height: 5.6vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .sig-badge-txt { font-size: 1.28vw !important; }" + NL +
-      "  html body > #khafar-sair-print-mount .seal-bar { font-size: 1.32vw !important; padding: 0.6vw 1.3vw !important; margin-top: 0.9vw !important; }" + NL +
-      "}";
+    stEl.textContent = khafarBuildFullPagePrintCss(baseCss, minHeightRule, zoomVal, "#khafar-sair-print-mount");
     pdoc.head.appendChild(stEl);
 
     var mount = pdoc.createElement("div");
     mount.id = "khafar-sair-print-mount";
     mount.setAttribute("dir", "rtl");
-    mount.innerHTML = area.outerHTML;
+    mount.innerHTML = areaHtml;
     pdoc.body.appendChild(mount);
     return true;
   } catch (e) {
@@ -1494,21 +1548,64 @@ function khafarPrepareTopPrintMount() {
   }
 }
 
-function khafarExecFullPageA4Print() {
-  if (khafarPrepareTopPrintMount()) {
-    var pw = window.parent;
-    if (typeof pw.__khafarTopExecPrint === "function") {
-      pw.__khafarTopExecPrint();
-    } else {
-      pw.focus();
-      pw.print();
-    }
+function khafarParsePayload() {
+  var NL = String.fromCharCode(10);
+  var rawHtml = khafarDecodeUtf8B64(B64_A4_DOC);
+  var parser = new DOMParser();
+  var parsed = parser.parseFromString(rawHtml, "text/html");
+  var area = parsed.getElementById("print-area");
+  var cssParts = [];
+  var stNodes = parsed.querySelectorAll("style");
+  for (var i = 0; i < stNodes.length; i++) {
+    cssParts.push(stNodes[i].textContent || "");
   }
+  return { parsed: parsed, baseCss: cssParts.join(NL), areaHtml: area ? area.outerHTML : "" };
 }
 
-setTimeout(khafarPrepareTopPrintMount, 80);
-</script></body></html>'''.replace("__PAYLOAD_JSON__", payload_json)
+function khafarExecFullPageA4Print(forceStandaloneTab) {
+  var pack = khafarParsePayload();
+  if (!pack.areaHtml) return;
+
+  var ua = navigator.userAgent || "";
+  var isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+  if (forceStandaloneTab || isIOS) {
+    khafarOpenStandalonePrintTab(pack.parsed, pack.baseCss, pack.areaHtml);
+    return;
+  }
+
+  var btn = document.getElementById("khTopPrintBtn");
+  if (btn) {
+    btn.innerHTML = " جاري فتح الطباعة...";
+    setTimeout(function() { btn.innerHTML = " طباعة فورية (A4) / PDF"; }, 1800);
+  }
+
+  if (khafarMountInParent(pack.parsed, pack.baseCss, pack.areaHtml)) {
+    try {
+      var pw = window.parent;
+      if (typeof pw.__khafarTopExecPrint === "function") {
+        pw.__khafarTopExecPrint();
+      } else {
+        pw.focus();
+        pw.print();
+      }
+      return;
+    } catch (e) {}
+  }
+
+  khafarOpenStandalonePrintTab(pack.parsed, pack.baseCss, pack.areaHtml);
+}
+
+setTimeout(function() {
+  var pack = khafarParsePayload();
+  if (pack.areaHtml) khafarMountInParent(pack.parsed, pack.baseCss, pack.areaHtml);
+}, 80);
+</script></body></html>""".replace("__B64_PAYLOAD__", b64_a4)
     components.html(btn_doc, height=58, scrolling=False)
+
+
+
+
 
 
 def _render_via_existing_print_portal(html_doc: str) -> None:
@@ -1542,7 +1639,7 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
     ab1, ab2 = st.columns([2.2, 1.0])
     with ab1:
         if st.button(
-            f" اعتماد ورفع للأرشيف الرسمي والسحابة ({ref_no})",
+            " اعتماد ورفع للأرشيف الرسمي والسحابة",
             type="primary",
             use_container_width=True,
             key=f"_sff_arch_btn_{form_id}",
@@ -1792,6 +1889,12 @@ def build_generic_sair_report_a4_html(
 # ==============================================================================
 # STREAMLIT UI RENDERERS FOR ALL SAIR FORMS + SIGNATURES
 # ==============================================================================
+def _hijri_date_input(col, label: str, def_hijri: str, key: str, disabled: bool = False) -> str:
+    if key not in st.session_state:
+        st.session_state[key] = def_hijri
+    return col.text_input(label, key=key, disabled=disabled)
+
+
 def _remember_officer(name: str, rank: str) -> None:
     if name.strip():
         st.session_state["_sff_remembered_off_name"] = name.strip()
@@ -1830,7 +1933,7 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
     c1, c2, c3 = st.columns(3)
     unit_hdr = c1.text_input("الجهة في ترويسة التكميل", value="قسم مرور محافظة العارضة", key="_sff_vt_unit", disabled=is_locked)
     location = c2.text_input("الموقع", value="محافظة العارضة", key="_sff_vt_loc", disabled=is_locked)
-    hijri_dt = c3.text_input("التاريخ الهجري", value=def_hijri, key="_sff_vt_date", disabled=is_locked)
+    hijri_dt = _hijri_date_input(c3, "التاريخ الهجري", def_hijri, "_sff_vt_date", disabled=is_locked)
 
     c4, c5, c6 = st.columns([1.3, 1.4, 0.8])
     recipient = c4.text_input("الموجّه إليه", value="سعادة مدير ادارة مرور منطقة جازان", key="_sff_vt_rec", disabled=is_locked)
@@ -1931,7 +2034,7 @@ def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id:
 
     c1, c2, c3, c4 = st.columns(4)
     v_no = _norm_digits(c1.text_input("رقم المخالفة", value="", placeholder="مثال: 1002938475", key="_sff_wv_no", disabled=is_locked))
-    v_date = c2.text_input("تاريخ الرصد (هجري)", value=def_hijri, key="_sff_wv_dt", disabled=is_locked)
+    v_date = _hijri_date_input(c2, "تاريخ الرصد (هجري)", def_hijri, "_sff_wv_dt", disabled=is_locked)
     v_time = c3.text_input("وقت الرصد", value=_stable_time_default("wv"), key="_sff_wv_tm", disabled=is_locked)
     location = c4.text_input("موقع الرصد", value="محافظة العارضة", key="_sff_wv_loc", disabled=is_locked)
 
@@ -2045,7 +2148,7 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
 
     c1, c2, c3, c4 = st.columns(4)
     cat = c1.selectbox("تصنيف المضبوط", ["دراجة آلية (نارية)", "مركبة خصوصي", "مركبة نقل خاص / شاحنة", "مركبة أجرة", "معدة ثقيلة"], key="_sff_sz_cat", disabled=is_locked)
-    hijri_dt = c2.text_input("التاريخ الهجري", value=def_hijri, key="_sff_sz_dt", disabled=is_locked)
+    hijri_dt = _hijri_date_input(c2, "التاريخ الهجري", def_hijri, "_sff_sz_dt", disabled=is_locked)
     tm = c3.text_input("وقت القبض", value=_stable_time_default("sz"), key="_sff_sz_tm", disabled=is_locked)
     location = c4.text_input("موقع الضبط / الطريق", value="طريق العارضة العام", key="_sff_sz_loc", disabled=is_locked)
 
@@ -2163,7 +2266,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
         c1, c2, c3, c4 = st.columns(4)
         camp_title = c1.selectbox("نوع المهمة", ["نقطة تفتيش وضبط مروري", "حملة ضبط الشاحنات", "حملة ضبط الدراجات الآلية", "تغطية ذروة وتنظيم سير"], key="_sff_cp_t", disabled=is_locked)
         loc = c2.text_input("الموقع / الطريق", value="مدخل محافظة العارضة", key="_sff_cp_loc", disabled=is_locked)
-        h_dt = c3.text_input("التاريخ الهجري", value=def_hijri, key="_sff_cp_dt", disabled=is_locked)
+        h_dt = _hijri_date_input(c3, "التاريخ الهجري", def_hijri, "_sff_cp_dt", disabled=is_locked)
         period = c4.text_input("وقت البداية والنهاية", value="16:00 إلى 19:00", key="_sff_cp_per", disabled=is_locked)
 
         n1, n2, n3, n4, n5 = st.columns(5)
@@ -2234,7 +2337,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             unsafe_allow_html=True,
         )
         c1, c2, c3, c4 = st.columns(4)
-        h_dt = c1.text_input("التاريخ الهجري", value=def_hijri, key="_sff_fl_dt", disabled=is_locked)
+        h_dt = _hijri_date_input(c1, "التاريخ الهجري", def_hijri, "_sff_fl_dt", disabled=is_locked)
         tm = c2.text_input("وقت الواقعة", value=_stable_time_default("fl"), key="_sff_fl_tm", disabled=is_locked)
         loc = c3.text_input("موقع النقطة / الدورية", value="طريق العارضة العام", key="_sff_fl_loc", disabled=is_locked)
         escape_dir = c4.text_input("اتجاه الهروب", placeholder="باتجاه أبو عريش / وسط المحافظة", key="_sff_fl_dir", disabled=is_locked)
@@ -2307,7 +2410,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             unsafe_allow_html=True,
         )
         c1, c2, c3, c4 = st.columns(4)
-        h_dt = c1.text_input("التاريخ الهجري", value=def_hijri, key="_sff_rf_dt", disabled=is_locked)
+        h_dt = _hijri_date_input(c1, "التاريخ الهجري", def_hijri, "_sff_rf_dt", disabled=is_locked)
         tm = c2.text_input("الوقت", value=_stable_time_default("rf"), key="_sff_rf_tm", disabled=is_locked)
         loc = c3.text_input("الموقع", value="محافظة العارضة", key="_sff_rf_loc", disabled=is_locked)
         ref_case = c4.selectbox(
@@ -2380,7 +2483,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             unsafe_allow_html=True,
         )
         c1, c2, c3, c4 = st.columns(4)
-        h_dt = c1.text_input("التاريخ الهجري", value=def_hijri, key="_sff_hz_dt", disabled=is_locked)
+        h_dt = _hijri_date_input(c1, "التاريخ الهجري", def_hijri, "_sff_hz_dt", disabled=is_locked)
         tm = c2.text_input("وقت الرصد", value=_stable_time_default("hz"), key="_sff_hz_tm", disabled=is_locked)
         road = c3.text_input("الطريق / الموقع الدقيق", value="طريق العارضة العام", key="_sff_hz_rd", disabled=is_locked)
         hz_type = c4.selectbox(
