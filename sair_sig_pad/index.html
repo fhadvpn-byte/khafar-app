@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<style>
+  * { box-sizing: border-box; -webkit-user-select: none; user-select: none; }
+  html, body {
+    margin: 0;
+    padding: 2px;
+    background: transparent;
+    font-family: 'Tajawal', 'Cairo', Arial, sans-serif;
+    direction: rtl;
+    overflow: hidden;
+  }
+  .pad-card {
+    background: #FFFFFF;
+    border: 2px solid #0E7A5B;
+    border-radius: 12px;
+    padding: 8px 10px;
+    box-shadow: 0 2px 8px rgba(6, 78, 59, 0.08);
+    transition: border-color 0.15s ease;
+  }
+  .pad-card.drawing {
+    border-color: #EAB308;
+    box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.22);
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 6px;
+    flex-wrap: wrap;
+  }
+  .title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 800;
+    color: #064E3B;
+  }
+  .badge {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #ECFDF5;
+    color: #065F46;
+    border: 1px solid #A7F3D0;
+  }
+  .badge.signed {
+    background: #064E3B;
+    color: #FACC15;
+    border-color: #EAB308;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .ink-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    border: 2px solid #D1D5DB;
+    cursor: pointer;
+    padding: 0;
+  }
+  .ink-btn.active {
+    border: 2.5px solid #EAB308;
+    transform: scale(1.08);
+  }
+  .act-btn {
+    background: linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%);
+    color: #FFFFFF;
+    border: 1.5px solid #EAB308;
+    border-radius: 8px;
+    padding: 3px 10px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .act-btn.clear-btn {
+    background: #FEF2F2;
+    color: #991B1B;
+    border-color: #FCA5A5;
+  }
+  .act-btn:disabled, .ink-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .canvas-box {
+    position: relative;
+    width: 100%;
+    height: 132px;
+    background: #FFFFFF;
+    border: 1.5px dashed #94A3B8;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .guide-line {
+    position: absolute;
+    bottom: 24px;
+    right: 18px;
+    left: 18px;
+    border-bottom: 1px dotted #CBD5E1;
+    pointer-events: none;
+  }
+  .watermark {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #94A3B8;
+    font-size: 13px;
+    font-weight: 700;
+    pointer-events: none;
+  }
+  canvas {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 100%;
+    display: block;
+    touch-action: none;
+    cursor: crosshair;
+  }
+</style>
+</head>
+<body>
+<div class="pad-card" id="padCard">
+  <div class="toolbar">
+    <div class="title-wrap">
+      <span id="padLabel"> وقّع بالإصبع أو الماوس داخل المربع</span>
+      <span class="badge" id="statusBadge">بانتظار التوقيع</span>
+    </div>
+    <div class="actions">
+      <button type="button" class="ink-btn active" id="inkBlue" title="حبر أزرق رسمي" style="background:#0F2976;" onclick="setInk('#0F2976', 'blue')"></button>
+      <button type="button" class="ink-btn" id="inkBlack" title="حبر أسود رسمي" style="background:#111827;" onclick="setInk('#111827', 'black')"></button>
+      <button type="button" class="act-btn" id="applyBtn" onclick="commitNow()"> اعتماد</button>
+      <button type="button" class="act-btn clear-btn" id="clearBtn" onclick="clearPad()"> مسح</button>
+    </div>
+  </div>
+  <div class="canvas-box" id="canvasBox">
+    <div class="watermark" id="wmText">وقّع هنا بالإصبع أو المؤشر</div>
+    <div class="guide-line"></div>
+    <canvas id="sigCanvas"></canvas>
+  </div>
+</div>
+
+<script>
+  function sendToStreamlit(type, payload) {
+    var msg = Object.assign({ isStreamlitMessage: true, type: type }, payload || {});
+    window.parent.postMessage(msg, "*");
+  }
+
+  var canvas = document.getElementById("sigCanvas");
+  var ctx = canvas.getContext("2d", { willReadFrequently: true });
+  var padCard = document.getElementById("padCard");
+  var statusBadge = document.getElementById("statusBadge");
+  var wmText = document.getElementById("wmText");
+  var inkColor = "#0F2976";
+  var isDrawing = false;
+  var hasInk = false;
+  var isDisabled = false;
+  var lastPt = null;
+  var midPt = null;
+  var syncTimer = null;
+  var lastClearToken = null;
+  var initializedSize = false;
+  var dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+
+  function setupCanvasSize(preserveImage) {
+    var box = document.getElementById("canvasBox");
+    var w = Math.max(240, box.clientWidth || 360);
+    var h = Math.max(120, box.clientHeight || 132);
+    var snapshot = null;
+    if (preserveImage && hasInk && canvas.width > 0 && canvas.height > 0) {
+      snapshot = canvas.toDataURL("image/png");
+    }
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = inkColor;
+    if (snapshot) {
+      var img = new Image();
+      img.onload = function() {
+        ctx.drawImage(img, 0, 0, w, h);
+      };
+      img.src = snapshot;
+    }
+    initializedSize = true;
+  }
+
+  function setInk(col, tag) {
+    if (isDisabled) return;
+    inkColor = col;
+    ctx.strokeStyle = col;
+    document.getElementById("inkBlue").classList.toggle("active", tag === "blue");
+    document.getElementById("inkBlack").classList.toggle("active", tag === "black");
+  }
+
+  function updateUIState(statusText, signed) {
+    wmText.style.display = hasInk ? "none" : "flex";
+    statusBadge.textContent = statusText;
+    statusBadge.classList.toggle("signed", Boolean(signed));
+  }
+
+  function getCoords(e) {
+    var rect = canvas.getBoundingClientRect();
+    var clientX, clientY;
+    if (e.touches && e.touches.length > 0) {
+      clientX = e.touches[0].clientX;
+      clientY = e.touches[0].clientY;
+    } else if (e.changedTouches && e.changedTouches.length > 0) {
+      clientX = e.changedTouches[0].clientX;
+      clientY = e.changedTouches[0].clientY;
+    } else {
+      clientX = e.clientX;
+      clientY = e.clientY;
+    }
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  }
+
+  function startStroke(e) {
+    if (isDisabled) return;
+    if (e.cancelable) e.preventDefault();
+    if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
+    if (!initializedSize) setupCanvasSize(false);
+    isDrawing = true;
+    hasInk = true;
+    padCard.classList.add("drawing");
+    var pt = getCoords(e);
+    lastPt = pt;
+    midPt = pt;
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = 2.45;
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, 1.15, 0, Math.PI * 2);
+    ctx.fillStyle = inkColor;
+    ctx.fill();
+    updateUIState("جاري التوقيع...", false);
+  }
+
+  function moveStroke(e) {
+    if (!isDrawing || isDisabled) return;
+    if (e.cancelable) e.preventDefault();
+    var pt = getCoords(e);
+    var newMid = { x: (lastPt.x + pt.x) / 2, y: (lastPt.y + pt.y) / 2 };
+    ctx.beginPath();
+    ctx.moveTo(midPt.x, midPt.y);
+    ctx.quadraticCurveTo(lastPt.x, lastPt.y, newMid.x, newMid.y);
+    ctx.stroke();
+    lastPt = pt;
+    midPt = newMid;
+  }
+
+  function endStroke(e) {
+    if (!isDrawing) return;
+    if (e && e.cancelable) e.preventDefault();
+    isDrawing = false;
+    padCard.classList.remove("drawing");
+    if (syncTimer) clearTimeout(syncTimer);
+    syncTimer = setTimeout(commitNow, 900);
+  }
+
+  function exportCroppedPNG() {
+    if (!hasInk || canvas.width === 0 || canvas.height === 0) return "";
+    var w = canvas.width, h = canvas.height;
+    var imgData = ctx.getImageData(0, 0, w, h).data;
+    var minX = w, minY = h, maxX = 0, maxY = 0, found = false;
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var alpha = imgData[(y * w + x) * 4 + 3];
+        if (alpha > 12) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+          found = true;
+        }
+      }
+    }
+    if (!found) return "";
+    var pad = Math.round(10 * dpr);
+    minX = Math.max(0, minX - pad);
+    minY = Math.max(0, minY - pad);
+    maxX = Math.min(w - 1, maxX + pad);
+    maxY = Math.min(h - 1, maxY + pad);
+    var cw = Math.max(1, maxX - minX + 1);
+    var ch = Math.max(1, maxY - minY + 1);
+    var tmp = document.createElement("canvas");
+    tmp.width = cw;
+    tmp.height = ch;
+    tmp.getContext("2d").drawImage(canvas, minX, minY, cw, ch, 0, 0, cw, ch);
+    return tmp.toDataURL("image/png");
+  }
+
+  function commitNow() {
+    if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
+    if (!hasInk) return;
+    var url = exportCroppedPNG();
+    if (url) {
+      updateUIState(" معتمد في المطبوع", true);
+      sendToStreamlit("streamlit:setComponentValue", { value: url, dataType: "json" });
+    }
+  }
+
+  function clearPad() {
+    if (isDisabled) return;
+    if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+    hasInk = false;
+    updateUIState("بانتظار التوقيع", false);
+    sendToStreamlit("streamlit:setComponentValue", { value: "__CLEARED__", dataType: "json" });
+  }
+
+  function drawDataUrlOnCanvas(url) {
+    if (!url || url === "__CLEARED__") return;
+    var box = document.getElementById("canvasBox");
+    var bw = Math.max(240, box.clientWidth || 360);
+    var bh = Math.max(120, box.clientHeight || 132);
+    var img = new Image();
+    img.onload = function() {
+      var scale = Math.min((bw - 30) / Math.max(1, img.width), (bh - 24) / Math.max(1, img.height), 1);
+      var dw = img.width * scale;
+      var dh = img.height * scale;
+      ctx.drawImage(img, (bw - dw) / 2, (bh - dh) / 2, dw, dh);
+      hasInk = true;
+      updateUIState(isDisabled ? " مقفل ومعتمد" : " معتمد في المطبوع", true);
+    };
+    img.src = url;
+  }
+
+  canvas.addEventListener("mousedown", startStroke);
+  window.addEventListener("mousemove", moveStroke);
+  window.addEventListener("mouseup", endStroke);
+
+  canvas.addEventListener("touchstart", startStroke, { passive: false });
+  canvas.addEventListener("touchmove", moveStroke, { passive: false });
+  canvas.addEventListener("touchend", endStroke, { passive: false });
+  canvas.addEventListener("touchcancel", endStroke, { passive: false });
+
+  window.addEventListener("resize", function() {
+    if (initializedSize && !isDrawing) setupCanvasSize(true);
+  });
+
+  window.addEventListener("message", function(event) {
+    if (!event.data || event.data.type !== "streamlit:render") return;
+    var args = event.data.args || {};
+    if (!initializedSize) setupCanvasSize(false);
+
+    if (args.label) {
+      document.getElementById("padLabel").textContent = " " + args.label;
+    }
+
+    isDisabled = Boolean(event.data.disabled || args.disabled);
+    document.getElementById("clearBtn").disabled = isDisabled;
+    document.getElementById("applyBtn").disabled = isDisabled;
+    document.getElementById("inkBlue").disabled = isDisabled;
+    document.getElementById("inkBlack").disabled = isDisabled;
+    canvas.style.pointerEvents = isDisabled ? "none" : "auto";
+
+    if (args.clear_token && lastClearToken !== null && args.clear_token !== lastClearToken) {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.restore();
+      hasInk = false;
+      updateUIState("بانتظار التوقيع", false);
+    }
+    lastClearToken = args.clear_token || "init";
+
+    if (!hasInk && args.initial_sig && args.initial_sig.indexOf("data:image/") === 0) {
+      drawDataUrlOnCanvas(args.initial_sig);
+    } else if (hasInk && isDisabled) {
+      updateUIState(" مقفل ومعتمد", true);
+    }
+
+    sendToStreamlit("streamlit:setFrameHeight", { height: 188 });
+  });
+
+  sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
+  setTimeout(function() {
+    if (!initializedSize) setupCanvasSize(false);
+    sendToStreamlit("streamlit:setFrameHeight", { height: 188 });
+  }, 60);
+</script>
+</body>
+</html>
