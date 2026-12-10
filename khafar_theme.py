@@ -331,11 +331,24 @@ _THEME_CSS = r'''
         opacity: 1 !important;
         filter: none !important;
     }
+
+    /* === 7) Verification Headings & Texts Contrast Fix === */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7) body:not(#_k4) [data-testid='stHeading'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7) body:not(#_k4) [data-testid='stHeading'] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7) body:not(#_k4) [data-testid='stHeadingWithActionElements'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7) body:not(#_k4) [data-testid='stHeadingWithActionElements'] * {
+        color: #064E3B !important;
+        -webkit-text-fill-color: #064E3B !important;
+        -webkit-background-clip: border-box !important;
+        background-clip: border-box !important;
+        text-shadow: none !important;
+        opacity: 1 !important;
+    }
 }
 </style>
 '''
 
-_CAT_INLINE_FIX_HTML = """<!DOCTYPE html>
+_CAT_AND_VERIFY_FIX_HTML = """<!DOCTYPE html>
 <html><head><meta charset="utf-8"></head><body>
 <script>
 (function() {
@@ -393,8 +406,99 @@ _CAT_INLINE_FIX_HTML = """<!DOCTYPE html>
     return false;
   }
 
-  function fixDoc(doc) {
-    if (!doc || !doc.querySelectorAll) return;
+  function parseRGBA(str) {
+    if (!str) return null;
+    var m = str.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*[,/]\s*([0-9.]+))?\s*\)/i);
+    if (!m) return null;
+    var r = parseInt(m[1], 10), g = parseInt(m[2], 10), b = parseInt(m[3], 10);
+    var a = (m[4] !== undefined && m[4] !== '') ? parseFloat(m[4]) : 1.0;
+    return { r: r, g: g, b: b, a: a, lum: (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0 };
+  }
+
+  function isOnPureWhiteSurface(el, win, rootStop) {
+    var chain = [];
+    var cur = el;
+    while (cur && cur !== rootStop && cur.nodeType === 1) {
+      var tag = cur.tagName;
+      if (tag === 'BUTTON' || tag === 'SUMMARY' || tag === 'CANVAS' || tag === 'SVG') return false;
+      var role = cur.getAttribute('role') || '';
+      if (role === 'button' || role === 'tab') return false;
+      var tid = cur.getAttribute('data-testid') || '';
+      if (tid === 'stMetric' || tid === 'stButton' || tid === 'stDownloadButton' || tid === 'stPopover') return false;
+      var cls = (typeof cur.className === 'string' ? cur.className : '').toLowerCase();
+      if (cls.indexOf('print') !== -1 || cls.indexOf('a4') !== -1 || cls.indexOf('paper') !== -1 || cls.indexOf('sheet') !== -1) return false;
+
+      var cs = win.getComputedStyle(cur);
+      if (cs.backgroundImage && cs.backgroundImage !== 'none') {
+        var bClip = (cs.webkitBackgroundClip || cs.backgroundClip || '').toLowerCase();
+        if (bClip.indexOf('text') === -1) return false;
+      }
+      chain.push(cs.backgroundColor);
+      cur = cur.parentElement;
+    }
+    var br = 255.0, bg = 255.0, bb = 255.0;
+    for (var i = chain.length - 1; i >= 0; i--) {
+      var c = parseRGBA(chain[i]);
+      if (c && c.a > 0.01) {
+        br = c.a * c.r + (1.0 - c.a) * br;
+        bg = c.a * c.g + (1.0 - c.a) * bg;
+        bb = c.a * c.b + (1.0 - c.a) * bb;
+      }
+    }
+    var bgLum = (0.2126 * br + 0.7152 * bg + 0.0722 * bb) / 255.0;
+    return bgLum > 0.80;
+  }
+
+  function fixWhiteTextsOnWhiteSurface(doc) {
+    var win = doc.defaultView;
+    if (!win) return;
+    var mainEl = doc.querySelector('[data-testid="stMain"]') || doc.body;
+    if (!mainEl) return;
+
+    var nodes = mainEl.querySelectorAll(
+      '[data-testid="stHeading"] *, [data-testid="stHeadingWithActionElements"] *, ' +
+      '[data-testid="stMarkdownContainer"] h1, [data-testid="stMarkdownContainer"] h2, ' +
+      '[data-testid="stMarkdownContainer"] h3, [data-testid="stMarkdownContainer"] h4, ' +
+      '[data-testid="stMarkdownContainer"] h5, [data-testid="stMarkdownContainer"] h6, ' +
+      '[data-testid="stMarkdownContainer"] div, [data-testid="stMarkdownContainer"] p, ' +
+      '[data-testid="stMarkdownContainer"] span, [data-testid="stMarkdownContainer"] small, ' +
+      '[data-testid="stMarkdownContainer"] strong, [data-testid="stMarkdownContainer"] b, ' +
+      '[data-testid="stMarkdownContainer"] label'
+    );
+
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      if (!el.textContent || !el.textContent.trim()) continue;
+      if (!isOnPureWhiteSurface(el, win, mainEl)) continue;
+
+      var cs = win.getComputedStyle(el);
+      var bClip = (cs.webkitBackgroundClip || cs.backgroundClip || '').toLowerCase();
+      var col = parseRGBA(cs.color);
+      var fillCol = parseRGBA(cs.webkitTextFillColor);
+
+      var needsFix = false;
+      if (bClip.indexOf('text') !== -1) needsFix = true;
+      if (col && (col.lum > 0.46 || col.a < 0.65)) needsFix = true;
+      if (fillCol && (fillCol.lum > 0.46 || (fillCol.a > 0.01 && fillCol.a < 0.65))) needsFix = true;
+
+      if (needsFix) {
+        if (bClip.indexOf('text') !== -1) {
+          setImp(el, 'background-image', 'none');
+          setImp(el, '-webkit-background-clip', 'border-box');
+          setImp(el, 'background-clip', 'border-box');
+        }
+        setImp(el, 'color', '#064E3B');
+        var afterFill = parseRGBA(win.getComputedStyle(el).webkitTextFillColor);
+        if (afterFill && (afterFill.lum > 0.46 || afterFill.a < 0.65)) {
+          setImp(el, '-webkit-text-fill-color', '#064E3B');
+        }
+        setImp(el, 'opacity', '1');
+        setImp(el, 'text-shadow', 'none');
+      }
+    }
+  }
+
+  function fixCategoryCards(doc) {
     var cands = doc.querySelectorAll('button, [role="button"], [role="tab"], [role="option"], a, label, div');
     var touched = [];
     for (var i = 0; i < cands.length; i++) {
@@ -457,14 +561,8 @@ _CAT_INLINE_FIX_HTML = """<!DOCTYPE html>
     try {
       var pdoc = window.parent && window.parent.document;
       if (!pdoc) return;
-      fixDoc(pdoc);
-      var ifs = pdoc.querySelectorAll('iframe');
-      for (var j = 0; j < ifs.length; j++) {
-        if (ifs[j] === window.frameElement) continue;
-        try {
-          if (ifs[j].contentDocument) fixDoc(ifs[j].contentDocument);
-        } catch (e) {}
-      }
+      fixCategoryCards(pdoc);
+      fixWhiteTextsOnWhiteSurface(pdoc);
     } catch (e) {}
   }
 
@@ -480,13 +578,13 @@ _CAT_INLINE_FIX_HTML = """<!DOCTYPE html>
       var timer = null;
       var obs = new MutationObserver(function() {
         if (timer) clearTimeout(timer);
-        timer = setTimeout(runAll, 35);
+        timer = setTimeout(runAll, 40);
       });
       obs.observe(pdoc.body, { childList: true, subtree: true });
       window.parent.__khCatObs = obs;
       pdoc.addEventListener('click', function() {
-        setTimeout(runAll, 40);
-        setTimeout(runAll, 180);
+        setTimeout(runAll, 45);
+        setTimeout(runAll, 200);
       }, true);
     }
   } catch (e) {}
@@ -499,6 +597,6 @@ def apply_theme() -> None:
     st.markdown(_THEME_CSS, unsafe_allow_html=True)
     try:
         import streamlit.components.v1 as _stc
-        _stc.html(_CAT_INLINE_FIX_HTML, height=0, scrolling=False)
+        _stc.html(_CAT_AND_VERIFY_FIX_HTML, height=0, scrolling=False)
     except Exception:
         pass
