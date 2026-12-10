@@ -326,11 +326,6 @@ def _is_archive_open() -> bool:
         pass
     return False
 
-if not hasattr(DG, "_kh_med_prev_sel"):
-    DG._kh_med_prev_sel = DG.selectbox
-if not hasattr(st, "_kh_med_prev_sel"):
-    st._kh_med_prev_sel = st.selectbox
-
 def _track_med_sel(options, ret, kw):
     try:
         opts = list(options or [])
@@ -343,14 +338,11 @@ def _track_med_sel(options, ret, kw):
         pass
     return ret
 
-def _dg_selectbox(self, label, options=(), index=0, **kw):
-    return _track_med_sel(options, DG._kh_med_prev_sel(self, label, options, index, **kw), kw)
-
-def _st_selectbox(label, options=(), index=0, **kw):
-    return _track_med_sel(options, st._kh_med_prev_sel(label, options, index, **kw), kw)
-
-DG.selectbox = _dg_selectbox
-st.selectbox = _st_selectbox
+import khafar_widget_hub as _kwh
+_kwh.register_selectbox_hook(
+    "30_med_age",
+    post_fn=lambda ret, opts, kw, _ctx: _track_med_sel(opts, ret, kw),
+)
 
 if not hasattr(DG, "_kh_med_raw_ti"):
     DG._kh_med_raw_ti = DG.text_input
@@ -378,6 +370,8 @@ def _handle_text_input(raw_call, raw_extra_call, label, *a, **kw):
     ret = raw_call(label, *a, **kw)
     lbl = str(label or "")
     key_str = str(kw.get("key", "") or "")
+    if key_str.startswith("_sff_"):
+        return ret
 
     if W_AGE in lbl or lbl.startswith(W_AGE_PFX) or (" " + W_AGE_PFX) in lbl or key_str.endswith("_person_age") or key_str.endswith("_age"):
         _STATE["age_rendered"] = True
