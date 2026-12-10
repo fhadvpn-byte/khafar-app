@@ -756,13 +756,14 @@ def _build_a4_shell(
     body_html: str,
     sig_blocks: list,
     seal_info: dict | None = None,
+    compact_rows: bool = False,
 ) -> str:
     logo_uri = _discover_logo_data_uri()
     if logo_uri:
-        logo_html = f'<img src="{logo_uri}" alt="شعار المرور" style="width:62px;height:62px;object-fit:contain;display:block;margin:0 auto 3px auto;" />'
+        logo_html = f'<img src="{logo_uri}" alt="شعار المرور" style="width:62px;height:62px;object-fit:contain;display:block;margin:0 auto 4px auto;" />'
     else:
         logo_html = (
-            '<div style="width:54px;height:54px;margin:0 auto 3px auto;border-radius:50%;'
+            '<div style="width:54px;height:54px;margin:0 auto 4px auto;border-radius:50%;'
             'border:2.5px solid #064E3B;background:#ECFDF5;display:flex;align-items:center;'
             'justify-content:center;font-weight:900;font-size:12.5px;color:#064E3B;">المرور</div>'
         )
@@ -776,9 +777,9 @@ def _build_a4_shell(
         sig_cols_html = (
             '<td style="width:58%;border:none;"></td>'
             '<td style="width:42%;text-align:center;vertical-align:top;padding:4px 8px;border:none;">'
-            f'<div style="font-weight:800;color:#064E3B;font-size:12.4px;margin-bottom:2px;">{html.escape(role_lbl)}</div>'
+            f'<div style="font-weight:800;color:#064E3B;font-size:12.6px;margin-bottom:2px;">{html.escape(role_lbl)}</div>'
             f'<div style="font-weight:700;color:#111827;font-size:12px;margin-bottom:2px;">{html.escape(person_line)}</div>'
-            + (f'<div style="font-size:10.5px;color:#374151;margin-bottom:2px;">{html.escape(extra_line)}</div>' if extra_line else "")
+            + (f'<div style="font-size:10.8px;color:#374151;margin-bottom:2px;">{html.escape(extra_line)}</div>' if extra_line else "")
             + _render_sig_cell_inner_html(s_meta)
             + "</td>"
         )
@@ -791,7 +792,7 @@ def _build_a4_shell(
             s_meta = blk[3] if len(blk) > 3 else None
             sig_cols_html += (
                 f'<td style="width:{col_w};text-align:center;vertical-align:top;padding:4px 8px;border:none;">'
-                f'<div style="font-weight:800;color:#064E3B;font-size:12.2px;margin-bottom:2px;">{html.escape(role_lbl)}</div>'
+                f'<div style="font-weight:800;color:#064E3B;font-size:12.4px;margin-bottom:2px;">{html.escape(role_lbl)}</div>'
                 f'<div style="font-weight:700;color:#111827;font-size:11.8px;margin-bottom:2px;">{html.escape(person_line)}</div>'
                 + (f'<div style="font-size:10.5px;color:#374151;margin-bottom:2px;">{html.escape(extra_line)}</div>' if extra_line else "")
                 + _render_sig_cell_inner_html(s_meta)
@@ -801,13 +802,15 @@ def _build_a4_shell(
     seal_html = ""
     if isinstance(seal_info, dict) and seal_info.get("code"):
         seal_html = (
-            '<div style="margin-top:6px;padding:3.5px 10px;background:#F0FDF4;border:1px solid #064E3B;'
+            '<div style="margin-top:8px;padding:4.5px 10px;background:#F0FDF4;border:1px solid #064E3B;'
             'border-right:4px solid #D4AF37;border-radius:4px;display:flex;justify-content:space-between;'
-            'align-items:center;font-size:10px;font-weight:800;color:#064E3B;">'
+            'align-items:center;gap:8px;flex-wrap:wrap;font-size:10.2px;font-weight:800;color:#064E3B;">'
             f'<span> ختم التحقق والتوثيق الرقمي المعتمد  منظومة ميدان الخفر ({html.escape(unit_name)})</span>'
-            f'<span>رمز التحقق: {html.escape(seal_info["code"])} &nbsp;|&nbsp; الاعتماد: {html.escape(seal_info.get("ts", ""))}</span>'
+            f'<span>رمز التحقق: <bdi dir="ltr">{html.escape(seal_info["code"])}</bdi> &nbsp;|&nbsp; الاعتماد: <bdi dir="ltr">{html.escape(seal_info.get("ts", ""))}</bdi></span>'
             "</div>"
         )
+
+    density_cls = "layout-takmeel" if compact_rows else "layout-spacious"
 
     template = '''<!DOCTYPE html>
 <html lang="ar" dir="rtl">
@@ -819,7 +822,7 @@ def _build_a4_shell(
   @import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@500;700;800;900&display=swap');
   @page {
     size: A4 portrait;
-    margin: 8.5mm;
+    margin: 7mm;
   }
   * {
     box-sizing: border-box;
@@ -834,51 +837,80 @@ def _build_a4_shell(
     color: #111827;
     direction: rtl;
   }
+  bdi {
+    unicode-bidi: isolate;
+  }
   .a4-outer-sheet {
     width: 210mm;
     max-width: 100%;
-    min-height: 276mm;
+    min-height: 281mm;
     margin: 8px auto;
     background: #FFFFFF;
-    padding: 8mm 9.5mm;
+    padding: 8.5mm 9.5mm;
     border: 2px solid #064E3B;
     outline: 1px solid #D4AF37;
     outline-offset: -5px;
     position: relative;
     box-shadow: 0 4px 18px rgba(0, 0, 0, 0.10);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .a4-top-content {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+  .a4-bottom-footer {
+    margin-top: auto;
+    padding-top: 8px;
+    width: 100%;
+    page-break-inside: avoid;
+    break-inside: avoid;
   }
   .hdr-tbl {
     width: 100%;
     border-collapse: collapse;
     border-bottom: 2.5px solid #064E3B;
-    margin-bottom: 6px;
-    padding-bottom: 5px;
+    margin-bottom: 8px;
+    padding-bottom: 6px;
+    table-layout: fixed;
   }
   .hdr-tbl td {
-    vertical-align: middle;
     padding: 2px 4px;
     border: none;
   }
   .hdr-right {
-    width: 37%;
+    width: 34%;
+    vertical-align: top;
     text-align: right;
-    font-size: 11.8px;
-    line-height: 1.5;
+    font-size: 12px;
+    line-height: 1.55;
     font-weight: 800;
     color: #064E3B;
+    padding-right: 4px !important;
   }
   .hdr-center {
-    width: 28%;
+    width: 32%;
+    vertical-align: middle;
     text-align: center;
+    padding: 2px 6px !important;
   }
   .hdr-left {
-    width: 35%;
+    width: 34%;
+    vertical-align: top;
+    text-align: left !important;
+    padding-left: 6px !important;
+    padding-right: 12px !important;
+  }
+  .hdr-left-box {
+    display: inline-block;
+    max-width: 100%;
     text-align: right;
-    font-size: 11.3px;
-    line-height: 1.55;
+    direction: rtl;
+    font-size: 11.5px;
+    line-height: 1.65;
     font-weight: 700;
     color: #111827;
-    padding-right: 16px !important;
   }
   .doc-badge {
     display: inline-block;
@@ -886,10 +918,11 @@ def _build_a4_shell(
     color: #FFFFFF;
     border: 1.5px solid #D4AF37;
     border-radius: 7px;
-    padding: 3.5px 13px;
-    font-size: 13px;
+    padding: 4px 12px;
+    font-size: 12.8px;
     font-weight: 800;
     margin-top: 2px;
+    line-height: 1.4;
   }
   .doc-sub {
     font-size: 10.8px;
@@ -904,29 +937,29 @@ def _build_a4_shell(
     border-top: 1px solid #A7F3D0;
     border-bottom: 1px solid #A7F3D0;
     border-left: 1px solid #A7F3D0;
-    padding: 3.5px 10px;
-    font-size: 12.2px;
+    padding: 4px 10px;
+    font-size: 12.4px;
     font-weight: 800;
-    margin: 7px 0 4px 0;
+    margin: 7px 0 5px 0;
     border-radius: 4px;
   }
   .grid-tbl {
     width: 100%;
     border-collapse: collapse;
-    margin-bottom: 5px;
-    font-size: 11.8px;
+    margin-bottom: 6px;
+    font-size: 12px;
   }
   .grid-tbl th {
     background: #064E3B;
     color: #FFFFFF;
     border: 1px solid #064E3B;
-    padding: 4.5px 8px;
+    padding: 5px 8px;
     font-weight: 800;
     text-align: right;
   }
   .grid-tbl td {
     border: 1px solid #9CA3AF;
-    padding: 3.8px 8px;
+    padding: 4.2px 8px;
     color: #111827;
     font-weight: 600;
     vertical-align: middle;
@@ -938,41 +971,74 @@ def _build_a4_shell(
     background: #F0FDF4 !important;
     color: #064E3B !important;
     font-weight: 800 !important;
-    width: 20%;
+    width: 21%;
     white-space: nowrap;
   }
   .note-box {
     border: 1px solid #9CA3AF;
     border-radius: 6px;
-    padding: 7px 10px;
-    font-size: 12px;
-    line-height: 1.65;
+    padding: 8px 11px;
+    font-size: 12.2px;
+    line-height: 1.72;
     background: #FFFFFF;
     color: #111827;
     font-weight: 600;
-    margin-bottom: 5px;
+    margin-bottom: 6px;
     white-space: pre-wrap;
+  }
+  /* Balanced spacious vertical distribution for field mahdars so the full A4 frame looks rich & harmonious */
+  .layout-spacious .hdr-tbl {
+    margin-bottom: 11px;
+    padding-bottom: 8px;
+  }
+  .layout-spacious .sec-title {
+    margin: 13px 0 7px 0;
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+  .layout-spacious .grid-tbl {
+    margin-bottom: 9px;
+    font-size: 12.6px;
+  }
+  .layout-spacious .grid-tbl th,
+  .layout-spacious .grid-tbl td {
+    padding: 7px 10px;
+    line-height: 1.5;
+  }
+  .layout-spacious .note-box {
+    padding: 11px 14px;
+    font-size: 12.8px;
+    line-height: 1.85;
+    min-height: 74px;
+    margin-bottom: 9px;
   }
   .sig-tbl {
     width: 100%;
     border-collapse: collapse;
-    margin-top: 7px;
     border-top: 1.5px solid #064E3B;
-    padding-top: 4px;
+    padding-top: 6px;
     page-break-inside: avoid;
     break-inside: avoid;
   }
   @media print {
     html, body {
       background: #FFFFFF !important;
+      margin: 0 !important;
+      padding: 0 !important;
     }
     .a4-outer-sheet {
       margin: 0 !important;
       width: 100% !important;
-      min-height: auto !important;
+      min-height: 281mm !important;
+      min-height: 99vh !important;
       box-shadow: none !important;
       page-break-inside: avoid;
       break-inside: avoid;
+    }
+    @supports (-webkit-touch-callout: none) {
+      .a4-outer-sheet {
+        min-height: 266mm !important;
+      }
     }
     .no-print {
       display: none !important;
@@ -981,41 +1047,48 @@ def _build_a4_shell(
 </style>
 </head>
 <body>
-<div id="print-area" class="a4-outer-sheet __SHEET_CLASSES__">
-  <table class="hdr-tbl">
-    <tr>
-      <td class="hdr-right">
-        <div>المملكة العربية السعودية</div>
-        <div>وزارة الداخلية - الأمن العام</div>
-        <div>إدارة مرور منطقة جازان</div>
-        <div>__UNIT_NAME__</div>
-        <div>قسم السير</div>
-      </td>
-      <td class="hdr-center">
-        __LOGO_HTML__
-        <div class="doc-badge">__DOC_TITLE__</div>
-        <div class="doc-sub">__DOC_SUBTITLE__</div>
-      </td>
-      <td class="hdr-left">
-        <div>الرقم المرجعي: <span>__REF_NO__</span></div>
-        <div>التاريخ: <span>__HIJRI_DATE__ هـ</span></div>
-        <div>__META_LINE__</div>
-      </td>
-    </tr>
-  </table>
+<div id="print-area" class="a4-outer-sheet __DENSITY_CLS__ __SHEET_CLASSES__">
+  <div class="a4-top-content">
+    <table class="hdr-tbl">
+      <tr>
+        <td class="hdr-right">
+          <div>المملكة العربية السعودية</div>
+          <div>وزارة الداخلية - الأمن العام</div>
+          <div>إدارة مرور منطقة جازان</div>
+          <div>__UNIT_NAME__</div>
+          <div>قسم السير</div>
+        </td>
+        <td class="hdr-center">
+          __LOGO_HTML__
+          <div class="doc-badge">__DOC_TITLE__</div>
+          <div class="doc-sub">__DOC_SUBTITLE__</div>
+        </td>
+        <td class="hdr-left">
+          <div class="hdr-left-box">
+            <div>الرقم المرجعي: <bdi dir="ltr">__REF_NO__</bdi></div>
+            <div>التاريخ: <bdi dir="ltr">__HIJRI_DATE__</bdi> هـ</div>
+            <div>__META_LINE__</div>
+          </div>
+        </td>
+      </tr>
+    </table>
 
-  __BODY_HTML__
+    __BODY_HTML__
+  </div>
 
-  <table class="sig-tbl">
-    <tr>__SIG_COLS_HTML__</tr>
-  </table>
-  __SEAL_HTML__
+  <div class="a4-bottom-footer">
+    <table class="sig-tbl">
+      <tr>__SIG_COLS_HTML__</tr>
+    </table>
+    __SEAL_HTML__
+  </div>
 </div>
 </body>
 </html>'''
 
     return (
         template
+        .replace("__DENSITY_CLS__", density_cls)
         .replace("__SHEET_CLASSES__", html.escape(_SHEET_CLASSES))
         .replace("__DOC_TITLE__", html.escape(doc_title))
         .replace("__DOC_SUBTITLE__", html.escape(doc_subtitle))
@@ -1028,6 +1101,8 @@ def _build_a4_shell(
         .replace("__SIG_COLS_HTML__", sig_cols_html)
         .replace("__SEAL_HTML__", seal_html)
     )
+
+
 
 
 _STAMP_USES_DATA_URI = False
@@ -1498,6 +1573,7 @@ def build_takmeel_a4_html(
         pass
 
     return _build_a4_shell(
+        compact_rows=True,
         doc_title="تكميل ضبط المخالفات الميداني",
         doc_subtitle=f"الفترة: {shift_lbl}",
         hijri_date=hijri_date,
