@@ -1596,10 +1596,7 @@ function khafarExecFullPageA4Print(forceStandaloneTab) {
   khafarOpenStandalonePrintTab(pack.parsed, pack.baseCss, pack.areaHtml);
 }
 
-setTimeout(function() {
-  var pack = khafarParsePayload();
-  if (pack.areaHtml) khafarMountInParent(pack.parsed, pack.baseCss, pack.areaHtml);
-}, 80);
+/* Lazy print mount: zero background DOM overhead until Print is tapped */
 </script></body></html>""".replace("__B64_PAYLOAD__", b64_a4)
     components.html(btn_doc, height=58, scrolling=False)
 
@@ -1628,12 +1625,11 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
         '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
         'border-radius:14px;padding:10px 16px;margin:12px 0 8px 0;color:#FFFFFF;">'
         '<div style="font-size:15.5px;font-weight:800;color:#FACC15;"> الطباعة الرسمية الفورية (صفحة A4 كاملة) والرفع للأرشيف</div>'
-        '<div style="font-size:12.5px;color:#FFFFFF;">اضغط زر الطباعة أدناه لطباعة الوثيقة أو حفظها كملف PDF بملء صفحة A4 رسمية واحدة، أو ارفعها للأرشيف العام.</div>'
+        '<div style="font-size:12.5px;color:#FFFFFF;">اضغط زر الطباعة أدناه لطباعة الوثيقة أو حفظها PDF بملء صفحة A4 واحدة فورا أو فعل المعاينة المرئية عند الحاجة.</div>'
         "</div>",
         unsafe_allow_html=True,
     )
 
-    # 1-Tap Instant Print Button right under the user's thumb (zero scrolling down needed!)
     _render_instant_top_print_button(a4_html)
 
     ab1, ab2 = st.columns([2.2, 1.0])
@@ -1656,8 +1652,15 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
             _reset_sair_draft(form_id, prefix)
             st.rerun()
 
-    with st.expander(" معاينة شكل الورقة الرسمية (A4) قبل الطباعة", expanded=True):
+    show_prev = st.toggle(
+        " عرض معاينة الورقة الرسمية (A4) على الشاشة قبل الطباعة",
+        value=False,
+        key=f"_sff_show_a4_prev_{form_id}",
+    )
+    if show_prev:
         _render_via_existing_print_portal(a4_html)
+
+
 
 
 
@@ -2588,31 +2591,6 @@ def render_sair_suite(orig_fn, *args, **kwargs):
         cur_tool = "takmeel_v"
 
     # Client-side persistence sync (zero Streamlit query_params server rerun!)
-    _sync_doc = (
-        '<!DOCTYPE html><html><body><script>'
-        '(function(){try{'
-        'var pw=window.parent;'
-        'if(pw){'
-        'pw.sessionStorage.setItem("kh_nav","النماذج الميدانية");'
-        'pw.sessionStorage.setItem("kh_cat","السير");'
-        'pw.sessionStorage.setItem("kh_tool",__CUR_TOOL__);'
-        'var u=new URL(pw.location.href);'
-        'if(u.searchParams.get("kh_cat")!=="السير"||u.searchParams.get("kh_tool")!==__CUR_TOOL__){'
-        'u.searchParams.set("kh_nav","النماذج الميدانية");'
-        'u.searchParams.set("kh_cat","السير");'
-        'u.searchParams.set("kh_tool",__CUR_TOOL__);'
-        'u.searchParams.delete("kh_sair");'
-        'pw.history.replaceState({},"",u.toString());'
-        '}}'
-        'var fe=window.frameElement;'
-        'if(fe){'
-        'fe.style.cssText="position:fixed!important;width:0!important;height:0!important;border:0!important;opacity:0!important;pointer-events:none!important;";'
-        'var wr=fe.closest("[data-testid=\'stElementContainer\'], .element-container");'
-        'if(wr)wr.style.cssText="position:fixed!important;top:-9999px!important;width:0!important;height:0!important;margin:0!important;padding:0!important;overflow:hidden!important;";'
-        '}}catch(e){}})();'
-        '</script></body></html>'
-    ).replace("__CUR_TOOL__", json.dumps(cur_tool))
-    components.html(_sync_doc, height=0, scrolling=False)
 
     st.markdown(
         '<div id="kh-sair-suite-active-marker" style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
