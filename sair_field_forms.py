@@ -161,27 +161,59 @@ def _read_officer_from_local_shift_db() -> tuple[str, str]:
     return "", ""
 
 
+_INVALID_NAME_PLACEHOLDERS = (
+    "مستلم الخفر المناوب",
+    "مستلم الخفر",
+    "المناوب",
+    "غير محدد",
+    "قسم مرور العارضة",
+    "مرور العارضة",
+    "-",
+    "",
+)
+
+_ENLISTED_RANKS = [
+    "جندي",
+    "جندي أول",
+    "عريف",
+    "وكيل رقيب",
+    "رقيب",
+    "رقيب أول",
+    "رئيس رقباء",
+]
+
+
+def _is_real_person_name(val: str) -> bool:
+    s = str(val or "").strip()
+    if len(s) < 3:
+        return False
+    for bad in _INVALID_NAME_PLACEHOLDERS:
+        if s == bad or bad in s:
+            return False
+    return True
+
+
 def _default_officer_info(bound_kwargs: dict | None = None) -> tuple[str, str, str]:
     bk = bound_kwargs or {}
     name = ""
-    for k in ("officer_name", "duty_officer", *_OFFICER_NAME_KEYS, "_sff_remembered_off_name"):
+    for k in ("_sff_remembered_off_name", "officer_name", "duty_officer", *_OFFICER_NAME_KEYS):
         v = bk.get(k) if k in bk else st.session_state.get(k)
-        if isinstance(v, str) and v.strip() and len(v.strip()) > 2:
+        if isinstance(v, str) and _is_real_person_name(v):
             name = v.strip()
             break
 
     rank = ""
-    for k in ("officer_rank", *_OFFICER_RANK_KEYS, "_sff_remembered_off_rank"):
+    for k in ("_sff_remembered_off_rank", "officer_rank", *_OFFICER_RANK_KEYS):
         v = bk.get(k) if k in bk else st.session_state.get(k)
-        if isinstance(v, str) and v.strip():
+        if isinstance(v, str) and v.strip() in _ENLISTED_RANKS:
             rank = v.strip()
             break
 
     if not name:
         db_nm, db_rk = _read_officer_from_local_shift_db()
-        if db_nm:
-            name = db_nm
-        if db_rk and not rank:
+        if _is_real_person_name(db_nm):
+            name = db_nm.strip()
+        if db_rk in _ENLISTED_RANKS and not rank:
             rank = db_rk
 
     mil_id = str(
@@ -191,7 +223,16 @@ def _default_officer_info(bound_kwargs: dict | None = None) -> tuple[str, str, s
         or st.session_state.get("officer_id")
         or ""
     ).strip()
+    if mil_id in ("-", ""):
+        mil_id = ""
     return name, (rank or "رقيب"), _norm_digits(mil_id)
+
+
+def _rank_selectbox(col, label: str, default_rank: str, key: str, disabled: bool = False) -> str:
+    idx = _ENLISTED_RANKS.index(default_rank) if default_rank in _ENLISTED_RANKS else 4
+    return col.selectbox(label, _ENLISTED_RANKS, index=idx, key=key, disabled=disabled)
+
+
 
 
 @st.cache_resource(show_spinner=False)
@@ -417,7 +458,9 @@ def render_accidents_style_signatures_section(
         role_save_tag = str(sg.get("save_tag") or f"role_{idx}")
 
         hdr_prefix = f"{ordinals[idx]}: " if len(signatories) > 1 and idx < len(ordinals) else " "
-        st.markdown(f"#### {hdr_prefix}بصمة / توقيع  {role_title} ({person_line or 'غير محدد'})")
+        _clean_p = person_line if (_is_real_person_name(person_line) and "/" in person_line and len(person_line.split("/",1)[1].strip()) > 1) else (person_line if _is_real_person_name(person_line) else "")
+        _p_suffix = f" ({_clean_p})" if _clean_p else ""
+        st.markdown(f"#### {hdr_prefix}بصمة / توقيع  {role_title}{_p_suffix}")
 
         col_opt, col_pad = st.columns([1.05, 1.75])
         with col_opt:
@@ -1146,6 +1189,17 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
 
 
 def _render_via_existing_print_portal(html_doc: str) -> None:
+    toolbar_block = (
+        '<div class="no-print" style="max-width:210mm;margin:4px auto 10px auto;display:flex;gap:10px;flex-wrap:wrap;direction:rtl;">'
+        '<button type="button" class="print-btn no-print" onclick="window.print()" '
+        'style="flex:1;min-width:240px;height:46px;border-radius:12px;border:2px solid #EAB308;cursor:pointer;'
+        'font-family:Tajawal,Cairo,Arial,sans-serif;font-size:15.5px;font-weight:800;color:#FFFFFF;'
+        'background:linear-gradient(135deg,#064E3B 0%,#0E7A5B 100%);box-shadow:0 3px 10px rgba(6,78,59,0.22);">'
+        ' طباعة الوثيقة الرسمية (A4) / حفظ PDF</button>'
+        '</div>'
+    )
+    doc_with_btn = html_doc.replace("<body>", "<body>\n" + toolbar_block, 1) if "<body>" in html_doc else (toolbar_block + html_doc)
+
     portal_fn = None
     for mod_name in ("khafar_print_portal", "sair", "__main__"):
         mod = sys.modules.get(mod_name)
@@ -1160,83 +1214,22 @@ def _render_via_existing_print_portal(html_doc: str) -> None:
                 portal_fn = cand
                 break
 
-    portal_out = ""
+    final_html = doc_with_btn
     if callable(portal_fn):
         try:
-            res = portal_fn(html_doc)
-            if isinstance(res, str) and len(res.strip()) > 60:
-                portal_out = res
-            elif res is None:
+            injected = portal_fn(doc_with_btn)
+            if isinstance(injected, str) and "<html" in injected.lower():
+                final_html = injected
+            elif injected is None:
                 return
         except Exception:
-            portal_out = ""
+            final_html = doc_with_btn
 
-    if portal_out and "<button" in portal_out.lower():
-        components.html(portal_out, height=940, scrolling=True)
-        return
+    components.html(final_html, height=960, scrolling=True)
 
-    toolbar_block = (
-        '<div class="no-print" style="max-width:210mm;margin:4px auto 8px auto;display:flex;gap:10px;flex-wrap:wrap;direction:rtl;">'
-        '<button type="button" class="print-btn" onclick="khafarSmartPrint(false)" '
-        'style="flex:2;min-width:220px;height:46px;border-radius:12px;border:2px solid #EAB308;cursor:pointer;'
-        'font-family:Tajawal,Cairo,Arial,sans-serif;font-size:15px;font-weight:800;color:#FFFFFF;'
-        'background:linear-gradient(135deg,#064E3B 0%,#0E7A5B 100%);box-shadow:0 3px 10px rgba(6,78,59,0.20);">'
-        ' طباعة الوثيقة الرسمية (A4) / حفظ PDF</button>'
-        '<button type="button" onclick="khafarSmartPrint(true)" '
-        'style="flex:1;min-width:180px;height:46px;border-radius:12px;border:2px solid #EAB308;cursor:pointer;'
-        'font-family:Tajawal,Cairo,Arial,sans-serif;font-size:13.5px;font-weight:800;color:#FFFFFF;'
-        'background:linear-gradient(135deg,#0B5D46 0%,#15803D 100%);box-shadow:0 3px 10px rgba(6,78,59,0.16);">'
-        ' نافذة طباعة للآيفون والجوال</button>'
-        '</div>'
-        '<script>'
-        'function khafarOpenPopupPrint(){'
-        '  var fullHtml = document.documentElement.outerHTML;'
-        '  var w = window.open("", "_blank");'
-        '  if(w && w.document){'
-        '    w.document.open();'
-        '    w.document.write(fullHtml);'
-        '    w.document.close();'
-        '    w.focus();'
-        '    setTimeout(function(){ try{ w.print(); }catch(e){} }, 220);'
-        '    return true;'
-        '  }'
-        '  return false;'
-        '}'
-        'function khafarSmartPrint(forcePopup){'
-        '  if(forcePopup){ if(!khafarOpenPopupPrint()){ window.focus(); window.print(); } return; }'
-        '  try{'
-        '    var pdoc = window.parent && window.parent.document;'
-        '    if(pdoc && pdoc.body){'
-        '      var oldM = pdoc.getElementById("khafar-sair-print-mount");'
-        '      if(oldM) oldM.remove();'
-        '      var oldS = pdoc.getElementById("khafar-sair-print-style");'
-        '      if(oldS) oldS.remove();'
-        '      var stEl = pdoc.createElement("style");'
-        '      stEl.id = "khafar-sair-print-style";'
-        '      var localStyles = Array.from(document.querySelectorAll("style")).map(function(s){return s.innerHTML;}).join("\\n");'
-        '      stEl.innerHTML = "#khafar-sair-print-mount{display:none;}" + localStyles + '
-        '        "\\n@media print { body > *:not(#khafar-sair-print-mount){display:none!important;} '
-        '        html,body{background:#FFFFFF!important;margin:0!important;padding:0!important;height:auto!important;overflow:visible!important;} '
-        '        #khafar-sair-print-mount{display:block!important;width:100%!important;margin:0!important;padding:0!important;} '
-        '        #khafar-sair-print-mount .no-print{display:none!important;} }";'
-        '      pdoc.head.appendChild(stEl);'
-        '      var mount = pdoc.createElement("div");'
-        '      mount.id = "khafar-sair-print-mount";'
-        '      var area = document.getElementById("print-area");'
-        '      mount.innerHTML = area ? area.outerHTML : document.body.innerHTML;'
-        '      pdoc.body.appendChild(mount);'
-        '      window.parent.focus();'
-        '      window.parent.print();'
-        '      return;'
-        '    }'
-        '  }catch(e){}'
-        '  if(!khafarOpenPopupPrint()){ window.focus(); window.print(); }'
-        '}'
-        '</script>'
-    )
-    base_html = portal_out if portal_out else html_doc
-    doc_with_btn = base_html.replace("<body>", "<body>\n" + toolbar_block, 1) if "<body>" in base_html else (toolbar_block + base_html)
-    components.html(doc_with_btn, height=940, scrolling=True)
+
+
+
 
 
 def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: dict | None) -> None:
@@ -1253,7 +1246,7 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
     st.markdown(
         '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
         'border-radius:14px;padding:10px 16px;margin:12px 0 8px 0;color:#FFFFFF;">'
-        '<div style="font-size:15.5px;font-weight:800;color:#FACC15;"> الحفظ والرفع للأرشيف الرسمي والسحابة</div>'
+        '<div style="font-size:15.5px;font-weight:800;color:#FACC15;"> الحفظ والرفع للأرشيف الرسمي والطباعة (A4)</div>'
         '<div style="font-size:12.5px;color:#FFFFFF;">يرفع هذا المحضر مع التوقيع والنسخة المطبوعة مباشرة إلى تبويب ( الأرشيف) العام والخزنة السحابية.</div>'
         "</div>",
         unsafe_allow_html=True,
@@ -1279,7 +1272,12 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
             _reset_sair_draft(form_id, prefix)
             st.rerun()
 
-    _render_archive_and_print_tail(a4_html, sig_blocks, seal_info)
+    st.markdown("####  المعاينة الرسمية والطباعة (A4  آيفون  أندرويد  كمبيوتر)")
+    _render_via_existing_print_portal(a4_html)
+
+
+
+
 
 
 
@@ -1583,7 +1581,7 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
                 collected.append((ex_num, ex_lbl.strip(), int(ex_cnt)))
 
     s1, s2 = st.columns(2)
-    off_rank = s1.text_input("رتبة معد التكميل / راصد الحالة", value=def_off_rank, key="_sff_vt_orank", disabled=is_locked)
+    off_rank = _rank_selectbox(s1, "رتبة معد التكميل / راصد الحالة", def_off_rank, "_sff_vt_orank", disabled=is_locked)
     off_name = s2.text_input("اسم معد التكميل / راصد الحالة", value=def_off_name, placeholder="اكتب الاسم", key="_sff_vt_oname", disabled=is_locked)
     _remember_officer(off_name, off_rank)
 
@@ -1692,7 +1690,7 @@ def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id:
     statement = _auto_sync_textarea("إفادة وإقرار رجل المرور راصد المخالفة", auto_stmt, "_sff_wv_stmt", height=90, disabled=is_locked)
 
     o1, o2, o3 = st.columns(3)
-    off_rank = o1.text_input("رتبة راصد الحالة / المخالفة", value=def_off_rank, key="_sff_wv_or", disabled=is_locked)
+    off_rank = _rank_selectbox(o1, "رتبة راصد الحالة / المخالفة", def_off_rank, "_sff_wv_or", disabled=is_locked)
     off_name = o2.text_input("اسم راصد الحالة / المخالفة", value=def_off_name, key="_sff_wv_on", disabled=is_locked)
     off_id = o3.text_input("الرقم العسكري", value=def_off_id, key="_sff_wv_oid", disabled=is_locked)
     _remember_officer(off_name, off_rank)
@@ -1804,7 +1802,7 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
     details = _auto_sync_textarea("تفاصيل واقعة القبض والملاحظات الميدانية", auto_det, "_sff_sz_det", height=80, disabled=is_locked)
 
     o1, o2, o3 = st.columns(3)
-    off_rank = o1.text_input("رتبة راصد الحالة / القابض", value=def_off_rank, key="_sff_sz_or", disabled=is_locked)
+    off_rank = _rank_selectbox(o1, "رتبة راصد الحالة / القابض", def_off_rank, "_sff_sz_or", disabled=is_locked)
     off_name = o2.text_input("اسم راصد الحالة / القابض", value=def_off_name, key="_sff_sz_on", disabled=is_locked)
     off_id = o3.text_input("الرقم العسكري", value=def_off_id, key="_sff_sz_oid", disabled=is_locked)
     _remember_officer(off_name, off_rank)
@@ -1886,7 +1884,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
 
         o1, o2, o3 = st.columns(3)
         referrals = o1.text_input("حالات محالة لجهات أخرى", value="لا يوجد", key="_sff_cp_ref", disabled=is_locked)
-        off_rank = o2.text_input("رتبة راصد الحالة / مسؤول النقطة", value=def_off_rank, key="_sff_cp_or", disabled=is_locked)
+        off_rank = _rank_selectbox(o2, "رتبة راصد الحالة / مسؤول النقطة", def_off_rank, "_sff_cp_or", disabled=is_locked)
         off_name = o3.text_input("اسم راصد الحالة / مسؤول النقطة", value=def_off_name, key="_sff_cp_on", disabled=is_locked)
         _remember_officer(off_name, off_rank)
 
@@ -1969,7 +1967,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
         action_txt = _auto_sync_textarea("الإجراء الميداني المتخذ", auto_act, "_sff_fl_act", height=70, disabled=is_locked)
 
         o1, o2 = st.columns(2)
-        off_rank = o1.text_input("رتبة راصد الحالة / المحرر", value=def_off_rank, key="_sff_fl_or", disabled=is_locked)
+        off_rank = _rank_selectbox(o1, "رتبة راصد الحالة / المحرر", def_off_rank, "_sff_fl_or", disabled=is_locked)
         off_name = o2.text_input("اسم راصد الحالة / المحرر", value=def_off_name, key="_sff_fl_on", disabled=is_locked)
         _remember_officer(off_name, off_rank)
 
@@ -2043,7 +2041,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
         narrative = _auto_sync_textarea("تفاصيل الواقعة", auto_nar, "_sff_rf_nar", height=80, disabled=is_locked)
 
         o1, o2 = st.columns(2)
-        off_rank = o1.text_input("رتبة راصد الحالة / المحرر", value=def_off_rank, key="_sff_rf_or", disabled=is_locked)
+        off_rank = _rank_selectbox(o1, "رتبة راصد الحالة / المحرر", def_off_rank, "_sff_rf_or", disabled=is_locked)
         off_name = o2.text_input("اسم راصد الحالة / المحرر", value=def_off_name, key="_sff_rf_on", disabled=is_locked)
         _remember_officer(off_name, off_rank)
 
@@ -2108,7 +2106,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
         e1, e2, e3, e4 = st.columns(4)
         impact = e1.selectbox("التأثير على حركة السير", ["إعاقة جزئية مع استمرار الحركة بحذر", "إغلاق مسار واحد", "إغلاق كلي للطريق"], key="_sff_hz_imp", disabled=is_locked)
         entity = e2.selectbox("الجهة المختصة المبلّغة", ["بلدية محافظة العارضة", "فرع وزارة النقل والخدمات اللوجستية", "الدفاع المدني + العمليات", "المقاول المنفذ للمشروع"], key="_sff_hz_ent", disabled=is_locked)
-        off_rank = e3.text_input("رتبة راصد الحالة", value=def_off_rank, key="_sff_hz_or", disabled=is_locked)
+        off_rank = _rank_selectbox(e3, "رتبة راصد الحالة", def_off_rank, "_sff_hz_or", disabled=is_locked)
         off_name = e4.text_input("اسم راصد الحالة", value=def_off_name, key="_sff_hz_on", disabled=is_locked)
         _remember_officer(off_name, off_rank)
 
@@ -2231,10 +2229,23 @@ def wrap_sair_entry(orig_fn):
     def _wrapped(*args, **kwargs):
         if st.session_state.get("_sair_suite_in_orig"):
             return orig_fn(*args, **kwargs)
+        st.markdown(
+            "<style>"
+            "[data-baseweb='popover'], [data-baseweb='menu'], ul[role='listbox']{background:#FFFFFF!important;opacity:1!important;border:2px solid #064E3B!important;border-radius:10px!important;box-shadow:0 6px 18px rgba(6,78,59,0.18)!important;}"
+            "li[role='option'], li[role='option'] *{color:#043927!important;-webkit-text-fill-color:#043927!important;font-weight:700!important;opacity:1!important;}"
+            "li[role='option']:hover, li[role='option'][aria-selected='true']{background-color:#FEF9C3!important;}"
+            "</style>",
+            unsafe_allow_html=True,
+        )
         try:
             return render_sair_suite(orig_fn, *args, **kwargs)
-        except Exception:
-            return orig_fn(*args, **kwargs)
+        except Exception as exc:
+            st.error(f" تنبيه في عرض نموذج السير: {exc}")
+            return None
 
     _wrapped._sair_suite_wrapped = True
     return _wrapped
+
+
+
+
