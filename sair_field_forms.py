@@ -1229,43 +1229,158 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
 
 
 def _render_via_existing_print_portal(html_doc: str) -> None:
-    toolbar_block = (
-        '<div class="no-print" style="max-width:210mm;margin:4px auto 10px auto;display:flex;gap:10px;flex-wrap:wrap;direction:rtl;">'
-        '<button type="button" class="print-btn no-print" onclick="window.print()" '
-        'style="flex:1;min-width:240px;height:46px;border-radius:12px;border:2px solid #EAB308;cursor:pointer;'
-        'font-family:Tajawal,Cairo,Arial,sans-serif;font-size:15.5px;font-weight:800;color:#FFFFFF;'
-        'background:linear-gradient(135deg,#064E3B 0%,#0E7A5B 100%);box-shadow:0 3px 10px rgba(6,78,59,0.22);">'
-        ' طباعة الوثيقة الرسمية (A4) / حفظ PDF</button>'
-        '</div>'
+    toolbar_and_script = '''
+<div class="no-print" style="max-width:210mm;margin:4px auto 10px auto;direction:rtl;font-family:'Tajawal','Cairo',Arial,sans-serif;">
+  <div style="display:flex;gap:10px;flex-wrap:wrap;">
+    <button type="button" id="khSairPrintBtn" onclick="khafarSairPrintNow()"
+      style="flex:1;min-width:240px;height:48px;border-radius:12px;border:2px solid #EAB308;cursor:pointer;
+      font-family:'Tajawal','Cairo',Arial,sans-serif;font-size:15.5px;font-weight:800;color:#FFFFFF;
+      background:linear-gradient(135deg,#064E3B 0%,#0E7A5B 100%);box-shadow:0 3px 10px rgba(6,78,59,0.22);">
+       طباعة الوثيقة الرسمية (A4) / حفظ PDF
+    </button>
+  </div>
+  <div id="khSairPrintHint" style="display:none;margin-top:6px;padding:8px 12px;border-radius:8px;
+    background:#FEF9C3;border:1.5px solid #EAB308;color:#064E3B;font-size:12.5px;font-weight:700;text-align:center;">
+  </div>
+</div>
+<script>
+function khafarBuildStandaloneA4Html() {
+  var NL = String.fromCharCode(10);
+  var SC_CLOSE = "</" + "script>";
+  var styles = [];
+  var stNodes = document.querySelectorAll("style, link[rel='stylesheet']");
+  for (var i = 0; i < stNodes.length; i++) {
+    styles.push(stNodes[i].outerHTML);
+  }
+  var area = document.getElementById("print-area");
+  var sheetHtml = area ? area.outerHTML : document.body.innerHTML;
+  var docTitle = document.title || "وثيقة رسمية - قسم السير";
+
+  var topBar =
+    '<div class="no-print" style="max-width:210mm;margin:10px auto;padding:8px 12px;border-radius:12px;' +
+    'background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;' +
+    'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;direction:rtl;' +
+    'font-family:Tajawal,Cairo,Arial,sans-serif;">' +
+    '<span style="color:#FACC15;font-weight:800;font-size:14px;"> معاينة الطباعة الرسمية (A4)  قسم مرور محافظة العارضة</span>' +
+    '<div style="display:flex;gap:8px;">' +
+    '<button type="button" onclick="window.focus();window.print();" ' +
+    'style="height:38px;padding:0 16px;border-radius:9px;border:1.5px solid #FACC15;background:#059669;color:#FFFFFF;font-family:inherit;font-size:13.5px;font-weight:800;cursor:pointer;">' +
+    ' طباعة الآن / حفظ PDF</button>' +
+    '<button type="button" onclick="window.close();" ' +
+    'style="height:38px;padding:0 14px;border-radius:9px;border:1.5px solid #FCA5A5;background:#FEF2F2;color:#991B1B;font-family:inherit;font-size:13px;font-weight:800;cursor:pointer;">' +
+    ' إغلاق والعودة</button>' +
+    '</div></div>';
+
+  var autoScript =
+    "<script>" +
+    "(function(){" +
+    "  var done = false;" +
+    "  function go(){ if(done) return; done = true; try{ window.focus(); window.print(); }catch(e){} }" +
+    "  if(document.fonts && document.fonts.ready){" +
+    "    document.fonts.ready.then(function(){ setTimeout(go, 140); }).catch(function(){ setTimeout(go, 260); });" +
+    "  }" +
+    "  setTimeout(go, 450);" +
+    "})();" +
+    SC_CLOSE;
+
+  return (
+    "<!DOCTYPE html>" + NL +
+    '<html lang="ar" dir="rtl"><head><meta charset="utf-8" />' + NL +
+    '<meta name="viewport" content="width=device-width, initial-scale=1.0" />' + NL +
+    "<title>" + docTitle + "</title>" + NL +
+    styles.join(NL) + NL +
+    "<style>@media print { .no-print { display: none !important; } html, body { background: #FFFFFF !important; margin: 0 !important; padding: 0 !important; } }</style>" + NL +
+    "</head><body>" + NL +
+    topBar + NL +
+    sheetHtml + NL +
+    autoScript + NL +
+    "</body></html>"
+  );
+}
+
+function khafarParentScriptFallback() {
+  try {
+    var pdoc = window.parent && window.parent.document;
+    if (!pdoc || !pdoc.body) return false;
+    var NL = String.fromCharCode(10);
+    var oldM = pdoc.getElementById("khafar-sair-print-mount");
+    if (oldM) oldM.remove();
+    var oldS = pdoc.getElementById("khafar-sair-print-style");
+    if (oldS) oldS.remove();
+
+    var cssParts = [];
+    var stNodes = document.querySelectorAll("style");
+    for (var i = 0; i < stNodes.length; i++) {
+      cssParts.push(stNodes[i].textContent || "");
+    }
+    var stEl = pdoc.createElement("style");
+    stEl.id = "khafar-sair-print-style";
+    stEl.textContent =
+      "#khafar-sair-print-mount { display: none; }" + NL +
+      cssParts.join(NL) + NL +
+      "@media print {" + NL +
+      "  body > *:not(#khafar-sair-print-mount) { display: none !important; }" + NL +
+      "  html, body { background: #FFFFFF !important; margin: 0 !important; padding: 0 !important; height: auto !important; overflow: visible !important; }" + NL +
+      "  #khafar-sair-print-mount { display: block !important; width: 100% !important; margin: 0 !important; padding: 0 !important; }" + NL +
+      "  #khafar-sair-print-mount .no-print { display: none !important; }" + NL +
+      "}";
+    pdoc.head.appendChild(stEl);
+
+    var mount = pdoc.createElement("div");
+    mount.id = "khafar-sair-print-mount";
+    var area = document.getElementById("print-area");
+    mount.innerHTML = area ? area.outerHTML : document.body.innerHTML;
+    pdoc.body.appendChild(mount);
+
+    var trig = pdoc.createElement("script");
+    trig.textContent = "setTimeout(function(){ try{ window.focus(); window.print(); }catch(e){} }, 80);";
+    pdoc.body.appendChild(trig);
+    setTimeout(function(){ try{ trig.remove(); }catch(e){} }, 400);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function khafarSairPrintNow() {
+  // 1) Open unsandboxed top-level print tab synchronously on user click (works on Edge, Chrome, Android & iPhone Safari)
+  var w = null;
+  try {
+    w = window.open("", "_blank");
+  } catch (e) {
+    w = null;
+  }
+
+  if (w && w.document) {
+    var fullHtml = khafarBuildStandaloneA4Html();
+    w.document.open();
+    w.document.write(fullHtml);
+    w.document.close();
+    var hintOk = document.getElementById("khSairPrintHint");
+    if (hintOk) hintOk.style.display = "none";
+    return;
+  }
+
+  // 2) Fallback if browser blocked new tab: run print in parent window's V8 context + show hint
+  var ranParent = khafarParentScriptFallback();
+  var hint = document.getElementById("khSairPrintHint");
+  if (hint) {
+    hint.style.display = "block";
+    hint.innerHTML = ranParent
+      ? " جاري فتح نافذة الطباعة... إذا لم تظهر، اسمح بالنوافذ المنبثقة (Pop-ups) من شريط عنوان المتصفح."
+      : " المتصفح حظر نافذة الطباعة  اضغط أيقونة السماح بالنوافذ المنبثقة بجانب شريط الرابط ثم أعد الضغط.";
+  }
+}
+</script>
+'''
+    doc_with_btn = (
+        html_doc.replace("<body>", "<body>\n" + toolbar_and_script, 1)
+        if "<body>" in html_doc
+        else (toolbar_and_script + html_doc)
     )
-    doc_with_btn = html_doc.replace("<body>", "<body>\n" + toolbar_block, 1) if "<body>" in html_doc else (toolbar_block + html_doc)
+    components.html(doc_with_btn, height=960, scrolling=True)
 
-    portal_fn = None
-    for mod_name in ("khafar_print_portal", "sair", "__main__"):
-        mod = sys.modules.get(mod_name)
-        if mod is None and mod_name == "khafar_print_portal":
-            try:
-                import khafar_print_portal as mod  # type: ignore
-            except Exception:
-                mod = None
-        if mod is not None:
-            cand = getattr(mod, "inject_print_portal", None)
-            if callable(cand):
-                portal_fn = cand
-                break
 
-    final_html = doc_with_btn
-    if callable(portal_fn):
-        try:
-            injected = portal_fn(doc_with_btn)
-            if isinstance(injected, str) and "<html" in injected.lower():
-                final_html = injected
-            elif injected is None:
-                return
-        except Exception:
-            final_html = doc_with_btn
-
-    components.html(final_html, height=960, scrolling=True)
 
 
 
