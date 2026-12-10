@@ -293,6 +293,87 @@ _THEME_CSS = r'''
         -webkit-text-fill-color: #064E3B !important;
         border-bottom: 1px solid #D1FAE5 !important;
     }
+
+    /* === 6) Category Icons & Pill/Link Buttons Fix === */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] {
+        background: linear-gradient(135deg, #064E3B 0%, #0B5D46 100%) !important;
+        border: 2px solid #EAB308 !important;
+        border-radius: 14px !important;
+        padding: 10px !important;
+    }
+
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stPills'] button,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stSegmentedControl'] button,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid^='stBaseButton-pills'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid^='stBaseButton-segmented'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind^='pills'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind^='segmented'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMainBlockContainer'] [data-testid='stBaseButton-tertiary'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMainBlockContainer'] button[kind='tertiary'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] button,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[class],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[style*='background' i],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[style*='border' i] {
+        background: linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%) !important;
+        background-color: #0B5D46 !important;
+        border: 2px solid #EAB308 !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        border-radius: 12px !important;
+        font-weight: 700 !important;
+        text-decoration: none !important;
+        opacity: 1 !important;
+        box-shadow: 0 3px 10px rgba(11, 93, 70, 0.16) !important;
+    }
+
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stBaseButton-pillsActive'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stBaseButton-segmented_controlActive'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind='pillsActive'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind='segmented_controlActive'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button[aria-pressed='true'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button[aria-checked='true'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button[aria-selected='true'],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[class*='active' i],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] button[class*='active' i] {
+        background: linear-gradient(135deg, #059669 0%, #10B981 100%) !important;
+        background-color: #059669 !important;
+        border: 2.5px solid #FACC15 !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.34), 0 4px 14px rgba(5, 150, 105, 0.28) !important;
+        opacity: 1 !important;
+    }
+
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stPills'] button *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stSegmentedControl'] button *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid^='stBaseButton-pills'] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid^='stBaseButton-segmented'] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind^='pills'] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind^='segmented'] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMainBlockContainer'] [data-testid='stBaseButton-tertiary'] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMainBlockContainer'] button[kind='tertiary'] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] button *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[class] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[style*='background' i] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[style*='border' i] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stBaseButton-pillsActive'] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stBaseButton-segmented_controlActive'] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind='pillsActive'] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) button[kind='segmented_controlActive'] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button[aria-pressed='true'] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button[aria-checked='true'] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stButtonGroup'] button[aria-selected='true'] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] a[class*='active' i] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] button[class*='active' i] *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] [style*='background' i] a,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6) body:not(#_k4) [data-testid='stMarkdownContainer'] [style*='background' i] a * {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        text-decoration: none !important;
+        opacity: 1 !important;
+    }
 }
 </style>
 '''
