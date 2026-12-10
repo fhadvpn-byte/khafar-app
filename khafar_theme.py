@@ -348,7 +348,10 @@ _THEME_CSS = r'''
 </style>
 '''
 
-_CAT_AND_VERIFY_FIX_HTML = """<!DOCTYPE html>
+_SAIR_STATIC_RESTORE_MAP: dict[str, object] = {}
+_SAIR_RUNTIME_RESTORE_MAP: dict[str, object] = {}
+
+_FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"></head><body>
 <script>
 (function() {
@@ -369,6 +372,16 @@ _CAT_AND_VERIFY_FIX_HTML = """<!DOCTYPE html>
     function(s) { return s.indexOf('\u0627\u0644\u0637\u0628\u064a\u0629 \u0648\u0627\u0644\u062c\u0646\u0627\u0626\u064a\u0629') !== -1; },
     function(s) { return /^[^\u0600-\u06FFA-Za-z0-9]*\u0627\u0644\u062a\u0643\u0645\u064a\u0644(?:\s*\(\d+\))?$/.test(s); },
     function(s) { return /^[^\u0600-\u06FFA-Za-z0-9]*\u0627\u0644\u0633\u064a\u0631(?:\s*\(\d+\))?$/.test(s); }
+  ];
+
+  var LEAVE_SAIR_WORDS = [
+    '\u0627\u0644\u0625\u0642\u0631\u0627\u0631\u0627\u062a \u0627\u0644\u0645\u064a\u062f\u0627\u0646\u064a\u0629',
+    '\u0627\u0644\u0627\u0642\u0631\u0627\u0631\u0627\u062a \u0627\u0644\u0645\u064a\u062f\u0627\u0646\u064a\u0629',
+    '\u0627\u0644\u0645\u062d\u0627\u0636\u0631 \u0627\u0644\u0646\u0638\u0627\u0645\u064a\u0629',
+    '\u0627\u0644\u0637\u0628\u064a\u0629 \u0648\u0627\u0644\u062c\u0646\u0627\u0626\u064a\u0629',
+    '\u0627\u0644\u0623\u0631\u0634\u064a\u0641',
+    '\u0627\u0644\u0625\u062d\u0635\u0627\u0626\u064a\u0627\u062a',
+    '\u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a'
   ];
 
   function countMatches(txt) {
@@ -395,197 +408,85 @@ _CAT_AND_VERIFY_FIX_HTML = """<!DOCTYPE html>
     if (tid.indexOf('primary') !== -1 || tid.indexOf('active') !== -1) return true;
     if (el.getAttribute('aria-pressed') === 'true' || el.getAttribute('aria-selected') === 'true' || el.getAttribute('aria-checked') === 'true') return true;
     if (/\b(active|selected|current)\b/.test(cls)) return true;
-    if (!el.hasAttribute('kind') && !el.hasAttribute('data-testid')) {
-      if (!el.dataset.khOrigChecked) {
-        var inl = (el.getAttribute('style') || '').toLowerCase();
-        el.dataset.khOrigActive = (inl.indexOf('#10b981') !== -1 || inl.indexOf('#059669') !== -1 || inl.indexOf('#facc15') !== -1) ? '1' : '0';
-        el.dataset.khOrigChecked = '1';
-      }
-      return el.dataset.khOrigActive === '1';
-    }
     return false;
   }
 
-  function parseRGBA(str) {
-    if (!str) return null;
-    var m = str.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*[,/]\s*([0-9.]+))?\s*\)/i);
-    if (!m) return null;
-    var r = parseInt(m[1], 10), g = parseInt(m[2], 10), b = parseInt(m[3], 10);
-    var a = (m[4] !== undefined && m[4] !== '') ? parseFloat(m[4]) : 1.0;
-    return { r: r, g: g, b: b, a: a, lum: (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0 };
-  }
-
-  function isOnPureWhiteSurface(el, win, rootStop) {
-    var chain = [];
-    var cur = el;
-    while (cur && cur !== rootStop && cur.nodeType === 1) {
-      var tag = cur.tagName;
-      if (tag === 'BUTTON' || tag === 'SUMMARY' || tag === 'CANVAS' || tag === 'SVG') return false;
-      var role = cur.getAttribute('role') || '';
-      if (role === 'button' || role === 'tab') return false;
-      var tid = cur.getAttribute('data-testid') || '';
-      if (tid === 'stMetric' || tid === 'stButton' || tid === 'stDownloadButton' || tid === 'stPopover') return false;
-      var cls = (typeof cur.className === 'string' ? cur.className : '').toLowerCase();
-      if (cls.indexOf('print') !== -1 || cls.indexOf('a4') !== -1 || cls.indexOf('paper') !== -1 || cls.indexOf('sheet') !== -1) return false;
-
-      var cs = win.getComputedStyle(cur);
-      if (cs.backgroundImage && cs.backgroundImage !== 'none') {
-        var bClip = (cs.webkitBackgroundClip || cs.backgroundClip || '').toLowerCase();
-        if (bClip.indexOf('text') === -1) return false;
-      }
-      chain.push(cs.backgroundColor);
-      cur = cur.parentElement;
-    }
-    var br = 255.0, bg = 255.0, bb = 255.0;
-    for (var i = chain.length - 1; i >= 0; i--) {
-      var c = parseRGBA(chain[i]);
-      if (c && c.a > 0.01) {
-        br = c.a * c.r + (1.0 - c.a) * br;
-        bg = c.a * c.g + (1.0 - c.a) * bg;
-        bb = c.a * c.b + (1.0 - c.a) * bb;
-      }
-    }
-    var bgLum = (0.2126 * br + 0.7152 * bg + 0.0722 * bb) / 255.0;
-    return bgLum > 0.80;
-  }
-
-  function fixWhiteTextsOnWhiteSurface(doc) {
-    var win = doc.defaultView;
-    if (!win) return;
-    var mainEl = doc.querySelector('[data-testid="stMain"]') || doc.body;
-    if (!mainEl) return;
-
-    var nodes = mainEl.querySelectorAll(
-      '[data-testid="stHeading"] *, [data-testid="stHeadingWithActionElements"] *, ' +
-      '[data-testid="stMarkdownContainer"] h1, [data-testid="stMarkdownContainer"] h2, ' +
-      '[data-testid="stMarkdownContainer"] h3, [data-testid="stMarkdownContainer"] h4, ' +
-      '[data-testid="stMarkdownContainer"] h5, [data-testid="stMarkdownContainer"] h6, ' +
-      '[data-testid="stMarkdownContainer"] div, [data-testid="stMarkdownContainer"] p, ' +
-      '[data-testid="stMarkdownContainer"] span, [data-testid="stMarkdownContainer"] small, ' +
-      '[data-testid="stMarkdownContainer"] strong, [data-testid="stMarkdownContainer"] b, ' +
-      '[data-testid="stMarkdownContainer"] label'
-    );
-
-    for (var i = 0; i < nodes.length; i++) {
-      var el = nodes[i];
-      if (!el.textContent || !el.textContent.trim()) continue;
-      if (!isOnPureWhiteSurface(el, win, mainEl)) continue;
-
-      var cs = win.getComputedStyle(el);
-      var bClip = (cs.webkitBackgroundClip || cs.backgroundClip || '').toLowerCase();
-      var col = parseRGBA(cs.color);
-      var fillCol = parseRGBA(cs.webkitTextFillColor);
-
-      var needsFix = false;
-      if (bClip.indexOf('text') !== -1) needsFix = true;
-      if (col && (col.lum > 0.46 || col.a < 0.65)) needsFix = true;
-      if (fillCol && (fillCol.lum > 0.46 || (fillCol.a > 0.01 && fillCol.a < 0.65))) needsFix = true;
-
-      if (needsFix) {
-        if (bClip.indexOf('text') !== -1) {
-          setImp(el, 'background-image', 'none');
-          setImp(el, '-webkit-background-clip', 'border-box');
-          setImp(el, 'background-clip', 'border-box');
-        }
-        setImp(el, 'color', '#064E3B');
-        var afterFill = parseRGBA(win.getComputedStyle(el).webkitTextFillColor);
-        if (afterFill && (afterFill.lum > 0.46 || afterFill.a < 0.65)) {
-          setImp(el, '-webkit-text-fill-color', '#064E3B');
-        }
-        setImp(el, 'opacity', '1');
-        setImp(el, 'text-shadow', 'none');
-      }
-    }
-  }
-
-  function fixCategoryCards(doc) {
-    var cands = doc.querySelectorAll('button, [role="button"], [role="tab"], [role="option"], a, label, div');
-    var touched = [];
-    for (var i = 0; i < cands.length; i++) {
-      var node = cands[i];
-      if (node.closest && node.closest('[data-baseweb="select"], [data-baseweb="popover"], ul[role="listbox"]')) continue;
-      var txt = (node.textContent || '').replace(/\s+/g, ' ').trim();
+  function styleCategoryButtons(doc) {
+    var btns = doc.querySelectorAll('[data-testid="stMain"] button, [data-testid="stMain"] [role="button"], [data-testid="stMain"] a');
+    for (var i = 0; i < btns.length; i++) {
+      var btn = btns[i];
+      var txt = (btn.textContent || '').replace(/\s+/g, ' ').trim();
       if (countMatches(txt) !== 1) continue;
-
-      var target = (node.closest && node.closest('button, [role="button"], [role="tab"], [role="option"], a')) || null;
-      if (!target) {
-        if (node.tagName === 'DIV') {
-          var cs = doc.defaultView ? doc.defaultView.getComputedStyle(node) : null;
-          if (!cs || (cs.cursor !== 'pointer' && cs.borderStyle === 'none')) continue;
-          target = node;
-        } else {
-          target = node;
-        }
-      }
-      var tTxt = (target.textContent || '').replace(/\s+/g, ' ').trim();
-      if (countMatches(tTxt) !== 1) continue;
-      if (touched.indexOf(target) !== -1) continue;
-      touched.push(target);
-
-      var act = isCardActive(target);
-      setImp(target, 'background', act ? 'linear-gradient(135deg, #059669 0%, #10B981 100%)' : 'linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%)');
-      setImp(target, 'background-color', act ? '#059669' : '#0B5D46');
-      setImp(target, 'border', act ? '2.5px solid #FACC15' : '2px solid #EAB308');
-      setImp(target, 'border-radius', '12px');
-      setImp(target, 'color', '#FFFFFF');
-      setImp(target, '-webkit-text-fill-color', '#FFFFFF');
-      setImp(target, 'opacity', '1');
-      setImp(target, 'filter', 'none');
-      setImp(target, 'box-shadow', act ? '0 0 0 2px rgba(250, 204, 21, 0.35), 0 4px 14px rgba(5, 150, 105, 0.28)' : '0 3px 10px rgba(11, 93, 70, 0.18)');
-
-      var kids = target.querySelectorAll('*');
+      var act = isCardActive(btn);
+      setImp(btn, 'background', act ? 'linear-gradient(135deg, #059669 0%, #10B981 100%)' : 'linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%)');
+      setImp(btn, 'background-color', act ? '#059669' : '#0B5D46');
+      setImp(btn, 'border', act ? '2.5px solid #FACC15' : '2px solid #EAB308');
+      setImp(btn, 'border-radius', '12px');
+      setImp(btn, 'color', '#FFFFFF');
+      setImp(btn, '-webkit-text-fill-color', '#FFFFFF');
+      setImp(btn, 'opacity', '1');
+      var kids = btn.querySelectorAll('*');
       for (var k = 0; k < kids.length; k++) {
-        var kd = kids[k];
-        setImp(kd, 'color', '#FFFFFF');
-        setImp(kd, '-webkit-text-fill-color', '#FFFFFF');
-        setImp(kd, '-webkit-background-clip', 'border-box');
-        setImp(kd, 'background-clip', 'border-box');
-        setImp(kd, 'background', 'transparent');
-        setImp(kd, 'opacity', '1');
-        setImp(kd, 'filter', 'none');
-        setImp(kd, 'font-weight', '700');
-      }
-
-      var anc = target.parentElement;
-      for (var up = 0; up < 6 && anc && anc !== doc.body; up++) {
-        var tidA = anc.getAttribute('data-testid') || '';
-        if (tidA === 'stMainBlockContainer' || tidA === 'stAppViewContainer') break;
-        setImp(anc, 'opacity', '1');
-        setImp(anc, 'filter', 'none');
-        anc = anc.parentElement;
+        setImp(kids[k], 'color', '#FFFFFF');
+        setImp(kids[k], '-webkit-text-fill-color', '#FFFFFF');
+        setImp(kids[k], 'opacity', '1');
+        setImp(kids[k], 'font-weight', '700');
       }
     }
   }
 
-  function runAll() {
+  function clearSairUrlFlag() {
     try {
-      var pdoc = window.parent && window.parent.document;
-      if (!pdoc) return;
-      fixCategoryCards(pdoc);
-      fixWhiteTextsOnWhiteSurface(pdoc);
+      var pw = window.parent;
+      var u = new URL(pw.location.href);
+      if (u.searchParams.has('kh_sair') || u.searchParams.has('kh_tool')) {
+        u.searchParams.delete('kh_sair');
+        u.searchParams.delete('kh_tool');
+        pw.history.replaceState({}, '', u.toString());
+      }
     } catch (e) {}
   }
-
-  runAll();
-  [60, 180, 450, 1000, 2200].forEach(function(ms) { setTimeout(runAll, ms); });
 
   try {
     var pdoc = window.parent && window.parent.document;
     if (pdoc && pdoc.body) {
+      styleCategoryButtons(pdoc);
+      setTimeout(function() { styleCategoryButtons(pdoc); }, 250);
+      setTimeout(function() { styleCategoryButtons(pdoc); }, 850);
+
       if (window.parent.__khCatObs) {
         try { window.parent.__khCatObs.disconnect(); } catch (e) {}
       }
       var timer = null;
       var obs = new MutationObserver(function() {
-        if (timer) clearTimeout(timer);
-        timer = setTimeout(runAll, 40);
+        if (timer) return;
+        timer = setTimeout(function() {
+          timer = null;
+          styleCategoryButtons(pdoc);
+        }, 240);
       });
       obs.observe(pdoc.body, { childList: true, subtree: true });
       window.parent.__khCatObs = obs;
-      pdoc.addEventListener('click', function() {
-        setTimeout(runAll, 45);
-        setTimeout(runAll, 200);
-      }, true);
+
+      if (!window.parent.__khNavGuardInstalled) {
+        window.parent.__khNavGuardInstalled = true;
+        pdoc.addEventListener('click', function(ev) {
+          var btn = ev.target && ev.target.closest ? ev.target.closest('button, [role="button"], a') : null;
+          if (!btn) return;
+          var t = (btn.textContent || '').replace(/\s+/g, ' ').trim();
+          if (!t || t.length > 45) return;
+          if (/^[^\u0600-\u06FFA-Za-z0-9]*\u0627\u0644\u062a\u0643\u0645\u064a\u0644(?:\s*\(\d+\))?$/.test(t)) {
+            clearSairUrlFlag();
+            return;
+          }
+          for (var i = 0; i < LEAVE_SAIR_WORDS.length; i++) {
+            if (t.indexOf(LEAVE_SAIR_WORDS[i]) !== -1) {
+              clearSairUrlFlag();
+              return;
+            }
+          }
+        }, true);
+      }
     }
   } catch (e) {}
 })();
@@ -593,10 +494,41 @@ _CAT_AND_VERIFY_FIX_HTML = """<!DOCTYPE html>
 </body></html>"""
 
 
+def register_sair_runtime_state(state_dict: dict[str, object]) -> None:
+    if isinstance(state_dict, dict):
+        _SAIR_RUNTIME_RESTORE_MAP.update(state_dict)
+
+
 def apply_theme() -> None:
+    if not st.session_state.get("_kh_ws_session_alive"):
+        st.session_state["_kh_ws_session_alive"] = True
+        try:
+            qp = st.query_params
+            if str(qp.get("kh_sair") or "") == "1":
+                merged_map = {**_SAIR_STATIC_RESTORE_MAP, **_SAIR_RUNTIME_RESTORE_MAP}
+                for _k, _v in merged_map.items():
+                    st.session_state[_k] = _v
+                _saved_tool = str(qp.get("kh_tool") or "").strip()
+                if _saved_tool:
+                    st.session_state["_sff_active_tool"] = _saved_tool
+        except Exception:
+            pass
+    else:
+        _seq = int(st.session_state.get("_kh_run_seq", 0)) + 1
+        st.session_state["_kh_run_seq"] = _seq
+        _last_sair = int(st.session_state.get("_kh_sair_rendered_seq", -99))
+        if _last_sair == _seq - 2:
+            try:
+                if "kh_sair" in st.query_params:
+                    del st.query_params["kh_sair"]
+                if "kh_tool" in st.query_params:
+                    del st.query_params["kh_tool"]
+            except Exception:
+                pass
+
     st.markdown(_THEME_CSS, unsafe_allow_html=True)
     try:
         import streamlit.components.v1 as _stc
-        _stc.html(_CAT_AND_VERIFY_FIX_HTML, height=0, scrolling=False)
+        _stc.html(_FAST_CAT_AND_NAV_GUARD_HTML, height=0, scrolling=False)
     except Exception:
         pass
