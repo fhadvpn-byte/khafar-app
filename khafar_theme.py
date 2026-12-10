@@ -384,6 +384,14 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
     '\u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a'
   ];
 
+  function isSairCatLabel(txt) {
+    return /^[^\u0600-\u06FFA-Za-z0-9]*\u0627\u0644\u0633\u064a\u0631(?:\s*\(\d+\))?$/.test(txt);
+  }
+
+  function isTakmeelCatLabel(txt) {
+    return /^[^\u0600-\u06FFA-Za-z0-9]*\u0627\u0644\u062a\u0643\u0645\u064a\u0644(?:\s*\(\d+\))?$/.test(txt);
+  }
+
   function countMatches(txt) {
     if (!txt || txt.length > 42) return 0;
     var c = 0;
@@ -411,6 +419,59 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
     return false;
   }
 
+  function setSairPersistence(pw, active, toolKey) {
+    try {
+      if (active) {
+        pw.sessionStorage.setItem('kh_sair_active', '1');
+        if (toolKey) pw.sessionStorage.setItem('kh_sair_tool', toolKey);
+        var u = new URL(pw.location.href);
+        var savedT = toolKey || pw.sessionStorage.getItem('kh_sair_tool') || 'takmeel_v';
+        if (u.searchParams.get('kh_sair') !== '1' || u.searchParams.get('kh_tool') !== savedT) {
+          u.searchParams.set('kh_sair', '1');
+          u.searchParams.set('kh_tool', savedT);
+          pw.history.replaceState({}, '', u.toString());
+        }
+      } else {
+        pw.sessionStorage.removeItem('kh_sair_active');
+        pw.sessionStorage.removeItem('kh_sair_tool');
+        var u2 = new URL(pw.location.href);
+        if (u2.searchParams.has('kh_sair') || u2.searchParams.has('kh_tool')) {
+          u2.searchParams.delete('kh_sair');
+          u2.searchParams.delete('kh_tool');
+          pw.history.replaceState({}, '', u2.toString());
+        }
+      }
+    } catch (e) {}
+  }
+
+  function findSairButton(doc) {
+    var btns = doc.querySelectorAll('[data-testid="stMain"] button, [data-testid="stMain"] [role="button"], [data-testid="stMain"] label');
+    for (var i = 0; i < btns.length; i++) {
+      var t = (btns[i].textContent || '').replace(/\s+/g, ' ').trim();
+      if (isSairCatLabel(t)) return btns[i];
+    }
+    return null;
+  }
+
+  function autoRecoverSairIfResetByGPS(pw, pdoc) {
+    try {
+      if (pw.sessionStorage.getItem('kh_sair_active') !== '1') return;
+      if (pdoc.getElementById('kh-sair-suite-active-marker')) {
+        setSairPersistence(pw, true, pw.sessionStorage.getItem('kh_sair_tool') || '');
+        return;
+      }
+      var sairBtn = findSairButton(pdoc);
+      if (sairBtn && !isCardActive(sairBtn)) {
+        var nowTs = Date.now();
+        if (!pw.__khLastAutoRecoverTs || (nowTs - pw.__khLastAutoRecoverTs) > 1600) {
+          pw.__khLastAutoRecoverTs = nowTs;
+          setSairPersistence(pw, true, pw.sessionStorage.getItem('kh_sair_tool') || 'takmeel_v');
+          sairBtn.click();
+        }
+      }
+    } catch (e) {}
+  }
+
   function styleCategoryButtons(doc) {
     var btns = doc.querySelectorAll('[data-testid="stMain"] button, [data-testid="stMain"] [role="button"], [data-testid="stMain"] a');
     for (var i = 0; i < btns.length; i++) {
@@ -435,27 +496,16 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
     }
   }
 
-  function clearSairUrlFlag() {
-    try {
-      var pw = window.parent;
-      var u = new URL(pw.location.href);
-      if (u.searchParams.has('kh_sair') || u.searchParams.has('kh_tool')) {
-        u.searchParams.delete('kh_sair');
-        u.searchParams.delete('kh_tool');
-        pw.history.replaceState({}, '', u.toString());
-      }
-    } catch (e) {}
-  }
-
   try {
-    var pdoc = window.parent && window.parent.document;
+    var pw = window.parent;
+    var pdoc = pw && pw.document;
     if (pdoc && pdoc.body) {
       styleCategoryButtons(pdoc);
-      setTimeout(function() { styleCategoryButtons(pdoc); }, 250);
-      setTimeout(function() { styleCategoryButtons(pdoc); }, 850);
+      setTimeout(function() { styleCategoryButtons(pdoc); autoRecoverSairIfResetByGPS(pw, pdoc); }, 120);
+      setTimeout(function() { styleCategoryButtons(pdoc); autoRecoverSairIfResetByGPS(pw, pdoc); }, 550);
 
-      if (window.parent.__khCatObs) {
-        try { window.parent.__khCatObs.disconnect(); } catch (e) {}
+      if (pw.__khCatObs) {
+        try { pw.__khCatObs.disconnect(); } catch (e) {}
       }
       var timer = null;
       var obs = new MutationObserver(function() {
@@ -463,27 +513,40 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
         timer = setTimeout(function() {
           timer = null;
           styleCategoryButtons(pdoc);
-        }, 240);
+          autoRecoverSairIfResetByGPS(pw, pdoc);
+        }, 180);
       });
       obs.observe(pdoc.body, { childList: true, subtree: true });
-      window.parent.__khCatObs = obs;
+      pw.__khCatObs = obs;
 
-      if (!window.parent.__khNavGuardInstalled) {
-        window.parent.__khNavGuardInstalled = true;
+      if (!pw.__khNavGuardV3Installed) {
+        pw.__khNavGuardV3Installed = true;
         pdoc.addEventListener('click', function(ev) {
-          var btn = ev.target && ev.target.closest ? ev.target.closest('button, [role="button"], a') : null;
+          var btn = ev.target && ev.target.closest ? ev.target.closest('button, [role="button"], a, label') : null;
           if (!btn) return;
           var t = (btn.textContent || '').replace(/\s+/g, ' ').trim();
-          if (!t || t.length > 45) return;
-          if (/^[^\u0600-\u06FFA-Za-z0-9]*\u0627\u0644\u062a\u0643\u0645\u064a\u0644(?:\s*\(\d+\))?$/.test(t)) {
-            clearSairUrlFlag();
+          if (!t || t.length > 50) return;
+
+          if (isSairCatLabel(t)) {
+            setSairPersistence(pw, true, pw.sessionStorage.getItem('kh_sair_tool') || 'takmeel_v');
+            return;
+          }
+          if (isTakmeelCatLabel(t)) {
+            setSairPersistence(pw, false, '');
             return;
           }
           for (var i = 0; i < LEAVE_SAIR_WORDS.length; i++) {
             if (t.indexOf(LEAVE_SAIR_WORDS[i]) !== -1) {
-              clearSairUrlFlag();
+              setSairPersistence(pw, false, '');
               return;
             }
+          }
+        }, true);
+
+        pdoc.addEventListener('input', function(ev) {
+          var inp = ev.target;
+          if (inp && inp.placeholder && inp.placeholder.indexOf('\u0628\u062d\u062b \u0633\u0631\u064a\u0639') !== -1 && inp.value) {
+            setSairPersistence(pw, false, '');
           }
         }, true);
       }
@@ -513,18 +576,6 @@ def apply_theme() -> None:
                     st.session_state["_sff_active_tool"] = _saved_tool
         except Exception:
             pass
-    else:
-        _seq = int(st.session_state.get("_kh_run_seq", 0)) + 1
-        st.session_state["_kh_run_seq"] = _seq
-        _last_sair = int(st.session_state.get("_kh_sair_rendered_seq", -99))
-        if _last_sair == _seq - 2:
-            try:
-                if "kh_sair" in st.query_params:
-                    del st.query_params["kh_sair"]
-                if "kh_tool" in st.query_params:
-                    del st.query_params["kh_tool"]
-            except Exception:
-                pass
 
     st.markdown(_THEME_CSS, unsafe_allow_html=True)
     try:

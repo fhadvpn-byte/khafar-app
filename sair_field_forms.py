@@ -744,7 +744,7 @@ def _render_whatsapp_bar(wa_text: str, key_tag: str) -> None:
 
 def _render_sig_cell_inner_html(sig_meta: dict | None) -> str:
     if not isinstance(sig_meta, dict):
-        return '<div style="margin-top:9px;font-size:10.2px;color:#4B5563;">التوقيع: ............................</div>'
+        return '<div class="sig-line-txt" style="margin-top:16px;font-size:12px;color:#374151;">التوقيع: .................................</div>'
 
     mode = sig_meta.get("mode", "paper")
     uri = str(sig_meta.get("data_uri") or "")
@@ -752,21 +752,23 @@ def _render_sig_cell_inner_html(sig_meta: dict | None) -> str:
 
     if mode == "sig" and uri.startswith("data:image/"):
         return (
-            '<div style="margin-top:2px;min-height:36px;display:flex;flex-direction:column;align-items:center;justify-content:center;">'
-            f'<img src="{uri}" alt="التوقيع" style="max-height:34px;max-width:150px;object-fit:contain;display:block;" />'
-            '<div style="width:125px;border-bottom:1px dotted #9CA3AF;margin-top:1px;"></div>'
-            + (f'<div style="font-size:8.6px;color:#065F46;font-weight:700;margin-top:1px;"> {html.escape(badge)}</div>' if badge else "")
+            '<div class="sig-img-wrap" style="margin-top:4px;min-height:54px;display:flex;flex-direction:column;align-items:center;justify-content:center;">'
+            f'<img class="sig-img" src="{uri}" alt="التوقيع" style="max-height:54px;max-width:190px;object-fit:contain;display:block;" />'
+            '<div style="width:150px;border-bottom:1px dotted #9CA3AF;margin-top:2px;"></div>'
+            + (f'<div class="sig-badge-txt" style="font-size:10px;color:#065F46;font-weight:800;margin-top:2px;"> {html.escape(badge)}</div>' if badge else "")
             + "</div>"
         )
     if mode == "fp" and uri.startswith("data:image/"):
         return (
-            '<div style="margin-top:2px;display:inline-flex;align-items:center;gap:5px;border:1px solid #A7F3D0;'
-            'background:#F0FDF4;border-radius:6px;padding:2px 7px;">'
-            f'<img src="{uri}" alt="البصمة" style="width:28px;height:33px;object-fit:contain;display:block;" />'
-            f'<div style="text-align:right;font-size:8.6px;line-height:1.28;color:#064E3B;font-weight:800;"> {html.escape(badge)}<br/>موثق حيوياً</div>'
+            '<div class="fp-img-wrap" style="margin-top:4px;display:inline-flex;align-items:center;gap:7px;border:1px solid #A7F3D0;'
+            'background:#F0FDF4;border-radius:7px;padding:4px 10px;">'
+            f'<img class="fp-img" src="{uri}" alt="البصمة" style="width:38px;height:45px;object-fit:contain;display:block;" />'
+            f'<div class="sig-badge-txt" style="text-align:right;font-size:10px;line-height:1.35;color:#064E3B;font-weight:800;"> {html.escape(badge)}<br/>موثق حيوياً</div>'
             "</div>"
         )
-    return '<div style="margin-top:9px;font-size:10.2px;color:#4B5563;">التوقيع: ............................</div>'
+    return '<div class="sig-line-txt" style="margin-top:16px;font-size:12px;color:#374151;">التوقيع: .................................</div>'
+
+
 
 
 
@@ -784,12 +786,12 @@ def _build_a4_shell(
 ) -> str:
     logo_uri = _discover_logo_data_uri()
     if logo_uri:
-        logo_html = f'<img src="{logo_uri}" alt="شعار المرور" style="width:46px;height:46px;object-fit:contain;display:block;margin:0 auto 2px auto;" />'
+        logo_html = f'<img class="a4-logo-img" src="{logo_uri}" alt="شعار المرور" style="width:62px;height:62px;object-fit:contain;display:block;margin:0 auto 4px auto;" />'
     else:
         logo_html = (
-            '<div style="width:44px;height:44px;margin:0 auto 2px auto;border-radius:50%;'
-            'border:2px solid #064E3B;background:#ECFDF5;display:flex;align-items:center;'
-            'justify-content:center;font-weight:900;font-size:11px;color:#064E3B;">المرور</div>'
+            '<div class="a4-logo-fallback" style="width:56px;height:56px;margin:0 auto 4px auto;border-radius:50%;'
+            'border:2.5px solid #064E3B;background:#ECFDF5;display:flex;align-items:center;'
+            'justify-content:center;font-weight:900;font-size:13px;color:#064E3B;">المرور</div>'
         )
 
     sig_cols_html = ""
@@ -799,11 +801,11 @@ def _build_a4_shell(
         extra_line = blk[2] if len(blk) > 2 else ""
         s_meta = blk[3] if len(blk) > 3 else None
         sig_cols_html = (
-            '<td style="width:58%;border:none;"></td>'
-            '<td style="width:42%;text-align:center;vertical-align:top;padding:2px 6px;border:none;">'
-            f'<div style="font-weight:800;color:#064E3B;font-size:11.3px;margin-bottom:1px;">{html.escape(role_lbl)}</div>'
-            f'<div style="font-weight:700;color:#111827;font-size:11px;margin-bottom:1px;">{html.escape(person_line)}</div>'
-            + (f'<div style="font-size:9.6px;color:#374151;margin-bottom:1px;">{html.escape(extra_line)}</div>' if extra_line else "")
+            '<td style="width:56%;border:none;"></td>'
+            '<td style="width:44%;text-align:center;vertical-align:top;padding:6px 8px;border:none;">'
+            f'<div class="sig-role-txt" style="font-weight:800;color:#064E3B;font-size:13.2px;margin-bottom:3px;">{html.escape(role_lbl)}</div>'
+            f'<div class="sig-person-txt" style="font-weight:700;color:#111827;font-size:12.8px;margin-bottom:3px;">{html.escape(person_line)}</div>'
+            + (f'<div class="sig-extra-txt" style="font-size:11.2px;color:#374151;margin-bottom:3px;">{html.escape(extra_line)}</div>' if extra_line else "")
             + _render_sig_cell_inner_html(s_meta)
             + "</td>"
         )
@@ -814,10 +816,10 @@ def _build_a4_shell(
             extra_line = blk[2] if len(blk) > 2 else ""
             s_meta = blk[3] if len(blk) > 3 else None
             sig_cols_html += (
-                f'<td style="width:{col_w};text-align:center;vertical-align:top;padding:2px 6px;border:none;">'
-                f'<div style="font-weight:800;color:#064E3B;font-size:11.2px;margin-bottom:1px;">{html.escape(role_lbl)}</div>'
-                f'<div style="font-weight:700;color:#111827;font-size:10.8px;margin-bottom:1px;">{html.escape(person_line)}</div>'
-                + (f'<div style="font-size:9.5px;color:#374151;margin-bottom:1px;">{html.escape(extra_line)}</div>' if extra_line else "")
+                f'<td style="width:{col_w};text-align:center;vertical-align:top;padding:6px 8px;border:none;">'
+                f'<div class="sig-role-txt" style="font-weight:800;color:#064E3B;font-size:13px;margin-bottom:3px;">{html.escape(role_lbl)}</div>'
+                f'<div class="sig-person-txt" style="font-weight:700;color:#111827;font-size:12.5px;margin-bottom:3px;">{html.escape(person_line)}</div>'
+                + (f'<div class="sig-extra-txt" style="font-size:11px;color:#374151;margin-bottom:3px;">{html.escape(extra_line)}</div>' if extra_line else "")
                 + _render_sig_cell_inner_html(s_meta)
                 + "</td>"
             )
@@ -825,10 +827,10 @@ def _build_a4_shell(
     seal_html = ""
     if isinstance(seal_info, dict) and seal_info.get("code"):
         seal_html = (
-            '<div class="seal-bar" style="margin-top:3px;padding:2px 8px;background:#F0FDF4;border:1px solid #064E3B;'
-            'border-right:3.5px solid #D4AF37;border-radius:4px;display:flex;justify-content:space-between;'
-            'align-items:center;gap:6px;flex-wrap:wrap;font-size:8.8px;font-weight:800;color:#064E3B;">'
-            f'<span> ختم التحقق الرقمي المعتمد  منظومة ميدان الخفر ({html.escape(unit_name)})</span>'
+            '<div class="seal-bar" style="margin-top:8px;padding:5px 12px;background:#F0FDF4;border:1px solid #064E3B;'
+            'border-right:4px solid #D4AF37;border-radius:5px;display:flex;justify-content:space-between;'
+            'align-items:center;gap:8px;flex-wrap:wrap;font-size:10.8px;font-weight:800;color:#064E3B;">'
+            f'<span> ختم التحقق والتوثيق الرقمي المعتمد  منظومة ميدان الخفر ({html.escape(unit_name)})</span>'
             f'<span>رمز التحقق: {html.escape(seal_info["code"])} &nbsp;|&nbsp; الاعتماد: {html.escape(seal_info.get("ts", ""))}</span>'
             "</div>"
         )
@@ -843,7 +845,7 @@ def _build_a4_shell(
   @import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@500;700;800;900&display=swap');
   @page {
     size: A4 portrait;
-    margin: 5mm 6mm;
+    margin: 6mm 7mm;
   }
   * {
     box-sizing: border-box;
@@ -855,51 +857,69 @@ def _build_a4_shell(
   html, body {
     margin: 0;
     padding: 0;
-    background: #F3F4F6;
+    background: transparent;
     font-family: 'Tajawal', 'Cairo', 'Arial', sans-serif;
     color: #111827;
     direction: rtl;
-    -webkit-text-size-adjust: 100% !important;
-    text-size-adjust: 100% !important;
+    overflow: hidden;
   }
   #a4-preview-viewport {
     width: 100%;
-    overflow-x: hidden;
-    padding: 4px 0 8px 0;
+    overflow: hidden;
+    padding: 2px 0 6px 0;
   }
   .a4-outer-sheet {
     width: 794px;
-    max-width: none;
-    min-height: 0;
+    min-height: 1088px;
     margin: 0 auto;
     background: #FFFFFF !important;
     color: #111827 !important;
-    padding: 5.5mm 7.5mm;
-    border: 2px solid #064E3B;
-    outline: 1px solid #D4AF37;
-    outline-offset: -5px;
+    padding: 24px 30px;
+    border: 2.5px solid #064E3B;
+    outline: 1.2px solid #D4AF37;
+    outline-offset: -6px;
     position: relative;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.10);
+    box-shadow: 0 4px 16px rgba(6, 78, 59, 0.12);
     transform-origin: top right;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .a4-top-zone {
+    width: 100%;
+  }
+  .a4-body-zone {
+    width: 100%;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    padding: 4px 0;
+  }
+  .a4-footer-zone {
+    width: 100%;
+    margin-top: auto;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
   }
   .hdr-tbl {
     width: 100%;
     border-collapse: collapse;
-    border-bottom: 2px solid #064E3B;
-    margin-bottom: 4px;
-    padding-bottom: 3px;
+    border-bottom: 2.5px solid #064E3B;
+    margin-bottom: 10px;
+    padding-bottom: 6px;
   }
   .hdr-tbl td {
     vertical-align: middle;
-    padding: 1px 4px;
+    padding: 2px 4px;
     border: none;
     background: transparent !important;
   }
   .hdr-right {
     width: 37%;
     text-align: right;
-    font-size: 10.8px;
-    line-height: 1.35;
+    font-size: 13.2px;
+    line-height: 1.52;
     font-weight: 800;
     color: #064E3B !important;
   }
@@ -910,11 +930,11 @@ def _build_a4_shell(
   .hdr-left {
     width: 35%;
     text-align: right;
-    font-size: 10.6px;
-    line-height: 1.42;
+    font-size: 12.6px;
+    line-height: 1.58;
     font-weight: 700;
     color: #111827 !important;
-    padding-right: 14px !important;
+    padding-right: 16px !important;
   }
   .doc-badge {
     display: inline-block;
@@ -922,58 +942,77 @@ def _build_a4_shell(
     color: #FFFFFF !important;
     -webkit-text-fill-color: #FFFFFF !important;
     border: 1.5px solid #D4AF37;
-    border-radius: 6px;
-    padding: 2px 11px;
-    font-size: 12px;
+    border-radius: 7px;
+    padding: 4px 14px;
+    font-size: 14.5px;
     font-weight: 800;
-    margin-top: 1px;
+    margin-top: 2px;
     white-space: nowrap;
   }
   .doc-sub {
-    font-size: 10px;
+    font-size: 11.8px;
     color: #065F46 !important;
     font-weight: 700;
-    margin-top: 1px;
+    margin-top: 3px;
+  }
+  .intro-block {
+    margin: 4px 0 10px 0;
+    font-size: 13.5px;
+    line-height: 1.68;
+    font-weight: 700;
+    color: #111827 !important;
+  }
+  .intro-rec {
+    font-size: 14.5px;
+    font-weight: 900;
+    color: #064E3B !important;
+  }
+  .closing-line {
+    margin-top: 10px;
+    font-size: 13.5px;
+    font-weight: 800;
+    text-align: center;
+    color: #064E3B !important;
   }
   .sec-title {
     background: #ECFDF5 !important;
     color: #064E3B !important;
-    border-right: 4px solid #064E3B;
+    border-right: 4.5px solid #064E3B;
     border-top: 1px solid #A7F3D0;
     border-bottom: 1px solid #A7F3D0;
     border-left: 1px solid #A7F3D0;
-    padding: 2.5px 8px;
-    font-size: 11.2px;
+    padding: 5.5px 11px;
+    font-size: 13.5px;
     font-weight: 800;
-    margin: 4px 0 3px 0;
-    border-radius: 4px;
+    margin: 10px 0 6px 0;
+    border-radius: 5px;
   }
   .grid-tbl {
     width: 100%;
     border-collapse: collapse;
-    margin-bottom: 4px;
-    font-size: 10.8px;
+    margin-bottom: 8px;
+    font-size: 13px;
   }
   .grid-tbl th {
     background: #064E3B !important;
     color: #FFFFFF !important;
     -webkit-text-fill-color: #FFFFFF !important;
     border: 1px solid #064E3B;
-    padding: 3px 7px;
+    padding: 6px 10px;
     font-weight: 800;
     text-align: right;
-    line-height: 1.25;
+    line-height: 1.35;
     white-space: nowrap;
   }
   .grid-tbl td {
     border: 1px solid #9CA3AF;
-    padding: 2px 7px;
+    padding: 5.5px 10px;
     color: #111827 !important;
     -webkit-text-fill-color: #111827 !important;
     background: #FFFFFF;
-    font-weight: 600;
+    font-weight: 700;
     vertical-align: middle;
-    line-height: 1.28;
+    line-height: 1.4;
   }
   .grid-tbl tr:nth-child(even) td {
     background: #F9FAFB;
@@ -983,125 +1022,104 @@ def _build_a4_shell(
     color: #064E3B !important;
     -webkit-text-fill-color: #064E3B !important;
     font-weight: 800 !important;
-    width: 20%;
+    width: 21%;
     white-space: nowrap;
   }
   .note-box {
     border: 1px solid #9CA3AF;
-    border-radius: 5px;
-    padding: 4.5px 8px;
-    font-size: 11px;
-    line-height: 1.48;
+    border-radius: 6px;
+    padding: 10px 13px;
+    font-size: 13.5px;
+    line-height: 1.82;
     background: #FFFFFF !important;
     color: #111827 !important;
     font-weight: 600;
-    margin-bottom: 4px;
+    margin-bottom: 8px;
     white-space: pre-wrap;
   }
   .sig-tbl {
     width: 100%;
     border-collapse: collapse;
-    margin-top: 4px;
-    border-top: 1.5px solid #064E3B;
-    padding-top: 2px;
+    margin-top: 10px;
+    border-top: 2px solid #064E3B;
+    padding-top: 6px;
     page-break-inside: avoid !important;
     break-inside: avoid !important;
   }
   .sig-tbl td {
     background: transparent !important;
   }
-  @media print {
-    html, body {
-      background: #FFFFFF !important;
-      margin: 0 !important;
-      padding: 0 !important;
-      width: 100% !important;
-      height: auto !important;
-      min-height: 0 !important;
-      overflow: visible !important;
-    }
-    #a4-preview-viewport {
-      width: 100% !important;
-      height: auto !important;
-      padding: 0 !important;
-      margin: 0 !important;
-      overflow: visible !important;
-    }
-    .a4-outer-sheet {
-      margin: 0 !important;
-      width: 100% !important;
-      max-width: 100% !important;
-      min-height: 0 !important;
-      height: auto !important;
-      padding: 4.5mm 6.5mm !important;
-      box-shadow: none !important;
-      transform: none !important;
-      page-break-inside: avoid !important;
-      break-inside: avoid !important;
-      page-break-after: avoid !important;
-      break-after: avoid !important;
-    }
-    .no-print {
-      display: none !important;
-    }
-  }
 </style>
 </head>
 <body>
 <div id="a4-preview-viewport">
   <div id="print-area" class="a4-outer-sheet __SHEET_CLASSES__">
-    <table class="hdr-tbl">
-      <tr>
-        <td class="hdr-right">
-          <div>المملكة العربية السعودية</div>
-          <div>وزارة الداخلية - الأمن العام</div>
-          <div>إدارة مرور منطقة جازان</div>
-          <div>__UNIT_NAME__</div>
-          <div>وحدة السير</div>
-        </td>
-        <td class="hdr-center">
-          __LOGO_HTML__
-          <div class="doc-badge">__DOC_TITLE__</div>
-          <div class="doc-sub">__DOC_SUBTITLE__</div>
-        </td>
-        <td class="hdr-left">
-          <div>الرقم المرجعي: <span>__REF_NO__</span></div>
-          <div>التاريخ: <span>__HIJRI_DATE__ هـ</span></div>
-          <div>__META_LINE__</div>
-        </td>
-      </tr>
-    </table>
+    <div class="a4-top-zone">
+      <table class="hdr-tbl">
+        <tr>
+          <td class="hdr-right">
+            <div>المملكة العربية السعودية</div>
+            <div>وزارة الداخلية - الأمن العام</div>
+            <div>إدارة مرور منطقة جازان</div>
+            <div>__UNIT_NAME__</div>
+            <div>وحدة السير</div>
+          </td>
+          <td class="hdr-center">
+            __LOGO_HTML__
+            <div class="doc-badge">__DOC_TITLE__</div>
+            <div class="doc-sub">__DOC_SUBTITLE__</div>
+          </td>
+          <td class="hdr-left">
+            <div>الرقم المرجعي: <span>__REF_NO__</span></div>
+            <div>التاريخ: <span>__HIJRI_DATE__ هـ</span></div>
+            <div>__META_LINE__</div>
+          </td>
+        </tr>
+      </table>
+    </div>
 
-    __BODY_HTML__
+    <div class="a4-body-zone">
+      __BODY_HTML__
+    </div>
 
-    <table class="sig-tbl">
-      <tr>__SIG_COLS_HTML__</tr>
-    </table>
-    __SEAL_HTML__
+    <div class="a4-footer-zone">
+      <table class="sig-tbl">
+        <tr>__SIG_COLS_HTML__</tr>
+      </table>
+      __SEAL_HTML__
+    </div>
   </div>
 </div>
 <script>
 (function() {
-  function fitMobilePreview() {
+  function fitPreviewAndIframe() {
     var vp = document.getElementById("a4-preview-viewport");
     var sheet = document.getElementById("print-area");
     if (!vp || !sheet) return;
     var availW = vp.clientWidth || document.documentElement.clientWidth || 794;
+    var targetH = sheet.offsetHeight;
     if (availW < 804) {
-      var sc = Math.max(0.35, (availW - 6) / 794);
+      var sc = Math.max(0.36, (availW - 4) / 794);
       sheet.style.margin = "0";
       sheet.style.transformOrigin = "top right";
       sheet.style.transform = "scale(" + sc.toFixed(4) + ")";
-      vp.style.height = Math.ceil(sheet.offsetHeight * sc + 12) + "px";
+      targetH = Math.ceil(sheet.offsetHeight * sc + 10);
+      vp.style.height = targetH + "px";
     } else {
       sheet.style.margin = "0 auto";
       sheet.style.transform = "none";
-      vp.style.height = "auto";
+      targetH = sheet.offsetHeight + 14;
+      vp.style.height = targetH + "px";
     }
+    try {
+      if (window.frameElement) {
+        window.frameElement.style.height = (targetH + 8) + "px";
+      }
+    } catch (e) {}
   }
-  window.addEventListener("resize", fitMobilePreview);
-  setTimeout(fitMobilePreview, 40);
-  setTimeout(fitMobilePreview, 280);
+  window.addEventListener("resize", fitPreviewAndIframe);
+  setTimeout(fitPreviewAndIframe, 40);
+  setTimeout(fitPreviewAndIframe, 260);
 })();
 </script>
 </body>
@@ -1121,6 +1139,8 @@ def _build_a4_shell(
         .replace("__SIG_COLS_HTML__", sig_cols_html)
         .replace("__SEAL_HTML__", seal_html)
     )
+
+
 
 
 
@@ -1326,198 +1346,174 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
     return True, doc_no, f"{action_kind} في الأرشيف الرسمي  {cloud_note}"
 
 
-def _render_via_existing_print_portal(html_doc: str) -> None:
-    toolbar_and_script = r'''
-<div class="no-print" style="max-width:794px;margin:4px auto 8px auto;direction:rtl;font-family:'Tajawal','Cairo',Arial,sans-serif;">
-  <button type="button" id="khSairPrintBtn" onclick="khafarSairPrintSameTab()"
-    style="width:100%;height:48px;border-radius:12px;border:2px solid #EAB308;cursor:pointer;
-    font-family:'Tajawal','Cairo',Arial,sans-serif;font-size:15.5px;font-weight:800;color:#FFFFFF;
-    background:linear-gradient(135deg,#064E3B 0%,#0E7A5B 100%);box-shadow:0 3px 10px rgba(6,78,59,0.22);">
-     طباعة الوثيقة الرسمية صفحة واحدة (A4) / حفظ PDF
-  </button>
-</div>
-<script>
-function khafarCollectLocalStyles() {
-  var NL = String.fromCharCode(10);
-  var out = [];
-  var nodes = document.querySelectorAll("style");
-  for (var i = 0; i < nodes.length; i++) {
-    out.push(nodes[i].textContent || "");
+def _render_instant_top_print_button(a4_html: str) -> None:
+    payload_json = json.dumps(a4_html, ensure_ascii=False)
+    btn_doc = r'''<!DOCTYPE html>
+<html dir="rtl" lang="ar"><head><meta charset="utf-8">
+<style>
+  html, body { margin: 0; padding: 2px; background: transparent; overflow: hidden; direction: rtl; font-family: 'Tajawal', 'Cairo', Arial, sans-serif; }
+  .p-btn {
+    width: 100%; height: 50px; border-radius: 12px; border: 2.5px solid #FACC15; cursor: pointer;
+    font-family: inherit; font-size: 16px; font-weight: 900; color: #FFFFFF;
+    background: linear-gradient(135deg, #059669 0%, #0E7A5B 100%);
+    box-shadow: 0 4px 12px rgba(5, 150, 105, 0.25);
+    display: flex; align-items: center; justify-content: center; gap: 8px;
   }
-  return out.join(NL);
-}
+  .p-btn:active { transform: scale(0.99); }
+</style></head><body>
+<button type="button" class="p-btn" onclick="khafarExecFullPageA4Print()">
+   طباعة الوثيقة الرسمية كاملة (A4) / حفظ PDF
+</button>
+<script>
+var RAW_A4_DOC = __PAYLOAD_JSON__;
 
-function khafarComputeSinglePageZoom(pdoc, rawSheetHtml, cssText) {
-  try {
-    var probe = pdoc.createElement("div");
-    probe.style.cssText = "position:fixed!important;left:-9999px!important;top:0!important;width:748px!important;visibility:hidden!important;pointer-events:none!important;background:#fff!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important;";
-    probe.innerHTML = "<style>" + cssText + "</style>" + rawSheetHtml;
-    var sh = probe.querySelector("#print-area") || probe.firstElementChild;
-    if (sh) {
-      sh.style.width = "748px";
-      sh.style.transform = "none";
-      sh.style.minHeight = "0";
-    }
-    pdoc.body.appendChild(probe);
-    var h = sh ? sh.offsetHeight : probe.offsetHeight;
-    probe.remove();
-    if (h > 1000) {
-      return Math.max(0.70, Math.min(0.99, 990 / h));
-    }
-  } catch (e) {}
-  return 1.0;
-}
-
-function khafarInstallTopPrintEngine(pdoc) {
-  if (pdoc.getElementById("khafar-sair-top-engine")) return;
-  var sc = pdoc.createElement("script");
-  sc.id = "khafar-sair-top-engine";
-  sc.textContent =
-    "window.__khafarTopExecPrint = function() {" +
-    "  try { window.focus(); window.print(); } catch(e) {}" +
-    "};" +
-    "window.addEventListener('afterprint', function() {" +
-    "  var m = document.getElementById('khafar-sair-print-mount');" +
-    "  if (m) m.style.display = 'none';" +
-    "});";
-  (pdoc.head || pdoc.body).appendChild(sc);
-}
-
-function khafarSairPrintSameTab() {
-  var NL = String.fromCharCode(10);
-  var area = document.getElementById("print-area");
-  if (!area) return;
-
-  var cleanClone = area.cloneNode(true);
-  cleanClone.style.transform = "none";
-  cleanClone.style.margin = "0";
-  cleanClone.style.width = "100%";
-  cleanClone.style.minHeight = "0";
-  var sheetHtml = cleanClone.outerHTML;
-  var localCss = khafarCollectLocalStyles();
-
-  // Primary: Same-Tab Top-Level window.parent Print (keeps Streamlit WebSocket 100% connected on Android, iOS & PC)
+function khafarPrepareTopPrintMount() {
   try {
     var pw = window.parent;
     var pdoc = pw && pw.document;
-    if (pdoc && pdoc.body && pdoc.head) {
-      khafarInstallTopPrintEngine(pdoc);
-      var zoomFactor = khafarComputeSinglePageZoom(pdoc, sheetHtml, localCss);
+    if (!pdoc || !pdoc.body || !pdoc.head) return false;
+    var NL = String.fromCharCode(10);
 
-      var oldStyle = pdoc.getElementById("khafar-sair-print-style");
-      if (oldStyle) oldStyle.remove();
-      var oldMount = pdoc.getElementById("khafar-sair-print-mount");
-      if (oldMount) oldMount.remove();
-
-      var scopedCss = localCss.replace(/\.a4-outer-sheet/g, "#khafar-sair-print-mount .a4-outer-sheet");
-      var stEl = pdoc.createElement("style");
-      stEl.id = "khafar-sair-print-style";
-      stEl.textContent =
-        "#khafar-sair-print-mount { display: none; }" + NL +
-        scopedCss + NL +
-        "@media print {" + NL +
-        "  @page { size: A4 portrait; margin: 5mm 6mm; }" + NL +
-        "  html, body {" + NL +
-        "    background: #FFFFFF !important;" + NL +
-        "    color: #111827 !important;" + NL +
-        "    margin: 0 !important;" + NL +
-        "    padding: 0 !important;" + NL +
-        "    width: 100% !important;" + NL +
-        "    height: auto !important;" + NL +
-        "    min-height: 0 !important;" + NL +
-        "    overflow: visible !important;" + NL +
-        "    -webkit-text-size-adjust: 100% !important;" + NL +
-        "    text-size-adjust: 100% !important;" + NL +
-        "  }" + NL +
-        "  html body > *:not(#khafar-sair-print-mount) {" + NL +
-        "    display: none !important;" + NL +
-        "    height: 0 !important;" + NL +
-        "    overflow: hidden !important;" + NL +
-        "  }" + NL +
-        "  html body > #khafar-sair-print-mount," + NL +
-        "  html body > #khafar-sair-print-mount * {" + NL +
-        "    visibility: visible !important;" + NL +
-        "    opacity: 1 !important;" + NL +
-        "  }" + NL +
-        "  html body > #khafar-sair-print-mount {" + NL +
-        "    display: block !important;" + NL +
-        "    position: static !important;" + NL +
-        "    width: 100% !important;" + NL +
-        "    height: auto !important;" + NL +
-        "    margin: 0 !important;" + NL +
-        "    padding: 0 !important;" + NL +
-        "    background: #FFFFFF !important;" + NL +
-        "    direction: rtl !important;" + NL +
-        "  }" + NL +
-        "  html body > #khafar-sair-print-mount .a4-outer-sheet {" + NL +
-        "    width: 100% !important;" + NL +
-        "    max-width: 100% !important;" + NL +
-        "    min-height: 0 !important;" + NL +
-        "    height: auto !important;" + NL +
-        "    margin: 0 !important;" + NL +
-        "    padding: 4.5mm 6.5mm !important;" + NL +
-        "    box-shadow: none !important;" + NL +
-        "    transform: none !important;" + NL +
-        "    zoom: " + zoomFactor.toFixed(3) + " !important;" + NL +
-        "    page-break-inside: avoid !important;" + NL +
-        "    break-inside: avoid !important;" + NL +
-        "    page-break-after: avoid !important;" + NL +
-        "    break-after: avoid !important;" + NL +
-        "  }" + NL +
-        "  html body > #khafar-sair-print-mount .no-print {" + NL +
-        "    display: none !important;" + NL +
-        "  }" + NL +
-        "}";
-      pdoc.head.appendChild(stEl);
-
-      var mount = pdoc.createElement("div");
-      mount.id = "khafar-sair-print-mount";
-      mount.setAttribute("dir", "rtl");
-      mount.innerHTML = sheetHtml;
-      pdoc.body.appendChild(mount);
-
-      if (typeof pw.__khafarTopExecPrint === "function") {
-        pw.__khafarTopExecPrint();
-      } else {
-        pw.focus();
-        pw.print();
-      }
-      return;
+    if (!pdoc.getElementById("khafar-sair-top-engine")) {
+      var eng = pdoc.createElement("script");
+      eng.id = "khafar-sair-top-engine";
+      eng.textContent =
+        "window.__khafarTopExecPrint = function(){ try{ window.focus(); window.print(); }catch(e){} };" +
+        "window.addEventListener('afterprint', function(){ var m=document.getElementById('khafar-sair-print-mount'); if(m) m.style.display='none'; });";
+      pdoc.head.appendChild(eng);
     }
-  } catch (e) {}
 
-  // Fallback only if cross-origin
-  var w = window.open("", "_blank");
-  if (w && w.document) {
-    var SC_END = "</" + "script>";
-    w.document.open();
-    w.document.write(
-      "<!DOCTYPE html><html lang='ar' dir='rtl'><head><meta charset='utf-8'><style>" +
-      localCss +
-      "@media print{@page{size:A4 portrait;margin:5mm 6mm;}.a4-outer-sheet{width:100%!important;min-height:0!important;margin:0!important;box-shadow:none!important;transform:none!important;}}" +
-      "</style></head><body>" + sheetHtml +
-      "<script>setTimeout(function(){window.focus();window.print();},250);" + SC_END +
-      "</body></html>"
-    );
-    w.document.close();
+    var parser = new DOMParser();
+    var parsed = parser.parseFromString(RAW_A4_DOC, "text/html");
+    var area = parsed.getElementById("print-area");
+    if (!area) return false;
+
+    var baseCssParts = [];
+    var stList = parsed.querySelectorAll("style");
+    for (var i = 0; i < stList.length; i++) {
+      baseCssParts.push(stList[i].textContent || "");
+    }
+    var baseCss = baseCssParts.join(NL).replace(/\.a4-outer-sheet/g, "#khafar-sair-print-mount .a4-outer-sheet");
+
+    // Measure natural height-to-width ratio at canonical 794px width to guard against multi-page overflow
+    var probe = pdoc.createElement("div");
+    probe.style.cssText = "position:fixed!important;left:-9999px!important;top:0!important;width:794px!important;visibility:hidden!important;pointer-events:none!important;";
+    probe.innerHTML = "<style>" + baseCssParts.join(NL) + "</style>" + area.outerHTML;
+    var pSheet = probe.querySelector("#print-area");
+    if (pSheet) {
+      pSheet.style.minHeight = "0";
+      pSheet.style.height = "auto";
+      pSheet.style.width = "794px";
+    }
+    pdoc.body.appendChild(probe);
+    var natH = pSheet ? pSheet.offsetHeight : 900;
+    probe.remove();
+
+    var natRatio = natH / 794.0;
+    var zoomVal = 1.0;
+    var minHeightVw = "137.5vw";
+    if (natRatio > 1.38) {
+      zoomVal = Math.max(0.70, 1.36 / natRatio);
+      minHeightVw = "0";
+    }
+
+    var oldStyle = pdoc.getElementById("khafar-sair-print-style");
+    if (oldStyle) oldStyle.remove();
+    var oldMount = pdoc.getElementById("khafar-sair-print-mount");
+    if (oldMount) oldMount.remove();
+
+    // vw-proportional @media print CSS guarantees identical 95% FULL A4 PAGE (1/1) across Android (980px), Desktop (740px), and iPhone (680px)!
+    var stEl = pdoc.createElement("style");
+    stEl.id = "khafar-sair-print-style";
+    stEl.textContent =
+      "#khafar-sair-print-mount { display: none; }" + NL +
+      baseCss + NL +
+      "@media print {" + NL +
+      "  @page { size: A4 portrait; margin: 6mm 7mm; }" + NL +
+      "  html, body {" + NL +
+      "    background: #FFFFFF !important; color: #111827 !important;" + NL +
+      "    margin: 0 !important; padding: 0 !important; width: 100% !important;" + NL +
+      "    height: auto !important; min-height: 0 !important; overflow: visible !important;" + NL +
+      "    -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important;" + NL +
+      "  }" + NL +
+      "  html body > *:not(#khafar-sair-print-mount) {" + NL +
+      "    display: none !important; height: 0 !important; overflow: hidden !important;" + NL +
+      "  }" + NL +
+      "  html body > #khafar-sair-print-mount, html body > #khafar-sair-print-mount * {" + NL +
+      "    visibility: visible !important; opacity: 1 !important;" + NL +
+      "  }" + NL +
+      "  html body > #khafar-sair-print-mount {" + NL +
+      "    display: block !important; position: static !important; width: 100% !important;" + NL +
+      "    margin: 0 !important; padding: 0 !important; background: #FFFFFF !important; direction: rtl !important;" + NL +
+      "  }" + NL +
+      "  html body > #khafar-sair-print-mount .a4-outer-sheet {" + NL +
+      "    width: 100% !important; max-width: 100% !important;" + NL +
+      "    min-height: " + minHeightVw + " !important;" + NL +
+      "    margin: 0 !important; padding: 2.3vw 2.9vw !important;" + NL +
+      "    border: 0.32vw solid #064E3B !important; outline: 0.16vw solid #D4AF37 !important; outline-offset: -0.75vw !important;" + NL +
+      "    box-shadow: none !important; transform: none !important;" + NL +
+      "    display: flex !important; flex-direction: column !important; justify-content: space-between !important;" + NL +
+      "    zoom: " + zoomVal.toFixed(3) + " !important;" + NL +
+      "    page-break-inside: avoid !important; break-inside: avoid !important;" + NL +
+      "    page-break-after: avoid !important; break-after: avoid !important;" + NL +
+      "  }" + NL +
+      "  html body > #khafar-sair-print-mount .hdr-tbl { border-bottom-width: 0.3vw !important; margin-bottom: 1.2vw !important; padding-bottom: 0.7vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .hdr-right { font-size: 1.72vw !important; line-height: 1.5 !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .hdr-left { font-size: 1.62vw !important; line-height: 1.55 !important; padding-right: 2vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .a4-logo-img { width: 8.0vw !important; height: 8.0vw !important; margin-bottom: 0.5vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .doc-badge { font-size: 1.95vw !important; padding: 0.55vw 1.8vw !important; border-radius: 0.9vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .doc-sub { font-size: 1.48vw !important; margin-top: 0.35vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .intro-block { font-size: 1.74vw !important; line-height: 1.64 !important; margin: 0.6vw 0 1.2vw 0 !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .intro-rec { font-size: 1.9vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .closing-line { font-size: 1.74vw !important; margin-top: 1.2vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .sec-title { font-size: 1.76vw !important; padding: 0.7vw 1.4vw !important; margin: 1.2vw 0 0.8vw 0 !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .grid-tbl { font-size: 1.66vw !important; margin-bottom: 0.9vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .grid-tbl th { font-size: 1.70vw !important; padding: 0.78vw 1.2vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .grid-tbl td { font-size: 1.65vw !important; padding: 0.68vw 1.2vw !important; line-height: 1.38 !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .note-box { font-size: 1.72vw !important; line-height: 1.8 !important; padding: 1.2vw 1.5vw !important; margin-bottom: 1vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .sig-tbl { margin-top: 1.2vw !important; padding-top: 0.8vw !important; border-top-width: 0.25vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .sig-role-txt { font-size: 1.72vw !important; margin-bottom: 0.35vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .sig-person-txt { font-size: 1.66vw !important; margin-bottom: 0.35vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .sig-extra-txt { font-size: 1.42vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .sig-line-txt { font-size: 1.55vw !important; margin-top: 2vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .sig-img { max-height: 6.8vw !important; max-width: 24vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .fp-img { width: 4.8vw !important; height: 5.6vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .sig-badge-txt { font-size: 1.28vw !important; }" + NL +
+      "  html body > #khafar-sair-print-mount .seal-bar { font-size: 1.32vw !important; padding: 0.6vw 1.3vw !important; margin-top: 0.9vw !important; }" + NL +
+      "}";
+    pdoc.head.appendChild(stEl);
+
+    var mount = pdoc.createElement("div");
+    mount.id = "khafar-sair-print-mount";
+    mount.setAttribute("dir", "rtl");
+    mount.innerHTML = area.outerHTML;
+    pdoc.body.appendChild(mount);
+    return true;
+  } catch (e) {
+    return false;
   }
 }
-</script>
-'''
-    doc_with_btn = (
-        html_doc.replace("<body>", "<body>\n" + toolbar_and_script, 1)
-        if "<body>" in html_doc
-        else (toolbar_and_script + html_doc)
-    )
-    components.html(doc_with_btn, height=700, scrolling=True)
+
+function khafarExecFullPageA4Print() {
+  if (khafarPrepareTopPrintMount()) {
+    var pw = window.parent;
+    if (typeof pw.__khafarTopExecPrint === "function") {
+      pw.__khafarTopExecPrint();
+    } else {
+      pw.focus();
+      pw.print();
+    }
+  }
+}
+
+setTimeout(khafarPrepareTopPrintMount, 80);
+</script></body></html>'''.replace("__PAYLOAD_JSON__", payload_json)
+    components.html(btn_doc, height=58, scrolling=False)
 
 
-
-
-
-
-
-
+def _render_via_existing_print_portal(html_doc: str) -> None:
+    # scrolling=False + self-sizing script prevents ANY inner-iframe scroll trap on mobile!
+    components.html(html_doc, height=560, scrolling=False)
 
 
 def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: dict | None) -> None:
@@ -1534,13 +1530,16 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
     st.markdown(
         '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
         'border-radius:14px;padding:10px 16px;margin:12px 0 8px 0;color:#FFFFFF;">'
-        '<div style="font-size:15.5px;font-weight:800;color:#FACC15;"> الحفظ والرفع للأرشيف الرسمي والطباعة (A4)</div>'
-        '<div style="font-size:12.5px;color:#FFFFFF;">يرفع هذا المحضر مع التوقيع والنسخة المطبوعة مباشرة إلى تبويب ( الأرشيف) العام والخزنة السحابية.</div>'
+        '<div style="font-size:15.5px;font-weight:800;color:#FACC15;"> الطباعة الرسمية الفورية (صفحة A4 كاملة) والرفع للأرشيف</div>'
+        '<div style="font-size:12.5px;color:#FFFFFF;">اضغط زر الطباعة أدناه لطباعة الوثيقة أو حفظها كملف PDF بملء صفحة A4 رسمية واحدة، أو ارفعها للأرشيف العام.</div>'
         "</div>",
         unsafe_allow_html=True,
     )
 
-    ab1, ab2 = st.columns([2.3, 1.0])
+    # 1-Tap Instant Print Button right under the user's thumb (zero scrolling down needed!)
+    _render_instant_top_print_button(a4_html)
+
+    ab1, ab2 = st.columns([2.2, 1.0])
     with ab1:
         if st.button(
             f" اعتماد ورفع للأرشيف الرسمي والسحابة ({ref_no})",
@@ -1551,7 +1550,7 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
             try:
                 ok, saved_no, status_note = _archive_sair_to_official_vault(doc_pack, a4_html, sig_blocks, seal_info)
                 if ok:
-                    st.session_state[flash_key] = f" تم اعتماد الوثيقة ({saved_no}) بنجاح ({status_note})  ستجدها الآن في تبويب  الأرشيف أعلى المنظومة."
+                    st.session_state[flash_key] = f" تم اعتماد الوثيقة ({saved_no}) بنجاح ({status_note})  ستجدها في تبويب  الأرشيف."
                     st.rerun()
             except Exception as exc:
                 st.error(f" تعذر الحفظ في الأرشيف: {exc}")
@@ -1560,8 +1559,10 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
             _reset_sair_draft(form_id, prefix)
             st.rerun()
 
-    st.markdown("####  المعاينة الرسمية والطباعة (A4  آيفون  أندرويد  كمبيوتر)")
-    _render_via_existing_print_portal(a4_html)
+    with st.expander(" معاينة شكل الورقة الرسمية (A4) قبل الطباعة", expanded=True):
+        _render_via_existing_print_portal(a4_html)
+
+
 
 
 
@@ -1599,29 +1600,29 @@ def build_takmeel_a4_html(
         rows_html += (
             "<tr>"
             f'<td style="width:7%;text-align:center;font-weight:800;">{html.escape(ar_num)}</td>'
-            f'<td style="width:77%;">{html.escape(lbl)}</td>'
-            f'<td style="width:16%;text-align:center;font-size:11.2px;{cnt_style}">{c_int}</td>'
+            f'<td style="width:76%;">{html.escape(lbl)}</td>'
+            f'<td style="width:17%;text-align:center;{cnt_style}">{c_int}</td>'
             "</tr>"
         )
     rows_html += (
-        "<tr>"
-        '<td colspan="2" style="background:#064E3B!important;color:#FFFFFF!important;-webkit-text-fill-color:#FFFFFF!important;font-weight:900;text-align:center;font-size:11.5px;padding:3px 6px;">'
+        '<tr class="total-row">'
+        '<td colspan="2" style="background:#064E3B!important;color:#FFFFFF!important;-webkit-text-fill-color:#FFFFFF!important;font-weight:900;text-align:center;">'
         "مجموع المخالفات المضبوطة"
         "</td>"
-        f'<td style="background:#FEF9C3!important;color:#064E3B!important;-webkit-text-fill-color:#064E3B!important;font-weight:900;text-align:center;font-size:11.8px;border:1.5px solid #064E3B;white-space:nowrap;">{total} مخالفة</td>'
+        f'<td style="background:#FEF9C3!important;color:#064E3B!important;-webkit-text-fill-color:#064E3B!important;font-weight:900;text-align:center;border:1.5px solid #064E3B;white-space:nowrap;">{total} مخالفة</td>'
         "</tr>"
     )
 
     body = (
-        '<div style="margin:2px 0 3px 0;font-size:11.3px;line-height:1.42;font-weight:700;color:#111827;">'
-        f'<div style="font-size:12px;font-weight:900;color:#064E3B;">{html.escape(recipient)} &nbsp;&nbsp; حفظه الله</div>'
+        '<div class="intro-block">'
+        f'<div class="intro-rec">{html.escape(recipient)} &nbsp;&nbsp; حفظه الله</div>'
         "<div>السلام عليكم ورحمة الله وبركاته،،،</div>"
         f"<div>{html.escape(intro_line)}، بالموقع: (<b>{html.escape(location)}</b>) بتاريخ (<b>{html.escape(_clean_hijri_str(hijri_date))} هـ</b>)، وفق البيان الآتي:</div>"
         "</div>"
         '<table class="grid-tbl">'
-        '<thead><tr><th style="width:7%;text-align:center;">م</th><th>نوع المخالفة المرورية</th><th style="width:16%;text-align:center;">العدد المضبوط</th></tr></thead>'
+        '<thead><tr><th style="width:7%;text-align:center;">م</th><th>نوع المخالفة المرورية</th><th style="width:17%;text-align:center;">العدد المضبوط</th></tr></thead>'
         f"<tbody>{rows_html}</tbody></table>"
-        '<div style="margin-top:2px;font-size:11px;font-weight:800;text-align:center;color:#064E3B;">'
+        '<div class="closing-line">'
         "آمل العلم والإحاطة، ولسعادتكم تحياتي وتقديري،،،"
         "</div>"
     )
@@ -1639,6 +1640,8 @@ def build_takmeel_a4_html(
         sig_blocks=sig_blocks,
         seal_info=seal_info,
     )
+
+
 
 
 
@@ -2455,12 +2458,11 @@ def render_sair_suite(orig_fn, *args, **kwargs):
     except Exception:
         pass
 
-    st.session_state["_kh_sair_rendered_seq"] = int(st.session_state.get("_kh_run_seq", 0))
     runtime_sair_keys: dict[str, object] = {}
     for _sk, _sv in list(st.session_state.items()):
         if _sk.startswith(("_sff_", "_kh_")):
             continue
-        if isinstance(_sv, str) and len(_sv) < 40 and ("السير" in _sv or _sv.strip().lower() == "sair"):
+        if isinstance(_sv, str) and len(_sv) < 45 and ("السير" in _sv or _sv.strip().lower() == "sair"):
             runtime_sair_keys[_sk] = _sv
     if runtime_sair_keys:
         try:
@@ -2482,16 +2484,37 @@ def render_sair_suite(orig_fn, *args, **kwargs):
     if cur_tool not in {k for k, _lbl in SAIR_TOOLS}:
         cur_tool = "takmeel_v"
 
-    try:
-        if st.query_params.get("kh_sair") != "1":
-            st.query_params["kh_sair"] = "1"
-        if st.query_params.get("kh_tool") != cur_tool:
-            st.query_params["kh_tool"] = cur_tool
-    except Exception:
-        pass
+    # Client-side persistence sync (zero Streamlit query_params server rerun!)
+    components.html(
+        f"""<!DOCTYPE html><html><body><script>
+        (function(){{
+          try {{
+            var pw = window.parent;
+            if (pw && pw.frameElement === null || pw) {{
+              pw.sessionStorage.setItem('kh_sair_active', '1');
+              pw.sessionStorage.setItem('kh_sair_tool', {json.dumps(cur_tool)});
+              var u = new URL(pw.location.href);
+              if (u.searchParams.get('kh_sair') !== '1' || u.searchParams.get('kh_tool') !== {json.dumps(cur_tool)}) {{
+                u.searchParams.set('kh_sair', '1');
+                u.searchParams.set('kh_tool', {json.dumps(cur_tool)});
+                pw.history.replaceState({{}}, '', u.toString());
+              }}
+            }}
+            var fe = window.frameElement;
+            if (fe) {{
+              fe.style.cssText = 'position:fixed!important;width:0!important;height:0!important;border:0!important;opacity:0!important;pointer-events:none!important;';
+              var wr = fe.closest('[data-testid="stElementContainer"], .element-container');
+              if (wr) wr.style.cssText = 'position:fixed!important;top:-9999px!important;width:0!important;height:0!important;margin:0!important;padding:0!important;overflow:hidden!important;';
+            }}
+          }} catch(e) {{}}
+        }})();
+        </script></body></html>""",
+        height=0,
+        scrolling=False,
+    )
 
     st.markdown(
-        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
+        '<div id="kh-sair-suite-active-marker" style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
         'border-radius:14px;padding:10px 14px;margin-bottom:10px;color:#FFFFFF;">'
         '<div style="font-size:16px;font-weight:800;color:#FACC15;"> منظومة أعمال ومحاضر قسم السير الميدانية  مرور محافظة العارضة</div>'
         '<div style="font-size:12.5px;color:#FFFFFF;">اختر التكميل أو المحضر المطلوب لتجهيز رسالة الواتساب والتوقيع الإلكتروني والطباعة الرسمية:</div>'
@@ -2510,11 +2533,6 @@ def render_sair_suite(orig_fn, *args, **kwargs):
                     use_container_width=True,
                 ):
                     st.session_state["_sff_active_tool"] = t_key
-                    try:
-                        st.query_params["kh_sair"] = "1"
-                        st.query_params["kh_tool"] = t_key
-                    except Exception:
-                        pass
                     st.rerun()
 
     saved_logs = _load_recent_sair_logs(15)
@@ -2541,6 +2559,8 @@ def render_sair_suite(orig_fn, *args, **kwargs):
     else:
         _render_extra_field_report_ui(cur_tool, def_name, def_rank, def_id, def_hijri)
     return None
+
+
 
 
 
