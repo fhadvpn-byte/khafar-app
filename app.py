@@ -53,6 +53,13 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="collapsed",
 )
+
+# === KHAFAR_WHITE_GREEN_GOLD_THEME ===
+try:
+    import khafar_theme as _khafar_theme
+    _khafar_theme.apply_theme()
+except Exception:
+    pass
 from sig_pad_component import sig_pad
 from mobile_uploader import khafar_file_uploader
 import khafar_stats
