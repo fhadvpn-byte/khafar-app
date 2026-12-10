@@ -691,3 +691,69 @@ def render_vault_status_badge(*, key_prefix: str = "vault") -> None:
 
 def cached_boot_vault(db_path: str | None = None) -> dict:
     return restore_vault_if_needed(str(db_path or get_unified_db_path()))
+
+# === KHAFAR_LOAD_REDUCTION_PROCESS_CACHE ===
+_KH_PROCESS_MERGED_DBS: set[str] = set()
+_KH_PROCESS_RESTORED_DBS: dict[str, dict] = {}
+_KH_PROCESS_VACUUMED_DBS: set[str] = set()
+
+
+def _kh_compact_sqlite_once_if_bloated(db_file) -> None:
+    key = str(db_file)
+    if key in _KH_PROCESS_VACUUMED_DBS:
+        return
+    _KH_PROCESS_VACUUMED_DBS.add(key)
+    try:
+        import os as _os, sqlite3 as _sq
+        if not _os.path.exists(key) or _os.path.getsize(key) < 2 * 1024 * 1024:
+            return
+        _c = _sq.connect(key, timeout=10)
+        _fp = int(_c.execute("PRAGMA freelist_count").fetchone()[0])
+        _ps = int(_c.execute("PRAGMA page_size").fetchone()[0])
+        if (_fp * _ps) > (2 * 1024 * 1024):
+            _c.isolation_level = None
+            _c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            _c.execute("VACUUM")
+        _c.isolation_level = None
+        _c.execute("PRAGMA optimize")
+        _c.close()
+    except Exception:
+        pass
+
+
+if "merge_legacy_databases_into" in globals():
+    _orig_merge_legacy_dbs = merge_legacy_databases_into
+
+    def merge_legacy_databases_into(target_db_path, *args, **kwargs):
+        _k = str(target_db_path)
+        try:
+            import os as _os
+            if _k in _KH_PROCESS_MERGED_DBS and _os.path.exists(_k) and _os.path.getsize(_k) > 4096:
+                return {"cached": True, "merged": 0}
+        except Exception:
+            pass
+        _res = _orig_merge_legacy_dbs(target_db_path, *args, **kwargs)
+        _KH_PROCESS_MERGED_DBS.add(_k)
+        _kh_compact_sqlite_once_if_bloated(target_db_path)
+        return _res
+
+
+if "restore_vault_if_needed" in globals():
+    _orig_restore_vault = restore_vault_if_needed
+
+    def restore_vault_if_needed(target_db_path, *args, **kwargs):
+        _k = str(target_db_path)
+        try:
+            import os as _os
+            if not kwargs.get("force") and _k in _KH_PROCESS_RESTORED_DBS and _os.path.exists(_k) and _os.path.getsize(_k) > 4096:
+                return _KH_PROCESS_RESTORED_DBS[_k]
+        except Exception:
+            pass
+        _res = _orig_restore_vault(target_db_path, *args, **kwargs)
+        if isinstance(_res, dict):
+            _KH_PROCESS_RESTORED_DBS[_k] = _res
+        else:
+            _KH_PROCESS_RESTORED_DBS[_k] = {"ok": True}
+        _kh_compact_sqlite_once_if_bloated(target_db_path)
+        return _res
+# === END_KHAFAR_LOAD_REDUCTION_PROCESS_CACHE ===

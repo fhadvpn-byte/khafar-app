@@ -11423,7 +11423,7 @@ st.html(
     <span class="status-chip gold">🧬 {html.escape(scanner_short)}</span>
     <span class="status-chip gps" id="khafar-gps-chip">{html.escape(gps_chip_text)}</span>
     {gps_maps_html}
-    <button type="button" class="gps-locate-btn" id="khafar-gps-btn">📍 تحديث موقعي</button>
+    <button type="button" class="gps-locate-btn" id="khafar-gps-btn" onpointerdown="window.__khManualGps=1" onclick="window.__khManualGps=1">📍 تحديث موقعي</button>
     <span class="status-chip time">{now_ksa.strftime('%Y/%m/%d %H:%M')}</span>
 </div>
 <script>
@@ -11468,6 +11468,7 @@ st.html(
       u.searchParams.set("gps_ts", String(Date.now()));
       u.searchParams.delete("gps_auto_done");
       /* KHAFAR_P1_GPS_NAV_KEEP */ var _kss = (window.parent && window.parent.sessionStorage) ? window.parent.sessionStorage : window.sessionStorage; if (_kss && _kss.getItem("kh_nav")) u.searchParams.set("kh_nav", _kss.getItem("kh_nav")); if (_kss && _kss.getItem("kh_cat")) u.searchParams.set("kh_cat", _kss.getItem("kh_cat")); if (_kss && _kss.getItem("kh_tool")) u.searchParams.set("kh_tool", _kss.getItem("kh_tool")); if (_kss && _kss.getItem("kh_form")) u.searchParams.set("kh_form", _kss.getItem("kh_form"));
+      /* KHAFAR_ABORT_AUTO_GPS_IF_BUSY */ if (!window.__khManualGps && window.parent && window.parent.__khOfficerWorking) return;
       root.location.assign(u.toString());
     }} catch (err) {{
       var u2 = new URL(window.location.href);
@@ -11476,6 +11477,7 @@ st.html(
       u2.searchParams.set("gps_ts", String(Date.now()));
       u2.searchParams.delete("gps_auto_done");
       /* KHAFAR_P1_GPS_NAV_KEEP */ var _kss = (window.parent && window.parent.sessionStorage) ? window.parent.sessionStorage : window.sessionStorage; if (_kss && _kss.getItem("kh_nav")) u2.searchParams.set("kh_nav", _kss.getItem("kh_nav")); if (_kss && _kss.getItem("kh_cat")) u2.searchParams.set("kh_cat", _kss.getItem("kh_cat")); if (_kss && _kss.getItem("kh_tool")) u2.searchParams.set("kh_tool", _kss.getItem("kh_tool")); if (_kss && _kss.getItem("kh_form")) u2.searchParams.set("kh_form", _kss.getItem("kh_form"));
+      /* KHAFAR_ABORT_AUTO_GPS_IF_BUSY */ if (!window.__khManualGps && window.parent && window.parent.__khOfficerWorking) return;
       window.location.assign(u2.toString());
     }}
   }}
@@ -11492,12 +11494,14 @@ st.html(
       u.searchParams.delete("gps_lat");
       u.searchParams.delete("gps_lon");
       /* KHAFAR_P1_GPS_NAV_KEEP */ var _kss = (window.parent && window.parent.sessionStorage) ? window.parent.sessionStorage : window.sessionStorage; if (_kss && _kss.getItem("kh_nav")) u.searchParams.set("kh_nav", _kss.getItem("kh_nav")); if (_kss && _kss.getItem("kh_cat")) u.searchParams.set("kh_cat", _kss.getItem("kh_cat")); if (_kss && _kss.getItem("kh_tool")) u.searchParams.set("kh_tool", _kss.getItem("kh_tool")); if (_kss && _kss.getItem("kh_form")) u.searchParams.set("kh_form", _kss.getItem("kh_form"));
+      /* KHAFAR_ABORT_AUTO_GPS_IF_BUSY */ if (!window.__khManualGps && window.parent && window.parent.__khOfficerWorking) return;
       root.location.assign(u.toString());
     }} catch (err) {{
       try {{
         var u2 = new URL(window.location.href);
         u2.searchParams.set("gps_auto_done", "1");
         /* KHAFAR_P1_GPS_NAV_KEEP */ var _kss = (window.parent && window.parent.sessionStorage) ? window.parent.sessionStorage : window.sessionStorage; if (_kss && _kss.getItem("kh_nav")) u2.searchParams.set("kh_nav", _kss.getItem("kh_nav")); if (_kss && _kss.getItem("kh_cat")) u2.searchParams.set("kh_cat", _kss.getItem("kh_cat")); if (_kss && _kss.getItem("kh_tool")) u2.searchParams.set("kh_tool", _kss.getItem("kh_tool")); if (_kss && _kss.getItem("kh_form")) u2.searchParams.set("kh_form", _kss.getItem("kh_form"));
+        /* KHAFAR_ABORT_AUTO_GPS_IF_BUSY */ if (!window.__khManualGps && window.parent && window.parent.__khOfficerWorking) return;
         window.location.assign(u2.toString());
       }} catch (e2) {{}}
     }}

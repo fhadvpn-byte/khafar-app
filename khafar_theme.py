@@ -426,6 +426,7 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
     var touched = [];
     for (var i = 0; i < cands.length; i++) {
       var node = cands[i];
+      if (node.tagName === 'DIV' && node.children && node.children.length > 5) continue;
       if (node.closest && node.closest('#khafar-sair-print-mount, [data-baseweb="select"], [data-baseweb="popover"], ul[role="listbox"]')) continue;
       var txt = (node.textContent || '').replace(/\s+/g, ' ').trim();
       if (countMatches(txt) !== 1) continue;
@@ -537,11 +538,21 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
         timer = setTimeout(function() {
           timer = null;
           fixCategoryCards(pdoc);
-        }, 150);
+        }, 320);
       });
       obs.observe(pdoc.body, { childList: true, subtree: true });
       pw.__khCatObs = obs;
 
+      if (!pw.__khWorkLockInstalled) {
+        pw.__khWorkLockInstalled = true;
+        var markBusy = function(ev) {
+          var tEl = ev && ev.target;
+          if (tEl && tEl.id === 'khafar-gps-btn') return;
+          pw.__khOfficerWorking = true;
+        };
+        pdoc.addEventListener('pointerdown', markBusy, { capture: true, passive: true });
+        pdoc.addEventListener('keydown', markBusy, { capture: true, passive: true });
+      }
       if (!pw.__khNavTrackerP1Installed) {
         pw.__khNavTrackerP1Installed = true;
         pdoc.addEventListener('click', function(ev) {
