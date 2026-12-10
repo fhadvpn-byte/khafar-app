@@ -11350,15 +11350,7 @@ if "welcome_splash_shown" not in st.session_state:
         else "<span style='font-size:34px;line-height:1;'>🛡️</span>"
     )
     st.markdown(
-        f"""
-<div class="khafar-welcome-splash" aria-hidden="true">
-  <div class="khafar-splash-scan"></div>
-  <div class="khafar-splash-glow">{_splash_img}</div>
-  <p class="khafar-splash-title">منظومة ميدان الخفر الرقمية — قسم مرور العارضة</p>
-  <p class="khafar-splash-sub">توثيق الجلسة الميدانية المشفرة...</p>
-  <div class="khafar-splash-bar"><span></span></div>
-</div>
-""",
+        __import__("khafar_luxury_splash").build_luxury_splash_html(_splash_img),
         unsafe_allow_html=True,
     )
 
