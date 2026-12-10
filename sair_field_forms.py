@@ -399,8 +399,8 @@ def render_accidents_style_signatures_section(
         extra_line = str(sg.get("extra_line") or "").strip()
         role_save_tag = str(sg.get("save_tag") or f"role_{idx}")
 
-        ord_lbl = ordinals[idx] if idx < len(ordinals) else f"طرف ({idx + 1})"
-        st.markdown(f"#### {ord_lbl}: بصمة / توقيع  {role_title} ({person_line or 'غير محدد'})")
+        hdr_prefix = f"{ordinals[idx]}: " if len(signatories) > 1 and idx < len(ordinals) else " "
+        st.markdown(f"#### {hdr_prefix}بصمة / توقيع  {role_title} ({person_line or 'غير محدد'})")
 
         col_opt, col_pad = st.columns([1.05, 1.75])
         with col_opt:
@@ -668,20 +668,35 @@ def _build_a4_shell(
         )
 
     sig_cols_html = ""
-    col_w = f"{100 // max(1, len(sig_blocks))}%"
-    for blk in sig_blocks:
-        role_lbl = blk[0]
-        person_line = blk[1]
+    if len(sig_blocks) == 1:
+        blk = sig_blocks[0]
+        role_lbl, person_line = blk[0], blk[1]
         extra_line = blk[2] if len(blk) > 2 else ""
         s_meta = blk[3] if len(blk) > 3 else None
-        sig_cols_html += (
-            f'<td style="width:{col_w};text-align:center;vertical-align:top;padding:4px 8px;border:none;">'
-            f'<div style="font-weight:800;color:#064E3B;font-size:12.2px;margin-bottom:2px;">{html.escape(role_lbl)}</div>'
-            f'<div style="font-weight:700;color:#111827;font-size:11.8px;margin-bottom:2px;">{html.escape(person_line)}</div>'
+        sig_cols_html = (
+            '<td style="width:58%;border:none;"></td>'
+            '<td style="width:42%;text-align:center;vertical-align:top;padding:4px 8px;border:none;">'
+            f'<div style="font-weight:800;color:#064E3B;font-size:12.4px;margin-bottom:2px;">{html.escape(role_lbl)}</div>'
+            f'<div style="font-weight:700;color:#111827;font-size:12px;margin-bottom:2px;">{html.escape(person_line)}</div>'
             + (f'<div style="font-size:10.5px;color:#374151;margin-bottom:2px;">{html.escape(extra_line)}</div>' if extra_line else "")
             + _render_sig_cell_inner_html(s_meta)
             + "</td>"
         )
+    else:
+        col_w = f"{100 // max(1, len(sig_blocks))}%"
+        for blk in sig_blocks:
+            role_lbl = blk[0]
+            person_line = blk[1]
+            extra_line = blk[2] if len(blk) > 2 else ""
+            s_meta = blk[3] if len(blk) > 3 else None
+            sig_cols_html += (
+                f'<td style="width:{col_w};text-align:center;vertical-align:top;padding:4px 8px;border:none;">'
+                f'<div style="font-weight:800;color:#064E3B;font-size:12.2px;margin-bottom:2px;">{html.escape(role_lbl)}</div>'
+                f'<div style="font-weight:700;color:#111827;font-size:11.8px;margin-bottom:2px;">{html.escape(person_line)}</div>'
+                + (f'<div style="font-size:10.5px;color:#374151;margin-bottom:2px;">{html.escape(extra_line)}</div>' if extra_line else "")
+                + _render_sig_cell_inner_html(s_meta)
+                + "</td>"
+            )
 
     seal_html = ""
     if isinstance(seal_info, dict) and seal_info.get("code"):
@@ -915,33 +930,67 @@ def _build_a4_shell(
 
 
 def _render_via_existing_print_portal(html_doc: str) -> None:
-    # Uses the app's existing khafar_print_portal without modifying a single line of it
-    portal_fn = None
-    for mod_name in ("khafar_print_portal", "sair", "__main__"):
-        mod = sys.modules.get(mod_name)
-        if mod is None and mod_name == "khafar_print_portal":
-            try:
-                import khafar_print_portal as mod  # type: ignore
-            except Exception:
-                mod = None
-        if mod is not None:
-            cand = getattr(mod, "inject_print_portal", None)
-            if callable(cand):
-                portal_fn = cand
-                break
+    toolbar_block = (
+        '<div class="no-print" style="max-width:210mm;margin:4px auto 8px auto;display:flex;gap:10px;flex-wrap:wrap;direction:rtl;">'
+        '<button type="button" onclick="khafarSmartPrint(false)" '
+        'style="flex:2;min-width:220px;height:46px;border-radius:12px;border:2px solid #EAB308;cursor:pointer;'
+        'font-family:Tajawal,Cairo,Arial,sans-serif;font-size:15px;font-weight:800;color:#FFFFFF;'
+        'background:linear-gradient(135deg,#064E3B 0%,#0E7A5B 100%);box-shadow:0 3px 10px rgba(6,78,59,0.20);">'
+        ' طباعة الوثيقة الرسمية (A4) / حفظ PDF</button>'
+        '<button type="button" onclick="khafarSmartPrint(true)" '
+        'style="flex:1;min-width:180px;height:46px;border-radius:12px;border:2px solid #EAB308;cursor:pointer;'
+        'font-family:Tajawal,Cairo,Arial,sans-serif;font-size:13.5px;font-weight:800;color:#FFFFFF;'
+        'background:linear-gradient(135deg,#0B5D46 0%,#15803D 100%);box-shadow:0 3px 10px rgba(6,78,59,0.16);">'
+        ' نافذة طباعة للآيفون والجوال</button>'
+        '</div>'
+        '<script>'
+        'function khafarOpenPopupPrint(){'
+        '  var fullHtml = document.documentElement.outerHTML;'
+        '  var w = window.open("", "_blank");'
+        '  if(w && w.document){'
+        '    w.document.open();'
+        '    w.document.write(fullHtml);'
+        '    w.document.close();'
+        '    setTimeout(function(){ try{ w.focus(); w.print(); }catch(e){} }, 350);'
+        '    return true;'
+        '  }'
+        '  return false;'
+        '}'
+        'function khafarSmartPrint(forcePopup){'
+        '  if(forcePopup){ if(!khafarOpenPopupPrint()){ window.focus(); window.print(); } return; }'
+        '  try{'
+        '    var pdoc = window.parent && window.parent.document;'
+        '    if(pdoc && pdoc.body){'
+        '      var oldM = pdoc.getElementById("khafar-sair-print-mount");'
+        '      if(oldM) oldM.remove();'
+        '      var oldS = pdoc.getElementById("khafar-sair-print-style");'
+        '      if(oldS) oldS.remove();'
+        '      var stEl = pdoc.createElement("style");'
+        '      stEl.id = "khafar-sair-print-style";'
+        '      var localStyles = Array.from(document.querySelectorAll("style")).map(function(s){return s.innerHTML;}).join("\\n");'
+        '      stEl.innerHTML = "#khafar-sair-print-mount{display:none;}" + localStyles + '
+        '        "\\n@media print { body > *:not(#khafar-sair-print-mount){display:none!important;} '
+        '        html,body{background:#FFFFFF!important;margin:0!important;padding:0!important;height:auto!important;overflow:visible!important;} '
+        '        #khafar-sair-print-mount{display:block!important;width:100%!important;margin:0!important;padding:0!important;} '
+        '        #khafar-sair-print-mount .no-print{display:none!important;} }";'
+        '      pdoc.head.appendChild(stEl);'
+        '      var mount = pdoc.createElement("div");'
+        '      mount.id = "khafar-sair-print-mount";'
+        '      var area = document.getElementById("print-area");'
+        '      mount.innerHTML = area ? area.outerHTML : document.body.innerHTML;'
+        '      pdoc.body.appendChild(mount);'
+        '      setTimeout(function(){ window.parent.focus(); window.parent.print(); }, 180);'
+        '      return;'
+        '    }'
+        '  }catch(e){}'
+        '  if(!khafarOpenPopupPrint()){ window.focus(); window.print(); }'
+        '}'
+        '</script>'
+    )
+    doc_with_btn = html_doc.replace("<body>", "<body>\n" + toolbar_block, 1) if "<body>" in html_doc else (toolbar_block + html_doc)
+    components.html(doc_with_btn, height=940, scrolling=True)
 
-    final_html = html_doc
-    if callable(portal_fn):
-        try:
-            injected = portal_fn(html_doc)
-            if isinstance(injected, str) and "<html" in injected.lower():
-                final_html = injected
-            elif injected is None:
-                return
-        except Exception:
-            final_html = html_doc
 
-    components.html(final_html, height=890, scrolling=True)
 
 
 # ==============================================================================
@@ -999,8 +1048,7 @@ def build_takmeel_a4_html(
     )
     if sig_blocks is None:
         sig_blocks = [("معد التكميل / مستلم السير", f"{officer_rank} / {officer_name}".strip(" /"), "")]
-        if director_name.strip():
-            sig_blocks.append((f"مدير {unit_name}", f"{director_rank} / {director_name}".strip(" /"), ""))
+        pass
 
     return _build_a4_shell(
         doc_title="تكميل ضبط المخالفات الميداني",
@@ -1046,8 +1094,7 @@ def build_wrong_violation_a4_html(d: dict, sig_blocks: list | None = None, seal_
     )
     if sig_blocks is None:
         sig_blocks = [("رجل المرور راصد المخالفة", f'{d["off_rank"]} / {d["off_name"]}'.strip(" /"), f'الرقم العسكري: {d["off_id"]}' if d["off_id"] else "")]
-        if d.get("dir_name", "").strip():
-            sig_blocks.append(("مصادقة مدير القسم / رئيس السير", f'{d["dir_rank"]} / {d["dir_name"]}'.strip(" /"), "يرفع لجهة الاختصاص لاتخاذ اللازم نظاماً"))
+        pass
 
     return _build_a4_shell(
         doc_title="محضر مخالفة مرورية مسجلة بالخطأ",
@@ -1169,13 +1216,30 @@ def _remember_officer(name: str, rank: str) -> None:
         st.session_state["_sff_remembered_off_rank"] = rank.strip()
 
 
+def _stable_time_default(key_tag: str) -> str:
+    tk = f"_sff_deftm_{key_tag}"
+    if tk not in st.session_state:
+        st.session_state[tk] = _ksa_now().strftime("%H:%M")
+    return str(st.session_state[tk])
+
+
+def _auto_sync_textarea(label: str, auto_text: str, key: str, height: int = 80, disabled: bool = False) -> str:
+    prev_k = f"{key}__auto_prev"
+    if key not in st.session_state or st.session_state.get(prev_k) != auto_text:
+        st.session_state[key] = auto_text
+        st.session_state[prev_k] = auto_text
+    return st.text_area(label, height=height, key=key, disabled=disabled)
+
+
+
+
 def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijri: str) -> None:
     is_locked = bool(st.session_state.get("_sff_locked_takmeel_v", False))
     st.markdown(
         '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
         'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
         '<div style="font-size:17px;font-weight:800;color:#FACC15;"> تكميل ضبط المخالفات الميداني (نسخ واتساب + توقيع وطباعة رسمية A4)</div>'
-        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">أدخل أعداد المخالفات المضبوطة ثم وقّع إلكترونياً أسفل النموذج ليظهر التوقيع في المطبوع مباشرة.</div>'
+        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">أدخل أعداد المخالفات المضبوطة ثم وقّع إلكترونياً أسفل النموذج ليظهر التوقيع في الجانب الأيسر من المطبوع.</div>'
         "</div>",
         unsafe_allow_html=True,
     )
@@ -1190,17 +1254,14 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
     preset_k = c5.selectbox("نوع الضبط / الحملة", list(CAMPAIGN_PRESETS.keys()), index=0, key="_sff_vt_preset", disabled=is_locked)
     shift_lbl = c6.selectbox("الفترة (للطباعة)", ["اليوم الكامل", "الفترة الصباحية", "الفترة المسائية", "الفترة الليلية"], key="_sff_vt_shift", disabled=is_locked)
 
-    if CAMPAIGN_PRESETS[preset_k]:
-        intro_line = CAMPAIGN_PRESETS[preset_k]
-    else:
-        intro_line = st.text_input(
-            "نص سطر الإفادة",
-            value="أفيد سعادتكم بأن دورياتنا بالميدان ضبطت مخالفات الشاحنات",
-            key="_sff_vt_custom_intro",
-            disabled=is_locked,
-        )
+    intro_line = CAMPAIGN_PRESETS[preset_k] or st.text_input(
+        "نص سطر الإفادة",
+        value="أفيد سعادتكم بأن دورياتنا بالميدان ضبطت مخالفات الشاحنات",
+        key="_sff_vt_custom_intro",
+        disabled=is_locked,
+    )
 
-    top_b1, top_b2 = st.columns([3, 1])
+    _, top_b2 = st.columns([3, 1])
     with top_b2:
         if not is_locked and st.button(" تصفير الأعداد", use_container_width=True, key="_sff_vt_reset"):
             for idx in range(len(VIOLATION_TAKMEEL_ITEMS) + 3):
@@ -1213,12 +1274,9 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
         with cols[idx % 2]:
             cnt_val = st.number_input(
                 f"{ar_num}- {v_label}",
-                min_value=0,
-                max_value=9999,
+                min_value=0, max_value=9999,
                 value=int(st.session_state.get(f"_sff_vt_n_{idx}", 0)),
-                step=1,
-                key=f"_sff_vt_n_{idx}",
-                disabled=is_locked,
+                step=1, key=f"_sff_vt_n_{idx}", disabled=is_locked,
             )
             collected.append((ar_num, v_label, int(cnt_val)))
 
@@ -1227,32 +1285,18 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
             ec1, ec2 = st.columns([3, 1])
             ex_num = _to_arabic_indic(14 + ex_i)
             ex_lbl = ec1.text_input(f"مسمى البند الإضافي ({ex_num})", value="", key=f"_sff_vt_exlbl_{ex_i}", disabled=is_locked)
-            ex_cnt = ec2.number_input(
-                f"العدد ({ex_num})",
-                min_value=0,
-                max_value=9999,
-                value=0,
-                step=1,
-                key=f"_sff_vt_n_{13 + ex_i}",
-                disabled=is_locked,
-            )
+            ex_cnt = ec2.number_input(f"العدد ({ex_num})", min_value=0, max_value=9999, value=0, step=1, key=f"_sff_vt_n_{13 + ex_i}", disabled=is_locked)
             if ex_lbl.strip():
                 collected.append((ex_num, ex_lbl.strip(), int(ex_cnt)))
 
-    s1, s2, s3, s4 = st.columns(4)
-    off_rank = s1.text_input("رتبة معد التكميل", value=def_off_rank, key="_sff_vt_orank", disabled=is_locked)
-    off_name = s2.text_input("اسم معد التكميل / مستلم السير", value=def_off_name, placeholder="اكتب اسم معد التكميل", key="_sff_vt_oname", disabled=is_locked)
-    dir_rank = s3.text_input("رتبة مدير القسم", value="رئيس رقباء", key="_sff_vt_drank", disabled=is_locked)
-    dir_name = s4.text_input("اسم مدير القسم (اتركه فارغاً لإخفائه)", value="سلمان بن علي دوشي", key="_sff_vt_dname", disabled=is_locked)
+    s1, s2 = st.columns(2)
+    off_rank = s1.text_input("رتبة معد التكميل / راصد الحالة", value=def_off_rank, key="_sff_vt_orank", disabled=is_locked)
+    off_name = s2.text_input("اسم معد التكميل / راصد الحالة", value=def_off_name, placeholder="اكتب الاسم", key="_sff_vt_oname", disabled=is_locked)
     _remember_officer(off_name, off_rank)
 
     wa_text, total_v = build_violations_whatsapp_text(
-        unit_header=unit_hdr,
-        recipient=recipient,
-        intro_line=intro_line,
-        location=location,
-        hijri_date=hijri_dt,
-        items_with_counts=collected,
+        unit_header=unit_hdr, recipient=recipient, intro_line=intro_line,
+        location=location, hijri_date=hijri_dt, items_with_counts=collected,
     )
 
     st.markdown(
@@ -1268,46 +1312,29 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
     st.code(wa_text, language=None)
 
     ref_no = f"TK-S-{_ksa_now().strftime('%m%d-%H%M')}"
-    signatories = [
-        {
-            "role_title": "معد التكميل / مستلم السير",
-            "person_line": f"{off_rank} / {off_name}".strip(" /"),
-            "extra_line": "",
-            "save_tag": "sair_officer",
-        }
-    ]
-    if dir_name.strip():
-        signatories.append({
-            "role_title": f"مدير {unit_hdr}",
-            "person_line": f"{dir_rank} / {dir_name}".strip(" /"),
-            "extra_line": "",
-            "save_tag": "section_director",
-        })
+    sig_blocks, seal_info = render_accidents_style_signatures_section(
+        "takmeel_v",
+        ref_no,
+        [{"role_title": "معد التكميل / راصد الحالة", "person_line": f"{off_rank} / {off_name}".strip(" /"), "extra_line": "", "save_tag": "sair_officer"}],
+    )
 
-    sig_blocks, seal_info = render_accidents_style_signatures_section("takmeel_v", ref_no, signatories)
-
-    if st.button(" حفظ نسخة في سجل السير السريع", use_container_width=True, key="_sff_vt_save"):
-        _save_sair_log("takmeel_v", f"تكميل مخالفات ({total_v})", ref_no, hijri_dt, wa_text, {"total": total_v})
-        st.success(" تم حفظ التكميل في سجل السير السريع.")
+    st.session_state["_sff_last_ready_doc"] = {
+        "form_type": "takmeel_v", "title": f"تكميل مخالفات السير ({total_v})",
+        "ref_no": ref_no, "hijri_date": hijri_dt, "location": location,
+        "officer_name": off_name, "officer_rank": off_rank, "wa_text": wa_text,
+    }
 
     a4_html = build_takmeel_a4_html(
-        unit_name=unit_hdr,
-        recipient=recipient,
-        intro_line=intro_line,
-        location=location,
-        hijri_date=hijri_dt,
-        shift_lbl=shift_lbl,
-        ref_no=ref_no,
-        items_with_counts=collected,
-        officer_name=off_name,
-        officer_rank=off_rank,
-        director_name=dir_name,
-        director_rank=dir_rank,
-        sig_blocks=sig_blocks,
-        seal_info=seal_info,
+        unit_name=unit_hdr, recipient=recipient, intro_line=intro_line,
+        location=location, hijri_date=hijri_dt, shift_lbl=shift_lbl, ref_no=ref_no,
+        items_with_counts=collected, officer_name=off_name, officer_rank=off_rank,
+        director_name="", director_rank="", sig_blocks=sig_blocks, seal_info=seal_info,
     )
+    st.session_state["_sff_last_ready_doc"]["a4_html"] = a4_html
     st.markdown("####  المعاينة الرسمية والطباعة (A4  آيفون  أندرويد  كمبيوتر)")
     _render_via_existing_print_portal(a4_html)
+
+
 
 
 def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id: str, def_hijri: str) -> None:
@@ -1316,7 +1343,7 @@ def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id:
         '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
         'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
         '<div style="font-size:17px;font-weight:800;color:#FACC15;"> محضر مخالفة مرورية مسجلة بالخطأ (إلغاء / تعديل مخالفة)</div>'
-        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">لتوثيق الأخطاء المادية أثناء الرصد الميداني (باشر / السجل) والتوقيع الحي عليها للرفع الرسمي.</div>'
+        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">يتحدث نص الإفادة تلقائياً فور اختيار نوع الخطأ أو الإجراء المطلوب.</div>'
         "</div>",
         unsafe_allow_html=True,
     )
@@ -1324,7 +1351,7 @@ def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id:
     c1, c2, c3, c4 = st.columns(4)
     v_no = _norm_digits(c1.text_input("رقم المخالفة", value="", placeholder="مثال: 1002938475", key="_sff_wv_no", disabled=is_locked))
     v_date = c2.text_input("تاريخ الرصد (هجري)", value=def_hijri, key="_sff_wv_dt", disabled=is_locked)
-    v_time = c3.text_input("وقت الرصد", value=_ksa_now().strftime("%H:%M"), key="_sff_wv_tm", disabled=is_locked)
+    v_time = c3.text_input("وقت الرصد", value=_stable_time_default("wv"), key="_sff_wv_tm", disabled=is_locked)
     location = c4.text_input("موقع الرصد", value="محافظة العارضة", key="_sff_wv_loc", disabled=is_locked)
 
     c5, c6, c7 = st.columns(3)
@@ -1339,8 +1366,7 @@ def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id:
             "تكرار رصد نفس المخالفة بالخطأ",
             "أخرى",
         ],
-        key="_sff_wv_etype",
-        disabled=is_locked,
+        key="_sff_wv_etype", disabled=is_locked,
     )
     req_action = c7.selectbox(
         "الإجراء النظامي المطلوب",
@@ -1349,8 +1375,7 @@ def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id:
             "إلغاء المخالفة الخاطئة بعد قيدها على اللوحة الصحيحة",
             "تعديل بيانات المخالفة في النظام",
         ],
-        key="_sff_wv_act",
-        disabled=is_locked,
+        key="_sff_wv_act", disabled=is_locked,
     )
 
     col_w, col_c = st.columns(2)
@@ -1372,13 +1397,12 @@ def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id:
         f"وعند رصد مخالفة عبر ({tool})، وقع خطأ مادي غير مقصود تمثل في ({err_type}) "
         f"للمخالفة رقم ({v_no or '........'})؛ وعليه جرى تحرير هذا المحضر لإثبات الحالة والرفع بطلب ({req_action}) وفق الأنظمة والتعليمات."
     )
-    statement = st.text_area("إفادة وإقرار رجل المرور راصد المخالفة", value=auto_stmt, height=90, key="_sff_wv_stmt", disabled=is_locked)
+    statement = _auto_sync_textarea("إفادة وإقرار رجل المرور راصد المخالفة", auto_stmt, "_sff_wv_stmt", height=90, disabled=is_locked)
 
-    o1, o2, o3, o4 = st.columns(4)
-    off_rank = o1.text_input("رتبة راصد المخالفة", value=def_off_rank, key="_sff_wv_or", disabled=is_locked)
-    off_name = o2.text_input("اسم راصد المخالفة", value=def_off_name, key="_sff_wv_on", disabled=is_locked)
+    o1, o2, o3 = st.columns(3)
+    off_rank = o1.text_input("رتبة راصد الحالة / المخالفة", value=def_off_rank, key="_sff_wv_or", disabled=is_locked)
+    off_name = o2.text_input("اسم راصد الحالة / المخالفة", value=def_off_name, key="_sff_wv_on", disabled=is_locked)
     off_id = o3.text_input("الرقم العسكري", value=def_off_id, key="_sff_wv_oid", disabled=is_locked)
-    dir_name = o4.text_input("مصادقة مدير القسم", value="سلمان بن علي دوشي", key="_sff_wv_dn", disabled=is_locked)
     _remember_officer(off_name, off_rank)
 
     ref_no = f"ERR-{_ksa_now().strftime('%m%d-%H%M')}"
@@ -1391,26 +1415,20 @@ def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id:
         f" المسجل بالخطأ: {w_plate or w_desc or ''}\n"
         f" الصحيح الفعلي: {c_plate or c_desc or ''}\n"
         f" الإجراء المطلوب: {req_action}\n"
-        f" راصد المخالفة: {off_rank} / {off_name}"
+        f" راصد الحالة: {off_rank} / {off_name}"
     )
     _render_whatsapp_bar(wa_summary, "wrong_v")
 
-    signatories = [
-        {
-            "role_title": "رجل المرور راصد المخالفة",
+    sig_blocks, seal_info = render_accidents_style_signatures_section(
+        "wrong_v",
+        ref_no,
+        [{
+            "role_title": "رجل المرور راصد الحالة",
             "person_line": f"{off_rank} / {off_name}".strip(" /"),
             "extra_line": f"الرقم العسكري: {off_id}" if off_id else "",
             "save_tag": "sair_officer",
-        }
-    ]
-    if dir_name.strip():
-        signatories.append({
-            "role_title": "مصادقة مدير القسم / رئيس السير",
-            "person_line": f"رئيس رقباء / {dir_name}",
-            "extra_line": "يرفع لجهة الاختصاص لاتخاذ اللازم نظاماً",
-            "save_tag": "section_director",
-        })
-    sig_blocks, seal_info = render_accidents_style_signatures_section("wrong_v", ref_no, signatories)
+        }],
+    )
 
     payload = {
         "unit_name": "قسم مرور محافظة العارضة",
@@ -1420,14 +1438,18 @@ def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id:
         "w_plate": w_plate, "c_plate": c_plate, "w_veh": w_veh, "c_veh": c_veh,
         "w_person": w_person, "c_person": c_person, "w_desc": w_desc, "c_desc": c_desc,
         "statement": statement, "off_rank": off_rank, "off_name": off_name, "off_id": off_id,
-        "dir_rank": "رئيس رقباء", "dir_name": dir_name,
+        "dir_rank": "", "dir_name": "",
     }
-    if st.button(" حفظ المحضر في سجل السير", use_container_width=True, key="_sff_wv_save"):
-        _save_sair_log("wrong_v", f"محضر مخالفة بالخطأ ({v_no or 'بدون رقم'})", ref_no, v_date, wa_summary, payload)
-        st.success(" تم حفظ المحضر في سجل السير السريع.")
-
+    a4_html = build_wrong_violation_a4_html(payload, sig_blocks=sig_blocks, seal_info=seal_info)
+    st.session_state["_sff_last_ready_doc"] = {
+        "form_type": "wrong_v", "title": f"محضر مخالفة بالخطأ ({v_no or 'بدون رقم'})",
+        "ref_no": ref_no, "hijri_date": v_date, "location": location,
+        "officer_name": off_name, "officer_rank": off_rank, "wa_text": wa_summary, "a4_html": a4_html,
+    }
     st.markdown("####  المعاينة الرسمية والطباعة (A4  آيفون  أندرويد  كمبيوتر)")
-    _render_via_existing_print_portal(build_wrong_violation_a4_html(payload, sig_blocks=sig_blocks, seal_info=seal_info))
+    _render_via_existing_print_portal(a4_html)
+
+
 
 
 def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, def_hijri: str) -> None:
@@ -1436,7 +1458,7 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
         '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
         'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
         '<div style="font-size:17px;font-weight:800;color:#FACC15;"> محضر قبض وحجز مركبة أو دراجة آلية مخالفة</div>'
-        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">شامل بيانات الهيكل (الشاصي)، وتوقيع رجل المرور القابض ومستلم السحب (السطحة) على الشاشة.</div>'
+        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">يتحدث نص المحضر تلقائياً عند تغيير تصنيف المضبوط أو أسباب القبض أو جهة الإيداع.</div>'
         "</div>",
         unsafe_allow_html=True,
     )
@@ -1444,7 +1466,7 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
     c1, c2, c3, c4 = st.columns(4)
     cat = c1.selectbox("تصنيف المضبوط", ["دراجة آلية (نارية)", "مركبة خصوصي", "مركبة نقل خاص / شاحنة", "مركبة أجرة", "معدة ثقيلة"], key="_sff_sz_cat", disabled=is_locked)
     hijri_dt = c2.text_input("التاريخ الهجري", value=def_hijri, key="_sff_sz_dt", disabled=is_locked)
-    tm = c3.text_input("وقت القبض", value=_ksa_now().strftime("%H:%M"), key="_sff_sz_tm", disabled=is_locked)
+    tm = c3.text_input("وقت القبض", value=_stable_time_default("sz"), key="_sff_sz_tm", disabled=is_locked)
     location = c4.text_input("موقع الضبط / الطريق", value="طريق العارضة العام", key="_sff_sz_loc", disabled=is_locked)
 
     v1, v2, v3, v4 = st.columns(4)
@@ -1473,16 +1495,7 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
             "مخالفة اشتراطات السلامة للشاحنات",
         ],
         default=["قيادة دراجة آلية بدون لوحات أو رخصة سير"] if "دراجة" in cat else [],
-        key="_sff_sz_rsn",
-        disabled=is_locked,
-    )
-
-    details = st.text_area(
-        "تفاصيل واقعة القبض والملاحظات الميدانية",
-        value=f"أثناء قيام دورية السير بمهامها الميدانية في ({location}) تم رصد وضبط ({cat}) الموضحة أوصافها أعلاه لارتكابها المخالفات المرورية الموجبة للحجز النظامي، وجرى استكمال إجراءات القبض والسحب وفق النظام.",
-        height=75,
-        key="_sff_sz_det",
-        disabled=is_locked,
+        key="_sff_sz_rsn", disabled=is_locked,
     )
 
     t1, t2, t3 = st.columns(3)
@@ -1490,16 +1503,23 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
     tow_info = t2.text_input("واسطة السحب (السطحة / السائق)", value="سطحة الحجز المعتمدة", key="_sff_sz_tow", disabled=is_locked)
     yard = t3.selectbox("جهة الإيداع والتسليم", ["حجز مرور محافظة العارضة", "شرطة محافظة العارضة", "حجز بلدية محافظة العارضة", "جهة الاختصاص"], key="_sff_sz_yard", disabled=is_locked)
 
-    o1, o2, o3, o4 = st.columns(4)
-    off_rank = o1.text_input("رتبة القابض / المحرر", value=def_off_rank, key="_sff_sz_or", disabled=is_locked)
-    off_name = o2.text_input("اسم القابض / المحرر", value=def_off_name, key="_sff_sz_on", disabled=is_locked)
+    rsn_joined = " + ".join(reasons) if reasons else "مخالفة أنظمة المرور الموجبة للحجز"
+    auto_det = (
+        f"أثناء قيام دورية السير بمهامها الميدانية في ({location}) تم رصد وضبط ({cat}"
+        + (f" - {veh_desc}" if veh_desc.strip() else "")
+        + f") وحالة اللوحة ({plate_no or plate_status}) وحالة القائد ({driver_status})؛ "
+        f"وذلك بسبب ({rsn_joined})، وجرى سحبها عبر ({tow_info}) لإيداعها في ({yard}) وفق النظام."
+    )
+    details = _auto_sync_textarea("تفاصيل واقعة القبض والملاحظات الميدانية", auto_det, "_sff_sz_det", height=80, disabled=is_locked)
+
+    o1, o2, o3 = st.columns(3)
+    off_rank = o1.text_input("رتبة راصد الحالة / القابض", value=def_off_rank, key="_sff_sz_or", disabled=is_locked)
+    off_name = o2.text_input("اسم راصد الحالة / القابض", value=def_off_name, key="_sff_sz_on", disabled=is_locked)
     off_id = o3.text_input("الرقم العسكري", value=def_off_id, key="_sff_sz_oid", disabled=is_locked)
-    partner = o4.text_input("عضو الدورية المشارك (اختياري)", value="", key="_sff_sz_prt", disabled=is_locked)
     _remember_officer(off_name, off_rank)
 
     nat_part, ph_part = (nat_phone.split("-", 1) + [""])[:2] if "-" in nat_phone else (nat_phone, "")
     ref_no = f"SZ-{_ksa_now().strftime('%m%d-%H%M')}"
-    rsn_joined = " + ".join(reasons) if reasons else "مخالفة موجبة للحجز"
 
     wa_summary = (
         "قسم مرور محافظة العارضة  وحدة السير\n"
@@ -1511,32 +1531,20 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
         f" القائد: {driver_name or driver_status} ({driver_id or ''})\n"
         f" سبب القبض: {rsn_joined}\n"
         f" جهة الإيداع: {yard}\n"
-        f" القابض: {off_rank} / {off_name}"
+        f" راصد الحالة: {off_rank} / {off_name}"
     )
     _render_whatsapp_bar(wa_summary, "seizure")
 
-    signatories = [
-        {
-            "role_title": "رجل المرور القابض / المحرر",
+    sig_blocks, seal_info = render_accidents_style_signatures_section(
+        "seizure",
+        ref_no,
+        [{
+            "role_title": "رجل المرور راصد الحالة / القابض",
             "person_line": f"{off_rank} / {off_name}".strip(" /"),
             "extra_line": f"الرقم العسكري: {off_id}" if off_id else "",
             "save_tag": "sair_officer",
-        }
-    ]
-    if partner.strip():
-        signatories.append({
-            "role_title": "عضو الدورية المشارك",
-            "person_line": partner.strip(),
-            "extra_line": "",
-            "save_tag": "patrol_partner",
-        })
-    signatories.append({
-        "role_title": "مستلم السحب / مسؤول الحجز",
-        "person_line": tow_info or "مسؤول الحجز المناوب",
-        "extra_line": yard,
-        "save_tag": "tow_receiver",
-    })
-    sig_blocks, seal_info = render_accidents_style_signatures_section("seizure", ref_no, signatories)
+        }],
+    )
 
     payload = {
         "unit_name": "قسم مرور محافظة العارضة", "hijri_date": hijri_dt, "ref_no": ref_no,
@@ -1546,14 +1554,19 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
         "nationality": nat_part.strip(), "phone": _norm_digits(ph_part.strip()),
         "reasons": reasons, "details": details, "condition": condition,
         "tow_info": tow_info, "yard": yard,
-        "off_rank": off_rank, "off_name": off_name, "off_id": off_id, "partner_name": partner,
+        "off_rank": off_rank, "off_name": off_name, "off_id": off_id, "partner_name": "",
     }
-    if st.button(" حفظ محضر القبض في سجل السير", use_container_width=True, key="_sff_sz_save"):
-        _save_sair_log("seizure", f"قبض {cat} ({plate_no or 'بدون لوحة'})", ref_no, hijri_dt, wa_summary, payload)
-        st.success(" تم حفظ محضر القبض في سجل السير السريع.")
-
+    a4_html = build_seizure_a4_html(payload, sig_blocks=sig_blocks, seal_info=seal_info)
+    st.session_state["_sff_last_ready_doc"] = {
+        "form_type": "seizure", "title": f"محضر قبض {cat} ({plate_no or 'بدون لوحة'})",
+        "ref_no": ref_no, "hijri_date": hijri_dt, "location": location,
+        "officer_name": off_name, "officer_rank": off_rank, "party_name": driver_name,
+        "party_id": driver_id, "plate_no": plate_no, "wa_text": wa_summary, "a4_html": a4_html,
+    }
     st.markdown("####  المعاينة الرسمية والطباعة (A4  آيفون  أندرويد  كمبيوتر)")
-    _render_via_existing_print_portal(build_seizure_a4_html(payload, sig_blocks=sig_blocks, seal_info=seal_info))
+    _render_via_existing_print_portal(a4_html)
+
+
 
 
 def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: str, def_off_id: str, def_hijri: str) -> None:
@@ -1564,7 +1577,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
             'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
             '<div style="font-size:17px;font-weight:800;color:#FACC15;"> تقرير ومحضر نقطة تفتيش / حملة ضبط مروري</div>'
-            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">توثيق نتائج نقطة الضبط الميدانية والقوة المشاركة والمضبوطات مع التوقيع الحي.</div>'
+            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">يتحدث ملخص المهمة تلقائياً عند تغيير نوع المهمة أو الموقع أو الأعداد.</div>'
             "</div>",
             unsafe_allow_html=True,
         )
@@ -1583,10 +1596,15 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
 
         o1, o2, o3 = st.columns(3)
         referrals = o1.text_input("حالات محالة لجهات أخرى", value="لا يوجد", key="_sff_cp_ref", disabled=is_locked)
-        off_rank = o2.text_input("رتبة مسؤول النقطة", value=def_off_rank, key="_sff_cp_or", disabled=is_locked)
-        off_name = o3.text_input("اسم مسؤول النقطة", value=def_off_name, key="_sff_cp_on", disabled=is_locked)
+        off_rank = o2.text_input("رتبة راصد الحالة / مسؤول النقطة", value=def_off_rank, key="_sff_cp_or", disabled=is_locked)
+        off_name = o3.text_input("اسم راصد الحالة / مسؤول النقطة", value=def_off_name, key="_sff_cp_on", disabled=is_locked)
         _remember_officer(off_name, off_rank)
-        notes = st.text_area("تفاصيل ونتائج الحملة / الملاحظات الميدانية", value=f"تم إقامة ({camp_title}) في ({loc}) في الوقت المحدد أعلاه، وجرى تطبيق أنظمة المرور وضبط المخالفات المؤثرة على السلامة العامة دون معوقات.", height=75, key="_sff_cp_nt", disabled=is_locked)
+
+        auto_notes = (
+            f"تم إقامة ({camp_title}) في ({loc}) خلال الفترة ({period}) بمشاركة ({patrols}) دوريات، "
+            f"حيث جرى فحص ({checked}) مركبة وضبط ({viols}) مخالفة مرورية، وحجز ({imp_cars}) مركبات و({imp_bikes}) دراجات آلية."
+        )
+        notes = _auto_sync_textarea("تفاصيل ونتائج الحملة / الملاحظات الميدانية", auto_notes, "_sff_cp_nt", height=75, disabled=is_locked)
 
         ref_no = f"CP-{_ksa_now().strftime('%m%d-%H%M')}"
         wa = (
@@ -1598,38 +1616,33 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             f" المخالفات المضبوطة: ({viols}) مخالفة\n"
             f" المحجوزات: مركبات ({imp_cars}) | دراجات آلية ({imp_bikes})\n"
             f" الإحالات الأمنية: {referrals}\n"
-            f" مسؤول النقطة: {off_rank} / {off_name}"
+            f" راصد الحالة: {off_rank} / {off_name}"
         )
         _render_whatsapp_bar(wa, "cp")
 
         sig_blocks, seal_info = render_accidents_style_signatures_section(
-            "checkpoint",
-            ref_no,
-            [
-                {"role_title": "مسؤول النقطة / الدورية", "person_line": f"{off_rank} / {off_name}".strip(" /"), "extra_line": "", "save_tag": "sair_officer"},
-                {"role_title": "مدير قسم مرور محافظة العارضة", "person_line": "رئيس رقباء / سلمان بن علي دوشي", "extra_line": "", "save_tag": "section_director"},
-            ],
+            "checkpoint", ref_no,
+            [{"role_title": "رجل المرور راصد الحالة / مسؤول النقطة", "person_line": f"{off_rank} / {off_name}".strip(" /"), "extra_line": "", "save_tag": "sair_officer"}],
         )
         a4 = build_generic_sair_report_a4_html(
-            doc_title="تقرير نقطة تفتيش وحملة ضبط مروري",
-            doc_subtitle=camp_title,
-            unit_name="قسم مرور محافظة العارضة",
-            hijri_date=h_dt,
-            ref_no=ref_no,
-            meta_line=f"الفترة: {period}",
+            doc_title="تقرير نقطة تفتيش وحملة ضبط مروري", doc_subtitle=camp_title,
+            unit_name="قسم مرور محافظة العارضة", hijri_date=h_dt, ref_no=ref_no, meta_line=f"الفترة: {period}",
             info_rows=[
                 ("نوع المهمة", camp_title, "الموقع / الطريق", loc),
                 ("عدد الدوريات المشاركة", str(patrols), "عدد المركبات المفحوصة", str(checked)),
                 ("إجمالي المخالفات المضبوطة", f"{viols} مخالفة", "المركبات / الدراجات المحجوزة", f"مركبات ({imp_cars})  دراجات ({imp_bikes})"),
-                ("الحالات المحالة", referrals, "مسؤول النقطة الميداني", f"{off_rank} / {off_name}"),
+                ("الحالات المحالة", referrals, "راصد الحالة الميداني", f"{off_rank} / {off_name}"),
             ],
-            narrative_title="وقائع وملخص المهمة الميدانية",
-            narrative_body=notes,
+            narrative_title="وقائع وملخص المهمة الميدانية", narrative_body=notes,
             action_title="النتيجة والإجراء المتخذ",
             action_body="تم إنهاء المهمة في وقتها المحدد بعد استكمال قيد المخالفات وإيداع المضبوطات حسب الاختصاص.",
-            sigs=sig_blocks,
-            seal_info=seal_info,
+            sigs=sig_blocks, seal_info=seal_info,
         )
+        st.session_state["_sff_last_ready_doc"] = {
+            "form_type": "checkpoint", "title": f"{camp_title} ({loc})",
+            "ref_no": ref_no, "hijri_date": h_dt, "location": loc,
+            "officer_name": off_name, "officer_rank": off_rank, "wa_text": wa, "a4_html": a4,
+        }
         st.markdown("####  المعاينة الرسمية والطباعة (A4)")
         _render_via_existing_print_portal(a4)
 
@@ -1638,39 +1651,37 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
             'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
             '<div style="font-size:17px;font-weight:800;color:#FACC15;"> محضر هروب مركبة / عدم الانصياع لأمر الوقوف</div>'
-            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">إثبات حالة نظامي عند رفض الوقوف لدورية السير أو اختراق نقطة تفتيش وتمرير البلاغ للعمليات.</div>'
+            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">يتحدث نص الواقعة تلقائياً فور إدخال الموقع وأوصاف المركبة واتجاه الهروب.</div>'
             "</div>",
             unsafe_allow_html=True,
         )
         c1, c2, c3, c4 = st.columns(4)
         h_dt = c1.text_input("التاريخ الهجري", value=def_hijri, key="_sff_fl_dt", disabled=is_locked)
-        tm = c2.text_input("وقت الواقعة", value=_ksa_now().strftime("%H:%M"), key="_sff_fl_tm", disabled=is_locked)
+        tm = c2.text_input("وقت الواقعة", value=_stable_time_default("fl"), key="_sff_fl_tm", disabled=is_locked)
         loc = c3.text_input("موقع النقطة / الدورية", value="طريق العارضة العام", key="_sff_fl_loc", disabled=is_locked)
         escape_dir = c4.text_input("اتجاه الهروب", placeholder="باتجاه أبو عريش / وسط المحافظة", key="_sff_fl_dir", disabled=is_locked)
 
         v1, v2, v3 = st.columns(3)
         veh_info = v1.text_input("نوع المركبة / الدراجة ولونها", placeholder="مثال: هايلوكس غمارتين أبيض", key="_sff_fl_veh", disabled=is_locked)
         plate_seen = v2.text_input("رقم اللوحة المرصود (كامل أو جزئي)", placeholder="أ ب ج 1234 أو بدون لوحة", key="_sff_fl_plt", disabled=is_locked)
-        ops_note = v3.text_input("وقت إبلاغ العمليات / رقم البلاغ", value=f"تم إبلاغ العمليات الساعة {_ksa_now().strftime('%H:%M')}", key="_sff_fl_ops", disabled=is_locked)
+        ops_note = v3.text_input("وقت إبلاغ العمليات / رقم البلاغ", value=f"تم إبلاغ العمليات الساعة {_stable_time_default('fl')}", key="_sff_fl_ops", disabled=is_locked)
 
-        narrative = st.text_area(
-            "تفاصيل واقعة عدم الانصياع والهروب",
-            value=f"أثناء تمركز دورية السير في ({loc}) تم توجيه أمر الوقوف النظامي للمركبة الموضحة أعلاه، إلا أن قائدها تعمّد عدم الانصياع ولاذ بالفرار بسرعة عالية ({escape_dir or 'من الموقع'}) معرضاً السلامة المرورية للخطر.",
-            height=80,
-            key="_sff_fl_nar",
-            disabled=is_locked,
+        auto_nar = (
+            f"أثناء تمركز دورية السير في ({loc}) تم توجيه أمر الوقوف النظامي للمركبة ({veh_info or 'الموضحة أعلاه'}) "
+            f"لوحة ({plate_seen or 'غير واضحة / بدون'})، إلا أن قائدها تعمّد عدم الانصياع ولاذ بالفرار بسرعة عالية "
+            f"({escape_dir or 'من الموقع'}) معرضاً السلامة المرورية للخطر."
         )
-        action_txt = st.text_area(
-            "الإجراء الميداني المتخذ",
-            value="التزاماً بالتعليمات المنظمة بعدم المطاردة الخطرة حفاظاً على الأرواح والممتلكات، جرى تدوين أوصاف المركبة وتمرير البلاغ فوراً لغرفة العمليات للتعميم والرصد واستكمال الإجراءات النظامية بحق مالكها/قائدها.",
-            height=70,
-            key="_sff_fl_act",
-            disabled=is_locked,
+        narrative = _auto_sync_textarea("تفاصيل واقعة عدم الانصياع والهروب", auto_nar, "_sff_fl_nar", height=80, disabled=is_locked)
+
+        auto_act = (
+            f"التزاماً بالتعليمات المنظمة بعدم المطاردة الخطرة حفاظاً على الأرواح والممتلكات، جرى تدوين أوصاف المركبة "
+            f"وتمرير البلاغ فوراً لغرفة العمليات ({ops_note}) للتعميم والرصد واستكمال الإجراءات النظامية."
         )
-        o1, o2, o3 = st.columns(3)
-        off_rank = o1.text_input("رتبة محرر المحضر", value=def_off_rank, key="_sff_fl_or", disabled=is_locked)
-        off_name = o2.text_input("اسم محرر المحضر", value=def_off_name, key="_sff_fl_on", disabled=is_locked)
-        witness = o3.text_input("عضو الدورية الشاهد (اختياري)", value="", key="_sff_fl_wt", disabled=is_locked)
+        action_txt = _auto_sync_textarea("الإجراء الميداني المتخذ", auto_act, "_sff_fl_act", height=70, disabled=is_locked)
+
+        o1, o2 = st.columns(2)
+        off_rank = o1.text_input("رتبة راصد الحالة / المحرر", value=def_off_rank, key="_sff_fl_or", disabled=is_locked)
+        off_name = o2.text_input("اسم راصد الحالة / المحرر", value=def_off_name, key="_sff_fl_on", disabled=is_locked)
         _remember_officer(off_name, off_rank)
 
         ref_no = f"FL-{_ksa_now().strftime('%m%d-%H%M')}"
@@ -1681,34 +1692,31 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             f" اللوحة المرصودة: {plate_seen or 'بدون / غير واضحة'}\n"
             f" اتجاه الهروب: {escape_dir or ''}\n"
             f" الإجراء: {ops_note}\n"
-            f" الدورية المبلغة: {off_rank} / {off_name}"
+            f" راصد الحالة: {off_rank} / {off_name}"
         )
         _render_whatsapp_bar(wa, "fl")
-        signatories = [{"role_title": "رجل المرور محرر المحضر", "person_line": f"{off_rank} / {off_name}".strip(" /"), "extra_line": f"الرقم العسكري: {def_off_id}" if def_off_id else "", "save_tag": "sair_officer"}]
-        if witness.strip():
-            signatories.append({"role_title": "عضو الدورية المرافق / الشاهد", "person_line": witness.strip(), "extra_line": "", "save_tag": "patrol_partner"})
-        signatories.append({"role_title": "رئيس السير / مدير القسم", "person_line": "رئيس رقباء / سلمان بن علي دوشي", "extra_line": "", "save_tag": "section_director"})
 
-        sig_blocks, seal_info = render_accidents_style_signatures_section("fleeing", ref_no, signatories)
+        sig_blocks, seal_info = render_accidents_style_signatures_section(
+            "fleeing", ref_no,
+            [{"role_title": "رجل المرور راصد الحالة", "person_line": f"{off_rank} / {off_name}".strip(" /"), "extra_line": f"الرقم العسكري: {def_off_id}" if def_off_id else "", "save_tag": "sair_officer"}],
+        )
         a4 = build_generic_sair_report_a4_html(
-            doc_title="محضر هروب مركبة وعدم الانصياع لأمر الدورية",
-            doc_subtitle="إثبات واقعة ميدانية وتعميم",
-            unit_name="قسم مرور محافظة العارضة",
-            hijri_date=h_dt,
-            ref_no=ref_no,
-            meta_line=f"وقت الواقعة: {tm}",
+            doc_title="محضر هروب مركبة وعدم الانصياع لأمر الدورية", doc_subtitle="إثبات واقعة ميدانية وتعميم",
+            unit_name="قسم مرور محافظة العارضة", hijri_date=h_dt, ref_no=ref_no, meta_line=f"وقت الواقعة: {tm}",
             info_rows=[
                 ("موقع الدورية / النقطة", loc, "اتجاه الهروب", escape_dir),
                 ("أوصاف المركبة / الدراجة", veh_info, "رقم اللوحة المرصود", plate_seen),
-                ("بلاغ غرفة العمليات", ops_note, "محرر المحضر", f"{off_rank} / {off_name}"),
+                ("بلاغ غرفة العمليات", ops_note, "راصد الحالة", f"{off_rank} / {off_name}"),
             ],
-            narrative_title="تفاصيل واقعة عدم الانصياع والهروب",
-            narrative_body=narrative,
-            action_title="الإجراءات النظامية المتخذة",
-            action_body=action_txt,
-            sigs=sig_blocks,
-            seal_info=seal_info,
+            narrative_title="تفاصيل واقعة عدم الانصياع والهروب", narrative_body=narrative,
+            action_title="الإجراءات النظامية المتخذة", action_body=action_txt,
+            sigs=sig_blocks, seal_info=seal_info,
         )
+        st.session_state["_sff_last_ready_doc"] = {
+            "form_type": "fleeing", "title": f"محضر هروب مركبة ({plate_seen or veh_info or loc})",
+            "ref_no": ref_no, "hijri_date": h_dt, "location": loc, "plate_no": plate_seen,
+            "officer_name": off_name, "officer_rank": off_rank, "wa_text": wa, "a4_html": a4,
+        }
         st.markdown("####  المعاينة الرسمية والطباعة (A4)")
         _render_via_existing_print_portal(a4)
 
@@ -1717,13 +1725,13 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
             'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
             '<div style="font-size:17px;font-weight:800;color:#FACC15;"> محضر امتناع سائق / عرقلة إجراء ضبط مروري</div>'
-            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">إثبات حالة عند رفض السائق إبراز الإثباتات أو الامتناع عن تسليم المركبة للحجز أو عرقلة رجل المرور.</div>'
+            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">يتحدث نص المحضر تلقائياً فور اختيار نوع الامتناع أو الإجراء المتخذ.</div>'
             "</div>",
             unsafe_allow_html=True,
         )
         c1, c2, c3, c4 = st.columns(4)
         h_dt = c1.text_input("التاريخ الهجري", value=def_hijri, key="_sff_rf_dt", disabled=is_locked)
-        tm = c2.text_input("الوقت", value=_ksa_now().strftime("%H:%M"), key="_sff_rf_tm", disabled=is_locked)
+        tm = c2.text_input("الوقت", value=_stable_time_default("rf"), key="_sff_rf_tm", disabled=is_locked)
         loc = c3.text_input("الموقع", value="محافظة العارضة", key="_sff_rf_loc", disabled=is_locked)
         ref_case = c4.selectbox(
             "نوع الامتناع",
@@ -1732,25 +1740,23 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
                 "الامتناع عن تسليم المركبة للسطحة لتنفيذ الحجز",
                 "عرقلة رجل المرور أثناء أداء مهامه / تلفظ",
             ],
-            key="_sff_rf_case",
-            disabled=is_locked,
+            key="_sff_rf_case", disabled=is_locked,
         )
         p1, p2, p3 = st.columns(3)
         drv_info = p1.text_input("اسم السائق ورقم الهوية (إن عُرف)", key="_sff_rf_drv", disabled=is_locked)
         veh_plt = p2.text_input("نوع المركبة ورقم اللوحة", key="_sff_rf_vp", disabled=is_locked)
         action_taken = p3.selectbox("الإجراء المتخذ", ["إحالة لشرطة محافظة العارضة بمحضر رسمي", "طلب مساندة دورية أمنية واستكمال الحجز", "ضبط الحالة وإحالتها لجهة الاختصاص"], key="_sff_rf_act", disabled=is_locked)
 
-        narrative = st.text_area(
-            "تفاصيل الواقعة",
-            value=f"أثناء استيقاف المركبة ({veh_plt or 'الموضحة أعلاه'}) في ({loc}) لوجود مخالفة مرورية، طُلب من قائدها التجاوب النظامي إلا أنه قام بـ({ref_case}) رغم إفهامه بالأنظمة والتعليمات.",
-            height=80,
-            key="_sff_rf_nar",
-            disabled=is_locked,
+        auto_nar = (
+            f"أثناء استيقاف المركبة ({veh_plt or 'الموضحة أعلاه'}) في ({loc}) لوجود مخالفة مرورية، "
+            f"طُلب من قائدها ({drv_info or 'المذكور'}) التجاوب النظامي إلا أنه قام بـ({ref_case}) رغم إفهامه بالأنظمة، "
+            f"وعليه جرى ({action_taken})."
         )
-        o1, o2, o3 = st.columns(3)
-        off_rank = o1.text_input("رتبة محرر المحضر", value=def_off_rank, key="_sff_rf_or", disabled=is_locked)
-        off_name = o2.text_input("اسم محرر المحضر", value=def_off_name, key="_sff_rf_on", disabled=is_locked)
-        witness = o3.text_input("الشاهد المرافق (الرتبة والاسم)", value="", key="_sff_rf_wt", disabled=is_locked)
+        narrative = _auto_sync_textarea("تفاصيل الواقعة", auto_nar, "_sff_rf_nar", height=80, disabled=is_locked)
+
+        o1, o2 = st.columns(2)
+        off_rank = o1.text_input("رتبة راصد الحالة / المحرر", value=def_off_rank, key="_sff_rf_or", disabled=is_locked)
+        off_name = o2.text_input("اسم راصد الحالة / المحرر", value=def_off_name, key="_sff_rf_on", disabled=is_locked)
         _remember_officer(off_name, off_rank)
 
         ref_no = f"RF-{_ksa_now().strftime('%m%d-%H%M')}"
@@ -1761,33 +1767,30 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             f" المركبة واللوحة: {veh_plt or ''}\n"
             f" السائق: {drv_info or 'امتنع عن الإبراز'}\n"
             f" الإجراء المتخذ: {action_taken}\n"
-            f" المحرر: {off_rank} / {off_name}"
+            f" راصد الحالة: {off_rank} / {off_name}"
         )
         _render_whatsapp_bar(wa, "rf")
-        signatories = [{"role_title": "رجل المرور محرر المحضر", "person_line": f"{off_rank} / {off_name}".strip(" /"), "extra_line": "", "save_tag": "sair_officer"}]
-        if witness.strip():
-            signatories.append({"role_title": "الشاهد المرافق", "person_line": witness.strip(), "extra_line": "", "save_tag": "patrol_partner"})
-        signatories.append({"role_title": "مدير قسم مرور محافظة العارضة", "person_line": "رئيس رقباء / سلمان بن علي دوشي", "extra_line": "", "save_tag": "section_director"})
 
-        sig_blocks, seal_info = render_accidents_style_signatures_section("refusal", ref_no, signatories)
+        sig_blocks, seal_info = render_accidents_style_signatures_section(
+            "refusal", ref_no,
+            [{"role_title": "رجل المرور راصد الحالة", "person_line": f"{off_rank} / {off_name}".strip(" /"), "extra_line": "", "save_tag": "sair_officer"}],
+        )
         a4 = build_generic_sair_report_a4_html(
-            doc_title="محضر إثبات حالة امتناع سائق أثناء الضبط",
-            doc_subtitle=ref_case,
-            unit_name="قسم مرور محافظة العارضة",
-            hijri_date=h_dt,
-            ref_no=ref_no,
-            meta_line=f"الوقت: {tm}",
+            doc_title="محضر إثبات حالة امتناع سائق أثناء الضبط", doc_subtitle=ref_case,
+            unit_name="قسم مرور محافظة العارضة", hijri_date=h_dt, ref_no=ref_no, meta_line=f"الوقت: {tm}",
             info_rows=[
                 ("الموقع", loc, "نوع الواقعة", ref_case),
                 ("المركبة ورقم اللوحة", veh_plt, "بيانات السائق", drv_info or "امتنع عن إبراز الإثبات"),
             ],
-            narrative_title="وقائع المحضر بالتفصيل",
-            narrative_body=narrative,
-            action_title="الإجراء النظامي المتخذ في الموقع",
-            action_body=action_taken,
-            sigs=sig_blocks,
-            seal_info=seal_info,
+            narrative_title="وقائع المحضر بالتفصيل", narrative_body=narrative,
+            action_title="الإجراء النظامي المتخذ في الموقع", action_body=action_taken,
+            sigs=sig_blocks, seal_info=seal_info,
         )
+        st.session_state["_sff_last_ready_doc"] = {
+            "form_type": "refusal", "title": f"محضر امتناع سائق ({veh_plt or loc})",
+            "ref_no": ref_no, "hijri_date": h_dt, "location": loc, "party_name": drv_info,
+            "plate_no": veh_plt, "officer_name": off_name, "officer_rank": off_rank, "wa_text": wa, "a4_html": a4,
+        }
         st.markdown("####  المعاينة الرسمية والطباعة (A4)")
         _render_via_existing_print_portal(a4)
 
@@ -1796,13 +1799,13 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
             'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
             '<div style="font-size:17px;font-weight:800;color:#FACC15;"> محضر رصد عائق أو خطر على سلامة الطريق</div>'
-            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">لتوثيق الانهيارات الصخرية، الحفريات غير المؤمنة، أو الشاحنات المتعطلة في المنحنيات ومخاطبة الجهات المختصة.</div>'
+            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">يتحدث وصف الحالة تلقائياً وفورياً بمجرد اختيار نوع الخطر المرصود أو الطريق أو الجهة المبلّغة.</div>'
             "</div>",
             unsafe_allow_html=True,
         )
         c1, c2, c3, c4 = st.columns(4)
         h_dt = c1.text_input("التاريخ الهجري", value=def_hijri, key="_sff_hz_dt", disabled=is_locked)
-        tm = c2.text_input("وقت الرصد", value=_ksa_now().strftime("%H:%M"), key="_sff_hz_tm", disabled=is_locked)
+        tm = c2.text_input("وقت الرصد", value=_stable_time_default("hz"), key="_sff_hz_tm", disabled=is_locked)
         road = c3.text_input("الطريق / الموقع الدقيق", value="طريق العارضة العام", key="_sff_hz_rd", disabled=is_locked)
         hz_type = c4.selectbox(
             "نوع الخطر المرصود",
@@ -1813,23 +1816,21 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
                 "تلف سياج حماية أو لوحات إرشادية أو هبوط أسفلت",
                 "تجمع مياه أمطار / جريان وادي يؤثر على السير",
             ],
-            key="_sff_hz_tp",
-            disabled=is_locked,
+            key="_sff_hz_tp", disabled=is_locked,
         )
         e1, e2, e3, e4 = st.columns(4)
         impact = e1.selectbox("التأثير على حركة السير", ["إعاقة جزئية مع استمرار الحركة بحذر", "إغلاق مسار واحد", "إغلاق كلي للطريق"], key="_sff_hz_imp", disabled=is_locked)
         entity = e2.selectbox("الجهة المختصة المبلّغة", ["بلدية محافظة العارضة", "فرع وزارة النقل والخدمات اللوجستية", "الدفاع المدني + العمليات", "المقاول المنفذ للمشروع"], key="_sff_hz_ent", disabled=is_locked)
-        off_rank = e3.text_input("رتبة الراصد", value=def_off_rank, key="_sff_hz_or", disabled=is_locked)
-        off_name = e4.text_input("اسم الراصد", value=def_off_name, key="_sff_hz_on", disabled=is_locked)
+        off_rank = e3.text_input("رتبة راصد الحالة", value=def_off_rank, key="_sff_hz_or", disabled=is_locked)
+        off_name = e4.text_input("اسم راصد الحالة", value=def_off_name, key="_sff_hz_on", disabled=is_locked)
         _remember_officer(off_name, off_rank)
 
-        details = st.text_area(
-            "وصف العائق والإجراء التأميني المتخذ في الميدان",
-            value=f"أثناء الجولة الميدانية لدورية السير على ({road}) تم رصد ({hz_type}) مما يشكّل خطراً على سالكي الطريق ({impact})، وجرى فوراً تمركز الدورية وتأمين الموقع وتنبيه السائقين وإبلاغ ({entity}) لمباشرة الإزالة والمعالجة العاجلة.",
-            height=80,
-            key="_sff_hz_det",
-            disabled=is_locked,
+        auto_hz = (
+            f"أثناء الجولة الميدانية لدورية السير على ({road}) تم رصد ({hz_type}) "
+            f"مما يشكّل خطراً على سالكي الطريق ({impact})، وجرى فوراً تمركز الدورية وتأمين الموقع "
+            f"وتنبيه السائقين وإبلاغ ({entity}) لمباشرة الإزالة والمعالجة العاجلة."
         )
+        details = _auto_sync_textarea("وصف العائق والإجراء التأميني المتخذ في الميدان", auto_hz, "_sff_hz_det", height=85, disabled=is_locked)
 
         ref_no = f"HZ-{_ksa_now().strftime('%m%d-%H%M')}"
         wa = (
@@ -1839,37 +1840,35 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             f" نوع العائق: {hz_type}\n"
             f" حالة الحركة: {impact}\n"
             f" الجهة المبلّغة: {entity}\n"
-            f" الدورية المباشرة: {off_rank} / {off_name}"
+            f" راصد الحالة: {off_rank} / {off_name}"
         )
         _render_whatsapp_bar(wa, "hz")
+
         sig_blocks, seal_info = render_accidents_style_signatures_section(
-            "hazard",
-            ref_no,
-            [
-                {"role_title": "رجل المرور راصد الحالة", "person_line": f"{off_rank} / {off_name}".strip(" /"), "extra_line": "", "save_tag": "sair_officer"},
-                {"role_title": "مدير قسم مرور محافظة العارضة", "person_line": "رئيس رقباء / سلمان بن علي دوشي", "extra_line": "", "save_tag": "section_director"},
-            ],
+            "hazard", ref_no,
+            [{"role_title": "رجل المرور راصد الحالة", "person_line": f"{off_rank} / {off_name}".strip(" /"), "extra_line": "", "save_tag": "sair_officer"}],
         )
         a4 = build_generic_sair_report_a4_html(
-            doc_title="محضر رصد عائق وخطر على سلامة الطريق",
-            doc_subtitle="سلامة مرورية ميدانية",
-            unit_name="قسم مرور محافظة العارضة",
-            hijri_date=h_dt,
-            ref_no=ref_no,
-            meta_line=f"وقت الرصد: {tm}",
+            doc_title="محضر رصد عائق وخطر على سلامة الطريق", doc_subtitle="سلامة مرورية ميدانية",
+            unit_name="قسم مرور محافظة العارضة", hijri_date=h_dt, ref_no=ref_no, meta_line=f"وقت الرصد: {tm}",
             info_rows=[
                 ("الطريق / الموقع", road, "نوع العائق / الخطر", hz_type),
                 ("تأثيره على حركة السير", impact, "الجهة المختصة المبلّغة", entity),
             ],
-            narrative_title="وصف الحالة المرصودة والإجراء التأميني في الموقع",
-            narrative_body=details,
+            narrative_title="وصف الحالة المرصودة والإجراء التأميني في الموقع", narrative_body=details,
             action_title="التوصية والمتابعة",
             action_body=f"إشعار ({entity}) بصفة عاجلة لإزالة الخطر وتأمين وسائل السلامة المرورية اللازمة حفاظاً على الأرواح والممتلكات.",
-            sigs=sig_blocks,
-            seal_info=seal_info,
+            sigs=sig_blocks, seal_info=seal_info,
         )
+        st.session_state["_sff_last_ready_doc"] = {
+            "form_type": "hazard", "title": f"محضر خطر طريق ({hz_type[:24]})",
+            "ref_no": ref_no, "hijri_date": h_dt, "location": road,
+            "officer_name": off_name, "officer_rank": off_rank, "wa_text": wa, "a4_html": a4,
+        }
         st.markdown("####  المعاينة الرسمية والطباعة (A4)")
         _render_via_existing_print_portal(a4)
+
+
 
 
 # ==============================================================================
