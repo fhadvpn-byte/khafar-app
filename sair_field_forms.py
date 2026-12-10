@@ -986,9 +986,10 @@ def _build_a4_shell(
     <tr>
       <td class="hdr-right">
         <div>المملكة العربية السعودية</div>
-        <div>وزارة الداخلية  الأمن العام</div>
+        <div>وزارة الداخلية - الأمن العام</div>
         <div>إدارة مرور منطقة جازان</div>
-        <div>__UNIT_NAME__  قسم السير</div>
+        <div>__UNIT_NAME__</div>
+        <div>قسم السير</div>
       </td>
       <td class="hdr-center">
         __LOGO_HTML__
