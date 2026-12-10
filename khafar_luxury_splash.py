@@ -336,6 +336,13 @@ __S12__ .kh-rs-bar {
 
 
 def build_luxury_splash_html(*candidates: object) -> str:
+    try:
+        import streamlit as _st
+        _qp = _st.query_params
+        if any(_k in _qp for _k in ('gps_auto_done', 'gps_lat', 'gps_lon', 'live_gps', 'kh_cat', 'kh_nav', 'kh_form')):
+            return ''
+    except Exception:
+        pass
     logo_uri = _resolve_emblem_uri(candidates)
     if logo_uri:
         logo_html = f'<img class="kh-rs-logo" src="{logo_uri}" alt="شعار ميدان الخفر" />'

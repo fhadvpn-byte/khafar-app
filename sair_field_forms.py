@@ -2588,33 +2588,31 @@ def render_sair_suite(orig_fn, *args, **kwargs):
         cur_tool = "takmeel_v"
 
     # Client-side persistence sync (zero Streamlit query_params server rerun!)
-    components.html(
-        f"""<!DOCTYPE html><html><body><script>
-        (function(){{
-          try {{
-            var pw = window.parent;
-            if (pw && pw.frameElement === null || pw) {{
-              pw.sessionStorage.setItem('kh_sair_active', '1');
-              pw.sessionStorage.setItem('kh_sair_tool', {json.dumps(cur_tool)});
-              var u = new URL(pw.location.href);
-              if (u.searchParams.get('kh_sair') !== '1' || u.searchParams.get('kh_tool') !== {json.dumps(cur_tool)}) {{
-                u.searchParams.set('kh_sair', '1');
-                u.searchParams.set('kh_tool', {json.dumps(cur_tool)});
-                pw.history.replaceState({{}}, '', u.toString());
-              }}
-            }}
-            var fe = window.frameElement;
-            if (fe) {{
-              fe.style.cssText = 'position:fixed!important;width:0!important;height:0!important;border:0!important;opacity:0!important;pointer-events:none!important;';
-              var wr = fe.closest('[data-testid="stElementContainer"], .element-container');
-              if (wr) wr.style.cssText = 'position:fixed!important;top:-9999px!important;width:0!important;height:0!important;margin:0!important;padding:0!important;overflow:hidden!important;';
-            }}
-          }} catch(e) {{}}
-        }})();
-        </script></body></html>""",
-        height=0,
-        scrolling=False,
-    )
+    _sync_doc = (
+        '<!DOCTYPE html><html><body><script>'
+        '(function(){try{'
+        'var pw=window.parent;'
+        'if(pw){'
+        'pw.sessionStorage.setItem("kh_nav","النماذج الميدانية");'
+        'pw.sessionStorage.setItem("kh_cat","السير");'
+        'pw.sessionStorage.setItem("kh_tool",__CUR_TOOL__);'
+        'var u=new URL(pw.location.href);'
+        'if(u.searchParams.get("kh_cat")!=="السير"||u.searchParams.get("kh_tool")!==__CUR_TOOL__){'
+        'u.searchParams.set("kh_nav","النماذج الميدانية");'
+        'u.searchParams.set("kh_cat","السير");'
+        'u.searchParams.set("kh_tool",__CUR_TOOL__);'
+        'u.searchParams.delete("kh_sair");'
+        'pw.history.replaceState({},"",u.toString());'
+        '}}'
+        'var fe=window.frameElement;'
+        'if(fe){'
+        'fe.style.cssText="position:fixed!important;width:0!important;height:0!important;border:0!important;opacity:0!important;pointer-events:none!important;";'
+        'var wr=fe.closest("[data-testid=\'stElementContainer\'], .element-container");'
+        'if(wr)wr.style.cssText="position:fixed!important;top:-9999px!important;width:0!important;height:0!important;margin:0!important;padding:0!important;overflow:hidden!important;";'
+        '}}catch(e){}})();'
+        '</script></body></html>'
+    ).replace("__CUR_TOOL__", json.dumps(cur_tool))
+    components.html(_sync_doc, height=0, scrolling=False)
 
     st.markdown(
         '<div id="kh-sair-suite-active-marker" style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
