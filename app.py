@@ -1681,6 +1681,42 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
 .stApp .official-5lines, .stApp .official-5lines div,
 .stApp .official-5lines-compact, .stApp .official-5lines-compact div { text-align: right !important; }
 .stApp .auth-panel:empty { display: none !important; }
+
+/* ضغطة زر ثلاثية الأبعاد — الشاشة فقط */
+html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+    div.stButton > button,
+    div.stDownloadButton > button,
+    .gps-locate-btn,
+    button[data-baseweb="tab"],
+    [data-testid="stTab"]
+) {
+    box-shadow: 0 4px 0 #083526, 0 6px 14px rgba(0, 0, 0, 0.18) !important;
+    transition: transform 0.08s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.08s ease, filter 0.1s ease, border-color 0.12s ease !important;
+    -webkit-tap-highlight-color: transparent !important;
+}
+html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+    div.stButton > button,
+    div.stDownloadButton > button,
+    .gps-locate-btn,
+    button[data-baseweb="tab"],
+    [data-testid="stTab"]
+):hover:not(:disabled) {
+    transform: translateY(-2px) !important;
+    filter: brightness(1.06) !important;
+    border-color: #E5C158 !important;
+}
+html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+    div.stButton > button,
+    div.stDownloadButton > button,
+    .gps-locate-btn,
+    button[data-baseweb="tab"],
+    [data-testid="stTab"]
+):is(:active, .khafar-btn-pressed):not(:disabled) {
+    transform: translateY(3px) scale(0.975) !important;
+    box-shadow: 0 1px 0 #083526, inset 0 3px 8px rgba(0, 0, 0, 0.38) !important;
+    filter: brightness(0.92) !important;
+    border-color: #FFD700 !important;
+}
 } /* end @media screen */
 </style>
 """, unsafe_allow_html=True)
@@ -11784,16 +11820,16 @@ if st.session_state.nav_tab == "النماذج الميدانية":
         if _gate not in ("الحوادث", "السير"):
             with st.container(key="khafar_field_gates"):
                 st.markdown(
-                    '<div class="khafar-field-gates-title">اختر القسم</div>',
+                    '<div class="khafar-field-gates-title">اختر الوحدة</div>',
                     unsafe_allow_html=True,
                 )
                 gate_acc, gate_sair = st.columns(2)
                 with gate_acc:
-                    if st.button("🚔 قسم الحوادث", key="field_gate_accidents", type="primary", use_container_width=True):
+                    if st.button("🚔 وحدة الحوادث", key="field_gate_accidents", type="primary", use_container_width=True):
                         st.session_state.field_forms_gate = "الحوادث"
                         safe_rerun()
                 with gate_sair:
-                    if st.button("🚦 قسم السير", key="field_gate_sair", type="primary", use_container_width=True):
+                    if st.button("🚦 وحدة السير", key="field_gate_sair", type="primary", use_container_width=True):
                         st.session_state.field_forms_gate = "السير"
                         st.session_state["_sff_active_tool"] = None
                         safe_rerun()
@@ -11805,7 +11841,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         st.session_state.field_forms_gate = ""
                         safe_rerun()
             with _gate_title_col:
-                _gate_title = "🚔 قسم الحوادث" if _gate == "الحوادث" else "🚦 قسم السير"
+                _gate_title = "🚔 وحدة الحوادث" if _gate == "الحوادث" else "🚦 وحدة السير"
                 st.markdown(
                     f'<div class="khafar-field-gates-title" style="margin-top:10px;">{_gate_title}</div>',
                     unsafe_allow_html=True,

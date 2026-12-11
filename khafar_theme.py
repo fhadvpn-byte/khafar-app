@@ -453,6 +453,42 @@ _THEME_CSS = r'''
         -webkit-text-fill-color: #0D4A35 !important;
         border: none !important;
     }
+
+    /* Tactile 3D press — screen only, never print/A4 */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        div.stButton > button,
+        div.stDownloadButton > button,
+        .gps-locate-btn,
+        button[data-baseweb="tab"],
+        [data-testid="stTab"]
+    ) {
+        box-shadow: 0 4px 0 #083526, 0 6px 14px rgba(0, 0, 0, 0.18) !important;
+        transition: transform 0.08s cubic-bezier(0.2, 0, 0, 1), box-shadow 0.08s ease, filter 0.1s ease, border-color 0.12s ease !important;
+        -webkit-tap-highlight-color: transparent !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        div.stButton > button,
+        div.stDownloadButton > button,
+        .gps-locate-btn,
+        button[data-baseweb="tab"],
+        [data-testid="stTab"]
+    ):hover:not(:disabled) {
+        transform: translateY(-2px) !important;
+        filter: brightness(1.06) !important;
+        border-color: #E5C158 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        div.stButton > button,
+        div.stDownloadButton > button,
+        .gps-locate-btn,
+        button[data-baseweb="tab"],
+        [data-testid="stTab"]
+    ):is(:active, .khafar-btn-pressed):not(:disabled) {
+        transform: translateY(3px) scale(0.975) !important;
+        box-shadow: 0 1px 0 #083526, inset 0 3px 8px rgba(0, 0, 0, 0.38) !important;
+        filter: brightness(0.92) !important;
+        border-color: #FFD700 !important;
+    }
 }
 </style>
 '''
@@ -555,8 +591,6 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
       setImp(target, 'color', '#F8FAFC');
       setImp(target, '-webkit-text-fill-color', '#F8FAFC');
       setImp(target, 'opacity', '1');
-      setImp(target, 'filter', 'none');
-      setImp(target, 'box-shadow', act ? '0 0 0 2px rgba(250, 204, 21, 0.35), 0 4px 14px rgba(5, 150, 105, 0.28)' : '0 3px 10px rgba(11, 93, 70, 0.18)');
 
       var kids = target.querySelectorAll('*');
       for (var k = 0; k < kids.length; k++) {
@@ -653,6 +687,23 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
         };
         pdoc.addEventListener('pointerdown', markBusy, { capture: true, passive: true });
         pdoc.addEventListener('keydown', markBusy, { capture: true, passive: true });
+      }
+      if (!pw.__khBtnPressInstalled) {
+        pw.__khBtnPressInstalled = true;
+        var pressBtn = function(ev) {
+          var t = ev && ev.target;
+          if (!t || !t.closest) return;
+          var btn = t.closest('button');
+          if (!btn || btn.disabled) return;
+          btn.classList.add('khafar-btn-pressed');
+        };
+        var releaseBtn = function() {
+          var held = pdoc.querySelectorAll('button.khafar-btn-pressed');
+          for (var i = 0; i < held.length; i++) held[i].classList.remove('khafar-btn-pressed');
+        };
+        pdoc.addEventListener('pointerdown', pressBtn, { capture: true, passive: true });
+        pdoc.addEventListener('pointerup', releaseBtn, { capture: true, passive: true });
+        pdoc.addEventListener('pointercancel', releaseBtn, { capture: true, passive: true });
       }
       if (!pw.__khNavTrackerP1Installed) {
         pw.__khNavTrackerP1Installed = true;
