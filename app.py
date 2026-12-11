@@ -1493,6 +1493,68 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
     background: linear-gradient(135deg, #1A8A62 0%, #146C4E 100%) !important;
     border-color: #E5C158 !important;
 }
+/* بوابتا النماذج: أخضر الهوية + إطار ذهبي — الشاشة فقط */
+.stApp .khafar-field-gates-title {
+    border-right: 4px solid #D4AF37;
+    padding-right: 12px;
+    margin: 8px 0 14px 0;
+    color: #E5C158;
+    font-size: 18px;
+    font-weight: 800;
+}
+.stApp .st-key-khafar_field_gates div.stButton > button,
+.stApp .st-key-khafar_field_gates div.stButton > button[kind="primary"] {
+    background: linear-gradient(135deg, #146C4E 0%, #0D4A35 100%) !important;
+    color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
+    border: 2px solid #D4AF37 !important;
+    border-radius: 16px !important;
+    font-weight: 800 !important;
+    font-size: 22px !important;
+    min-height: 96px !important;
+    height: auto !important;
+    padding: 18px 16px !important;
+    box-shadow: 0 6px 18px rgba(20, 108, 78, 0.4) !important;
+    justify-content: center !important;
+    text-align: center !important;
+}
+.stApp .st-key-khafar_field_gates div.stButton > button p,
+.stApp .st-key-khafar_field_gates div.stButton > button span {
+    font-size: 22px !important;
+    font-weight: 800 !important;
+    text-align: center !important;
+    color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
+}
+.stApp .st-key-khafar_field_gates div.stButton > button:hover {
+    background: linear-gradient(135deg, #1A8A62 0%, #146C4E 100%) !important;
+    border-color: #E5C158 !important;
+    transform: translateY(-1px);
+}
+.stApp .st-key-khafar_field_gate_back div.stButton > button {
+    background: #0A211A !important;
+    color: #E5C158 !important;
+    -webkit-text-fill-color: #E5C158 !important;
+    border: 2px solid #D4AF37 !important;
+    border-radius: 12px !important;
+    font-size: 16px !important;
+    font-weight: 800 !important;
+    min-height: 52px !important;
+    padding: 10px 16px !important;
+    box-shadow: 0 4px 12px rgba(212, 175, 55, 0.18) !important;
+}
+.stApp .st-key-khafar_field_gate_back div.stButton > button p,
+.stApp .st-key-khafar_field_gate_back div.stButton > button span {
+    color: #E5C158 !important;
+    -webkit-text-fill-color: #E5C158 !important;
+    font-size: 16px !important;
+    font-weight: 800 !important;
+}
+.stApp .st-key-khafar_field_gate_back div.stButton > button:hover {
+    background: #13382B !important;
+    border-color: #E5C158 !important;
+    color: #FFFFFF !important;
+}
 .stApp div.stDownloadButton > button {
     background: linear-gradient(135deg, #9a7432 0%, #785820 100%) !important;
     color: #FFFFFF !important;
@@ -11212,6 +11274,7 @@ def consume_pending_archive_recall() -> None:
     _rec_fid = str(rec.get("form_id") or fid or "")
     _rec_cat = str(rec.get("category") or "")
     if _rec_fid.startswith("sair_") or _rec_fid == SAIR_FORM_ID or _rec_cat == "السير":
+        st.session_state.field_forms_gate = "السير"
         apply_sair_archive_recall(rec)
         return
 
@@ -11224,6 +11287,7 @@ def consume_pending_archive_recall() -> None:
 
     # 1) تبويب النماذج + مسح البحث السريع
     st.session_state.nav_tab = "النماذج الميدانية"
+    st.session_state.field_forms_gate = "الحوادث"
     st.session_state["forms_quick_search"] = ""
 
     # 2) القسم الفرعي المطابق
@@ -11662,27 +11726,63 @@ for idx, (tab_key, tab_label) in enumerate(nav_items):
 if st.session_state.nav_tab == "النماذج الميدانية":
 
     if st.session_state.opened_form_id is None:
-        forms_quick_q = st.text_input(
-            "بحث سريع في النماذج",
-            key="forms_quick_search",
-            placeholder="🔍 بحث سريع في النماذج (مثال: كفالة، حجز، سموم، مصاب)...",
-            label_visibility="collapsed",
-        )
-        if (forms_quick_q or "").strip():
-            st.caption("نتائج البحث عبر جميع الأقسام")
-            render_compact_form_buttons(None, primary=False, search_q=forms_quick_q)
+        _gate = str(st.session_state.get("field_forms_gate") or "")
+        if _gate not in ("الحوادث", "السير"):
+            _cat_now = str(st.session_state.get("forms_category_tab") or "")
+            if "السير" in _cat_now or CATEGORY_TAB_MAP.get(_cat_now) == "السير":
+                _gate = "السير"
+                st.session_state.field_forms_gate = "السير"
+        if _gate not in ("الحوادث", "السير"):
+            with st.container(key="khafar_field_gates"):
+                st.markdown(
+                    '<div class="khafar-field-gates-title">اختر القسم</div>',
+                    unsafe_allow_html=True,
+                )
+                gate_acc, gate_sair = st.columns(2)
+                with gate_acc:
+                    if st.button("🚔 قسم الحوادث", key="field_gate_accidents", type="primary", use_container_width=True):
+                        st.session_state.field_forms_gate = "الحوادث"
+                        safe_rerun()
+                with gate_sair:
+                    if st.button("🚦 قسم السير", key="field_gate_sair", type="primary", use_container_width=True):
+                        st.session_state.field_forms_gate = "السير"
+                        safe_rerun()
         else:
-            tab_decl, tab_min, tab_med, tab_tak, tab_sair = st.tabs(list(CATEGORY_TAB_MAP.keys()))
-            with tab_decl:
-                render_compact_form_buttons("إقرار", primary=False)
-            with tab_min:
-                render_compact_form_buttons("محضر", primary=False)
-            with tab_med:
-                render_compact_form_buttons("إحالة طبية", primary=False)
-            with tab_tak:
-                render_compact_form_buttons("تكميل", primary=False)
-            with tab_sair:
+            back_col, _gate_title_col = st.columns([1.35, 2.65])
+            with back_col:
+                with st.container(key="khafar_field_gate_back"):
+                    if st.button("↩️ رجوع إلى البوابتين", key="field_gate_back", use_container_width=True):
+                        st.session_state.field_forms_gate = ""
+                        safe_rerun()
+            with _gate_title_col:
+                _gate_title = "🚔 قسم الحوادث" if _gate == "الحوادث" else "🚦 قسم السير"
+                st.markdown(
+                    f'<div class="khafar-field-gates-title" style="margin-top:10px;">{_gate_title}</div>',
+                    unsafe_allow_html=True,
+                )
+            if _gate == "السير":
                 render_sair_section(logo_b64_global, shift, DEVICE_HASH)
+            else:
+                forms_quick_q = st.text_input(
+                    "بحث سريع في النماذج",
+                    key="forms_quick_search",
+                    placeholder="🔍 بحث سريع في النماذج (مثال: كفالة، حجز، سموم، مصاب)...",
+                    label_visibility="collapsed",
+                )
+                if (forms_quick_q or "").strip():
+                    st.caption("نتائج البحث عبر جميع أقسام الحوادث")
+                    render_compact_form_buttons(None, primary=False, search_q=forms_quick_q)
+                else:
+                    _accident_labels = [lbl for lbl, val in CATEGORY_TAB_MAP.items() if val != "السير"]
+                    tab_decl, tab_min, tab_med, tab_tak = st.tabs(_accident_labels)
+                    with tab_decl:
+                        render_compact_form_buttons("إقرار", primary=False)
+                    with tab_min:
+                        render_compact_form_buttons("محضر", primary=False)
+                    with tab_med:
+                        render_compact_form_buttons("إحالة طبية", primary=False)
+                    with tab_tak:
+                        render_compact_form_buttons("تكميل", primary=False)
 
     else:
         fid = st.session_state.opened_form_id
