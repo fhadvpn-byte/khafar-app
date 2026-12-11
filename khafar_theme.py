@@ -4,43 +4,44 @@ import streamlit as st
 _THEME_CSS = r'''
 <style id="khafar-main-clean-emerald-white">
 @media screen {
-    /* 1) Pure White Page Background */
+    /* 1) Soft ivory page background — screen only, never print/A4 */
     html:not(#_k1),
     html:not(#_k1) body:not(#_k2),
     html:not(#_k1) body:not(#_k2) .stApp,
     html:not(#_k1) body:not(#_k2) [data-testid="stAppViewContainer"],
     html:not(#_k1) body:not(#_k2) [data-testid="stAppViewContainer"] > .main,
+    html:not(#_k1) body:not(#_k2) [data-testid="stMain"],
     html:not(#_k1) body:not(#_k2) [data-testid="stHeader"],
     html:not(#_k1) body:not(#_k2) [data-testid="stBottom"],
     html:not(#_k1) body:not(#_k2) [data-testid="stBottom"] > div {
-        background: #FFFFFF !important;
-        background-color: #FFFFFF !important;
-        background-image: none !important;
+        background: linear-gradient(180deg, #EEF2ED 0%, #E6ECE6 100%) !important;
+        background-color: #EAEFE9 !important;
+        background-image: linear-gradient(180deg, #EEF2ED 0%, #E6ECE6 100%) !important;
     }
 
     html:not(#_k1) body:not(#_k2) [data-testid="stHeader"] :is(button, svg),
     html:not(#_k1) body:not(#_k2) [data-testid="stToolbar"] * {
-        color: #064E3B !important;
+        color: #0A211A !important;
         fill: #064E3B !important;
     }
 
     html:not(#_k1) body:not(#_k2) [data-testid="stSidebar"],
     html:not(#_k1) body:not(#_k2) [data-testid="stSidebar"] > div {
-        background: #F8FAF9 !important;
+        background: #F4F6F3 !important;
         background-image: none !important;
-        border-left: 2px solid #EAB308 !important;
+        border-left: 2px solid #B8860B !important;
     }
 
     html:not(#_k1) body:not(#_k2) .stApp {
-        color: #064E3B !important;
+        color: #0A211A !important;
     }
 
     /* 2) Plain Root Markdown Headings/Paragraphs on White Page ONLY (NEVER touches inner elements of green HTML cards!) */
     html:not(#_k1) body:not(#_k2) [data-testid="stMarkdownContainer"] > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, small):not([class]):not([style*="background" i]),
     html:not(#_k1) body:not(#_k2) [data-testid="stMarkdownContainer"] > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, small):not([class]):not([style*="background" i]) :is(strong, b, em, i, small, code, li, span:not([class]):not([style*="background" i])),
     html:not(#_k1) body:not(#_k2) [data-testid="stMarkdownContainer"] > div:not([class]):not([style*="background" i]) {
-        color: #064E3B !important;
-        -webkit-text-fill-color: #064E3B !important;
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
         text-shadow: none !important;
         opacity: 1 !important;
     }
@@ -49,7 +50,7 @@ _THEME_CSS = r'''
     html:not(#_k1):not(#_k2) body:not(#_k3) [data-testid="stMarkdownContainer"] :is([style*="rgba(255, 255, 255, 0.0"], [style*="rgba(255,255,255,0.0"], [style*="rgba(255, 255, 255, 0.1"], [style*="rgba(255,255,255,0.1"], [style*="rgba(0, 0, 0, 0."], [style*="rgba(0,0,0,0."]) {
         background: linear-gradient(135deg, #064E3B 0%, #0B5D46 100%) !important;
         border-color: #EAB308 !important;
-        color: #FFFFFF !important;
+        color: #F8FAFC !important;
     }
 
     html:not(#_k1) body:not(#_k2) iframe[title*="mobile_uploader"] {
@@ -60,15 +61,15 @@ _THEME_CSS = r'''
     }
 
     html:not(#_k1) body:not(#_k2) [data-testid='stMarkdownContainer'] > :is(.hint, .khafar-splash-title, .ok, .title):not([style*='background' i]) {
-        color: #064E3B !important;
-        -webkit-text-fill-color: #064E3B !important;
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
         text-shadow: none !important;
     }
 
     html:not(#_k1):not(#_k2) body:not(#_k3) [data-testid='stMarkdownContainer'] :is(.khafar-splash-bar, .khafar-splash-scan, .wrap) {
         background: linear-gradient(135deg, #064E3B 0%, #0B5D46 100%) !important;
         border: 1.5px solid #EAB308 !important;
-        color: #FFFFFF !important;
+        color: #F8FAFC !important;
         box-shadow: 0 3px 10px rgba(6, 78, 59, 0.14) !important;
     }
 
@@ -83,8 +84,8 @@ _THEME_CSS = r'''
         background-image: none !important;
         border: none !important;
         box-shadow: none !important;
-        color: #064E3B !important;
-        -webkit-text-fill-color: #064E3B !important;
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
         font-weight: 700 !important;
         opacity: 1 !important;
     }
@@ -92,8 +93,8 @@ _THEME_CSS = r'''
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stWidgetLabel"] *,
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-testid="stCheckbox"], [data-testid="stToggle"], [data-testid="stCaptionContainer"]),
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-testid="stCheckbox"], [data-testid="stToggle"], [data-testid="stCaptionContainer"]) * {
-        color: #064E3B !important;
-        -webkit-text-fill-color: #064E3B !important;
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
         font-weight: 700 !important;
         opacity: 1 !important;
         text-shadow: none !important;
@@ -107,7 +108,7 @@ _THEME_CSS = r'''
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stRadio"] div[role="radiogroup"] label {
-        background: #F8FAF9 !important;
+        background: #F4F6F3 !important;
         background-image: none !important;
         border: 2px solid #0E7A5B !important;
         border-radius: 10px !important;
@@ -117,8 +118,8 @@ _THEME_CSS = r'''
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stRadio"] div[role="radiogroup"] label * {
-        color: #064E3B !important;
-        -webkit-text-fill-color: #064E3B !important;
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
         font-weight: 700 !important;
         opacity: 1 !important;
     }
@@ -129,8 +130,8 @@ _THEME_CSS = r'''
     }
 
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5) body:not(#_k4) [data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) * {
-        color: #FFFFFF !important;
-        -webkit-text-fill-color: #FFFFFF !important;
+        color: #F8FAFC !important;
+        -webkit-text-fill-color: #F8FAFC !important;
         font-weight: 700 !important;
     }
 
@@ -146,8 +147,8 @@ _THEME_CSS = r'''
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-baseweb="textarea"],
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stSelectbox"] [data-baseweb="select"] > div,
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-baseweb="select"] > div {
-        background: #FFFFFF !important;
-        background-color: #FFFFFF !important;
+        background: #F4F6F3 !important;
+        background-color: #F4F6F3 !important;
         border: 2px solid #0E7A5B !important;
         border-radius: 10px !important;
         box-shadow: 0 1px 4px rgba(6, 78, 59, 0.08) !important;
@@ -165,9 +166,9 @@ _THEME_CSS = r'''
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is(input, input:disabled, textarea, textarea:disabled, [data-baseweb="select"] span, [data-baseweb="select"] div) {
-        color: #064E3B !important;
-        -webkit-text-fill-color: #064E3B !important;
-        caret-color: #0B5D46 !important;
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
+        caret-color: #0A211A !important;
         font-weight: 700 !important;
     }
 
@@ -179,19 +180,19 @@ _THEME_CSS = r'''
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-baseweb="input"], [data-baseweb="select"]) svg {
         fill: #064E3B !important;
-        color: #064E3B !important;
+        color: #0A211A !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-baseweb="popover"] div, ul[role="listbox"], li[role="option"], li[role="option"] *) {
-        background-color: #FFFFFF !important;
-        color: #064E3B !important;
-        -webkit-text-fill-color: #064E3B !important;
+        background-color: #F4F6F3 !important;
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is(li[role="option"]:hover, li[role="option"][aria-selected="true"], li[role="option"]:hover *, li[role="option"][aria-selected="true"] *) {
         background-color: #FEF9C3 !important;
-        color: #064E3B !important;
-        -webkit-text-fill-color: #064E3B !important;
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
     }
 
     /* 5) ALL Buttons, Tabs, Expanders & Metrics = Official Emerald Green + Gold Frame + Pure White Text */
@@ -199,8 +200,8 @@ _THEME_CSS = r'''
         background: linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%) !important;
         background-color: #0B5D46 !important;
         border: 2px solid #EAB308 !important;
-        color: #FFFFFF !important;
-        -webkit-text-fill-color: #FFFFFF !important;
+        color: #F8FAFC !important;
+        -webkit-text-fill-color: #F8FAFC !important;
         border-radius: 12px !important;
         font-weight: 700 !important;
         box-shadow: 0 3px 10px rgba(11, 93, 70, 0.16) !important;
@@ -214,21 +215,21 @@ _THEME_CSS = r'''
     }
 
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5) body:not(#_k4) :is([data-testid="stButton"] button, div.stButton button, [data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-primary"], [data-testid="baseButton-secondary"], [data-testid="baseButton-primary"], [data-testid="stDownloadButton"] button, [data-testid="stFormSubmitButton"] button, [data-testid="stPopover"] button, [data-testid="stPopoverButton"], [data-testid="stLinkButton"] a, [data-testid="stFileUploaderDropzone"] button, [data-testid="stNumberInput"] button) * {
-        color: #FFFFFF !important;
-        -webkit-text-fill-color: #FFFFFF !important;
+        color: #F8FAFC !important;
+        -webkit-text-fill-color: #F8FAFC !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-baseweb="tab"] {
         background: linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%) !important;
         border: 2px solid #EAB308 !important;
         border-radius: 10px !important;
-        color: #FFFFFF !important;
+        color: #F8FAFC !important;
         font-weight: 700 !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-baseweb="tab"] * {
-        color: #FFFFFF !important;
-        -webkit-text-fill-color: #FFFFFF !important;
+        color: #F8FAFC !important;
+        -webkit-text-fill-color: #F8FAFC !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-baseweb="tab"][aria-selected="true"] {
@@ -237,7 +238,7 @@ _THEME_CSS = r'''
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stExpander"] {
-        background: #FFFFFF !important;
+        background: #F4F6F3 !important;
         border: 2px solid #EAB308 !important;
         border-radius: 12px !important;
         overflow: hidden !important;
@@ -246,15 +247,15 @@ _THEME_CSS = r'''
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stExpander"] summary,
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stExpander"] summary * {
         background: linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%) !important;
-        color: #FFFFFF !important;
-        -webkit-text-fill-color: #FFFFFF !important;
+        color: #F8FAFC !important;
+        -webkit-text-fill-color: #F8FAFC !important;
         fill: #FACC15 !important;
         font-weight: 700 !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-testid="stExpanderDetails"], [data-testid="stPopoverBody"]) {
-        background: #FFFFFF !important;
-        color: #064E3B !important;
+        background: #F4F6F3 !important;
+        color: #0A211A !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMetric"] {
@@ -265,8 +266,8 @@ _THEME_CSS = r'''
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMetric"] * {
-        color: #FFFFFF !important;
-        -webkit-text-fill-color: #FFFFFF !important;
+        color: #F8FAFC !important;
+        -webkit-text-fill-color: #F8FAFC !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stAlert"] {
@@ -276,21 +277,21 @@ _THEME_CSS = r'''
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stAlert"] * {
-        color: #064E3B !important;
-        -webkit-text-fill-color: #064E3B !important;
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMarkdownContainer"] table th {
         background: #0B5D46 !important;
-        color: #FFFFFF !important;
-        -webkit-text-fill-color: #FFFFFF !important;
+        color: #F8FAFC !important;
+        -webkit-text-fill-color: #F8FAFC !important;
         border-bottom: 2px solid #EAB308 !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMarkdownContainer"] table td {
-        background: #FFFFFF !important;
-        color: #064E3B !important;
-        -webkit-text-fill-color: #064E3B !important;
+        background: #F4F6F3 !important;
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
         border-bottom: 1px solid #D1FAE5 !important;
     }
 
@@ -313,13 +314,13 @@ _THEME_CSS = r'''
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stSegmentedControl'] button,
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp button[kind='tertiary'],
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stBaseButton-tertiary'] {
-        --text-color: #FFFFFF !important;
+        --text-color: #F8FAFC !important;
         background: linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%) !important;
         background-color: #0B5D46 !important;
         border: 2px solid #EAB308 !important;
         border-radius: 12px !important;
-        color: #FFFFFF !important;
-        -webkit-text-fill-color: #FFFFFF !important;
+        color: #F8FAFC !important;
+        -webkit-text-fill-color: #F8FAFC !important;
         font-weight: 700 !important;
         opacity: 1 !important;
         filter: none !important;
@@ -334,9 +335,9 @@ _THEME_CSS = r'''
     }
 
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(section.main, [data-testid='stMain'], [data-testid='stAppViewContainer']) button:not([data-baseweb='input'] button):not([data-baseweb='select'] button) * {
-        --text-color: #FFFFFF !important;
-        color: #FFFFFF !important;
-        -webkit-text-fill-color: #FFFFFF !important;
+        --text-color: #F8FAFC !important;
+        color: #F8FAFC !important;
+        -webkit-text-fill-color: #F8FAFC !important;
         -webkit-background-clip: border-box !important;
         background-clip: border-box !important;
         opacity: 1 !important;
@@ -347,10 +348,22 @@ _THEME_CSS = r'''
     /* === 7) Verification Headings Contrast Fix === */
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is([data-testid='stHeading'], [data-testid='stHeadingWithActionElements']),
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is([data-testid='stHeading'], [data-testid='stHeadingWithActionElements']) * {
-        color: #064E3B !important;
-        -webkit-text-fill-color: #064E3B !important;
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
         text-shadow: none !important;
         opacity: 1 !important;
+    }
+
+    /* عناوين الشاشة الفاتحة: زيتي غامق مع خط ذهبي — لا يشمل أوراق A4 */
+    html:not(#_k1) body:not(#_k2) :is(.khafar-field-gates-title, .sec-heading-green, .sec-heading-gold, .sec-heading-med) {
+        color: #0D4A35 !important;
+        -webkit-text-fill-color: #0D4A35 !important;
+        border-right: 4px solid #B8860B !important;
+    }
+    html:not(#_k1) body:not(#_k2) :is(.khafar-field-gates-title, .sec-heading-green, .sec-heading-gold, .sec-heading-med) :is(span, strong, b) {
+        color: #0D4A35 !important;
+        -webkit-text-fill-color: #0D4A35 !important;
+        border: none !important;
     }
 }
 </style>
@@ -451,8 +464,8 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
       setImp(target, 'background-color', act ? '#059669' : '#0B5D46');
       setImp(target, 'border', act ? '2.5px solid #FACC15' : '2px solid #EAB308');
       setImp(target, 'border-radius', '12px');
-      setImp(target, 'color', '#FFFFFF');
-      setImp(target, '-webkit-text-fill-color', '#FFFFFF');
+      setImp(target, 'color', '#F8FAFC');
+      setImp(target, '-webkit-text-fill-color', '#F8FAFC');
       setImp(target, 'opacity', '1');
       setImp(target, 'filter', 'none');
       setImp(target, 'box-shadow', act ? '0 0 0 2px rgba(250, 204, 21, 0.35), 0 4px 14px rgba(5, 150, 105, 0.28)' : '0 3px 10px rgba(11, 93, 70, 0.18)');
@@ -460,8 +473,8 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
       var kids = target.querySelectorAll('*');
       for (var k = 0; k < kids.length; k++) {
         var kd = kids[k];
-        setImp(kd, 'color', '#FFFFFF');
-        setImp(kd, '-webkit-text-fill-color', '#FFFFFF');
+        setImp(kd, 'color', '#F8FAFC');
+        setImp(kd, '-webkit-text-fill-color', '#F8FAFC');
         setImp(kd, '-webkit-background-clip', 'border-box');
         setImp(kd, 'background-clip', 'border-box');
         setImp(kd, 'background', 'transparent');

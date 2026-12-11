@@ -1495,10 +1495,10 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
 }
 /* بوابتا النماذج: أخضر الهوية + إطار ذهبي — الشاشة فقط */
 .stApp .khafar-field-gates-title {
-    border-right: 4px solid #D4AF37;
+    border-right: 4px solid #B8860B;
     padding-right: 12px;
     margin: 8px 0 14px 0;
-    color: #E5C158;
+    color: #0D4A35;
     font-size: 18px;
     font-weight: 800;
 }
