@@ -511,14 +511,62 @@ img[src*="avatars.githubusercontent.com"] {
 }
 .stApp [data-testid="collapsedControl"] { display: none !important; }
 .stApp section[data-testid="stSidebar"] { display: none !important; }
-.stApp .block-container {
-    padding-top: 0.35rem !important;
+.stApp .block-container,
+.stApp [data-testid="stMainBlockContainer"],
+.stApp [data-testid="stAppViewBlockContainer"] {
+    padding-top: max(0.5rem, env(safe-area-inset-top, 0px)) !important;
+    margin-top: 0 !important;
     padding-bottom: 1.4rem !important;
     padding-left: 12px !important;
     padding-right: 12px !important;
     max-width: 100% !important;
     box-sizing: border-box !important;
     overflow-x: hidden !important;
+}
+.stApp :is([data-testid="stElementContainer"], .element-container, [data-testid="element-container"]):has([data-testid="stMarkdownContainer"] > :is(style, script)):not(:has([data-testid="stMarkdownContainer"] > :not(style):not(script))) {
+    display: none !important;
+    height: 0 !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+}
+.stApp :is([data-testid="stElementContainer"], .element-container, [data-testid="element-container"]):is([height="0"], [height="0px"], :has([data-testid="stHtml"] > script):not(:has([data-testid="stHtml"] > :not(script)))):not(:has(:is(.khafar-top-header, .compact-status-bar, .khafar-nav-capsule, .a4-sheet, .a4-paper, .a4-page-frame, canvas))),
+.stApp :is([data-testid="stElementContainer"], .element-container, [data-testid="element-container"]):has(:is(iframe[height="0"], iframe[height="0px"])):not(:has(iframe:not([height="0"]):not([height="0px"]))):not(:has(:is(.khafar-top-header, .compact-status-bar, .khafar-nav-capsule, .a4-sheet, .a4-paper, .a4-page-frame, canvas))) {
+    position: fixed !important;
+    top: -9999px !important;
+    left: 0 !important;
+    width: 0 !important;
+    height: 0 !important;
+    min-height: 0 !important;
+    max-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    border: 0 !important;
+    pointer-events: none !important;
+}
+.stApp :is([data-testid="stElementContainer"], .element-container):has(.khafar-top-header) {
+    margin-top: 0 !important;
+    padding-top: 0 !important;
+    overflow: visible !important;
+}
+.stApp :is([data-testid="stElementContainer"], .element-container):has(#kh-royal-splash) {
+    position: absolute !important;
+    width: 0 !important;
+    height: 0 !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    border: 0 !important;
+}
+#kh-rs-dismiss-chk {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
 }
 @media only screen and (max-width: 820px) {
     .stApp .block-container,
@@ -551,6 +599,7 @@ img[src*="avatars.githubusercontent.com"] {
 
 .stApp .khafar-top-header {
     position: relative;
+    margin-top: 0 !important;
     overflow: hidden;
     background-color: #0A211A;
     background-image:

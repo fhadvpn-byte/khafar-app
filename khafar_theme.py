@@ -19,6 +19,94 @@ _THEME_CSS = r'''
         background-image: linear-gradient(180deg, #EEF2ED 0%, #E6ECE6 100%) !important;
     }
 
+    /* Balanced top inset on screen only — gold header border stays fully visible */
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        .block-container,
+        [data-testid="stMainBlockContainer"],
+        [data-testid="stAppViewBlockContainer"]
+    ) {
+        padding-top: max(0.5rem, env(safe-area-inset-top, 0px)) !important;
+        margin-top: 0 !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp .khafar-top-header {
+        margin-top: 0 !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        [data-testid="stElementContainer"],
+        .element-container,
+        [data-testid="element-container"]
+    ):has(.khafar-top-header) {
+        margin-top: 0 !important;
+        padding-top: 0 !important;
+        overflow: visible !important;
+    }
+    /* Style/script-only wrappers must not reserve a flex gap above the header */
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        [data-testid="stElementContainer"],
+        .element-container,
+        [data-testid="element-container"]
+    ):has([data-testid="stMarkdownContainer"] > :is(style, script)):not(:has([data-testid="stMarkdownContainer"] > :not(style):not(script))) {
+        display: none !important;
+        height: 0 !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: hidden !important;
+    }
+    /* Zero-height slots and script-only html stay loaded, but leave the flex flow */
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        [data-testid="stElementContainer"],
+        .element-container,
+        [data-testid="element-container"]
+    ):is(
+        [height="0"],
+        [height="0px"],
+        :has([data-testid="stHtml"] > script):not(:has([data-testid="stHtml"] > :not(script)))
+    ):not(:has(:is(
+        .khafar-top-header, .compact-status-bar, .khafar-nav-capsule, .a4-sheet, .a4-paper, .a4-page-frame, canvas
+    ))),
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        [data-testid="stElementContainer"],
+        .element-container,
+        [data-testid="element-container"]
+    ):has(:is(iframe[height="0"], iframe[height="0px"])):not(:has(iframe:not([height="0"]):not([height="0px"]))):not(:has(:is(
+        .khafar-top-header, .compact-status-bar, .khafar-nav-capsule, .a4-sheet, .a4-paper, .a4-page-frame, canvas
+    ))) {
+        position: fixed !important;
+        top: -9999px !important;
+        left: 0 !important;
+        width: 0 !important;
+        height: 0 !important;
+        min-height: 0 !important;
+        max-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: hidden !important;
+        border: 0 !important;
+        pointer-events: none !important;
+    }
+    /* Welcome splash is a fixed overlay; its checkbox must not reserve a flex gap */
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        [data-testid="stElementContainer"],
+        .element-container
+    ):has(#kh-royal-splash) {
+        position: absolute !important;
+        width: 0 !important;
+        height: 0 !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: visible !important;
+        border: 0 !important;
+    }
+    html:not(#_k1) body:not(#_k2) #kh-rs-dismiss-chk {
+        display: none !important;
+        width: 0 !important;
+        height: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+
     html:not(#_k1) body:not(#_k2) [data-testid="stHeader"] :is(button, svg),
     html:not(#_k1) body:not(#_k2) [data-testid="stToolbar"] * {
         color: #0A211A !important;
