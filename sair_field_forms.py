@@ -2586,42 +2586,46 @@ def render_sair_suite(orig_fn, *args, **kwargs):
             st.session_state[_dk] = def_hijri
         st.session_state["_sff_date_sync_stamp"] = _day_sync
 
-    cur_tool = str(st.session_state.get("_sff_active_tool") or "takmeel_v")
-    if cur_tool not in {k for k, _lbl in SAIR_TOOLS}:
-        cur_tool = "takmeel_v"
+    _valid_tools = {k for k, _lbl in SAIR_TOOLS}
+    cur_tool = str(st.session_state.get("_sff_active_tool") or "").strip()
+    if cur_tool not in _valid_tools:
+        cur_tool = ""
+        st.session_state["_sff_active_tool"] = None
 
     # Client-side persistence sync (zero Streamlit query_params server rerun!)
 
-    st.markdown(
-        '<div id="kh-sair-suite-active-marker" style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
-        'border-radius:14px;padding:10px 14px;margin-bottom:10px;color:#FFFFFF;">'
-        '<div style="font-size:16px;font-weight:800;color:#FACC15;"> منظومة أعمال ومحاضر قسم السير الميدانية  مرور محافظة العارضة</div>'
-        '<div style="font-size:12.5px;color:#FFFFFF;">اختر التكميل أو المحضر المطلوب لتجهيز رسالة الواتساب والتوقيع الإلكتروني والطباعة الرسمية:</div>'
-        "</div>",
-        unsafe_allow_html=True,
-    )
+    if not cur_tool:
+        st.markdown(
+            '<div id="kh-sair-suite-active-marker" style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
+            'border-radius:14px;padding:10px 14px;margin-bottom:10px;color:#FFFFFF;">'
+            '<div style="font-size:16px;font-weight:800;color:#FACC15;"> منظومة أعمال ومحاضر قسم السير الميدانية  مرور محافظة العارضة</div>'
+            '<div style="font-size:12.5px;color:#FFFFFF;">اختر التكميل أو المحضر المطلوب لتجهيز رسالة الواتساب والتوقيع الإلكتروني والطباعة الرسمية:</div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        for row_start in (0, 4):
+            r_cols = st.columns(4)
+            for offset, (t_key, t_lbl) in enumerate(SAIR_TOOLS[row_start:row_start + 4]):
+                with r_cols[offset]:
+                    if st.button(
+                        t_lbl,
+                        key=f"_sff_nav_{t_key}",
+                        type="secondary",
+                        use_container_width=True,
+                    ):
+                        st.session_state["_sff_active_tool"] = t_key
+                        st.rerun()
+        saved_logs = _load_recent_sair_logs(15)
+        if saved_logs:
+            with st.expander(f" سجل محفوظات السير السريع ({len(saved_logs)})  لنسخ تكميل أو محضر سابق", expanded=False):
+                for row in saved_logs[:8]:
+                    st.markdown(f"**{row['title']}**  `{row['hijri_date']} هـ` ({row['created_at']})")
+                    st.code(row["wa_text"], language=None)
+        return None
 
-    for row_start in (0, 4):
-        r_cols = st.columns(4)
-        for offset, (t_key, t_lbl) in enumerate(SAIR_TOOLS[row_start:row_start + 4]):
-            with r_cols[offset]:
-                if st.button(
-                    t_lbl,
-                    key=f"_sff_nav_{t_key}",
-                    type="primary" if cur_tool == t_key else "secondary",
-                    use_container_width=True,
-                ):
-                    st.session_state["_sff_active_tool"] = t_key
-                    st.rerun()
-
-    saved_logs = _load_recent_sair_logs(15)
-    if saved_logs:
-        with st.expander(f" سجل محفوظات السير السريع ({len(saved_logs)})  لنسخ تكميل أو محضر سابق", expanded=False):
-            for row in saved_logs[:8]:
-                st.markdown(f"**{row['title']}**  `{row['hijri_date']} هـ` ({row['created_at']})")
-                st.code(row["wa_text"], language=None)
-
-    st.markdown("---")
+    if st.button("↩️ العودة لنماذج قسم السير", key="_sff_back_to_tools", use_container_width=True):
+        st.session_state["_sff_active_tool"] = None
+        st.rerun()
 
     if cur_tool == "orig_sair":
         st.session_state["_sair_suite_in_orig"] = True

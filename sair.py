@@ -1393,6 +1393,18 @@ def apply_sair_archive_recall(rec: dict) -> None:
     st.session_state["forms_quick_search"] = ""
     st.session_state.forms_category_tab = "🛣️ السير"
     st.session_state.active_category_tab = "🛣️ السير"
+    st.session_state.field_forms_gate = "السير"
+    _sair_tool_keys = {
+        "takmeel_v", "orig_sair", "wrong_v", "seizure",
+        "checkpoint", "fleeing", "refusal", "hazard",
+    }
+    _rec_fid = str(rec.get("form_id") or "").strip()
+    _tool = "orig_sair"
+    if _rec_fid.startswith("sair_"):
+        _cand = _rec_fid[len("sair_"):]
+        if _cand in _sair_tool_keys:
+            _tool = _cand
+    st.session_state["_sff_active_tool"] = _tool
     st.session_state["_recall_flash_ok"] = True
 
 

@@ -11746,6 +11746,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 with gate_sair:
                     if st.button("🚦 قسم السير", key="field_gate_sair", type="primary", use_container_width=True):
                         st.session_state.field_forms_gate = "السير"
+                        st.session_state["_sff_active_tool"] = None
                         safe_rerun()
         else:
             back_col, _gate_title_col = st.columns([1.35, 2.65])
