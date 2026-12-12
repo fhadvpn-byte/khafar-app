@@ -4081,13 +4081,19 @@ def _init_db_at(path: str) -> str:
 
 
 
-def _boot_cloud_vault() -> dict:
-    """استرجاع الخزنة السحابية مرة واحدة عند إقلاع حاوية السيرفر."""
+@st.cache_resource
+def _cached_boot_cloud_vault(db_path: str) -> dict:
+    """دمج قواعد الخزنة واسترجاعها مرة واحدة عند إقلاع حاوية السيرفر."""
     try:
-        khafar_cloud_vault.merge_legacy_databases_into(DB_PATH)
-        return khafar_cloud_vault.restore_vault_if_needed(DB_PATH)
+        khafar_cloud_vault.merge_legacy_databases_into(db_path)
+        return khafar_cloud_vault.restore_vault_if_needed(db_path)
     except Exception as exc:
         return {"restored": False, "reason": f"boot_error:{exc}", "configured": False}
+
+
+def _boot_cloud_vault() -> dict:
+    """استرجاع الخزنة السحابية مرة واحدة عند إقلاع حاوية السيرفر."""
+    return _cached_boot_cloud_vault(str(DB_PATH or ""))
 
 
 @st.cache_resource
@@ -5776,6 +5782,16 @@ def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool =
     return [dict(r) for r in rows]
 
 
+def count_records_db() -> int:
+    """عدّ سجلات الأرشيف دون سحب الصور أو HTML."""
+    conn = db_connect()
+    try:
+        row = conn.execute("SELECT COUNT(*) FROM records").fetchone()
+        return int(row[0] if row else 0)
+    finally:
+        conn.close()
+
+
 def delete_record_db(rec_id: int, device_hash: str = "", *, force: bool = False):
     conn = db_connect()
     if force or not device_hash:
@@ -5826,7 +5842,11 @@ def render_device_bootstrap(
     return "";
   }}
   function writeCookie(name, value, maxAge) {{
-    document.cookie = name + "=" + encodeURIComponent(value) + "; max-age=" + maxAge + "; path=/; SameSite=Lax";
+    var line = name + "=" + encodeURIComponent(value) + "; max-age=" + maxAge + "; path=/; SameSite=Lax";
+    try {{ document.cookie = line; }} catch (e) {{}}
+    try {{
+      if (window.parent && window.parent.document) window.parent.document.cookie = line;
+    }} catch (e2) {{}}
   }}
   function uuid4() {{
     if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
@@ -5850,13 +5870,7 @@ def render_device_bootstrap(
   function readQuery(name) {{
     try {{ return new URLSearchParams(window.location.search || "").get(name) || ""; }} catch (e) {{ return ""; }}
   }}
-  function softReload() {{
-    // تجنّب حلقات إعادة التحميل على iOS Safari / WebView
-    if (isIOS()) return;
-    try {{
-      window.location.replace(window.location.pathname + window.location.search + window.location.hash);
-    }} catch (e) {{}}
-  }}
+  function softReload() {{}}
   var uid = "";
   try {{ uid = localStorage.getItem(uidKey) || ""; }} catch (e) {{}}
   if (!uid) uid = readCookie(uidKey);
@@ -10892,9 +10906,6 @@ import khafar_bail; khafar_bail.bind_functions(globals())
 # =====================================================================
 init_db()
 try:
-    if not st.session_state.get('_kh_legacy_merged_once'):
-        st.session_state['_kh_legacy_merged_once'] = True
-        khafar_cloud_vault.merge_legacy_databases_into(DB_PATH)
     _boot_cloud_vault()
 except Exception:
     pass
@@ -11103,8 +11114,7 @@ def reset_doc_state():
             del st.session_state[state_key]
 
 
-all_archived = search_records_db("", DEVICE_HASH, all_devices=True)
-archive_count = len(all_archived)
+archive_count = count_records_db()
 
 # شعار واجهة الترويسة فقط — مستقل عن logo_b64_global (شعار المرور للتقارير/A4)
 ui_header_logo_b64 = get_khafar_app_logo_b64()
@@ -11522,6 +11532,12 @@ consume_pending_archive_recall()
 # 7. الترويسة المدمجة + شريط الحالة الأفقي
 # =====================================================================
 # شاشة ترحيب تقنية لمرة واحدة في الجلسة — CSS خالص (بدون sleep / rerun)
+_splash_skip_keys = ("gps_lat", "gps_lon", "gps_auto_done", "kh_nav", "kh_cat", "kh_form", "kh_tool")
+try:
+    if any(k in st.query_params for k in _splash_skip_keys):
+        st.session_state["welcome_splash_shown"] = True
+except Exception:
+    pass
 if "welcome_splash_shown" not in st.session_state:
     st.session_state["welcome_splash_shown"] = True
     _splash_logo = get_splash_logo_jpeg_b64()
@@ -11577,8 +11593,14 @@ st.html(
 </div>
 <script>
 (function () {{
-  var root = window.top || window.parent || window;
-  var doc = (root && root.document) ? root.document : document;
+  var root = window;
+  try {{
+    if (window.parent && window.parent.document) root = window.parent;
+  }} catch (e) {{}}
+  var doc = document;
+  try {{
+    if (root && root.document) doc = root.document;
+  }} catch (e) {{}}
   var NEED_AUTO = "{_gps_need_auto_js}" === "1";
   var HAS_LIVE = "{_gps_has_live_js}" === "1";
   var AUTO_KEY = "khafar_auto_gps_attempted";
@@ -11608,53 +11630,57 @@ st.html(
   function wasAttempted() {{
     try {{ return sessionStorage.getItem(AUTO_KEY) === "1"; }} catch (e) {{ return false; }}
   }}
+  function currentDuid() {{
+    try {{
+      var q = new URL(root.location.href).searchParams.get("duid") || "";
+      if (q) return q;
+    }} catch (e) {{}}
+    try {{
+      var ls = root.localStorage && root.localStorage.getItem("khafar_device_uid");
+      if (ls) return String(ls);
+    }} catch (e2) {{}}
+    try {{
+      var parts = String((root.document && root.document.cookie) || "").split("; ");
+      for (var i = 0; i < parts.length; i++) {{
+        var pair = parts[i].split("=");
+        if (pair[0] === "khafar_device_uid") return decodeURIComponent(pair.slice(1).join("=") || "");
+      }}
+    }} catch (e3) {{}}
+    return "";
+  }}
   function applyCoords(lat, lon) {{
     markAttempted();
+    var loc = window.location;
     try {{
-      var u = new URL(root.location.href);
+      if (window.parent && window.parent.location && window.parent.location.assign) loc = window.parent.location;
+    }} catch (e) {{}}
+    try {{
+      var u = new URL(loc.href);
       u.searchParams.set("gps_lat", String(lat));
       u.searchParams.set("gps_lon", String(lon));
       u.searchParams.set("gps_ts", String(Date.now()));
       u.searchParams.delete("gps_auto_done");
+      var duid = currentDuid();
+      if (duid) u.searchParams.set("duid", duid);
       /* KHAFAR_P1_GPS_NAV_KEEP */ var _kss = (window.parent && window.parent.sessionStorage) ? window.parent.sessionStorage : window.sessionStorage; if (_kss && _kss.getItem("kh_nav")) u.searchParams.set("kh_nav", _kss.getItem("kh_nav")); if (_kss && _kss.getItem("kh_cat")) u.searchParams.set("kh_cat", _kss.getItem("kh_cat")); if (_kss && _kss.getItem("kh_tool")) u.searchParams.set("kh_tool", _kss.getItem("kh_tool")); if (_kss && _kss.getItem("kh_form")) u.searchParams.set("kh_form", _kss.getItem("kh_form"));
       /* KHAFAR_ABORT_AUTO_GPS_IF_BUSY */ if (!window.__khManualGps && window.parent && window.parent.__khOfficerWorking) return;
-      root.location.assign(u.toString());
-    }} catch (err) {{
-      var u2 = new URL(window.location.href);
-      u2.searchParams.set("gps_lat", String(lat));
-      u2.searchParams.set("gps_lon", String(lon));
-      u2.searchParams.set("gps_ts", String(Date.now()));
-      u2.searchParams.delete("gps_auto_done");
-      /* KHAFAR_P1_GPS_NAV_KEEP */ var _kss = (window.parent && window.parent.sessionStorage) ? window.parent.sessionStorage : window.sessionStorage; if (_kss && _kss.getItem("kh_nav")) u2.searchParams.set("kh_nav", _kss.getItem("kh_nav")); if (_kss && _kss.getItem("kh_cat")) u2.searchParams.set("kh_cat", _kss.getItem("kh_cat")); if (_kss && _kss.getItem("kh_tool")) u2.searchParams.set("kh_tool", _kss.getItem("kh_tool")); if (_kss && _kss.getItem("kh_form")) u2.searchParams.set("kh_form", _kss.getItem("kh_form"));
-      /* KHAFAR_ABORT_AUTO_GPS_IF_BUSY */ if (!window.__khManualGps && window.parent && window.parent.__khOfficerWorking) return;
-      window.location.assign(u2.toString());
-    }}
-  }}
-  function signalAutoDoneFail() {{
-    try {{
-      if (sessionStorage.getItem(FAIL_KEY) === "1") return;
-      sessionStorage.setItem(FAIL_KEY, "1");
-    }} catch (e) {{}}
-    markAttempted();
-    try {{
-      var u = new URL(root.location.href);
-      if (u.searchParams.get("gps_auto_done") === "1") return;
-      u.searchParams.set("gps_auto_done", "1");
-      u.searchParams.delete("gps_lat");
-      u.searchParams.delete("gps_lon");
-      /* KHAFAR_P1_GPS_NAV_KEEP */ var _kss = (window.parent && window.parent.sessionStorage) ? window.parent.sessionStorage : window.sessionStorage; if (_kss && _kss.getItem("kh_nav")) u.searchParams.set("kh_nav", _kss.getItem("kh_nav")); if (_kss && _kss.getItem("kh_cat")) u.searchParams.set("kh_cat", _kss.getItem("kh_cat")); if (_kss && _kss.getItem("kh_tool")) u.searchParams.set("kh_tool", _kss.getItem("kh_tool")); if (_kss && _kss.getItem("kh_form")) u.searchParams.set("kh_form", _kss.getItem("kh_form"));
-      /* KHAFAR_ABORT_AUTO_GPS_IF_BUSY */ if (!window.__khManualGps && window.parent && window.parent.__khOfficerWorking) return;
-      root.location.assign(u.toString());
+      loc.assign(u.toString());
     }} catch (err) {{
       try {{
         var u2 = new URL(window.location.href);
-        u2.searchParams.set("gps_auto_done", "1");
+        u2.searchParams.set("gps_lat", String(lat));
+        u2.searchParams.set("gps_lon", String(lon));
+        u2.searchParams.set("gps_ts", String(Date.now()));
+        u2.searchParams.delete("gps_auto_done");
+        var duid2 = currentDuid();
+        if (duid2) u2.searchParams.set("duid", duid2);
         /* KHAFAR_P1_GPS_NAV_KEEP */ var _kss = (window.parent && window.parent.sessionStorage) ? window.parent.sessionStorage : window.sessionStorage; if (_kss && _kss.getItem("kh_nav")) u2.searchParams.set("kh_nav", _kss.getItem("kh_nav")); if (_kss && _kss.getItem("kh_cat")) u2.searchParams.set("kh_cat", _kss.getItem("kh_cat")); if (_kss && _kss.getItem("kh_tool")) u2.searchParams.set("kh_tool", _kss.getItem("kh_tool")); if (_kss && _kss.getItem("kh_form")) u2.searchParams.set("kh_form", _kss.getItem("kh_form"));
         /* KHAFAR_ABORT_AUTO_GPS_IF_BUSY */ if (!window.__khManualGps && window.parent && window.parent.__khOfficerWorking) return;
         window.location.assign(u2.toString());
       }} catch (e2) {{}}
     }}
   }}
+  function signalAutoDoneFail() {{}}
   function locate(btn, opts) {{
     opts = opts || {{}};
     var isAuto = !!opts.isAuto;
@@ -11722,34 +11748,8 @@ st.html(
       enableHighAccuracy: true, timeout: isAuto ? 8000 : 6000, maximumAge: isAuto ? 30000 : 0
     }});
   }}
-  function armFirstGestureOnce() {{
-    if (root.__khafarGpsGestureArmed) return;
-    root.__khafarGpsGestureArmed = 1;
-    var fire = function () {{
-      if (HAS_LIVE) return;
-      locate(doc.getElementById("khafar-gps-btn") || document.getElementById("khafar-gps-btn"), {{
-        isAuto: true, fromGesture: true
-      }});
-    }};
-    try {{ doc.addEventListener("touchend", fire, {{ once: true, passive: true }}); }} catch (e) {{}}
-    try {{ doc.addEventListener("click", fire, {{ once: true }}); }} catch (e) {{}}
-    try {{
-      document.addEventListener("touchend", fire, {{ once: true, passive: true }});
-      document.addEventListener("click", fire, {{ once: true }});
-    }} catch (e2) {{}}
-  }}
-  function tryAutoLocate() {{
-    if (!NEED_AUTO || HAS_LIVE) return;
-    if (wasAttempted()) {{
-      /* محاولة سابقة في هذه الجلسة التبويب: على iOS ننتظر أول لمسة فقط، بلا تكرار صامت */
-      if (isIOS()) armFirstGestureOnce();
-      return;
-    }}
-    markAttempted();
-    locate(doc.getElementById("khafar-gps-btn") || document.getElementById("khafar-gps-btn"), {{
-      isAuto: true, fromGesture: false
-    }});
-  }}
+  function armFirstGestureOnce() {{}}
+  function tryAutoLocate() {{}}
   function bind(btn) {{
     if (!btn || btn.dataset.khafarGpsBound === "1") return;
     btn.dataset.khafarGpsBound = "1";
@@ -11763,7 +11763,6 @@ st.html(
     try {{ bind(document.getElementById("khafar-gps-btn")); }} catch (e) {{}}
   }}
   scan();
-  tryAutoLocate();
   if (!root.__khafarGpsObserver) {{
     try {{
       root.__khafarGpsObserver = new MutationObserver(function () {{ scan(); }});
@@ -11771,7 +11770,7 @@ st.html(
     }} catch (e) {{}}
   }}
   setTimeout(scan, 300);
-  setTimeout(function () {{ scan(); tryAutoLocate(); }}, 1200);
+  setTimeout(scan, 1200);
 }})();
 </script>
 """,
@@ -13265,6 +13264,7 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
 # القسم الثالث: الإحصائيات ومؤشرات الأداء الميداني
 # =====================================================================
 elif st.session_state.nav_tab == "الإحصائيات":
+    all_archived = search_records_db("", DEVICE_HASH, all_devices=True)
     try:
         khafar_stats.configure(DB_PATH)
         try:
