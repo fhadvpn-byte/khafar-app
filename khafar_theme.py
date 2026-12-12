@@ -489,6 +489,89 @@ _THEME_CSS = r'''
         filter: brightness(0.92) !important;
         border-color: #FFD700 !important;
     }
+
+    /* Dark emerald cards stay light-on-dark. Screen only — never print/A4. */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .hero-shift-card,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .hero-shift-card :is(div, span, p, small) {
+        color: #F1F5F9 !important;
+        -webkit-text-fill-color: #F1F5F9 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .hero-shift-card :is(h1, h2, h3, h4, .hero-title) {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .hero-shift-card :is(.hero-eyebrow, .hero-meta, [class*="badge-"]) {
+        color: #F5D77F !important;
+        -webkit-text-fill-color: #F5D77F !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        .legal-dark-box,
+        .lock-emerald-banner,
+        .settlement-party-banner,
+        .khafar-top-header,
+        .khafar-stats-kpi,
+        .khafar-stats-card
+    ) {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .lock-emerald-banner {
+        background: linear-gradient(135deg, #064E3B 0%, #0A211A 100%) !important;
+        border: 1px solid #F5D77F !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        .legal-dark-box,
+        .legal-dark-box :is(.legal-body, .legal-addr, .legal-salam, .legal-letter-body, p, span, div),
+        .lock-emerald-banner,
+        .settlement-party-banner,
+        .khafar-top-header,
+        .khafar-top-header .official-line-1,
+        .khafar-stats-kpi,
+        .khafar-stats-kpi .k-val,
+        .khafar-stats-card,
+        .khafar-stats-card .khafar-stats-subtitle
+    ) {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        .legal-dark-box .legal-title,
+        .settlement-party-banner .party-role,
+        .khafar-top-header :is(.official-line-2, .header-ui-title),
+        .khafar-stats-kpi .k-label,
+        .khafar-stats-kpi .k-sub,
+        .khafar-stats-card .khafar-stats-title
+    ) {
+        color: #F5D77F !important;
+        -webkit-text-fill-color: #F5D77F !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .settlement-party-banner .party-num {
+        background: #F5D77F !important;
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .auth-panel :is(
+        [data-testid="stWidgetLabel"],
+        [data-testid="stWidgetLabel"] *,
+        [data-testid="stCaptionContainer"],
+        [data-testid="stCaptionContainer"] *,
+        [data-testid="stMarkdownContainer"],
+        [data-testid="stMarkdownContainer"] *,
+        h1, h2, h3, h4
+    ) {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .auth-panel :is(
+        input,
+        textarea,
+        [data-baseweb="select"] *,
+        [data-baseweb="input"] *,
+        [data-baseweb="textarea"] *
+    ) {
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
+    }
 }
 </style>
 '''

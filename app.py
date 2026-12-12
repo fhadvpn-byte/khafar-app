@@ -1717,6 +1717,79 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
     filter: brightness(0.92) !important;
     border-color: #FFD700 !important;
 }
+
+    /* Dark emerald cards stay light-on-dark. Screen only — never print/A4. */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .hero-shift-card,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .hero-shift-card :is(div, span, p, small) {
+        color: #F1F5F9 !important;
+        -webkit-text-fill-color: #F1F5F9 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .hero-shift-card :is(h1, h2, h3, h4, .hero-title) {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .hero-shift-card :is(.hero-eyebrow, .hero-meta, [class*="badge-"]) {
+        color: #F5D77F !important;
+        -webkit-text-fill-color: #F5D77F !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .lock-emerald-banner {
+        background: linear-gradient(135deg, #064E3B 0%, #0A211A 100%) !important;
+        border: 1px solid #F5D77F !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        .legal-dark-box,
+        .legal-dark-box :is(.legal-body, .legal-addr, .legal-salam, .legal-letter-body, p, span, div),
+        .settlement-party-banner,
+        .khafar-top-header,
+        .khafar-top-header .official-line-1,
+        .khafar-stats-kpi,
+        .khafar-stats-kpi .k-val,
+        .khafar-stats-card,
+        .khafar-stats-card .khafar-stats-subtitle
+    ) {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        .legal-dark-box .legal-title,
+        .settlement-party-banner .party-role,
+        .khafar-top-header :is(.official-line-2, .header-ui-title),
+        .khafar-stats-kpi .k-label,
+        .khafar-stats-kpi .k-sub,
+        .khafar-stats-card .khafar-stats-title
+    ) {
+        color: #F5D77F !important;
+        -webkit-text-fill-color: #F5D77F !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .settlement-party-banner .party-num {
+        background: #F5D77F !important;
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .auth-panel :is(
+        [data-testid="stWidgetLabel"],
+        [data-testid="stWidgetLabel"] *,
+        [data-testid="stCaptionContainer"],
+        [data-testid="stCaptionContainer"] *,
+        [data-testid="stMarkdownContainer"],
+        [data-testid="stMarkdownContainer"] *,
+        h1, h2, h3, h4
+    ) {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .auth-panel :is(
+        input,
+        textarea,
+        [data-baseweb="select"] *,
+        [data-baseweb="input"] *,
+        [data-baseweb="textarea"] *
+    ) {
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
+    }
 } /* end @media screen */
 </style>
 """, unsafe_allow_html=True)
@@ -12081,16 +12154,20 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 if med_ref_missing
                 else st.session_state.doc_no
             )
+            _hero_kicker = html.escape(
+                str(form_def.get("official_title") or "").strip()
+                or str(form_def.get("subtitle") or "").strip()
+            )
 
             st.markdown(f"""
             <div class="hero-shift-card" style="padding:16px 20px; margin-top:8px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap;">
                     <div>
                         <span class="badge-{cat_badge_cls}">قسم مرور العارضة</span>
-                        <h3 style="margin:6px 0 2px 0; color:#ffffff; font-size:20px;">{form_def['icon']} {_form_display_title(form_def, {k: st.session_state.get(f'inp_{fid}_{k}', '') for k in ('cases_mode', 'injured_count', 'deceased_count', 'party_count')}, fid)}</h3>
-                        <div style="font-size:13px; color:#f3cc7a; font-weight:700;">{form_def.get('official_title', '')}</div>
+                        <h3 class="hero-title" style="margin:6px 0 2px 0; color:#ffffff; -webkit-text-fill-color:#ffffff; font-size:20px;">{form_def['icon']} {_form_display_title(form_def, {k: st.session_state.get(f'inp_{fid}_{k}', '') for k in ('cases_mode', 'injured_count', 'deceased_count', 'party_count')}, fid)}</h3>
+                        <div class="hero-eyebrow" style="font-size:13px; color:#F5D77F; -webkit-text-fill-color:#F5D77F; font-weight:700;">{_hero_kicker}</div>
                     </div>
-                    <div style="font-size:12.5px; color:#d4a853; font-weight:700;">
+                    <div class="hero-meta" style="font-size:12.5px; color:#F5D77F; -webkit-text-fill-color:#F5D77F; font-weight:700;">
                         الرقم المرجعي: {_hero_ref_label}  |  {st.session_state.doc_time}
                     </div>
                 </div>
