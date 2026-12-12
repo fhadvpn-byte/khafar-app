@@ -2276,6 +2276,10 @@ def _is_agent_role(value: str) -> bool:
     return ("وكيل" in text) or ("وكالة" in text)
 
 
+def _is_kin_receiver_role(value: str) -> bool:
+    return "قريب المالك" in str(value or "")
+
+
 def _field_rule_matches(rule: dict, fields_map: dict) -> bool:
     if not rule:
         return False
@@ -3144,9 +3148,20 @@ def _handover_legal(values: dict) -> str:
             f"في موقع الحادث بحالتها الراهنة ({_val(values, 'vehicle_state')})"
             + closing
         )
+    if _is_kin_receiver_role(values.get("receiver_role")):
+        return (
+            f"أقر أنا الموقع والمبصم أدناه ({_val(values, 'party_name')})، حامل الهوية رقم ({_val(values, 'party_id')})، "
+            f"جوال رقم ({_val(values, 'party_phone')})، "
+            f"بصفتي ({_sel(values, 'kin_relation')}) لقائد/مالك المركبة ({_val(values, 'owner_absent_name')} — {_val(values, 'handover_reason')})، "
+            f"بأنني استلمت المركبة ({_val(values, 'vehicle_desc')}) التي تحمل اللوحة رقم ({_val(values, 'plate_no')}) "
+            f"في موقع الحادث بحالتها الراهنة ({_val(values, 'vehicle_state')}) وبكامل مقتنياتها الشخصية دون نقص؛ "
+            f"وذلك لحفظها وصيانتها لتعذر حضور صاحبها، وأتحمل كامل المسؤولية الشرعية والنظامية تجاه مالكها أو ورثته أو أي مطالبات لاحقة، "
+            f"مع التزامي بعدم التصرف بها أو قيادتها في حال وجود خلل يؤثر على السلامة العامة، "
+            f"وبموجبه أخلي مسؤولية قسم مرور العارضة والفرقة المباشرة من سحب المركبة أو حجزها."
+        )
     return (
         f"أقر أنا الموقع والمبصم أدناه ({_val(values, 'party_name')})، حامل الهوية رقم ({_val(values, 'party_id')})، "
-        f"بصفتي ({_val(values, 'receiver_role')})، بأنني استلمت المركبة ({_val(values, 'vehicle_desc')}) التي تحمل اللوحة رقم ({_val(values, 'plate_no')}) "
+        f"بصفتي ({_sel(values, 'receiver_role')})، بأنني استلمت المركبة ({_val(values, 'vehicle_desc')}) التي تحمل اللوحة رقم ({_val(values, 'plate_no')}) "
         f"في موقع الحادث مباشرةً بحالتها الراهنة ({_val(values, 'vehicle_state')})"
         + closing
     )
@@ -3214,6 +3229,8 @@ TRAFFIC_FORMS = {
                 "مفوض رسمي بقيادة المركبة",
                 "وكيل شرعي بموجب وكالة سارية",
                 "مندوب جهة حكومية / شركة / مكتب تأجير بموجب تفويض رسمي",
+                "قريب المالك / السائق (لحفظ المركبة بسبب إصابة أو وفاة)",
+                OTHER_OPTION,
             ], "sample": "مالك المركبة بموجب رخصة السير"},
             {"key": "party_name", "label": "اسم المستلم الرباعي", "type": "text", "sample": "عبدالرحمن بن محمد بن علي السبيعي",
              "hide_if": {"key": "receiver_role", "contains_any": ["وكيل", "وكالة"]}},
@@ -3239,6 +3256,28 @@ TRAFFIC_FORMS = {
              "a4_compose": {"keys": ["wakala_date"], "fmt": "رقم {value} بتاريخ {wakala_date}"}},
             {"key": "wakala_date", "label": "تاريخ إصدار الوكالة", "type": "text", "sample": "1448/04/15 هـ", "prefill_sample": True,
              "visible_if": {"key": "receiver_role", "contains_any": ["وكيل", "وكالة"]},
+             "a4_hidden": True},
+            {"key": "kin_relation", "label": "صلة القرابة بالمالك / السائق", "type": "select", "options": [
+                "أخ", "أب", "ابن", "عم", "خال", "ابن عم / قريب", OTHER_OPTION,
+            ], "sample": "أخ",
+             "visible_if": {"key": "receiver_role", "contains_any": ["قريب المالك"]}},
+            {"key": "kin_relation_other", "label": "حدد صلة القرابة يدوياً", "type": "text", "sample": "",
+             "visible_if": {"all": [
+                 {"key": "receiver_role", "contains_any": ["قريب المالك"]},
+                 {"key": "kin_relation", "contains_any": ["أخرى"]},
+             ]},
+             "a4_hidden": True},
+            {"key": "handover_reason", "label": "سبب تعذر حضور المالك / السائق", "type": "select", "options": [
+                "منوم / مصاب إثر الحادث",
+                "متوفى إثر الحادث (رحمه الله)",
+                "ظرف صحي طارئ يمنع حضوره",
+            ], "sample": "منوم / مصاب إثر الحادث",
+             "visible_if": {"key": "receiver_role", "contains_any": ["قريب المالك"]}},
+            {"key": "owner_absent_name", "label": "اسم المالك / السائق (المصاب أو المتوفى)", "type": "text",
+             "sample": "محمد بن علي بن سعد السبيعي",
+             "visible_if": {"key": "receiver_role", "contains_any": ["قريب المالك"]}},
+            {"key": "receiver_role_other", "label": "اكتب صفة المستلم يدوياً", "type": "text", "sample": "",
+             "visible_if": {"key": "receiver_role", "contains_any": ["أخرى"]},
              "a4_hidden": True},
             {"key": "party_phone", "label": "رقم الجوال", "type": "text", "sample": "0551234567"},
             {"key": "vehicle_desc", "label": "نوع المركبة وموديلها ولونها", "type": "text", "sample": "تويوتا كامري 2024 - أبيض"},
@@ -6782,6 +6821,24 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             col1_role_line = f"هوية رقم: {agent_id}" if agent_id else ""
             citizen_pad_title = "لوحة توقيع: الوكيل الشرعي"
             citizen_pad_sub = " — ".join(part for part in (col1_top_name, col1_role_line) if part) or "الوكيل الشرعي"
+        elif rec.get("form_id") == "decl_handover":
+            col1_header = "توقيع المستلم"
+            col1_top_name = str(fields_map.get("party_name") or rec.get("party_name") or "").strip()
+            if col1_top_name in {"", "غير محدد", "-"}:
+                col1_top_name = ""
+            role_raw = str(fields_map.get("receiver_role") or "")
+            role_txt = ""
+            if _is_kin_receiver_role(role_raw):
+                role_txt = _resolve_select_display(
+                    fields_map, "kin_relation", str(fields_map.get("kin_relation") or "")
+                )
+            elif "أخرى" in role_raw:
+                role_txt = _resolve_select_display(fields_map, "receiver_role", role_raw)
+            if role_txt in {"", "-"}:
+                role_txt = ""
+            col1_role_line = role_txt
+            citizen_pad_title = "لوحة توقيع: المستلم"
+            citizen_pad_sub = " — ".join(part for part in (col1_top_name, col1_role_line) if part) or "المستلم"
         elif rec.get("form_id") == "min_wrong_viol":
             col1_header = "راصد المخالفة (محرر الإشعار)"
             col1_top_name = str(fields_map.get("observer_name") or "").strip() or (rec.get("party_name") or "").strip()
@@ -12170,7 +12227,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
             if fid == "decl_handover":
                 by_key = {fld["key"]: fld for fld in form_def["fields"]}
                 current_values["receiver_role"] = render_field(by_key["receiver_role"])
-                if _is_agent_role(current_values.get("receiver_role")):
+                role_now = str(current_values.get("receiver_role") or "")
+                if _is_agent_role(role_now):
                     for pair in (
                         ("agent_name", "agent_id"),
                         ("principal_name", "principal_id"),
@@ -12182,6 +12240,26 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                 current_values[key] = render_field(by_key[key])
                 else:
                     render_field_grid([by_key["party_name"], by_key["party_id"]])
+                    if _is_kin_receiver_role(role_now):
+                        kin_cols = st.columns(2)
+                        with kin_cols[0]:
+                            current_values["kin_relation"] = render_field(by_key["kin_relation"])
+                        with kin_cols[1]:
+                            current_values["handover_reason"] = render_field(by_key["handover_reason"])
+                        if "أخرى" in str(current_values.get("kin_relation") or ""):
+                            kin_extra = st.columns(2)
+                            with kin_extra[0]:
+                                current_values["kin_relation_other"] = render_field(by_key["kin_relation_other"])
+                            with kin_extra[1]:
+                                current_values["owner_absent_name"] = render_field(by_key["owner_absent_name"])
+                        else:
+                            owner_cols = st.columns(2)
+                            with owner_cols[0]:
+                                current_values["owner_absent_name"] = render_field(by_key["owner_absent_name"])
+                    elif OTHER_OPTION in role_now or "أخرى" in role_now:
+                        role_cols = st.columns(2)
+                        with role_cols[0]:
+                            current_values["receiver_role_other"] = render_field(by_key["receiver_role_other"])
                 render_field_grid([by_key[key] for key in ("party_phone", "vehicle_desc", "plate_no", "vehicle_state")])
             elif fid == "med_injury":
                 by_key = {fld["key"]: fld for fld in form_def["fields"]}
