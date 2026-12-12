@@ -307,6 +307,383 @@ def strip_data_url(raw: str) -> str:
     return text
 
 
+# مرفقات ميدانية مصوّرة — المحاضر الستة فقط. التكميل ونقطة التفتيش خارج هذه المجموعة.
+SAIR_PHOTO_TOOLS = frozenset({"orig_sair", "wrong_v", "hazard", "seizure", "fleeing", "refusal"})
+SAIR_PHOTO_MAX = 4
+SAIR_PHOTO_MAX_PX = 1400
+SAIR_PHOTO_JPEG_Q = 85
+SAIR_PHOTO_DEFAULT_TITLE = "📎 إرفاق صور توثيقية للمحضر - اختياري"
+SAIR_PHOTO_TITLES = {
+    "wrong_v": "📸 إرفاق صورة إشعار المخالفة / اللوحة",
+    "hazard": "📸 إرفاق صور العائق / خطر الطريق",
+}
+_SAIR_FP_STATE_PREFIXES = (
+    "sair_fp_list_",
+    "sair_fp_show_",
+    "sair_fp_merge_",
+    "sair_fp_dismiss_",
+)
+
+
+def _fp_token(text: str) -> str:
+    raw = str(text or "x")
+    cleaned = re.sub(r"[^0-9A-Za-z_\-]+", "_", raw).strip("_")
+    if not cleaned:
+        cleaned = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+    return cleaned[:48]
+
+
+def _fp_list_key(tool_id: str, case_ref: str) -> str:
+    return f"sair_fp_list_{_fp_token(tool_id)}_{_fp_token(case_ref)}"
+
+
+def _fp_show_key(tool_id: str, case_ref: str) -> str:
+    return f"sair_fp_show_{_fp_token(tool_id)}_{_fp_token(case_ref)}"
+
+
+def _fp_merge_key(tool_id: str, case_ref: str) -> str:
+    return f"sair_fp_merge_{_fp_token(tool_id)}_{_fp_token(case_ref)}"
+
+
+def _fp_dismiss_key(tool_id: str, case_ref: str) -> str:
+    return f"sair_fp_dismiss_{_fp_token(tool_id)}_{_fp_token(case_ref)}"
+
+
+def _jpeg_field_photo(raw: bytes) -> tuple[str, str]:
+    """يصحّح الدوران، يفرد الشفافية على أبيض، ويضغط JPEG. يرفع الاستثناء للمتصل."""
+    if not raw:
+        raise ValueError("empty")
+    digest = hashlib.sha1(raw).hexdigest()
+    try:
+        import pillow_heif  # type: ignore
+
+        pillow_heif.register_heif_opener()
+    except Exception:
+        pass
+    img = Image.open(io.BytesIO(raw))
+    img.load()
+    img = ImageOps.exif_transpose(img)
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in getattr(img, "info", {})):
+        rgba = img.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+        bg.paste(rgba, mask=rgba.split()[-1])
+        img = bg
+    else:
+        img = img.convert("RGB")
+    resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.LANCZOS)
+    if max(img.size) > SAIR_PHOTO_MAX_PX:
+        img.thumbnail((SAIR_PHOTO_MAX_PX, SAIR_PHOTO_MAX_PX), resample)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=SAIR_PHOTO_JPEG_Q, optimize=True)
+    out = buf.getvalue()
+    if not out:
+        raise ValueError("empty-jpeg")
+    return digest, base64.b64encode(out).decode("ascii")
+
+
+def _clean_field_photo_list(raw) -> list[dict]:
+    if not isinstance(raw, list):
+        return []
+    clean: list[dict] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        b64 = strip_data_url(str(item.get("b64") or ""))
+        sha = str(item.get("sha1") or "").strip()
+        if len(b64) < 32:
+            continue
+        if sha and sha in seen:
+            continue
+        if sha:
+            seen.add(sha)
+        clean.append({"sha1": sha, "b64": b64})
+        if len(clean) >= SAIR_PHOTO_MAX:
+            break
+    return clean
+
+
+def _drop_other_tool_photo_state(active_tool: str) -> None:
+    active = _fp_token(active_tool) if active_tool else ""
+    doomed: list[str] = []
+    for key in list(st.session_state.keys()):
+        sk = str(key)
+        for pref in _SAIR_FP_STATE_PREFIXES:
+            if sk.startswith(pref) and not (active and sk.startswith(pref + active + "_")):
+                doomed.append(sk)
+                break
+        if "sair_fp_mu_" in sk and (not active or f"sair_fp_mu_{active}_" not in sk):
+            doomed.append(sk)
+    for sk in doomed:
+        try:
+            st.session_state.pop(sk, None)
+        except Exception:
+            pass
+
+
+def prepare_photo_tool(active_tool: str) -> None:
+    """يفرغ سياق الطباعة وصور الأدوات الأخرى حتى لا تنتقل صور محضر إلى محضر آخر."""
+    try:
+        st.session_state.pop("_sair_fp_ctx", None)
+        tool = str(active_tool or "").strip()
+        if tool:
+            _drop_other_tool_photo_state(tool)
+    except Exception:
+        pass
+
+
+def clear_tool_field_photos(tool_id: str) -> None:
+    """يمسح صور أداة واحدة عند بدء محضر جديد."""
+    try:
+        token = _fp_token(tool_id)
+        for key in list(st.session_state.keys()):
+            sk = str(key)
+            drop = False
+            for pref in _SAIR_FP_STATE_PREFIXES:
+                if sk.startswith(pref + token + "_"):
+                    drop = True
+                    break
+            if f"sair_fp_mu_{token}_" in sk:
+                drop = True
+            if drop:
+                st.session_state.pop(sk, None)
+        ctx = st.session_state.get("_sair_fp_ctx")
+        if isinstance(ctx, dict) and str(ctx.get("tool") or "") == str(tool_id or ""):
+            st.session_state.pop("_sair_fp_ctx", None)
+    except Exception:
+        pass
+
+
+def field_photos_for(tool_id: str, case_ref: str) -> tuple[list[dict], bool]:
+    photos = _clean_field_photo_list(st.session_state.get(_fp_list_key(tool_id, case_ref)))
+    show_key = _fp_show_key(tool_id, case_ref)
+    show = True if show_key not in st.session_state else bool(st.session_state.get(show_key))
+    return photos, show
+
+
+def field_photos_archive_snapshot() -> dict | None:
+    try:
+        ctx = st.session_state.get("_sair_fp_ctx")
+        if not isinstance(ctx, dict):
+            return None
+        tool = str(ctx.get("tool") or "").strip()
+        ref = str(ctx.get("ref") or "").strip()
+        if tool not in SAIR_PHOTO_TOOLS or not ref:
+            return None
+        photos, show = field_photos_for(tool, ref)
+        if not photos:
+            return None
+        return {"photos": photos, "show": show, "tool": tool, "ref": ref}
+    except Exception:
+        return None
+
+
+def field_photos_html_block(photos, *, show: bool) -> str:
+    if not show:
+        return ""
+    imgs: list[str] = []
+    try:
+        for item in _clean_field_photo_list(photos):
+            b64 = item["b64"]
+            imgs.append(
+                '<img class="kh-fp-img" alt="مرفق" '
+                'style="display:inline-block;width:125px;height:84px;object-fit:cover;'
+                'vertical-align:top;margin:3px;border:1px solid #9CA3AF;" '
+                f'src="data:image/jpeg;base64,{b64}">'
+            )
+    except Exception:
+        return ""
+    if not imgs:
+        return ""
+    return (
+        '<div class="kh-fp-box" style="page-break-inside:avoid;break-inside:avoid;margin:6px 0 4px 0;text-align:right;">'
+        '<div class="kh-fp-title" style="font-weight:800;font-size:13px;color:#064E3B;margin:0 0 4px 0;">'
+        "📎 المرفقات المصورة المعتمدة في المحضر</div>"
+        + "".join(imgs)
+        + "</div>"
+    )
+
+
+def field_photos_print_html() -> str:
+    try:
+        snap = field_photos_archive_snapshot()
+        if not isinstance(snap, dict):
+            return ""
+        return field_photos_html_block(snap.get("photos") or [], show=bool(snap.get("show", True)))
+    except Exception:
+        return ""
+
+
+def restore_field_photos_from_record(fields: dict, tool_id: str, case_ref: str) -> None:
+    """استعادة آمنة. السجلات القديمة بلا صور تُترك كما هي."""
+    try:
+        if not isinstance(fields, dict):
+            return
+        raw = fields.get("field_photos")
+        if not isinstance(raw, list) or not raw:
+            return
+        tool = str(fields.get("photo_tool") or tool_id or "").strip()
+        ref = str(fields.get("photo_ref") or case_ref or "").strip()
+        if tool not in SAIR_PHOTO_TOOLS or not ref:
+            return
+        photos = _clean_field_photo_list(raw)
+        if not photos:
+            return
+        st.session_state[_fp_list_key(tool, ref)] = photos
+        st.session_state[_fp_show_key(tool, ref)] = bool(fields.get("show_field_photos", True))
+        st.session_state["_sair_fp_ctx"] = {"tool": tool, "ref": ref}
+    except Exception:
+        pass
+
+
+def _ingest_field_photo_files(photos: list[dict], files, dismissed: set[str]) -> tuple[list[dict], set[str]]:
+    warned_bad = False
+    warned_cap = False
+    pending: list[tuple[str, bytes]] = []
+    batch_shas: set[str] = set()
+    for uploaded in files or []:
+        try:
+            raw = uploaded.getvalue() if hasattr(uploaded, "getvalue") else b""
+            if not isinstance(raw, (bytes, bytearray)) or not raw:
+                raise ValueError("empty")
+            blob = bytes(raw)
+            sha = hashlib.sha1(blob).hexdigest()
+            batch_shas.add(sha)
+            pending.append((sha, blob))
+        except Exception:
+            if not warned_bad:
+                st.warning("تعذر قراءة إحدى الصور. تأكد أن الملف صورة سليمة (JPG أو PNG) ثم أعد المحاولة.")
+                warned_bad = True
+    dismissed = {item for item in dismissed if item in batch_shas}
+    known = {str(item.get("sha1") or "") for item in photos if isinstance(item, dict)}
+    for sha, blob in pending:
+        if len(photos) >= SAIR_PHOTO_MAX:
+            if not warned_cap:
+                st.warning("الحد الأقصى أربع صور لهذا المحضر.")
+                warned_cap = True
+            break
+        if sha in dismissed or sha in known:
+            continue
+        try:
+            sha2, b64 = _jpeg_field_photo(blob)
+        except Exception:
+            if not warned_bad:
+                st.warning("تعذر قراءة إحدى الصور. تأكد أن الملف صورة سليمة (JPG أو PNG) ثم أعد المحاولة.")
+                warned_bad = True
+            continue
+        if sha2 in known:
+            continue
+        photos.append({"sha1": sha2, "b64": b64})
+        known.add(sha2)
+    return photos[:SAIR_PHOTO_MAX], dismissed
+
+
+def _upload_batch_token(files) -> str:
+    parts: list[str] = []
+    for uploaded in files or []:
+        try:
+            fid = str(getattr(uploaded, "file_id", "") or getattr(uploaded, "name", "") or "")
+            size = getattr(uploaded, "size", None)
+            if size is None and hasattr(uploaded, "getvalue"):
+                size = len(uploaded.getvalue() or b"")
+            parts.append(f"{fid}:{size}")
+        except Exception:
+            parts.append("bad")
+    if not parts:
+        return ""
+    return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()
+
+
+def render_sair_field_photos(tool_id: str, case_ref: str, *, locked: bool = False) -> None:
+    """قسم الإرفاق الميداني. أي ملف تالف يُنبَّه عنه دون إيقاف التطبيق."""
+    try:
+        tool_id = str(tool_id or "").strip()
+        if tool_id not in SAIR_PHOTO_TOOLS:
+            return
+        ref = str(case_ref or "").strip() or "draft"
+        st.session_state["_sair_fp_ctx"] = {"tool": tool_id, "ref": ref}
+        list_key = _fp_list_key(tool_id, ref)
+        show_key = _fp_show_key(tool_id, ref)
+        merge_key = _fp_merge_key(tool_id, ref)
+        dismiss_key = _fp_dismiss_key(tool_id, ref)
+        photos = _clean_field_photo_list(st.session_state.get(list_key))
+        st.session_state[list_key] = photos
+        if show_key not in st.session_state:
+            st.session_state[show_key] = True
+
+        title = SAIR_PHOTO_TITLES.get(tool_id, SAIR_PHOTO_DEFAULT_TITLE)
+        st.markdown(f"##### {title}")
+        st.caption("اختياري — حتى 4 صور. تُصحَّح إمالة كاميرا الجوال وتُضغط قبل الحفظ.")
+
+        mu_key = f"sair_fp_mu_{_fp_token(tool_id)}_{_fp_token(ref)}"
+        uploaded = None
+        if locked:
+            st.caption("التوثيق معتمد. الرفع والحذف موقوفان.")
+        elif len(photos) >= SAIR_PHOTO_MAX:
+            st.caption("تم بلوغ الحد الأقصى (4 صور) لهذا المحضر.")
+        elif khafar_file_uploader is not None:
+            uploaded = khafar_file_uploader(
+                "📷 تصوير أو اختيار صور",
+                key=mu_key,
+                accept_multiple_files=True,
+                allow_pdf=False,
+                preserve_alpha=False,
+                disabled=False,
+                help="كاميرا أو معرض على أندرويد وآيفون، أو ملفات على الكمبيوتر.",
+            )
+        else:
+            uploaded = st.file_uploader(
+                "📷 تصوير أو اختيار صور",
+                type=["jpg", "jpeg", "png", "webp"],
+                key=mu_key,
+                accept_multiple_files=True,
+                disabled=False,
+            )
+
+        files = []
+        if uploaded is not None:
+            files = uploaded if isinstance(uploaded, list) else [uploaded]
+        token = _upload_batch_token(files)
+        if token and token != st.session_state.get(merge_key) and not locked:
+            dismissed = {str(item) for item in (st.session_state.get(dismiss_key) or []) if item}
+            photos, dismissed = _ingest_field_photo_files(list(photos), files, dismissed)
+            st.session_state[list_key] = photos
+            st.session_state[dismiss_key] = list(dismissed)
+            st.session_state[merge_key] = token
+
+        for idx, item in enumerate(list(photos)):
+            try:
+                c_img, c_del = st.columns([5, 1])
+                with c_img:
+                    st.image(
+                        f"data:image/jpeg;base64,{item['b64']}",
+                        width=160,
+                    )
+                with c_del:
+                    if not locked and st.button(
+                        "🗑️ حذف",
+                        key=f"sair_fp_del_{_fp_token(tool_id)}_{_fp_token(ref)}_{idx}_{item.get('sha1', '')[:8]}",
+                    ):
+                        remain = [p for n, p in enumerate(photos) if n != idx]
+                        st.session_state[list_key] = remain
+                        gone = str(item.get("sha1") or "").strip()
+                        if gone:
+                            dismissed_now = {str(x) for x in (st.session_state.get(dismiss_key) or []) if x}
+                            dismissed_now.add(gone)
+                            st.session_state[dismiss_key] = list(dismissed_now)
+                        st.rerun()
+            except Exception:
+                st.caption("تعذر عرض معاينة إحدى الصور.")
+
+        st.checkbox(
+            "إظهار الصور المرفقة في المطبوع الرسمي (A4)",
+            key=show_key,
+            disabled=bool(locked),
+        )
+    except Exception:
+        st.warning("تعذر عرض قسم الصور. يمكنك متابعة المحضر بدون مرفقات.")
+
+
 def build_speed_description(
     *,
     vehicle: str,
@@ -385,6 +762,16 @@ _SAIR_IOS_PRINT_SUPPORTS_BODY = """
       }
       .sig-cell { height: 46px !important; padding: 2px !important; }
       .sig-cell img { max-height: 40px !important; }
+      .a4-sheet.has-extra-photos .photo-cell img { max-height: 118px !important; }
+      .a4-sheet.has-extra-photos .report-frame { padding: 2px 6px 4px 6px !important; }
+      .a4-sheet.has-extra-photos .sig-cell { height: 40px !important; }
+      .kh-fp-box { margin: 2px 0 !important; page-break-inside: avoid !important; break-inside: avoid !important; }
+      .kh-fp-img {
+        display: inline-block !important;
+        width: 36mm !important;
+        height: 24mm !important;
+        object-fit: cover !important;
+      }
 """
 
 
@@ -574,6 +961,15 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     max-width: 96%; max-height: 210px; width: auto; height: auto;
     object-fit: contain; display: block; margin: 0 auto;
   }}
+  .a4-sheet.has-extra-photos {{ padding: 6px 10px; }}
+  .a4-sheet.has-extra-photos .desc-val {{ min-height: 40px; padding: 6px 8px !important; }}
+  .a4-sheet.has-extra-photos .photo-cell img {{ max-height: 150px; }}
+  .a4-sheet.has-extra-photos .top-header {{ margin-bottom: 4px; }}
+  .kh-fp-box {{ page-break-inside: avoid; break-inside: avoid; }}
+  .kh-fp-img {{
+    display: inline-block; width: 125px; height: 84px; object-fit: cover;
+    vertical-align: top; margin: 3px; border: 1px solid #9CA3AF;
+  }}
   .sig-cell {{
     height: 78px; padding: 4px !important; background: #ffffff; vertical-align: middle;
     overflow: hidden !important;
@@ -610,6 +1006,27 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     .photo-cell img {{
       max-height: 190px !important;
     }}
+    .a4-sheet.has-extra-photos {{
+      padding: 4px 8px !important;
+    }}
+    .a4-sheet.has-extra-photos .main-grid td,
+    .a4-sheet.has-extra-photos .main-grid th,
+    .a4-sheet.has-extra-photos .footer-grid td,
+    .a4-sheet.has-extra-photos .footer-grid th {{
+      padding: 3px 4px !important;
+    }}
+    .a4-sheet.has-extra-photos .desc-val {{
+      min-height: 0 !important; padding: 4px 6px !important;
+    }}
+    .a4-sheet.has-extra-photos .photo-cell img {{ max-height: 128px !important; }}
+    .kh-fp-box {{
+      page-break-inside: avoid !important; break-inside: avoid !important;
+    }}
+    .kh-fp-img {{
+      display: inline-block !important;
+      width: 36mm !important; height: 24mm !important;
+      object-fit: cover !important;
+    }}
     .main-grid, .footer-grid, .footer-grid tr {{
       page-break-inside: avoid !important; break-inside: avoid !important;
     }}
@@ -622,9 +1039,19 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
   }}
 """
 
+    extra_photos_html = ""
+    try:
+        extra_photos_html = field_photos_html_block(
+            (data or {}).get("field_photos") or [],
+            show=bool((data or {}).get("show_field_photos", True)),
+        )
+    except Exception:
+        extra_photos_html = ""
+    sheet_class = "a4-sheet has-extra-photos" if extra_photos_html else "a4-sheet"
+
     def _make_sheet(*, logo_block: str, photo_block: str, sig_block: str) -> str:
         return f"""
-<div class="a4-sheet">
+<div class="{sheet_class}">
   <table class="top-header">
     <tr>
       <td class="hdr-right">
@@ -686,6 +1113,7 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
         <td class="photo-cell" colspan="3" data-role="case-photo">{photo_block}</td>
       </tr>
     </table>
+    {extra_photos_html}
     <table class="footer-grid">
       <colgroup>
         <col style="width: 11%;">
@@ -1140,8 +1568,15 @@ def collect_sair_data() -> dict:
     if sig_now and photo_now and sig_now == photo_now:
         st.session_state["sair_officer_sig_b64"] = ""
         sig_now = ""
+    case_no = to_western_digits(st.session_state.get("sair_case_no") or "").strip()
+    field_photos: list = []
+    show_field_photos = True
+    try:
+        field_photos, show_field_photos = field_photos_for("orig_sair", case_no or "draft")
+    except Exception:
+        field_photos, show_field_photos = [], True
     return {
-        "case_no": to_western_digits(st.session_state.get("sair_case_no") or "").strip(),
+        "case_no": case_no,
         "location": str(st.session_state.get("sair_location") or "").strip(),
         "hijri": str(st.session_state.get("sair_hijri") or "").strip(),
         "time": to_western_digits(st.session_state.get("sair_time") or "").strip(),
@@ -1163,6 +1598,10 @@ def collect_sair_data() -> dict:
         "speed": to_western_digits(st.session_state.get("sair_speed") or "").strip(),
         "road_speed": to_western_digits(st.session_state.get("sair_road_speed") or "").strip(),
         "desc_mode": mode,
+        "field_photos": field_photos,
+        "show_field_photos": bool(show_field_photos),
+        "photo_tool": "orig_sair",
+        "photo_ref": case_no or "draft",
     }
 
 
@@ -1178,6 +1617,14 @@ def push_sair_to_archive(data: dict, html_doc: str, shift: dict | None = None) -
     fields["photo_right"] = fields["photo"]
     fields["photo_left"] = ""
     fields["signature"] = data.get("signature") or ""
+    try:
+        saved_photos = _clean_field_photo_list(data.get("field_photos"))
+    except Exception:
+        saved_photos = []
+    fields["field_photos"] = saved_photos
+    fields["show_field_photos"] = bool(data.get("show_field_photos", True)) and bool(saved_photos)
+    fields["photo_tool"] = "orig_sair"
+    fields["photo_ref"] = case_no
     rec = {
         "doc_no": doc_no,
         "auto_doc_no": doc_no,
@@ -1195,8 +1642,8 @@ def push_sair_to_archive(data: dict, html_doc: str, shift: dict | None = None) -
         "citizen_auth_mode": "محضر سير",
         "officer_stamp_b64": data.get("signature") or "",
         "attachment_b64": "",
-        "attachments": [],
-        "show_attachments_in_print": False,
+        "attachments": saved_photos,
+        "show_attachments_in_print": bool(fields.get("show_field_photos")),
         "officer_full": data.get("officer_name") or "",
         "duty_full": "",
         "dept_name": data.get("unit_name") or _default_unit_name(shift),
@@ -1238,6 +1685,10 @@ def clear_vehicle_fields_keep_officer(*, bump_case: bool = True) -> None:
     st.session_state["_sair_desc_seeded"] = False
     st.session_state["sair_time"] = default_time_24()
     st.session_state["sair_hijri"] = default_hijri_str()
+    try:
+        clear_tool_field_photos("orig_sair")
+    except Exception:
+        pass
 
 
 def _bump_sair_case_no() -> None:
@@ -1405,6 +1856,17 @@ def apply_sair_archive_recall(rec: dict) -> None:
         if _cand in _sair_tool_keys:
             _tool = _cand
     st.session_state["_sff_active_tool"] = _tool
+    try:
+        _photo_ref = str(
+            fields.get("photo_ref")
+            or fields.get("case_no")
+            or fields.get("الرقم المرجعي")
+            or rec.get("doc_no")
+            or ""
+        ).strip()
+        restore_field_photos_from_record(fields if isinstance(fields, dict) else {}, _tool, _photo_ref)
+    except Exception:
+        pass
     st.session_state["_recall_flash_ok"] = True
 
 
@@ -1455,6 +1917,10 @@ def _handle_sig_pad(shift: dict | None = None) -> None:
 
 def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: str = "") -> None:
     """واجهة قسم السير داخل تبويب النماذج."""
+    try:
+        prepare_photo_tool("orig_sair")
+    except Exception:
+        pass
     ensure_sair_session(shift)
     _apply_sair_pending_before_widgets(shift)
 
@@ -1630,6 +2096,15 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
             key="sair_del_photo",
             on_click=_clear_sair_photo,
         )
+
+    try:
+        render_sair_field_photos(
+            "orig_sair",
+            to_western_digits(st.session_state.get("sair_case_no") or "").strip() or "draft",
+            locked=False,
+        )
+    except Exception:
+        st.warning("تعذر عرض قسم الصور. يمكنك متابعة المحضر بدون مرفقات.")
 
     # —— معد الحالة ——
     st.markdown("##### 4) بيانات معد الحالة والتوقيع (تُثبَّت في الجلسة)")

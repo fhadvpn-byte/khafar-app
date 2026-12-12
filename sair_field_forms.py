@@ -499,6 +499,12 @@ def render_accidents_style_signatures_section(
     lock_key = f"_sff_locked_{form_id}"
     seal_key = f"_sff_seal_{form_id}"
     is_locked = bool(st.session_state.get(lock_key, False))
+    if form_id in ("wrong_v", "hazard", "seizure", "fleeing", "refusal"):
+        try:
+            import sair as _sair_photos
+            _sair_photos.render_sair_field_photos(form_id, ref_no, locked=is_locked)
+        except Exception:
+            st.warning("تعذر عرض قسم الصور. يمكنك متابعة المحضر بدون مرفقات.")
 
     st.markdown(
         """
@@ -904,6 +910,31 @@ def _build_a4_shell(
     flex-direction: column;
     justify-content: space-between;
   }
+  .a4-outer-sheet.kh-photos-fit {
+    padding: 12px 22px;
+    min-height: 1000px;
+  }
+  .kh-fp-box { margin: 6px 0 2px 0; text-align: right; }
+  .kh-fp-title { font-weight: 800; font-size: 13px; color: #064E3B; margin-bottom: 4px; }
+  .kh-fp-img {
+    display: inline-block;
+    width: 125px;
+    height: 84px;
+    object-fit: cover;
+    vertical-align: top;
+    margin: 3px;
+    border: 1px solid #9CA3AF;
+  }
+  @media print {
+    .kh-fp-box { page-break-inside: avoid !important; break-inside: avoid !important; }
+    .kh-fp-img {
+      display: inline-block !important;
+      width: 36mm !important;
+      height: 24mm !important;
+      object-fit: cover !important;
+    }
+    .a4-outer-sheet.kh-photos-fit { padding: 8px 16px !important; }
+  }
   .a4-top-zone {
     width: 100%;
   }
@@ -1072,7 +1103,7 @@ def _build_a4_shell(
 </head>
 <body>
 <div id="a4-preview-viewport">
-  <div id="print-area" class="a4-outer-sheet kh-sair-a4-sheet">
+  <div id="print-area" class="a4-outer-sheet kh-sair-a4-sheet __PHOTO_FIT_CLASS__">
     <div class="a4-top-zone">
       <table class="hdr-tbl">
         <tr>
@@ -1101,6 +1132,7 @@ def _build_a4_shell(
       __BODY_HTML__
     </div>
 
+    __FIELD_PHOTOS_HTML__
     <div class="a4-footer-zone">
       <table class="sig-tbl">
         <tr>__SIG_COLS_HTML__</tr>
@@ -1144,6 +1176,16 @@ def _build_a4_shell(
 </body>
 </html>'''
 
+    photo_html = ""
+    photo_cls = ""
+    try:
+        import sair as _sair_photos
+        photo_html = _sair_photos.field_photos_print_html() or ""
+    except Exception:
+        photo_html = ""
+    if photo_html:
+        photo_cls = "kh-photos-fit"
+
     return (
         template
         .replace("__SHEET_CLASSES__", html.escape(_SHEET_CLASSES))
@@ -1155,6 +1197,8 @@ def _build_a4_shell(
         .replace("__HIJRI_DATE__", html.escape(_clean_hijri_str(hijri_date)))
         .replace("__META_LINE__", html.escape(meta_line))
         .replace("__BODY_HTML__", body_html)
+        .replace("__FIELD_PHOTOS_HTML__", photo_html)
+        .replace("__PHOTO_FIT_CLASS__", photo_cls)
         .replace("__SIG_COLS_HTML__", sig_cols_html)
         .replace("__SEAL_HTML__", seal_html)
     )
@@ -1183,6 +1227,11 @@ def _reset_sair_draft(form_id: str, prefix: str) -> None:
     st.session_state[f"_sff_locked_{form_id}"] = False
     st.session_state.pop(f"_sff_seal_{form_id}", None)
     st.session_state.pop(f"_sff_deftm_{form_id[:2]}", None)
+    try:
+        import sair as _sair_photos
+        _sair_photos.clear_tool_field_photos(form_id)
+    except Exception:
+        pass
 
 
 def _format_stamp_for_records(data_uri: str, sample_uses_uri: bool) -> str:
@@ -1246,6 +1295,16 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
         fields_payload["رقم الهوية / المرجع"] = party_id
     if plate_no:
         fields_payload["رقم اللوحة"] = plate_no
+    try:
+        import sair as _sair_photos
+        snap = _sair_photos.field_photos_archive_snapshot()
+        if isinstance(snap, dict) and snap.get("photos"):
+            fields_payload["field_photos"] = snap["photos"]
+            fields_payload["show_field_photos"] = bool(snap.get("show", True))
+            fields_payload["photo_tool"] = snap.get("tool") or form_type
+            fields_payload["photo_ref"] = snap.get("ref") or doc_no
+    except Exception:
+        pass
 
     import khafar_cloud_vault as kcv
     con = kcv.db_connect() if hasattr(kcv, "db_connect") else sqlite3.connect(str(kcv.get_unified_db_path()))
@@ -1443,6 +1502,12 @@ function khafarBuildFullPagePrintCss(baseCss, minHeightRule, zoomVal, scopePrefi
     "    page-break-inside: avoid !important; break-inside: avoid !important;" + NL +
     "    page-break-after: avoid !important; break-after: avoid !important;" + NL +
     "  }" + NL +
+    "  " + pfx + ".kh-photos-fit { padding: 1.15vw 2.2vw !important; }" + NL +
+    "  " + pfx + ".kh-photos-fit .sec-title { margin: 0.5vw 0 0.3vw 0 !important; padding: 0.4vw 1vw !important; }" + NL +
+    "  " + pfx + ".kh-photos-fit .note-box { padding: 0.65vw 1vw !important; margin-bottom: 0.35vw !important; }" + NL +
+    "  " + pfx + ".kh-photos-fit .sig-tbl { margin-top: 0.4vw !important; }" + NL +
+    "  " + pfx + ".kh-fp-box { page-break-inside: avoid !important; break-inside: avoid !important; }" + NL +
+    "  " + pfx + ".kh-fp-img { display: inline-block !important; width: 36mm !important; height: 24mm !important; object-fit: cover !important; }" + NL +
     "  " + pfx + ".hdr-tbl { border-bottom-width: 0.3vw !important; margin-bottom: 1.1vw !important; padding-bottom: 0.6vw !important; }" + NL +
     "  " + pfx + ".hdr-right { font-size: 1.72vw !important; line-height: 1.5 !important; }" + NL +
     "  " + pfx + ".hdr-left { font-size: 1.62vw !important; line-height: 1.55 !important; padding-right: 1.8vw !important; }" + NL +
@@ -2610,6 +2675,12 @@ def render_sair_suite(orig_fn, *args, **kwargs):
     if cur_tool not in _valid_tools:
         cur_tool = ""
         st.session_state["_sff_active_tool"] = None
+    if cur_tool:
+        try:
+            import sair as _sair_photos
+            _sair_photos.prepare_photo_tool(cur_tool)
+        except Exception:
+            pass
 
     # Client-side persistence sync (zero Streamlit query_params server rerun!)
 
