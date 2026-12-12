@@ -54,7 +54,7 @@ CAMPAIGN_PRESETS: dict[str, str] = {
 
 SAIR_TOOLS: list[tuple[str, str]] = [
     ("takmeel_v", " تكميل المخالفات (واتساب + طباعة)"),
-    ("orig_sair", " محضر ضبط سير (الأساسي)"),
+    ("orig_sair", "📸 محضر الرصد الآلي المتنقل (ساهر)"),
     ("wrong_v", " محضر مخالفة بالخطأ"),
     ("seizure", " محضر قبض مركبة / دراجة"),
     ("checkpoint", " تقرير نقطة تفتيش / حملة"),

@@ -1071,7 +1071,7 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     </tr>
   </table>
   <div class="report-frame">
-    <div class="report-main-title">محضر إثبات حالة</div>
+    <div class="report-main-title">محضر إثبات مخالفة رصد آلي متنقل (ساهر)</div>
     <table class="main-grid">
       <colgroup>
         <col style="width: 24%;">
@@ -1166,7 +1166,7 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
 <meta charset="utf-8">
 <meta name="viewport" content="width=794">
 <meta name="format-detection" content="telephone=no">
-<title>محضر إثبات حالة - {html.escape(case_no_ar)}</title>
+<title>محضر إثبات مخالفة رصد آلي متنقل (ساهر) - {html.escape(case_no_ar)}</title>
 <link id="khafar-tajawal-font" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@500;700;800&display=swap">
 <style>{report_css}</style>
 </head>
@@ -1392,7 +1392,7 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
 <meta charset="utf-8">
 <meta name="viewport" content="width=794">
 <meta name="format-detection" content="telephone=no">
-<title>محضر إثبات حالة - {html.escape(case_no_ar)}</title>
+<title>محضر إثبات مخالفة رصد آلي متنقل (ساهر) - {html.escape(case_no_ar)}</title>
 <link id="khafar-tajawal-font" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@500;700;800&display=swap">
 <style>{report_css}</style>
 </head>
@@ -1629,7 +1629,7 @@ def push_sair_to_archive(data: dict, html_doc: str, shift: dict | None = None) -
         "doc_no": doc_no,
         "auto_doc_no": doc_no,
         "form_id": SAIR_FORM_ID,
-        "form_title": "محضر إثبات حالة",
+        "form_title": "محضر إثبات مخالفة رصد آلي متنقل (ساهر)",
         "category": SAIR_CATEGORY,
         "party_name": data.get("officer_name") or "معد الحالة",
         "party_id": data.get("officer_id") or "-",
@@ -1940,7 +1940,7 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
     st.markdown(
         """
         <div class="sec-heading-green" style="margin-bottom:10px;">
-          <span style="font-size:18px;font-weight:800;color:#ffffff;">🛣️ السير — محضر إثبات حالة</span>
+          <span style="font-size:18px;font-weight:800;color:#ffffff;">محضر إثبات مخالفة رصد آلي متنقل (ساهر)</span>
         </div>
         """,
         unsafe_allow_html=True,
@@ -2149,7 +2149,7 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
             key="sair_dl_html",
         )
 
-    st.markdown("#### 📄 معاينة محضر إثبات حالة (A4)")
+    st.markdown("#### 📄 معاينة محضر إثبات مخالفة رصد آلي متنقل (ساهر)")
     components.html(a4_html, height=1180, scrolling=True)
 
 # === KHAFAR_SAIR_SUITE_HOOK ===
