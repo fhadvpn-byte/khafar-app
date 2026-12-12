@@ -501,6 +501,25 @@ def render_accidents_style_signatures_section(
     is_locked = bool(st.session_state.get(lock_key, False))
 
     st.markdown(
+        """
+        <style>
+        @media only screen and (max-width: 820px) {
+          .stApp [class*="st-key-_sff_pad_"],
+          .stApp [class*="st-key-_sff_pad_"] [data-testid="stCustomComponentV1"],
+          .stApp [class*="st-key-_sff_pad_"] iframe {
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
+            margin-left: 0 !important;
+            margin-right: 0 !important;
+            display: block !important;
+          }
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.markdown(
         '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
         'border-radius:14px;padding:10px 16px;margin:14px 0 10px 0;color:#FFFFFF;">'
         '<div style="font-size:16px;font-weight:800;color:#FACC15;"> التوثيق والتوقيعات المعتمدة (تظهر مباشرة في المطبوع الرسمي A4  مثل الحوادث)</div>'

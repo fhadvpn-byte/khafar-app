@@ -129,6 +129,75 @@
     touch-action: none;
     cursor: crosshair;
   }
+  @media only screen and (max-width: 820px) {
+    html, body {
+      width: 100%;
+      max-width: 100%;
+      margin: 0;
+      padding: 6px;
+      box-sizing: border-box;
+      overflow: hidden;
+    }
+    .pad-card {
+      width: 100%;
+      max-width: 100%;
+      box-sizing: border-box;
+      overflow: hidden;
+      margin: 0 auto;
+      padding: 8px;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+      max-width: 100%;
+      box-sizing: border-box;
+      margin: 0;
+    }
+    .title-wrap {
+      flex: 1 1 140px;
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    #padLabel {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 1.35;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 8px;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+    .canvas-box {
+      width: 100% !important;
+      max-width: 100% !important;
+      height: 170px !important;
+      box-sizing: border-box !important;
+      display: block !important;
+      margin: 8px auto 0 auto !important;
+      overflow: hidden;
+    }
+    canvas {
+      width: 100% !important;
+      max-width: 100% !important;
+      height: 170px !important;
+      box-sizing: border-box !important;
+      display: block !important;
+      margin: 0 auto !important;
+      touch-action: none;
+    }
+  }
 </style>
 </head>
 <body>
@@ -174,10 +243,23 @@
   var initializedSize = false;
   var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
+  var lastFrameH = 0;
+  function reportFrameHeight() {
+    var narrow = window.matchMedia("(max-width: 820px)").matches;
+    var h = 188;
+    if (narrow) {
+      var card = document.getElementById("padCard");
+      h = Math.ceil((card ? card.offsetHeight : 280) + 12);
+    }
+    if (h === lastFrameH) return;
+    lastFrameH = h;
+    sendToStreamlit("streamlit:setFrameHeight", { height: h });
+  }
+
   function setupCanvasSize(preserveImage) {
     var box = document.getElementById("canvasBox");
-    var w = Math.max(240, box.clientWidth || 360);
-    var h = Math.max(120, box.clientHeight || 132);
+    var w = Math.max(1, Math.round(canvas.clientWidth || box.clientWidth || 320));
+    var h = Math.max(1, Math.round(canvas.clientHeight || box.clientHeight || 132));
     var snapshot = null;
     if (preserveImage && hasInk && canvas.width > 0 && canvas.height > 0) {
       snapshot = canvas.toDataURL("image/png");
@@ -328,8 +410,8 @@
   function drawDataUrlOnCanvas(url) {
     if (!url || url === "__CLEARED__") return;
     var box = document.getElementById("canvasBox");
-    var bw = Math.max(240, box.clientWidth || 360);
-    var bh = Math.max(120, box.clientHeight || 132);
+    var bw = Math.max(1, Math.round(canvas.clientWidth || box.clientWidth || 320));
+    var bh = Math.max(1, Math.round(canvas.clientHeight || box.clientHeight || 132));
     var img = new Image();
     img.onload = function() {
       var scale = Math.min((bw - 30) / Math.max(1, img.width), (bh - 24) / Math.max(1, img.height), 1);
@@ -353,6 +435,7 @@
 
   window.addEventListener("resize", function() {
     if (initializedSize && !isDrawing) setupCanvasSize(true);
+    reportFrameHeight();
   });
 
   window.addEventListener("message", function(event) {
@@ -387,13 +470,13 @@
       updateUIState(" مقفل ومعتمد", true);
     }
 
-    sendToStreamlit("streamlit:setFrameHeight", { height: 188 });
+    reportFrameHeight();
   });
 
   sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
   setTimeout(function() {
     if (!initializedSize) setupCanvasSize(false);
-    sendToStreamlit("streamlit:setFrameHeight", { height: 188 });
+    reportFrameHeight();
   }, 60);
 </script>
 </body>
