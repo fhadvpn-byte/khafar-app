@@ -1465,7 +1465,7 @@ def ensure_sair_session(shift: dict | None = None) -> None:
         "sair_officer_rank": str((shift or {}).get("officer_rank") or "").strip(),
         "sair_officer_id": "",
         "sair_unit_name": _default_unit_name(shift),
-        "sair_officer_sig_b64": "",
+        "sair_officer_sig_b64": str(st.session_state.get("duty_sig_b64") or ""),
         "sair_desc_manual_lock": False,
         "_sair_last_auto_desc": "",
         "_sair_desc_seeded": False,
@@ -1473,6 +1473,13 @@ def ensure_sair_session(shift: dict | None = None) -> None:
     for key, val in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = val
+    _duty_sig_now = str(st.session_state.get("duty_sig_b64") or "").strip()
+    if (
+        _duty_sig_now
+        and not st.session_state.get("_sair_sig_cleared")
+        and not str(st.session_state.get("sair_officer_sig_b64") or "").strip()
+    ):
+        st.session_state["sair_officer_sig_b64"] = _duty_sig_now
     # ترحيل قيمة فئة اللوحة القديمة
     if str(st.session_state.get("sair_plate_class") or "").strip() == "بدون":
         st.session_state["sair_plate_class"] = "خاص"
@@ -1866,18 +1873,21 @@ def _handle_sig_pad(shift: dict | None = None) -> None:
         return
     if isinstance(val, str) and val.strip() == "__CLEARED__":
         st.session_state["sair_officer_sig_b64"] = ""
+        st.session_state["_sair_sig_cleared"] = True
         return
     if isinstance(val, dict):
         action = str(val.get("action") or "")
         data_url = str(val.get("data_url") or "").strip()
         if action == "clear" or data_url == "__CLEARED__":
             st.session_state["sair_officer_sig_b64"] = ""
+            st.session_state["_sair_sig_cleared"] = True
             return
         payload = strip_data_url(data_url)
     else:
         payload = strip_data_url(str(val))
     if payload and len(payload) > 40:
-        st.session_state["sair_officer_sig_b64"] = payload[:300000]
+        st.session_state["sair_officer_sig_b64"] = payload[:80000]
+        st.session_state["_sair_sig_cleared"] = False
 
 
 def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: str = "") -> None:

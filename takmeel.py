@@ -170,7 +170,7 @@ def push_takmeel_to_main_archive(
         "legal_text": "",
         "citizen_stamp_b64": "",
         "citizen_auth_mode": "تكميل إحصائي",
-        "officer_stamp_b64": "",
+        "officer_stamp_b64": str(st.session_state.get("duty_sig_b64") or ""),
         "attachment_b64": "",
         "attachments": [],
         "show_attachments_in_print": False,

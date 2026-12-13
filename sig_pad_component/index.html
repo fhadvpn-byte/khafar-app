@@ -107,7 +107,7 @@
   var CANVAS_W = 900;
   var CANVAS_H = 220;
   var FRAME_H = 310;
-  var DEBOUNCE_MS = 700;
+  var DEBOUNCE_MS = 0;
   var CROP_PAD = 12;
   var canvas = document.getElementById("pad");
   var ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -237,7 +237,7 @@
   }
   function endDraw() {
     drawing = false;
-    scheduleAutoSave();
+    commitAutoSave();
   }
 
   function scheduleAutoSave() {
@@ -335,12 +335,20 @@
     maxY = Math.min(CANVAS_H - 1, maxY + CROP_PAD);
     var cw = maxX - minX + 1;
     var ch = maxY - minY + 1;
+    var MAX_EDGE = 450;
+    var edge = Math.max(cw, ch);
+    var scale = edge > MAX_EDGE ? (MAX_EDGE / edge) : 1;
+    var ow = Math.max(1, Math.round(cw * scale));
+    var oh = Math.max(1, Math.round(ch * scale));
     var out = document.createElement("canvas");
-    out.width = cw;
-    out.height = ch;
+    out.width = ow;
+    out.height = oh;
     var octx = out.getContext("2d");
-    octx.clearRect(0, 0, cw, ch);
-    octx.drawImage(canvas, minX, minY, cw, ch, 0, 0, cw, ch);
+    octx.clearRect(0, 0, ow, oh);
+    octx.imageSmoothingEnabled = true;
+    octx.drawImage(canvas, minX, minY, cw, ch, 0, 0, ow, oh);
+    cw = ow;
+    ch = oh;
     var id = octx.getImageData(0, 0, cw, ch);
     var d = id.data;
     var anyInk = false;
