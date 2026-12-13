@@ -601,28 +601,42 @@ def _load_records_direct() -> list[dict]:
     cols = (
         "id, doc_no, form_id, form_title, category, party_name, party_id, plate_no, "
         "gps_coords, created_at, fields_json, legal_text, verify_hash, device_hash, "
-        "signatures_json, officer_full, duty_full, dept_name, "
-        "length(COALESCE(citizen_stamp_b64,'')) AS _lc, "
-        "length(COALESCE(officer_stamp_b64,'')) AS _lo, "
-        "length(COALESCE(duty_stamp_b64,'')) AS _ld, "
-        "length(COALESCE(attachment_b64,'')) AS _la"
+        "officer_full, duty_full, dept_name, "
+        "max(length(COALESCE(citizen_stamp_b64,'')), CASE WHEN EXISTS (SELECT 1 FROM archive_media m "
+        "WHERE m.record_id = records.id AND m.slot = 'citizen_stamp_b64' AND length(m.payload) > 40) "
+        "THEN 64 ELSE 0 END) AS _lc, "
+        "max(length(COALESCE(officer_stamp_b64,'')), CASE WHEN EXISTS (SELECT 1 FROM archive_media m "
+        "WHERE m.record_id = records.id AND m.slot = 'officer_stamp_b64' AND length(m.payload) > 40) "
+        "THEN 64 ELSE 0 END) AS _lo, "
+        "max(length(COALESCE(duty_stamp_b64,'')), CASE WHEN EXISTS (SELECT 1 FROM archive_media m "
+        "WHERE m.record_id = records.id AND m.slot = 'duty_stamp_b64' AND length(m.payload) > 40) "
+        "THEN 64 ELSE 0 END) AS _ld, "
+        "max(length(COALESCE(attachment_b64,'')), CASE WHEN EXISTS (SELECT 1 FROM archive_media m "
+        "WHERE m.record_id = records.id AND m.slot = 'attachment_b64' AND length(m.payload) > 40) "
+        "THEN 64 ELSE 0 END) AS _la"
     )
     for dbp in _candidate_db_paths(_STATS_DB):
         try:
             c = _stats_connect(dbp)
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='records' LIMIT 1").fetchone():
+                try:
+                    import khafar_cloud_vault as _media_vault
+                    _media_vault._ensure_archive_media(c)
+                except Exception:
+                    pass
                 c.row_factory = sqlite3.Row
                 rows = []
                 for r in c.execute(f"SELECT {cols} FROM records ORDER BY rowid DESC").fetchall():
                     d = dict(r)
+                    _mark = "1" * 48
                     if int(d.pop("_lc", 0) or 0) > 40:
-                        d["citizen_stamp_b64"] = "1"
+                        d["citizen_stamp_b64"] = _mark
                     if int(d.pop("_lo", 0) or 0) > 40:
-                        d["officer_stamp_b64"] = "1"
+                        d["officer_stamp_b64"] = _mark
                     if int(d.pop("_ld", 0) or 0) > 40:
-                        d["duty_stamp_b64"] = "1"
+                        d["duty_stamp_b64"] = _mark
                     if int(d.pop("_la", 0) or 0) > 40:
-                        d["attachment_b64"] = "1"
+                        d["attachment_b64"] = _mark
                     d["archived_html"] = ""
                     rows.append(d)
                 c.close()

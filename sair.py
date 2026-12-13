@@ -199,24 +199,13 @@ def resolve_sair_print_logo(logo_b64: str = "", logo_mime: str = "image/png") ->
 
 @st.cache_data(show_spinner=False, max_entries=20)
 def _optimize_sair_photo(raw_bytes: bytes) -> str:
-    """ضغط ذكي لمرة واحدة مع كاش — يعيد data:image/jpeg;base64,... (~70–100KB)."""
+    """ضغط ذكي لمرة واحدة — JPEG بحد 1400px وجودة 78 على خلفية بيضاء."""
     if not raw_bytes:
         return ""
     try:
-        img = Image.open(io.BytesIO(raw_bytes))
-        img = ImageOps.exif_transpose(img)
-        if img.mode in ("RGBA", "P"):
-            bg = Image.new("RGB", img.size, (255, 255, 255))
-            rgba = img.convert("RGBA")
-            bg.paste(rgba, mask=rgba.split()[-1])
-            img = bg
-        elif img.mode != "RGB":
-            img = img.convert("RGB")
-        img.thumbnail((1150, 850), Image.Resampling.LANCZOS)
-        buf = io.BytesIO()
-        img.save(buf, format="JPEG", quality=78, optimize=True)
-        b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
-        return f"data:image/jpeg;base64,{b64}"
+        import khafar_images
+        b64 = khafar_images.compress_photo_b64(base64.b64encode(raw_bytes).decode("ascii"))
+        return f"data:image/jpeg;base64,{b64}" if b64 else ""
     except Exception:
         return ""
 
@@ -284,18 +273,8 @@ def compress_sig_bytes(raw: bytes) -> str:
     if not raw:
         return ""
     try:
-        img = Image.open(io.BytesIO(raw))
-        img = ImageOps.exif_transpose(img)
-        if img.mode not in ("RGB", "RGBA"):
-            img = img.convert("RGBA")
-        if max(img.size) > 900:
-            img.thumbnail((900, 900), Image.Resampling.LANCZOS)
-        buf = io.BytesIO()
-        if img.mode == "RGBA":
-            img.save(buf, format="PNG", optimize=True)
-        else:
-            img.convert("RGB").save(buf, format="PNG", optimize=True)
-        return base64.b64encode(buf.getvalue()).decode("utf-8")
+        import khafar_images
+        return khafar_images.compress_signature_b64(base64.b64encode(raw).decode("ascii"))
     except Exception:
         return ""
 
@@ -311,7 +290,7 @@ def strip_data_url(raw: str) -> str:
 SAIR_PHOTO_TOOLS = frozenset({"orig_sair", "wrong_v", "hazard", "seizure", "fleeing", "refusal"})
 SAIR_PHOTO_MAX = 4
 SAIR_PHOTO_MAX_PX = 1400
-SAIR_PHOTO_JPEG_Q = 85
+SAIR_PHOTO_JPEG_Q = 78
 SAIR_PHOTO_DEFAULT_TITLE = "📎 إرفاق صور توثيقية للمحضر - اختياري"
 SAIR_PHOTO_TITLES = {
     "wrong_v": "📸 إرفاق صورة إشعار المخالفة / اللوحة",
@@ -360,22 +339,8 @@ def _jpeg_field_photo(raw: bytes) -> tuple[str, str]:
         pillow_heif.register_heif_opener()
     except Exception:
         pass
-    img = Image.open(io.BytesIO(raw))
-    img.load()
-    img = ImageOps.exif_transpose(img)
-    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in getattr(img, "info", {})):
-        rgba = img.convert("RGBA")
-        bg = Image.new("RGB", rgba.size, (255, 255, 255))
-        bg.paste(rgba, mask=rgba.split()[-1])
-        img = bg
-    else:
-        img = img.convert("RGB")
-    resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.LANCZOS)
-    if max(img.size) > SAIR_PHOTO_MAX_PX:
-        img.thumbnail((SAIR_PHOTO_MAX_PX, SAIR_PHOTO_MAX_PX), resample)
-    buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=SAIR_PHOTO_JPEG_Q, optimize=True)
-    out = buf.getvalue()
+    import khafar_images
+    out = khafar_images.compress_photo_bytes(raw, max_px=SAIR_PHOTO_MAX_PX, quality=SAIR_PHOTO_JPEG_Q)
     if not out:
         raise ValueError("empty-jpeg")
     return digest, base64.b64encode(out).decode("ascii")

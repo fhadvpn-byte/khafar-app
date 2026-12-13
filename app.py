@@ -125,9 +125,9 @@ def format_entity(role_label: str, optional_name: str) -> str:
     return f"{r} / {n}" if (r and n) else (r or n)
 
 
-ATTACH_MAX_PX = 1600
-ATTACH_JPEG_QUALITY = 88
-SIG_UPLOAD_MAX_PX = 1600
+ATTACH_MAX_PX = 1400
+ATTACH_JPEG_QUALITY = 78
+SIG_UPLOAD_MAX_PX = 1400
 UPLOAD_HELP_CAPTION = "المعرض أو الكاميرا أو ملف PDF — جاهز للجوال والكمبيوتر."
 
 
@@ -218,27 +218,17 @@ def normalize_mobile_upload(uploaded_file, *, purpose: str = "attachment"):
 
     stem = _safe_stem(orig_name, "صورة" if purpose == "attachment" else "توقيع")
     try:
+        import khafar_images
         if purpose == "signature":
-            # الحفاظ على الشفافية قدر الإمكان لمعالجة الحبر الأزرق لاحقاً
-            if img.mode not in ("RGB", "RGBA"):
-                img = img.convert("RGBA") if "A" in (img.getbands() or ()) else img.convert("RGB")
-            if max(img.size) > SIG_UPLOAD_MAX_PX:
-                img.thumbnail((SIG_UPLOAD_MAX_PX, SIG_UPLOAD_MAX_PX), Image.Resampling.LANCZOS)
-            buf = io.BytesIO()
-            if img.mode == "RGBA":
-                img.save(buf, format="PNG", optimize=True)
-                return _NormalizedUpload(buf.getvalue(), f"{stem}.png", "image/png"), None
-            rgb = _image_to_rgb_white(img)
-            rgb.save(buf, format="PNG", optimize=True)
-            return _NormalizedUpload(buf.getvalue(), f"{stem}.png", "image/png"), None
-
-        # مرفقات النماذج/المركبات: JPEG مضغوط واضح بعد EXIF
-        rgb = _image_to_rgb_white(img)
-        if max(rgb.size) > ATTACH_MAX_PX:
-            rgb.thumbnail((ATTACH_MAX_PX, ATTACH_MAX_PX), Image.Resampling.LANCZOS)
-        buf = io.BytesIO()
-        rgb.save(buf, format="JPEG", quality=ATTACH_JPEG_QUALITY, optimize=True)
-        return _NormalizedUpload(buf.getvalue(), f"{stem}.jpg", "image/jpeg"), None
+            # توقيع شفاف أو بخلفية بيضاء — لا يُحوَّل إلى JPEG حتى لا تسود الخلفية في A4
+            out = khafar_images.compress_signature_bytes(raw, max_px=SIG_UPLOAD_MAX_PX)
+            if not out:
+                return None, "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF."
+            return _NormalizedUpload(out, f"{stem}.png", "image/png"), None
+        out = khafar_images.compress_photo_bytes(raw, max_px=ATTACH_MAX_PX, quality=ATTACH_JPEG_QUALITY)
+        if not out:
+            return None, "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF."
+        return _NormalizedUpload(out, f"{stem}.jpg", "image/jpeg"), None
     except Exception:
         return None, "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF."
 
@@ -5568,6 +5558,13 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
             values,
         )
     conn.commit()
+    try:
+        rid = existing_id or int((conn.execute("SELECT last_insert_rowid()").fetchone() or [0])[0] or 0)
+        if rid:
+            khafar_cloud_vault.spill_record_heavy(conn, rid)
+            conn.commit()
+    except Exception:
+        pass
     conn.close()
     try:
         search_records_db.clear()
@@ -5865,16 +5862,25 @@ auto_save_to_archive = _khafar_wrap_manual_archive(auto_save_to_archive, 'auto_s
 auto_save_to_archive = _khafar_wrap_manual_archive(auto_save_to_archive, 'auto_save_to_archive')
 
 
-# أعمدة خفيفة لقائمة الأرشيف/الإحصائيات — بدون archived_html والمرفقات الضخمة.
+# أعمدة خفيفة لقائمة الأرشيف — الصور والتواقيع تُستدعى لاحقاً من archive_media.
+_MEDIA_LIST_MARK = "1" * 48
 _RECORDS_LIST_COLS = (
     "id, doc_no, form_id, form_title, category, party_name, party_id, plate_no, "
     "gps_coords, created_at, fields_json, legal_text, "
     "citizen_auth_mode, officer_auth_mode, duty_auth_mode, verify_hash, device_hash, "
-    "signatures_json, officer_full, duty_full, dept_name, receiver_name, receiver_role, "
-    "length(COALESCE(citizen_stamp_b64,'')) AS _len_citizen_stamp, "
-    "length(COALESCE(officer_stamp_b64,'')) AS _len_officer_stamp, "
-    "length(COALESCE(duty_stamp_b64,'')) AS _len_duty_stamp, "
-    "length(COALESCE(attachment_b64,'')) AS _len_attachment"
+    "officer_full, duty_full, dept_name, receiver_name, receiver_role, "
+    "max(length(COALESCE(citizen_stamp_b64,'')), CASE WHEN EXISTS (SELECT 1 FROM archive_media m "
+    "WHERE m.record_id = records.id AND m.slot = 'citizen_stamp_b64' AND length(m.payload) > 40) "
+    "THEN 64 ELSE 0 END) AS _len_citizen_stamp, "
+    "max(length(COALESCE(officer_stamp_b64,'')), CASE WHEN EXISTS (SELECT 1 FROM archive_media m "
+    "WHERE m.record_id = records.id AND m.slot = 'officer_stamp_b64' AND length(m.payload) > 40) "
+    "THEN 64 ELSE 0 END) AS _len_officer_stamp, "
+    "max(length(COALESCE(duty_stamp_b64,'')), CASE WHEN EXISTS (SELECT 1 FROM archive_media m "
+    "WHERE m.record_id = records.id AND m.slot = 'duty_stamp_b64' AND length(m.payload) > 40) "
+    "THEN 64 ELSE 0 END) AS _len_duty_stamp, "
+    "max(length(COALESCE(attachment_b64,'')), CASE WHEN EXISTS (SELECT 1 FROM archive_media m "
+    "WHERE m.record_id = records.id AND m.slot = 'attachment_b64' AND length(m.payload) > 40) "
+    "THEN 64 ELSE 0 END) AS _len_attachment"
 )
 
 
@@ -5882,6 +5888,10 @@ _RECORDS_LIST_COLS = (
 def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool = False) -> list:
     """جلب قائمة السجلات بدون archived_html/الصور الثقيلة (مهم لحد ذاكرة Streamlit Cloud)."""
     conn = db_connect()
+    try:
+        khafar_cloud_vault.ensure_archive_media(conn) if hasattr(khafar_cloud_vault, "ensure_archive_media") else khafar_cloud_vault._ensure_archive_media(conn)
+    except Exception:
+        pass
     conn.row_factory = sqlite3.Row
     q = (q or "").strip()
     cols = _RECORDS_LIST_COLS
@@ -5924,18 +5934,32 @@ def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool =
             d = dict(r)
             # مؤشرات خفيفة للإحصائيات بدل سحب Base64 الكامل.
             if int(d.pop("_len_citizen_stamp", 0) or 0) > 40:
-                d["citizen_stamp_b64"] = "1"
+                d["citizen_stamp_b64"] = _MEDIA_LIST_MARK
             if int(d.pop("_len_officer_stamp", 0) or 0) > 40:
-                d["officer_stamp_b64"] = "1"
+                d["officer_stamp_b64"] = _MEDIA_LIST_MARK
             if int(d.pop("_len_duty_stamp", 0) or 0) > 40:
-                d["duty_stamp_b64"] = "1"
+                d["duty_stamp_b64"] = _MEDIA_LIST_MARK
             if int(d.pop("_len_attachment", 0) or 0) > 40:
-                d["attachment_b64"] = "1"
+                d["attachment_b64"] = _MEDIA_LIST_MARK
             d["archived_html"] = ""
             out.append(d)
         return out
     finally:
         conn.close()
+
+
+def _drop_stale_archive_preview(keep_id: int) -> None:
+    """يفرغ HTML المعاينة المؤقت لمحاضر أخرى عند التبديل."""
+    try:
+        stale = [
+            key for key in list(st.session_state.keys())
+            if str(key).startswith("_arch_dl_html_") and not str(key).endswith(f"_{int(keep_id)}")
+        ]
+        for key in stale:
+            st.session_state.pop(key, None)
+            st.session_state.pop(str(key).replace("_arch_dl_html_", "_arch_dl_name_"), None)
+    except Exception:
+        pass
 
 
 def get_record_by_id(rec_id: int) -> dict | None:
@@ -5944,7 +5968,23 @@ def get_record_by_id(rec_id: int) -> dict | None:
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute("SELECT * FROM records WHERE id=? LIMIT 1", (int(rec_id),)).fetchone()
-        return dict(row) if row else None
+        if not row:
+            return None
+        record = dict(row)
+        try:
+            khafar_cloud_vault.fetch_record_media_if_missing(
+                int(record.get("id") or 0),
+                str(record.get("doc_no") or ""),
+                DB_PATH,
+            )
+        except Exception:
+            pass
+        try:
+            khafar_cloud_vault.hydrate_record_media(conn, record)
+        except Exception:
+            pass
+        _drop_stale_archive_preview(int(record.get("id") or 0))
+        return record
     except Exception:
         return None
     finally:
@@ -5963,10 +6003,22 @@ def count_records_db() -> int:
 
 def delete_record_db(rec_id: int, device_hash: str = "", *, force: bool = False):
     conn = db_connect()
-    if force or not device_hash:
-        conn.execute("DELETE FROM records WHERE id=?", (rec_id,))
-    else:
-        conn.execute("DELETE FROM records WHERE id=? AND device_hash=?", (rec_id, device_hash))
+    try:
+        khafar_cloud_vault._ensure_archive_media(conn)
+        if force or not device_hash:
+            conn.execute("DELETE FROM archive_media WHERE record_id=?", (rec_id,))
+            conn.execute("DELETE FROM records WHERE id=?", (rec_id,))
+        else:
+            conn.execute(
+                "DELETE FROM archive_media WHERE record_id IN (SELECT id FROM records WHERE id=? AND device_hash=?)",
+                (rec_id, device_hash),
+            )
+            conn.execute("DELETE FROM records WHERE id=? AND device_hash=?", (rec_id, device_hash))
+    except Exception:
+        if force or not device_hash:
+            conn.execute("DELETE FROM records WHERE id=?", (rec_id,))
+        else:
+            conn.execute("DELETE FROM records WHERE id=? AND device_hash=?", (rec_id, device_hash))
     conn.commit()
     conn.close()
     try:
@@ -11100,6 +11152,12 @@ try:
     _boot_cloud_vault()
 except Exception:
     pass
+try:
+    if not st.session_state.get("_kh_media_migrated_once"):
+        khafar_cloud_vault.migrate_archive_media_once(DB_PATH)
+        st.session_state["_kh_media_migrated_once"] = True
+except Exception:
+    pass
 init_takmeel_db()
 try:
     khafar_stats.configure(DB_PATH)
@@ -12138,6 +12196,11 @@ def _smart_merge_archived_html(meta: dict, html_doc: str, device_hash: str) -> s
                 ),
             )
             conn.commit()
+            try:
+                khafar_cloud_vault.spill_record_heavy(conn, int(row[0]))
+                conn.commit()
+            except Exception:
+                pass
             return "updated"
         fields = {
             "party_name": meta.get("party_name") or "",
@@ -12187,6 +12250,13 @@ def _smart_merge_archived_html(meta: dict, html_doc: str, device_hash: str) -> s
             ),
         )
         conn.commit()
+        try:
+            new_id = int((conn.execute("SELECT last_insert_rowid()").fetchone() or [0])[0] or 0)
+            if new_id:
+                khafar_cloud_vault.spill_record_heavy(conn, new_id)
+                conn.commit()
+        except Exception:
+            pass
         return "inserted"
     finally:
         conn.close()
