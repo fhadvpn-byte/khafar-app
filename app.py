@@ -11995,6 +11995,248 @@ for idx, (tab_key, tab_label) in enumerate(nav_items):
                 rotate_doc_sig_nonce(clear_party_sigs=True)
             safe_rerun()
 
+def _plain_html_text(fragment: str) -> str:
+    text = re.sub(r"(?is)<script\b[^>]*>.*?</script>", " ", fragment or "")
+    text = re.sub(r"(?is)<style\b[^>]*>.*?</style>", " ", text)
+    text = re.sub(r"(?is)<[^>]+>", " ", text)
+    text = html.unescape(text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _match_recovered_form(title: str) -> tuple[str, str, str]:
+    needle = re.sub(r"\s+", " ", str(title or "")).strip()
+    if needle:
+        for fid, fdef in TRAFFIC_FORMS.items():
+            candidates = (
+                str(fdef.get("official_title") or "").strip(),
+                str(fdef.get("title") or "").strip(),
+            )
+            for cand in candidates:
+                if cand and (needle == cand or cand in needle or needle in cand):
+                    return fid, cand, str(fdef.get("category") or "إقرار")
+        if "ساهر" in needle or "رصد آلي" in needle:
+            return SAIR_FORM_ID, needle, "السير"
+        if needle.startswith("محضر") or "سير" in needle:
+            return "sair_recovered", needle, "السير"
+    return "recovered_html", needle or "وثيقة مستردة", "إقرار"
+
+
+def _extract_archived_html_meta(raw_html: str, filename: str = "") -> dict:
+    src = raw_html or ""
+    plain = _plain_html_text(src)
+    doc_no = ""
+    matched = re.search(r"الرقم المرجعي\s*[:：]\s*([A-Za-z0-9][A-Za-z0-9._\-]{2,})", plain)
+    if not matched:
+        matched = re.search(r"رقم الحالة\s*[:：]\s*([0-9A-Za-z\u0660-\u0669][0-9A-Za-z\u0660-\u0669./_\-]{1,})", plain)
+    if not matched:
+        matched = re.search(r"\b((?:KH|SAIR)-[A-Za-z0-9\-]+)\b", plain)
+    if matched:
+        doc_no = matched.group(1).strip()
+    if not doc_no:
+        stem = os.path.splitext(os.path.basename(filename or ""))[0].strip()
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._\-]{2,}", stem):
+            doc_no = stem
+    created = ""
+    matched = re.search(
+        r"التاريخ والوقت\s*[:：]\s*(\d{4}/\d{2}/\d{2}(?:\s*-\s*\d{2}:\d{2}(?::\d{2})?)?)",
+        plain,
+    )
+    if matched:
+        created = re.sub(r"\s+", " ", matched.group(1)).strip()
+    title = ""
+    matched = re.search(r'(?is)class=["\']doc-banner["\'][^>]*>(.*?)</div>', src)
+    if not matched:
+        matched = re.search(r'(?is)class=["\']report-main-title["\'][^>]*>(.*?)</div>', src)
+    if matched:
+        title = _plain_html_text(matched.group(1))
+    if not title:
+        matched = re.search(r"(?is)<title>(.*?)</title>", src)
+        if matched:
+            title = _plain_html_text(matched.group(1))
+            if doc_no and title.startswith(doc_no):
+                title = title[len(doc_no):].lstrip(" -–—:")
+    party_name = party_id = plate_no = ""
+    pairs = re.findall(
+        r"(?is)<td[^>]*class=['\"][^'\"]*\blbl\b[^'\"]*['\"][^>]*>(.*?)</td>\s*<td[^>]*class=['\"][^'\"]*\bval\b[^'\"]*['\"][^>]*>(.*?)</td>",
+        src,
+    )
+    for lab, val in pairs:
+        lab_t = _plain_html_text(lab)
+        val_t = _plain_html_text(val)
+        if not val_t or val_t in ("-", "—", "غير محدد"):
+            continue
+        if not party_name and "اسم" in lab_t and "مناوب" not in lab_t and "مدير" not in lab_t:
+            party_name = val_t[:180]
+        if not party_id and ("هوية" in lab_t or "إقامة" in lab_t):
+            party_id = val_t[:40]
+        if not plate_no and "لوحة" in lab_t:
+            plate_no = val_t[:40]
+    fid, matched_title, cat = _match_recovered_form(title)
+    return {
+        "doc_no": doc_no,
+        "created_at": created,
+        "form_title": matched_title or title or "وثيقة مستردة",
+        "form_id": fid,
+        "category": cat,
+        "party_name": party_name,
+        "party_id": party_id,
+        "plate_no": plate_no,
+    }
+
+
+def _doc_no_exists(doc_no: str) -> bool:
+    ref = str(doc_no or "").strip()
+    if not ref:
+        return False
+    init_db()
+    conn = db_connect()
+    try:
+        row = conn.execute("SELECT 1 FROM records WHERE doc_no=? LIMIT 1", (ref,)).fetchone()
+        return bool(row)
+    finally:
+        conn.close()
+
+
+def _smart_merge_archived_html(meta: dict, html_doc: str, device_hash: str) -> str:
+    """أدرج HTML محفوظاً أو أكمل حقلاً فارغاً دون تكرار الرقم المرجعي ودون إعادة بناء A4."""
+    doc_no = str(meta.get("doc_no") or "").strip()
+    if not doc_no or not str(html_doc or "").strip():
+        return "invalid"
+    init_db()
+    conn = db_connect()
+    try:
+        row = conn.execute(
+            "SELECT id, archived_html FROM records WHERE doc_no=? ORDER BY id DESC LIMIT 1",
+            (doc_no,),
+        ).fetchone()
+        if row:
+            if len(str(row[1] or "").strip()) > 80:
+                return "skipped"
+            conn.execute(
+                """
+                UPDATE records SET
+                    archived_html=?,
+                    party_name=CASE WHEN TRIM(COALESCE(party_name,'')) IN ('', '-', 'غير محدد') THEN ? ELSE party_name END,
+                    party_id=CASE WHEN TRIM(COALESCE(party_id,'')) IN ('', '-') THEN ? ELSE party_id END,
+                    plate_no=CASE WHEN TRIM(COALESCE(plate_no,'')) IN ('', '-') THEN ? ELSE plate_no END,
+                    form_title=CASE WHEN TRIM(COALESCE(form_title,'')) IN ('', 'وثيقة') THEN ? ELSE form_title END,
+                    created_at=CASE WHEN TRIM(COALESCE(created_at,''))='' THEN ? ELSE created_at END,
+                    form_id=CASE WHEN TRIM(COALESCE(form_id,'')) IN ('', 'recovered_html') THEN ? ELSE form_id END,
+                    category=CASE WHEN TRIM(COALESCE(category,''))='' THEN ? ELSE category END
+                WHERE id=?
+                """,
+                (
+                    html_doc,
+                    meta.get("party_name") or "",
+                    meta.get("party_id") or "",
+                    meta.get("plate_no") or "",
+                    meta.get("form_title") or "وثيقة مستردة",
+                    meta.get("created_at") or "",
+                    meta.get("form_id") or "recovered_html",
+                    meta.get("category") or "إقرار",
+                    row[0],
+                ),
+            )
+            conn.commit()
+            return "updated"
+        fields = {
+            "party_name": meta.get("party_name") or "",
+            "party_id": meta.get("party_id") or "",
+            "plate_no": meta.get("plate_no") or "",
+            "recovered_from": "html",
+        }
+        conn.execute(
+            """
+            INSERT INTO records (
+                doc_no, form_id, form_title, category, party_name, party_id, plate_no,
+                gps_coords, created_at, fields_json, legal_text, citizen_stamp_b64,
+                citizen_auth_mode, officer_stamp_b64, attachment_b64, officer_full,
+                duty_full, dept_name, verify_hash, officer_auth_mode, duty_auth_mode,
+                duty_stamp_b64, receiver_name, receiver_role, device_hash,
+                signatures_json, archived_html
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                doc_no,
+                meta.get("form_id") or "recovered_html",
+                meta.get("form_title") or "وثيقة مستردة",
+                meta.get("category") or "إقرار",
+                meta.get("party_name") or "غير محدد",
+                meta.get("party_id") or "-",
+                meta.get("plate_no") or "-",
+                "بانتظار رصد الموقع",
+                meta.get("created_at") or "",
+                json.dumps(fields, ensure_ascii=False),
+                "",
+                "",
+                "استيراد HTML محفوظ",
+                "",
+                "",
+                "",
+                "",
+                "قسم مرور العارضة",
+                "",
+                "",
+                "",
+                "",
+                "",
+                "",
+                device_hash or "",
+                "{}",
+                html_doc,
+            ),
+        )
+        conn.commit()
+        return "inserted"
+    finally:
+        conn.close()
+
+
+def _settings_recovery_catalog() -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
+    accidents: list[tuple[str, str, str]] = []
+    for fid, fdef in TRAFFIC_FORMS.items():
+        title = str(fdef.get("title") or fid).strip()
+        cat = str(fdef.get("category") or "إقرار").strip() or "إقرار"
+        accidents.append((fid, title, cat))
+    sair_items: list[tuple[str, str, str]] = []
+    try:
+        from sair_field_forms import SAIR_TOOLS
+        for key, label in SAIR_TOOLS:
+            label = str(label or key).strip()
+            form_id = SAIR_FORM_ID if key == "orig_sair" else f"sair_{key}"
+            sair_items.append((form_id, label, "السير"))
+    except Exception:
+        sair_items.append((SAIR_FORM_ID, "محضر إثبات مخالفة رصد آلي متنقل (ساهر)", "السير"))
+    return accidents, sair_items
+
+
+def _compress_retro_paper(uploaded) -> tuple[str, str]:
+    """اضغط صورة الأصل الورقي إلى JPEG بأبعاد آمنة للذاكرة."""
+    import gc
+    processed, err = process_uploaded_attachment_with_status(uploaded, purpose="attachment")
+    if not processed:
+        return "", err or "تعذرت قراءة الصورة."
+    if str(processed.get("kind") or "") == "pdf":
+        return "", "أرفق صورة الورقة الموقعة (وليس PDF)."
+    raw = b""
+    try:
+        raw = base64.b64decode(processed.get("b64") or "")
+        img = Image.open(io.BytesIO(raw))
+        img = ImageOps.exif_transpose(img)
+        rgb = img.convert("RGB")
+        if max(rgb.size) > 1400:
+            rgb.thumbnail((1400, 1400), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        rgb.save(buf, format="JPEG", quality=85, optimize=True)
+        out = base64.b64encode(buf.getvalue()).decode("ascii")
+        return out, ""
+    except Exception:
+        return "", "تعذر ضغط صورة الورقة."
+    finally:
+        raw = b""
+        gc.collect()
+
+
 # =====================================================================
 # القسم الأول: النماذج الميدانية (18 نموذجاً)
 # =====================================================================
@@ -13505,6 +13747,8 @@ elif st.session_state.nav_tab == "الإحصائيات":
         st.error(f"تعذّر فتح لوحة الإحصائيات: {_stats_exc}")
 
 # =====================================================================
+
+# =====================================================================
 # القسم الرابع: الإعدادات والبصمة (مناوبة الخفر + OTG مدمجان)
 # =====================================================================
 elif st.session_state.nav_tab == "الإعدادات والبصمة":
@@ -13517,6 +13761,10 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
         khafar_cloud_vault.render_vault_status_badge(key_prefix="settings_vault")
     except Exception:
         pass
+    try:
+        khafar_cloud_vault.render_local_db_download(key_prefix="settings_local_db")
+    except Exception:
+        st.caption("تعذر تجهيز النسخة المحلية لقاعدة البيانات.")
 
     if "settings_subtab" not in st.session_state:
         st.session_state.settings_subtab = "duty"
@@ -14028,4 +14276,174 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
             if st.button("🧬 اختبار بصمة تجريبية", use_container_width=True):
                 test_b64 = generate_fingerprint_png_b64(f"TEST_{datetime.now().isoformat()}")
                 st.image(base64.b64decode(test_b64), caption="ختم الحبر التجريبي", width=130)
+
+    st.markdown("### 🗂️ استرداد وإعادة قيد معاملة رسمية سابقة")
+    st.caption("المسار الأول يستعيد ملفات HTML المحفوظة كما هي. المسار الثاني يقيد أصلاً ورقياً برقمه وتاريخه الأصليين.")
+
+    st.markdown("#### 1) استيراد ملفات .html محفوظة")
+    html_uploads = st.file_uploader(
+        "ارفع ملفاً أو عدة ملفات HTML الناتجة سابقاً من التطبيق",
+        type=["html"],
+        accept_multiple_files=True,
+        key="settings_html_recover_up",
+    )
+    if st.button("📥 دمج الملفات في الأرشيف", type="primary", use_container_width=True, key="settings_html_recover_go"):
+        import gc
+        files = list(html_uploads or [])
+        if not files:
+            st.warning("اختر ملف HTML واحداً على الأقل.")
+        else:
+            inserted = updated = skipped = invalid = 0
+            notes: list[str] = []
+            for uploaded in files:
+                name = str(getattr(uploaded, "name", "") or "ملف.html")
+                raw = b""
+                try:
+                    raw = uploaded.getvalue() or b""
+                    text = raw.decode("utf-8", errors="replace")
+                    meta = _extract_archived_html_meta(text, name)
+                    status = _smart_merge_archived_html(meta, text, DEVICE_HASH)
+                    if status == "inserted":
+                        inserted += 1
+                        notes.append(f"أُضيف {meta.get('doc_no')} من {name}")
+                    elif status == "updated":
+                        updated += 1
+                        notes.append(f"أُكمل الأرشيف الفارغ لـ {meta.get('doc_no')}")
+                    elif status == "skipped":
+                        skipped += 1
+                        notes.append(f"موجود مسبقاً دون تكرار: {meta.get('doc_no')}")
+                    else:
+                        invalid += 1
+                        notes.append(f"تعذر استخراج الرقم المرجعي من {name}")
+                except Exception as exc:
+                    invalid += 1
+                    notes.append(f"{name}: {exc}")
+                finally:
+                    raw = b""
+            try:
+                search_records_db.clear()
+            except Exception:
+                pass
+            gc.collect()
+            if inserted or updated:
+                try:
+                    khafar_cloud_vault.trigger_vault_backup(immediate=True)
+                except Exception:
+                    pass
+                st.success(f"تم الاسترداد: {inserted} جديد، {updated} مكتمل، {skipped} مكرر، {invalid} متعذر.")
+            elif skipped and not invalid:
+                st.info(f"كل الملفات موجودة مسبقاً ({skipped}) ولم يُنشأ تكرار.")
+            else:
+                st.error("لم يُحفظ أي ملف. تأكد أن الملف صادر من التطبيق ويحوي الرقم المرجعي.")
+            for line in notes[:12]:
+                st.caption(line)
+
+    st.markdown("#### 2) قيد رسمي بأثر رجعي من نسخة ورقية أو PDF")
+    accidents, sair_items = _settings_recovery_catalog()
+    unit_pick = st.selectbox("الوحدة", ["وحدة الحوادث", "وحدة السير"], key="retro_unit")
+    catalog = accidents if unit_pick == "وحدة الحوادث" else sair_items
+    labels = [title for _fid, title, _cat in catalog] or ["—"]
+    form_pick = st.selectbox("نوع المحضر / الإقرار", labels, key="retro_form")
+    chosen = next((item for item in catalog if item[1] == form_pick), None)
+    retro_ref = st.text_input(
+        "الرقم المرجعي الأصلي المطبوع",
+        key="retro_doc_no",
+        placeholder="KH-251213-143000",
+    )
+    retro_when = st.text_input(
+        "التاريخ والوقت الفعلي الأصلي للمعاملة",
+        key="retro_created_at",
+        placeholder="2026/12/13 - 14:30",
+    )
+    p1, p2, p3 = st.columns(3)
+    with p1:
+        retro_name = st.text_input("اسم الطرف", key="retro_party_name")
+    with p2:
+        retro_id = st.text_input("رقم الهوية / الإقامة", key="retro_party_id")
+    with p3:
+        retro_plate = st.text_input("رقم اللوحة", key="retro_plate")
+    retro_photo = st.file_uploader(
+        "صورة الورقة الرسمية الموقعة (اختياري)",
+        type=["png", "jpg", "jpeg", "webp"],
+        key="retro_paper_photo",
+    )
+    if st.button("💾 حفظ القيد برقمه وتاريخه الأصلي", type="primary", use_container_width=True, key="retro_save"):
+        import gc
+        ref = str(retro_ref or "").strip()
+        matched_when = re.fullmatch(
+            r"(\d{4}/\d{2}/\d{2})\s*-\s*(\d{2}:\d{2}(?::\d{2})?)",
+            str(retro_when or "").strip(),
+        )
+        when = f"{matched_when.group(1)} - {matched_when.group(2)}" if matched_when else ""
+        if not ref:
+            st.error("أدخل الرقم المرجعي الأصلي المطبوع.")
+        elif not when:
+            st.error("صيغة التاريخ: 2026/12/13 - 14:30")
+        elif chosen is None:
+            st.error("اختر نوع المحضر أو الإقرار.")
+        elif _doc_no_exists(ref):
+            st.warning(f"الرقم {ref} موجود في الأرشيف. لم يُنشأ تكرار.")
+        else:
+            photo_b64 = ""
+            photo_err = ""
+            if retro_photo is not None:
+                photo_b64, photo_err = _compress_retro_paper(retro_photo)
+                if photo_err:
+                    st.error(photo_err)
+                    photo_b64 = ""
+            if retro_photo is not None and not photo_b64:
+                pass
+            else:
+                fid, title, cat = chosen
+                attachments = []
+                if photo_b64:
+                    attachments = [{
+                        "name": "ورقة-رسمية.jpg",
+                        "mime": "image/jpeg",
+                        "b64": photo_b64,
+                        "kind": "image",
+                    }]
+                rec = {
+                    "doc_no": ref,
+                    "form_id": fid,
+                    "form_title": title,
+                    "category": cat,
+                    "party_name": str(retro_name or "").strip(),
+                    "party_id": str(retro_id or "").strip(),
+                    "plate_no": str(retro_plate or "").strip(),
+                    "created_at": when,
+                    "fields": {
+                        "party_name": str(retro_name or "").strip(),
+                        "party_id": str(retro_id or "").strip(),
+                        "plate_no": str(retro_plate or "").strip(),
+                        "recovered_from": "paper",
+                    },
+                    "legal_text": "قيد إداري بأثر رجعي من الأصل الورقي / PDF بموجب الرقم المرجعي والتاريخ الأصليين.",
+                    "attachment_b64": serialize_attachments(attachments) if attachments else "",
+                    "attachments": attachments,
+                    "show_attachments_in_print": bool(attachments),
+                    "citizen_auth_mode": "قيد بأثر رجعي — أصل ورقي",
+                    "dept_name": "قسم مرور العارضة",
+                    "gps_coords": "بانتظار رصد الموقع",
+                }
+                keep_ready_html = (
+                    cat in ("تكميل", "السير")
+                    or str(fid).startswith(("tak_", "sair_"))
+                    or fid == SAIR_FORM_ID
+                )
+                if keep_ready_html:
+                    try:
+                        form_def = TRAFFIC_FORMS.get(fid)
+                        rec["archived_html"] = build_official_a4_html(
+                            rec, form_def, get_traffic_logo_b64(), interactive_sig=False
+                        )
+                    except Exception:
+                        rec["archived_html"] = ""
+                saved = save_record_to_db(rec, DEVICE_HASH)
+                photo_b64 = ""
+                gc.collect()
+                if saved:
+                    st.success(f"تم قيد {ref} بتاريخه الأصلي {when} ورفعه إلى الخزنة.")
+                else:
+                    st.error("تعذر حفظ القيد على هذا الجهاز.")
 _khafar_flush_fallback_save()
