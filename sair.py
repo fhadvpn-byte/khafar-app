@@ -1301,6 +1301,31 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     if (window.__sairSafePrintAt && (now - window.__sairSafePrintAt) < 900) return false;
     window.__sairSafePrintAt = now;
 
+    function queueSairArchivePing(){{
+      setTimeout(function(){{
+        try {{
+          var doc = null;
+          try {{ doc = window.parent && window.parent.document; }} catch (eDoc) {{ doc = null; }}
+          if (!doc) doc = document;
+          var btn = doc.querySelector('[class*="st-key-_sff_print_save_orig"] button');
+          if (btn) btn.click();
+        }} catch (ePing) {{}}
+      }}, 60);
+    }}
+    function armSairArchiveAfterPrint(){{
+      var done = false;
+      function go(){{
+        if (done) return;
+        done = true;
+        queueSairArchivePing();
+      }}
+      try {{
+        var tgt = window.parent || window;
+        tgt.addEventListener("afterprint", go, {{ once: true }});
+      }} catch (eArm) {{}}
+      setTimeout(go, 20000);
+    }}
+
     // أ) بوابة الصفحة الأب — محمية بالكامل من SecurityError
     try {{
       var ctx = getParentCtx();
@@ -1308,7 +1333,7 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
         var portal = injectPortal(ctx);
         applyZoom(ctx, portal);
         try {{ ctx.win.focus(); }} catch (eF) {{}}
-        try {{ ctx.win.print(); return false; }} catch (ePr) {{}}
+        try {{ armSairArchiveAfterPrint(); ctx.win.print(); return false; }} catch (ePr) {{}}
       }}
     }} catch (eA) {{}}
 
@@ -1321,6 +1346,7 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
           printWin.document.open();
           printWin.document.write(withMedia(FULL_HTML));
           printWin.document.close();
+          queueSairArchivePing();
           return false;
         }} catch (eWrite) {{
           try {{ printWin.close(); }} catch (eClose) {{}}
@@ -1330,7 +1356,7 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
 
     // ج) طباعة الإطار الحالي كآخر مسار
     try {{ window.focus(); }} catch (eC0) {{}}
-    try {{ window.print(); }} catch (eC1) {{}}
+    try {{ armSairArchiveAfterPrint(); window.print(); }} catch (eC1) {{}}
     return false;
   }}
 
@@ -2097,16 +2123,29 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
     data = collect_sair_data()
     a4_html = build_sair_a4_html(data=data, logo_b64=logo_hdr, logo_mime=logo_mime)
 
-    st.markdown("##### 5) الحفظ والمعاينة والطباعة")
-    a, b, c = st.columns(3)
-    with a:
-        if st.button("💾 حفظ في الأرشيف", key="sair_save_arch", use_container_width=True, type="primary"):
+    st.markdown("##### 5) الطباعة")
+    st.markdown(
+        '<div style="color:#065F46;font-size:14.5px;font-weight:700;margin:4px 2px 8px 2px;">'
+        "✅ يُحفظ تلقائياً في الأرشيف الرسمي والسحابة"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        '<style>[class*="st-key-_sff_print_save_orig"]{position:absolute!important;width:0!important;height:0!important;'
+        "overflow:hidden!important;opacity:0!important;pointer-events:none!important;margin:0!important;padding:0!important;}</style>",
+        unsafe_allow_html=True,
+    )
+    if st.button("حفظ تلقائي عند الطباعة", key="_sff_print_save_orig"):
+        case_no = str(data.get("case_no") or "").strip()
+        fp = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
+        if case_no and a4_html.strip() and st.session_state.get("_sair_print_saved_fp") != fp:
             ok = push_sair_to_archive(data, a4_html, shift=shift)
             if ok:
-                st.success(f"تم حفظ المحضر في الأرشيف برقم {data.get('case_no')}.")
+                st.session_state["_sair_print_saved_fp"] = fp
             else:
                 st.error("تعذر الحفظ في الأرشيف — تأكد من ربط الجهاز.")
-    with b:
+    a, b = st.columns(2)
+    with a:
         st.button(
             "🔄 حفظ وتفريغ بيانات المركبة لحالة تالية",
             key="sair_save_next",
@@ -2114,7 +2153,7 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
             on_click=_save_sair_then_next,
             kwargs={"logo_b64": logo_hdr, "logo_mime": logo_mime},
         )
-    with c:
+    with b:
         st.download_button(
             "⬇️ تنزيل HTML",
             data=a4_html.encode("utf-8"),
