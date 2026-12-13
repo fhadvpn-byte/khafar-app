@@ -12447,7 +12447,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 with warn_c2:
                     if st.button("⚙️ تسجيل اسم وتوقيع المناوب الآن", use_container_width=True, key=f"goto_duty_setup_{fid}"):
                         st.session_state.nav_tab = "الإعدادات والبصمة"
-                        st.session_state.settings_subtab = "duty"
+                        st.session_state.settings_main = "sign"
                         st.session_state.opened_form_id = None
                         safe_rerun()
 
@@ -13814,74 +13814,69 @@ elif st.session_state.nav_tab == "الإحصائيات":
 # القسم الرابع: الإعدادات والبصمة (مناوبة الخفر + OTG مدمجان)
 # =====================================================================
 elif st.session_state.nav_tab == "الإعدادات والبصمة":
-    st.markdown("""
-    <div class="sec-heading-green" style="margin-top:8px;">
-        <span style="font-size:16px; font-weight:800; color:#ffffff;">⚙️ الإعدادات والبصمة</span>
-    </div>
-    """, unsafe_allow_html=True)
-    try:
-        khafar_cloud_vault.render_vault_status_badge(key_prefix="settings_vault")
-    except Exception:
-        pass
-    try:
-        khafar_cloud_vault.render_local_db_download(key_prefix="settings_local_db")
-    except Exception:
-        st.caption("تعذر تجهيز النسخة المحلية لقاعدة البيانات.")
-
-    if "settings_subtab" not in st.session_state or st.session_state.settings_subtab not in ("duty", "otg"):
-        st.session_state.settings_subtab = "duty"
-    _settings_labels = [
-        ("duty", "👮 مناوبة الخفر"),
-        ("otg", "🧬 بصمة الشحن OTG"),
+    st.markdown(
+        """
+<div style="border:1px solid #C5A059;border-radius:16px;padding:14px 16px;margin:8px 0 12px;background:linear-gradient(135deg,#064E3B 0%,#0A211A 100%);">
+  <div style="color:#C5A059;font-size:12px;font-weight:700;letter-spacing:.04em;">قسم مرور العارضة</div>
+  <div style="color:#ffffff;font-size:18px;font-weight:800;margin-top:2px;">الإعدادات</div>
+</div>
+        """,
+        unsafe_allow_html=True,
+    )
+    if st.session_state.get("settings_main") not in ("sign", "program"):
+        st.session_state.settings_main = "sign"
+    if st.session_state.get("settings_prog") not in ("cloud", "gps", "import", "admin"):
+        st.session_state.settings_prog = "cloud"
+    _main_labels = [
+        ("sign", "✍️ إعداد التوقيع"),
+        ("program", "⚙️ إعدادات البرنامج"),
     ]
-    _scols = st.columns(2)
-    for _i, (_sk, _sl) in enumerate(_settings_labels):
-        with _scols[_i]:
+    _main_cols = st.columns(2)
+    for _i, (_mk, _ml) in enumerate(_main_labels):
+        with _main_cols[_i]:
             if st.button(
-                _sl,
-                key=f"settings_subtab_btn_{_sk}",
-                type="primary" if st.session_state.settings_subtab == _sk else "secondary",
+                _ml,
+                key=f"settings_main_btn_{_mk}",
+                type="primary" if st.session_state.settings_main == _mk else "secondary",
                 use_container_width=True,
             ):
-                st.session_state.settings_subtab = _sk
+                st.session_state.settings_main = _mk
                 safe_rerun()
+    _show_sign = st.session_state.settings_main == "sign"
+    _show_prog = st.session_state.settings_main == "program"
+    _prog = st.session_state.settings_prog
+    _settings_show_admin = _show_prog and _prog == "admin"
+    _settings_show_import = _show_prog and _prog == "import"
 
-    sett_tab = st.session_state.settings_subtab == "duty"
-    otg_tab = st.session_state.settings_subtab == "otg"
-
-    if sett_tab:
-        st.caption("إعدادات المناوبة والموقع تُحفظ على هذا الجوال فقط، ولا يراها من يفتح الرابط من جهاز آخر.")
-        st.markdown("#### 1) بيانات مستلم الخفر المناوب")
+    if _show_sign:
+        st.markdown(
+            """
+<div style="background:#FFFFFF;border:1px solid #C5A059;border-radius:16px;padding:16px 16px 14px;margin:12px 0;">
+  <div style="color:#064E3B;font-size:17px;font-weight:800;">بطاقة الهوية الميدانية والتوقيع الشخصي</div>
+  <div style="margin-top:8px;background:#F7F6F2;border:1px solid #C5A059;border-radius:10px;padding:8px 10px;color:#064E3B;font-weight:700;">🔒 بياناتك وتوقيعك محفوظة على جهازك الشخصي فقط ولا تظهر لأي مستخدم آخر</div>
+</div>
+            """,
+            unsafe_allow_html=True,
+        )
+        st.markdown("##### بيانات المناوب المستلم")
         with st.form("shift_update_form"):
-            s_dept = st.text_input("القسم", value=shift["dept_name"], disabled=True)
-            r1, r2 = st.columns([1, 2])
-            with r1:
-                s_orank = st.text_input("خانة التوثيق الأولى", value=shift["officer_rank"])
-            with r2:
-                s_oname = st.text_input("اسم مستلم الخفر المناوب (اختياري)", value=shift["officer_name"])
-
-            r3, r4 = st.columns([1, 2])
-            with r3:
-                s_drank = st.text_input("خانة المصادقة الثانية", value=shift["duty_rank"])
-            with r4:
-                s_dname = st.text_input("اسم المناوب (اختياري)", value=shift["duty_name"])
-
-            s_gps = st.text_input(
-                "إحداثيات الموقع (GPS)",
-                value=shift["default_gps"],
-                key=f"shift_gps_{shift['default_gps']}",
-            )
-            maps_for_field = google_maps_url(s_gps or shift["default_gps"])
-            if maps_for_field:
-                st.markdown(
-                    f"[🗺️ فتح الإحداثي في خرائط Google]({maps_for_field})",
+            s_oname = st.text_input("اسم ورتبة مستلم الخفر المناوب", value=shift["officer_name"])
+            s_dname = st.text_input("اسم المناوب المرافق (اختياري)", value=shift["duty_name"])
+            with st.expander("تخصيص مسميات خانات التوثيق (اختياري)", expanded=False):
+                s_dept = st.text_input("القسم", value=shift["dept_name"] or "قسم مرور العارضة", disabled=True)
+                s_orank = st.text_input(
+                    "خانة التوثيق الأولى",
+                    value=shift["officer_rank"] or "مستلم الخفر المناوب",
                 )
-
+                s_drank = st.text_input(
+                    "خانة المصادقة الثانية",
+                    value=shift["duty_rank"] or "وحدة الحوادث",
+                )
             save_col, clear_col = st.columns(2)
             with save_col:
-                save_shift = st.form_submit_button("💾 حفظ الإعدادات", type="primary", use_container_width=True)
+                save_shift = st.form_submit_button("💾 حفظ البيانات", type="primary", use_container_width=True)
             with clear_col:
-                clear_shift = st.form_submit_button("🗑️ مسح بياناتي من هذا الجهاز", use_container_width=True)
+                clear_shift = st.form_submit_button("🗑️ مسح", use_container_width=True)
             if clear_shift:
                 clear_device_shift(DEVICE_HASH)
                 st.session_state[DUTY_SIG_KEY] = ""
@@ -13894,47 +13889,37 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                     st.caption("⏳ تتم مزامنة تعريف الجهاز مع المتصفح — الحفظ بالمعرّف الاحتياطي متاح الآن.")
                 save_device_shift(hash_now, {
                     "dept_name": "قسم مرور العارضة",
-                    "officer_rank": s_orank,
+                    "officer_rank": s_orank or "مستلم الخفر المناوب",
                     "officer_name": s_oname,
-                    "duty_rank": s_drank,
+                    "duty_rank": s_drank or "وحدة الحوادث",
                     "duty_name": s_dname,
-                    "default_gps": s_gps,
+                    "default_gps": shift.get("default_gps") or "",
                     DUTY_SIG_KEY: st.session_state.get(DUTY_SIG_KEY) or shift.get(DUTY_SIG_KEY) or "",
                 })
-                st.success("تم حفظ الإعدادات على هذا الجهاز فقط.")
+                st.success("تم حفظ البيانات على هذا الجهاز فقط.")
                 safe_rerun()
 
-        st.markdown("#### توقيعي الشخصي على هذا الجهاز فقط")
+        st.markdown("##### التوقيع الإلكتروني المعتمد")
         personal_sig = str(st.session_state.get(DUTY_SIG_KEY) or shift.get(DUTY_SIG_KEY) or "").strip()
         editing_sig = bool(st.session_state.get("_duty_sig_editing"))
         if personal_sig and not editing_sig:
             st.markdown(
-                "<div style='background:#FFFFFF;border:1px solid #D6D3C4;border-radius:12px;"
-                "padding:12px;text-align:center;margin:8px 0;'>"
-                "<div style='color:#0A211A;font-weight:800;margin-bottom:8px;'>"
-                "✅ توقيعك الشخصي محفوظ على هذا الجهاز وجاهز للإدراج التلقائي</div>"
+                "<div style='background:#FFFFFF;border:1px solid #C5A059;border-radius:16px;"
+                "padding:16px;text-align:center;margin:8px 0;'>"
+                "<div style='display:inline-block;background:#064E3B;color:#FFFFFF;font-weight:800;"
+                "border-radius:999px;padding:6px 12px;margin-bottom:12px;'>"
+                "✅ التوقيع معتمد وجاهز للإدراج التلقائي في المحاضر</div><br/>"
                 f"<img alt='توقيعي' src='data:image/png;base64,{personal_sig}' "
-                "style='background:#FFFFFF;max-width:240px;height:auto;'/>"
+                "style='background:#FFFFFF;max-width:260px;height:auto;border:1px solid #E7E2D6;border-radius:8px;padding:8px;'/>"
                 "</div>",
                 unsafe_allow_html=True,
             )
-            if st.button("🔄 تغيير / مسح توقيعي", use_container_width=True, key="duty_sig_change_btn"):
-                st.session_state[DUTY_SIG_KEY] = ""
+            if st.button("🔄 تحديث / إعادة رسم التوقيع", use_container_width=True, key="duty_sig_change_btn"):
                 st.session_state["_duty_sig_draft"] = ""
                 st.session_state["_duty_sig_editing"] = True
                 st.session_state.pop("_sigpad_ts_officer_personal", None)
-                _, hash_now = ensure_device_identity()
-                if hash_now:
-                    cur = get_device_shift(hash_now)
-                    cur[DUTY_SIG_KEY] = ""
-                    save_device_shift(hash_now, cur)
-                st.html(
-                    "<script>try{localStorage.removeItem('khafar_duty_sig');"
-                    "localStorage.removeItem('pad_officer');}catch(e){}</script>"
-                )
                 safe_rerun()
         else:
-            st.caption("يُحفظ توقيعك على جوالك الشخصي فقط ولا يظهر لأي فرد آخر، ويُدرج تلقائياً في محاضرك.")
             officer_pad_val = sig_pad(
                 key="officer_settings_sig_pad",
                 title="ارسم توقيعك هنا",
@@ -13957,7 +13942,7 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                         payload = raw_b64[:250000]
                     if payload:
                         st.session_state["_duty_sig_draft"] = payload
-            if st.button("💾 حفظ توقيعي في هذا الجهاز فقط", type="primary", use_container_width=True, key="duty_sig_save_btn"):
+            if st.button("💾 اعتماد وحفظ التوقيع في جهازي", type="primary", use_container_width=True, key="duty_sig_save_btn"):
                 payload = str(st.session_state.get("_duty_sig_draft") or "").strip()
                 if not payload:
                     st.warning("ارسم التوقيع على اللوحة أولاً ثم اضغط حفظ.")
@@ -13972,8 +13957,52 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                     st.success("حُفظ توقيعك على هذا الجهاز فقط.")
                     safe_rerun()
 
-        st.markdown("#### 3) إعدادات الموقع للكمبيوتر المكتبي (GPS)")
-        with st.expander("🖥️ مسار بديل للحاسوب (بدون شريحة GPS)", expanded=False):
+    if _show_prog:
+        _prog_labels = [
+            ("cloud", "☁️ السحابة والنسخ الاحتياطي"),
+            ("gps", "📍 الموقع الجغرافي (GPS)"),
+            ("import", "📂 قيد واستيراد سابق"),
+            ("admin", "🔐 الإدارة والبصمة"),
+        ]
+        _prow1 = st.columns(2)
+        _prow2 = st.columns(2)
+        for _pi, (_pk, _pl) in enumerate(_prog_labels):
+            _pcol = _prow1[_pi] if _pi < 2 else _prow2[_pi - 2]
+            with _pcol:
+                if st.button(
+                    _pl,
+                    key=f"settings_prog_btn_{_pk}",
+                    type="primary" if _prog == _pk else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state.settings_prog = _pk
+                    safe_rerun()
+
+        if _prog == "cloud":
+            try:
+                khafar_cloud_vault.render_vault_status_badge(key_prefix="settings_vault")
+            except Exception:
+                pass
+            try:
+                khafar_cloud_vault.render_local_db_download(key_prefix="settings_local_db")
+            except Exception:
+                st.caption("تعذر تجهيز النسخة المحلية لقاعدة البيانات.")
+        elif _prog == "gps":
+            st.markdown("##### إحداثيات الموقع")
+            st.caption(f"الموقع المعتمد حالياً: {shift.get('default_gps') or '—'}")
+            _maps_now = google_maps_url(shift.get("default_gps") or "")
+            if _maps_now:
+                st.markdown(f"[🗺️ فتح الإحداثي في خرائط Google]({_maps_now})")
+            gps_typed = st.text_input(
+                "إحداثيات الموقع (GPS)",
+                value=shift.get("default_gps") or "",
+                key="settings_gps_field",
+            )
+            if st.button("💾 اعتماد الإحداثيات المكتوبة", type="primary", use_container_width=True, key="settings_gps_save"):
+                _, hash_now = ensure_device_identity()
+                update_default_gps(hash_now, str(gps_typed or "").strip())
+                st.success("تم اعتماد الإحداثيات على هذا الجهاز.")
+                safe_rerun()
             st.caption("الصق رابط خرائط Google من واتساب أو إحداثيات مثل 17.0375, 43.0764 لاعتمادها فوراً.")
             if st.button("📍 اعتماد إحداثيات مقر قسم مرور العارضة افتراضياً", use_container_width=True, key="gps_hq_default"):
                 _, hash_now = ensure_device_identity()
@@ -14007,223 +14036,223 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                     st.success(f"تم اعتماد الموقع الفعلي: {formatted}")
                     safe_rerun()
 
-
-    with st.expander("🔐 إعداد إداري: توقيع مدير الحوادث", expanded=False):
-        st.caption("هذا القسم للمدير فقط. لا تُعرض صورة التوقيع ولا أدواته قبل إدخال الرمز.")
-        st.markdown("### ✍️ اعتماد التوقيع الحي لمدير وحدة الحوادث")
-        st.caption(
-            "بعد إدخال الرمز: ارسم التوقيع أو ارفع صورته. يُدرج في خانة اعتماد قوالب A4 كما هو، "
-            "ولا يظهر للأفراد من هذه الشاشة."
-        )
-        if "manager_pin_ok" not in st.session_state:
-            st.session_state.manager_pin_ok = False
-        if not st.session_state.manager_pin_ok:
-            pin_in = st.text_input(
-                "الرمز السري لمدير وحدة الحوادث",
-                type="password",
-                key="manager_pin_input",
-                placeholder="أدخل الرمز السري",
+    if _settings_show_admin:
+        with st.expander("🔐 إعداد إداري: توقيع مدير الحوادث", expanded=False):
+            st.caption("هذا القسم للمدير فقط. لا تُعرض صورة التوقيع ولا أدواته قبل إدخال الرمز.")
+            st.markdown("### ✍️ اعتماد التوقيع الحي لمدير وحدة الحوادث")
+            st.caption(
+                "بعد إدخال الرمز: ارسم التوقيع أو ارفع صورته. يُدرج في خانة اعتماد قوالب A4 كما هو، "
+                "ولا يظهر للأفراد من هذه الشاشة."
             )
-            if st.button("🔓 دخول قسم المدير", type="primary", use_container_width=True, key="manager_pin_unlock"):
-                if str(pin_in or "").strip() == _manager_pin():
-                    st.session_state.manager_pin_ok = True
-                    st.success("تم فتح قسم اعتماد توقيع المدير.")
-                    safe_rerun()
-                else:
-                    st.error("الرمز السري غير صحيح.")
-        else:
-            mgr_now = get_manager_signature_settings()
-            lock_c, _ = st.columns([1, 2])
-            with lock_c:
-                if st.button("🔒 إغلاق قسم المدير", use_container_width=True, key="manager_pin_lock"):
-                    st.session_state.manager_pin_ok = False
-                    safe_rerun()
-
-            mgr_name = st.text_input(
-                "الاسم والرتبة",
-                value=str(mgr_now.get("manager_name") or ""),
-                key="manager_name_input",
-                placeholder="مثال: الرائد / ...",
-            )
-            mgr_title = st.text_input(
-                "المسمى الوظيفي",
-                value=str(mgr_now.get("manager_title") or DEFAULT_MANAGER_TITLE),
-                key="manager_title_input",
-            )
-            mgr_auto = st.toggle(
-                "تفعيل ظهور التوقيع التلقائي على الخطابات الرسمية",
-                value=bool(mgr_now.get("auto_insert", True)),
-                key="manager_auto_insert_toggle",
-                help="أوقف هذا الخيار مؤقتاً أثناء الإجازات أو عند الحاجة لإخفاء التوقيع المركزي.",
-            )
-
-            if st.button(
-                "💾 حفظ الاسم/المسمى وخيار الظهور",
-                use_container_width=True,
-                key="manager_meta_save_only",
-            ):
-                save_manager_signature_settings(
-                    mgr_name,
-                    mgr_title or DEFAULT_MANAGER_TITLE,
-                    str(mgr_now.get("manager_sig_b64") or ""),
-                    auto_insert=bool(mgr_auto),
+            if "manager_pin_ok" not in st.session_state:
+                st.session_state.manager_pin_ok = False
+            if not st.session_state.manager_pin_ok:
+                pin_in = st.text_input(
+                    "الرمز السري لمدير وحدة الحوادث",
+                    type="password",
+                    key="manager_pin_input",
+                    placeholder="أدخل الرمز السري",
                 )
-                st.success("تم تحديث بيانات المدير وخيار الظهور التلقائي.")
-                safe_rerun()
+                if st.button("🔓 دخول قسم المدير", type="primary", use_container_width=True, key="manager_pin_unlock"):
+                    if str(pin_in or "").strip() == _manager_pin():
+                        st.session_state.manager_pin_ok = True
+                        st.success("تم فتح قسم اعتماد توقيع المدير.")
+                        safe_rerun()
+                    else:
+                        st.error("الرمز السري غير صحيح.")
+            else:
+                mgr_now = get_manager_signature_settings()
+                lock_c, _ = st.columns([1, 2])
+                with lock_c:
+                    if st.button("🔒 إغلاق قسم المدير", use_container_width=True, key="manager_pin_lock"):
+                        st.session_state.manager_pin_ok = False
+                        safe_rerun()
 
-            st.markdown("##### أولاً: ارسم التوقيع — يُعتمد تلقائياً بعد رفع الإصبع")
-            mgr_saved_now = str(mgr_now.get("manager_sig_b64") or "").strip()
-            mgr_pad_val = sig_pad(
-                key="manager_settings_sig_pad",
-                title="توقيع مدير وحدة الحوادث (إصبع أو قلم — حبر أزرق رسمي #0038A8)",
-                subtitle="ارسم ثم ارفع الإصبع أو القلم — يُعتمد التوقيع بعد الرمز فقط.",
-                saved=mgr_saved_now,
-                ls_key="khafar_manager_sig",
-                pad_id="manager",
-                accent="#c9a227",
-            )
-            mgr_pad_event = consume_sig_pad_result(mgr_pad_val, kind="manager")
-            if mgr_pad_event:
-                action = str(mgr_pad_event.get("action") or "")
-                data_url_raw = str(mgr_pad_event.get("data_url") or "").strip()
-                if action == "clear" or data_url_raw == "__CLEARED__":
-                    mgr_now = save_manager_signature_settings(
+                mgr_name = st.text_input(
+                    "الاسم والرتبة",
+                    value=str(mgr_now.get("manager_name") or ""),
+                    key="manager_name_input",
+                    placeholder="مثال: الرائد / ...",
+                )
+                mgr_title = st.text_input(
+                    "المسمى الوظيفي",
+                    value=str(mgr_now.get("manager_title") or DEFAULT_MANAGER_TITLE),
+                    key="manager_title_input",
+                )
+                mgr_auto = st.toggle(
+                    "تفعيل ظهور التوقيع التلقائي على الخطابات الرسمية",
+                    value=bool(mgr_now.get("auto_insert", True)),
+                    key="manager_auto_insert_toggle",
+                    help="أوقف هذا الخيار مؤقتاً أثناء الإجازات أو عند الحاجة لإخفاء التوقيع المركزي.",
+                )
+
+                if st.button(
+                    "💾 حفظ الاسم/المسمى وخيار الظهور",
+                    use_container_width=True,
+                    key="manager_meta_save_only",
+                ):
+                    save_manager_signature_settings(
+                        mgr_name,
+                        mgr_title or DEFAULT_MANAGER_TITLE,
+                        str(mgr_now.get("manager_sig_b64") or ""),
+                        auto_insert=bool(mgr_auto),
+                    )
+                    st.success("تم تحديث بيانات المدير وخيار الظهور التلقائي.")
+                    safe_rerun()
+
+                st.markdown("##### أولاً: ارسم التوقيع — يُعتمد تلقائياً بعد رفع الإصبع")
+                mgr_saved_now = str(mgr_now.get("manager_sig_b64") or "").strip()
+                mgr_pad_val = sig_pad(
+                    key="manager_settings_sig_pad",
+                    title="توقيع مدير وحدة الحوادث (إصبع أو قلم — حبر أزرق رسمي #0038A8)",
+                    subtitle="ارسم ثم ارفع الإصبع أو القلم — يُعتمد التوقيع بعد الرمز فقط.",
+                    saved=mgr_saved_now,
+                    ls_key="khafar_manager_sig",
+                    pad_id="manager",
+                    accent="#c9a227",
+                )
+                mgr_pad_event = consume_sig_pad_result(mgr_pad_val, kind="manager")
+                if mgr_pad_event:
+                    action = str(mgr_pad_event.get("action") or "")
+                    data_url_raw = str(mgr_pad_event.get("data_url") or "").strip()
+                    if action == "clear" or data_url_raw == "__CLEARED__":
+                        mgr_now = save_manager_signature_settings(
+                            mgr_name,
+                            mgr_title or DEFAULT_MANAGER_TITLE,
+                            "",
+                            auto_insert=bool(mgr_auto),
+                        )
+                    else:
+                        raw_b64 = strip_signature_data_url(mgr_pad_event.get("data_url") or "")
+                        if raw_b64:
+                            try:
+                                raw_bytes = base64.b64decode(raw_b64)
+                                saved = ingest_manager_signature_bytes(
+                                    raw_bytes,
+                                    mgr_name,
+                                    mgr_title or DEFAULT_MANAGER_TITLE,
+                                    auto_insert=bool(mgr_auto),
+                                )
+                                mgr_now = saved
+                            except Exception as exc:
+                                st.error(f"تعذّر اعتماد توقيع اللوحة: {exc}")
+                        else:
+                            st.warning("تعذّر قراءة التوقيع المرسوم — أعد الرسم على اللوحة.")
+
+                st.markdown("##### ثانياً: أو ارفع ملفاً لاعتماده فوراً لجميع الأفراد")
+                mgr_upload = khafar_file_uploader(
+                    "📤 أو ارفع/ثبّت صورة التوقيع المحفوظة هنا لاعتمادها فوراً لجميع الأفراد",
+                    key="manager_sig_direct_upload_mu",
+                    accept_multiple_files=False,
+                    allow_pdf=False,
+                    preserve_alpha=True,
+                    help=UPLOAD_HELP_CAPTION + " يُفضّل صورة توقيع واضحة من المعرض أو الكاميرا.",
+                )
+                if mgr_upload is not None:
+                    try:
+                        normalized, norm_err = normalize_mobile_upload(mgr_upload, purpose="signature")
+                        if not normalized:
+                            st.warning(norm_err or "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF.")
+                        else:
+                            raw = normalized.getvalue()
+                            upload_token = hashlib.sha256(
+                                f"{normalized.name}|{len(raw)}|".encode("utf-8") + raw[:2048]
+                            ).hexdigest()
+                            if st.session_state.get("_mgr_upload_token") != upload_token:
+                                saved = ingest_manager_signature_bytes(
+                                    raw,
+                                    mgr_name,
+                                    mgr_title or DEFAULT_MANAGER_TITLE,
+                                    auto_insert=bool(mgr_auto),
+                                )
+                                st.session_state["_mgr_upload_token"] = upload_token
+                                st.success("✅ تم إرفاق المرفق بنجاح وجاهز للظهور في التقرير المطبوع")
+                                st.success(
+                                    f"✅ تم اعتماد توقيع المدير على السيرفر: {saved.get('display_name') or DEFAULT_MANAGER_TITLE}"
+                                )
+                                safe_rerun()
+                    except Exception as exc:
+                        st.error(f"تعذّر اعتماد ملف التوقيع: {exc}")
+
+                saved_sig = str(mgr_now.get("manager_sig_b64") or "").strip()
+                if saved_sig:
+                    st.markdown(
+                        "<div style='background:#0f3d2e;border:1px solid #34d399;border-radius:10px;"
+                        "padding:12px 14px;color:#ecfdf5;font-weight:800;margin:10px 0;line-height:1.55;'>"
+                        "✅ التوقيع الحي محفوظ على السيرفر ويظهر الآن تلقائياً لجميع أفراد الخفر في الخطابات الجديدة"
+                        "</div>",
+                        unsafe_allow_html=True,
+                    )
+                    try:
+                        st.image(
+                            base64.b64decode(saved_sig),
+                            caption=f"معاينة التوقيع المعتمد — {mgr_now.get('display_name') or DEFAULT_MANAGER_TITLE}",
+                            width=280,
+                        )
+                    except Exception:
+                        st.caption("تعذّر عرض معاينة التوقيع المحفوظ.")
+                    if mgr_now.get("updated_at"):
+                        st.caption(f"آخر تحديث: {mgr_now.get('updated_at')}")
+                else:
+                    st.warning("لا يوجد توقيع مدير معتمد حالياً — ارسم على اللوحة أو ارفع صورة ليُعتمد تلقائياً.")
+
+                if not bool(mgr_now.get("auto_insert", True)) and saved_sig:
+                    st.warning("التوقيع محفوظ لكن الظهور التلقائي متوقف مؤقتاً.")
+
+                if st.button(
+                    "🗑️ مسح/تغيير التوقيع المعتمد",
+                    use_container_width=True,
+                    key="manager_sig_clear_all",
+                ):
+                    save_manager_signature_settings(
                         mgr_name,
                         mgr_title or DEFAULT_MANAGER_TITLE,
                         "",
                         auto_insert=bool(mgr_auto),
                     )
-                else:
-                    raw_b64 = strip_signature_data_url(mgr_pad_event.get("data_url") or "")
-                    if raw_b64:
+                    st.success("تم مسح التوقيع المعتمد. يمكن إعادة الرسم والرفع الآن.")
+                    safe_rerun()
+
+                with st.expander("🔐 نص جاهز للصقه في Streamlit Secrets (نسخة دائمة للأبد)", expanded=False):
+                    if saved_sig:
+                        st.code(manager_secrets_snippet(mgr_now), language="toml")
+                        st.caption(
+                            "الصق المحتوى في Secrets على Streamlit Cloud مرة واحدة؛ "
+                            "سيُستخدم كاحتياط دائم عبر MANAGER_SIGNATURE_B64 حتى بعد إعادة التشغيل."
+                        )
+                    else:
+                        st.info("اعتمد توقيعاً أولاً لعرض نص الـ Secrets.")
+
+                st.markdown("#### 📥 تنزيل / 📤 استعادة النسخة الاحتياطية JSON")
+                dl_c, up_c = st.columns(2)
+                with dl_c:
+                    st.download_button(
+                        "📥 تنزيل نسخة احتياطية JSON",
+                        data=export_manager_signature_backup_bytes(),
+                        file_name="manager_sig_backup.json",
+                        mime="application/json",
+                        use_container_width=True,
+                        key="manager_sig_backup_dl",
+                    )
+                with up_c:
+                    backup_file = st.file_uploader(
+                        "📤 استعادة من JSON",
+                        type=["json"],
+                        key="manager_sig_backup_upload",
+                    )
+                    if backup_file is not None and st.button(
+                        "📤 استعادة التوقيع من JSON",
+                        use_container_width=True,
+                        key="manager_sig_backup_restore",
+                    ):
                         try:
-                            raw_bytes = base64.b64decode(raw_b64)
-                            saved = ingest_manager_signature_bytes(
-                                raw_bytes,
-                                mgr_name,
-                                mgr_title or DEFAULT_MANAGER_TITLE,
-                                auto_insert=bool(mgr_auto),
-                            )
-                            mgr_now = saved
-                        except Exception as exc:
-                            st.error(f"تعذّر اعتماد توقيع اللوحة: {exc}")
-                    else:
-                        st.warning("تعذّر قراءة التوقيع المرسوم — أعد الرسم على اللوحة.")
-
-            st.markdown("##### ثانياً: أو ارفع ملفاً لاعتماده فوراً لجميع الأفراد")
-            mgr_upload = khafar_file_uploader(
-                "📤 أو ارفع/ثبّت صورة التوقيع المحفوظة هنا لاعتمادها فوراً لجميع الأفراد",
-                key="manager_sig_direct_upload_mu",
-                accept_multiple_files=False,
-                allow_pdf=False,
-                preserve_alpha=True,
-                help=UPLOAD_HELP_CAPTION + " يُفضّل صورة توقيع واضحة من المعرض أو الكاميرا.",
-            )
-            if mgr_upload is not None:
-                try:
-                    normalized, norm_err = normalize_mobile_upload(mgr_upload, purpose="signature")
-                    if not normalized:
-                        st.warning(norm_err or "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF.")
-                    else:
-                        raw = normalized.getvalue()
-                        upload_token = hashlib.sha256(
-                            f"{normalized.name}|{len(raw)}|".encode("utf-8") + raw[:2048]
-                        ).hexdigest()
-                        if st.session_state.get("_mgr_upload_token") != upload_token:
-                            saved = ingest_manager_signature_bytes(
-                                raw,
-                                mgr_name,
-                                mgr_title or DEFAULT_MANAGER_TITLE,
-                                auto_insert=bool(mgr_auto),
-                            )
-                            st.session_state["_mgr_upload_token"] = upload_token
-                            st.success("✅ تم إرفاق المرفق بنجاح وجاهز للظهور في التقرير المطبوع")
-                            st.success(
-                                f"✅ تم اعتماد توقيع المدير على السيرفر: {saved.get('display_name') or DEFAULT_MANAGER_TITLE}"
-                            )
+                            import_manager_signature_backup(backup_file.getvalue())
+                            st.success("تمت استعادة توقيع المدير من النسخة الاحتياطية.")
                             safe_rerun()
-                except Exception as exc:
-                    st.error(f"تعذّر اعتماد ملف التوقيع: {exc}")
+                        except Exception as exc:
+                            st.error(f"تعذّرت الاستعادة: {exc}")
 
-            saved_sig = str(mgr_now.get("manager_sig_b64") or "").strip()
-            if saved_sig:
-                st.markdown(
-                    "<div style='background:#0f3d2e;border:1px solid #34d399;border-radius:10px;"
-                    "padding:12px 14px;color:#ecfdf5;font-weight:800;margin:10px 0;line-height:1.55;'>"
-                    "✅ التوقيع الحي محفوظ على السيرفر ويظهر الآن تلقائياً لجميع أفراد الخفر في الخطابات الجديدة"
-                    "</div>",
-                    unsafe_allow_html=True,
-                )
-                try:
-                    st.image(
-                        base64.b64decode(saved_sig),
-                        caption=f"معاينة التوقيع المعتمد — {mgr_now.get('display_name') or DEFAULT_MANAGER_TITLE}",
-                        width=280,
-                    )
-                except Exception:
-                    st.caption("تعذّر عرض معاينة التوقيع المحفوظ.")
-                if mgr_now.get("updated_at"):
-                    st.caption(f"آخر تحديث: {mgr_now.get('updated_at')}")
-            else:
-                st.warning("لا يوجد توقيع مدير معتمد حالياً — ارسم على اللوحة أو ارفع صورة ليُعتمد تلقائياً.")
-
-            if not bool(mgr_now.get("auto_insert", True)) and saved_sig:
-                st.warning("التوقيع محفوظ لكن الظهور التلقائي متوقف مؤقتاً.")
-
-            if st.button(
-                "🗑️ مسح/تغيير التوقيع المعتمد",
-                use_container_width=True,
-                key="manager_sig_clear_all",
-            ):
-                save_manager_signature_settings(
-                    mgr_name,
-                    mgr_title or DEFAULT_MANAGER_TITLE,
-                    "",
-                    auto_insert=bool(mgr_auto),
-                )
-                st.success("تم مسح التوقيع المعتمد. يمكن إعادة الرسم والرفع الآن.")
-                safe_rerun()
-
-            with st.expander("🔐 نص جاهز للصقه في Streamlit Secrets (نسخة دائمة للأبد)", expanded=False):
-                if saved_sig:
-                    st.code(manager_secrets_snippet(mgr_now), language="toml")
-                    st.caption(
-                        "الصق المحتوى في Secrets على Streamlit Cloud مرة واحدة؛ "
-                        "سيُستخدم كاحتياط دائم عبر MANAGER_SIGNATURE_B64 حتى بعد إعادة التشغيل."
-                    )
-                else:
-                    st.info("اعتمد توقيعاً أولاً لعرض نص الـ Secrets.")
-
-            st.markdown("#### 📥 تنزيل / 📤 استعادة النسخة الاحتياطية JSON")
-            dl_c, up_c = st.columns(2)
-            with dl_c:
-                st.download_button(
-                    "📥 تنزيل نسخة احتياطية JSON",
-                    data=export_manager_signature_backup_bytes(),
-                    file_name="manager_sig_backup.json",
-                    mime="application/json",
-                    use_container_width=True,
-                    key="manager_sig_backup_dl",
-                )
-            with up_c:
-                backup_file = st.file_uploader(
-                    "📤 استعادة من JSON",
-                    type=["json"],
-                    key="manager_sig_backup_upload",
-                )
-                if backup_file is not None and st.button(
-                    "📤 استعادة التوقيع من JSON",
-                    use_container_width=True,
-                    key="manager_sig_backup_restore",
-                ):
-                    try:
-                        import_manager_signature_backup(backup_file.getvalue())
-                        st.success("تمت استعادة توقيع المدير من النسخة الاحتياطية.")
-                        safe_rerun()
-                    except Exception as exc:
-                        st.error(f"تعذّرت الاستعادة: {exc}")
-
-    if otg_tab:
+    if _settings_show_admin:
         st.caption("وضع المحاكاة الصوري معزول حتى توصيل القارئ الفعلي عبر Type-C.")
         selected_hw = st.selectbox(
             "بروتوكول القارئ المعتمد:",
@@ -14260,173 +14289,174 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                 test_b64 = generate_fingerprint_png_b64(f"TEST_{datetime.now().isoformat()}")
                 st.image(base64.b64decode(test_b64), caption="ختم الحبر التجريبي", width=130)
 
-    st.markdown("### 🗂️ استرداد وإعادة قيد معاملة رسمية سابقة")
-    st.caption("المسار الأول يستعيد ملفات HTML المحفوظة كما هي. المسار الثاني يقيد أصلاً ورقياً برقمه وتاريخه الأصليين.")
+    if _settings_show_import:
+        st.markdown("### 🗂️ استرداد وإعادة قيد معاملة رسمية سابقة")
+        st.caption("المسار الأول يستعيد ملفات HTML المحفوظة كما هي. المسار الثاني يقيد أصلاً ورقياً برقمه وتاريخه الأصليين.")
 
-    st.markdown("#### 1) استيراد ملفات .html محفوظة")
-    html_uploads = st.file_uploader(
-        "ارفع ملفاً أو عدة ملفات HTML الناتجة سابقاً من التطبيق",
-        type=["html"],
-        accept_multiple_files=True,
-        key="settings_html_recover_up",
-    )
-    if st.button("📥 دمج الملفات في الأرشيف", type="primary", use_container_width=True, key="settings_html_recover_go"):
-        import gc
-        files = list(html_uploads or [])
-        if not files:
-            st.warning("اختر ملف HTML واحداً على الأقل.")
-        else:
-            inserted = updated = skipped = invalid = 0
-            notes: list[str] = []
-            for uploaded in files:
-                name = str(getattr(uploaded, "name", "") or "ملف.html")
-                raw = b""
-                try:
-                    raw = uploaded.getvalue() or b""
-                    text = raw.decode("utf-8", errors="replace")
-                    meta = _extract_archived_html_meta(text, name)
-                    status = _smart_merge_archived_html(meta, text, DEVICE_HASH)
-                    if status == "inserted":
-                        inserted += 1
-                        notes.append(f"أُضيف {meta.get('doc_no')} من {name}")
-                    elif status == "updated":
-                        updated += 1
-                        notes.append(f"أُكمل الأرشيف الفارغ لـ {meta.get('doc_no')}")
-                    elif status == "skipped":
-                        skipped += 1
-                        notes.append(f"موجود مسبقاً دون تكرار: {meta.get('doc_no')}")
-                    else:
-                        invalid += 1
-                        notes.append(f"تعذر استخراج الرقم المرجعي من {name}")
-                except Exception as exc:
-                    invalid += 1
-                    notes.append(f"{name}: {exc}")
-                finally:
+        st.markdown("#### 1) استيراد ملفات .html محفوظة")
+        html_uploads = st.file_uploader(
+            "ارفع ملفاً أو عدة ملفات HTML الناتجة سابقاً من التطبيق",
+            type=["html"],
+            accept_multiple_files=True,
+            key="settings_html_recover_up",
+        )
+        if st.button("📥 دمج الملفات في الأرشيف", type="primary", use_container_width=True, key="settings_html_recover_go"):
+            import gc
+            files = list(html_uploads or [])
+            if not files:
+                st.warning("اختر ملف HTML واحداً على الأقل.")
+            else:
+                inserted = updated = skipped = invalid = 0
+                notes: list[str] = []
+                for uploaded in files:
+                    name = str(getattr(uploaded, "name", "") or "ملف.html")
                     raw = b""
-            try:
-                search_records_db.clear()
-            except Exception:
-                pass
-            gc.collect()
-            if inserted or updated:
+                    try:
+                        raw = uploaded.getvalue() or b""
+                        text = raw.decode("utf-8", errors="replace")
+                        meta = _extract_archived_html_meta(text, name)
+                        status = _smart_merge_archived_html(meta, text, DEVICE_HASH)
+                        if status == "inserted":
+                            inserted += 1
+                            notes.append(f"أُضيف {meta.get('doc_no')} من {name}")
+                        elif status == "updated":
+                            updated += 1
+                            notes.append(f"أُكمل الأرشيف الفارغ لـ {meta.get('doc_no')}")
+                        elif status == "skipped":
+                            skipped += 1
+                            notes.append(f"موجود مسبقاً دون تكرار: {meta.get('doc_no')}")
+                        else:
+                            invalid += 1
+                            notes.append(f"تعذر استخراج الرقم المرجعي من {name}")
+                    except Exception as exc:
+                        invalid += 1
+                        notes.append(f"{name}: {exc}")
+                    finally:
+                        raw = b""
                 try:
-                    khafar_cloud_vault.trigger_vault_backup(immediate=True)
+                    search_records_db.clear()
                 except Exception:
                     pass
-                st.success(f"تم الاسترداد: {inserted} جديد، {updated} مكتمل، {skipped} مكرر، {invalid} متعذر.")
-            elif skipped and not invalid:
-                st.info(f"كل الملفات موجودة مسبقاً ({skipped}) ولم يُنشأ تكرار.")
-            else:
-                st.error("لم يُحفظ أي ملف. تأكد أن الملف صادر من التطبيق ويحوي الرقم المرجعي.")
-            for line in notes[:12]:
-                st.caption(line)
+                gc.collect()
+                if inserted or updated:
+                    try:
+                        khafar_cloud_vault.trigger_vault_backup(immediate=True)
+                    except Exception:
+                        pass
+                    st.success(f"تم الاسترداد: {inserted} جديد، {updated} مكتمل، {skipped} مكرر، {invalid} متعذر.")
+                elif skipped and not invalid:
+                    st.info(f"كل الملفات موجودة مسبقاً ({skipped}) ولم يُنشأ تكرار.")
+                else:
+                    st.error("لم يُحفظ أي ملف. تأكد أن الملف صادر من التطبيق ويحوي الرقم المرجعي.")
+                for line in notes[:12]:
+                    st.caption(line)
 
-    st.markdown("#### 2) قيد رسمي بأثر رجعي من نسخة ورقية أو PDF")
-    accidents, sair_items = _settings_recovery_catalog()
-    unit_pick = st.selectbox("الوحدة", ["وحدة الحوادث", "وحدة السير"], key="retro_unit")
-    catalog = accidents if unit_pick == "وحدة الحوادث" else sair_items
-    labels = [title for _fid, title, _cat in catalog] or ["—"]
-    form_pick = st.selectbox("نوع المحضر / الإقرار", labels, key="retro_form")
-    chosen = next((item for item in catalog if item[1] == form_pick), None)
-    retro_ref = st.text_input(
-        "الرقم المرجعي الأصلي المطبوع",
-        key="retro_doc_no",
-        placeholder="KH-251213-143000",
-    )
-    retro_when = st.text_input(
-        "التاريخ والوقت الفعلي الأصلي للمعاملة",
-        key="retro_created_at",
-        placeholder="2026/12/13 - 14:30",
-    )
-    p1, p2, p3 = st.columns(3)
-    with p1:
-        retro_name = st.text_input("اسم الطرف", key="retro_party_name")
-    with p2:
-        retro_id = st.text_input("رقم الهوية / الإقامة", key="retro_party_id")
-    with p3:
-        retro_plate = st.text_input("رقم اللوحة", key="retro_plate")
-    retro_photo = st.file_uploader(
-        "صورة الورقة الرسمية الموقعة (اختياري)",
-        type=["png", "jpg", "jpeg", "webp"],
-        key="retro_paper_photo",
-    )
-    if st.button("💾 حفظ القيد برقمه وتاريخه الأصلي", type="primary", use_container_width=True, key="retro_save"):
-        import gc
-        ref = str(retro_ref or "").strip()
-        matched_when = re.fullmatch(
-            r"(\d{4}/\d{2}/\d{2})\s*-\s*(\d{2}:\d{2}(?::\d{2})?)",
-            str(retro_when or "").strip(),
+        st.markdown("#### 2) قيد رسمي بأثر رجعي من نسخة ورقية أو PDF")
+        accidents, sair_items = _settings_recovery_catalog()
+        unit_pick = st.selectbox("الوحدة", ["وحدة الحوادث", "وحدة السير"], key="retro_unit")
+        catalog = accidents if unit_pick == "وحدة الحوادث" else sair_items
+        labels = [title for _fid, title, _cat in catalog] or ["—"]
+        form_pick = st.selectbox("نوع المحضر / الإقرار", labels, key="retro_form")
+        chosen = next((item for item in catalog if item[1] == form_pick), None)
+        retro_ref = st.text_input(
+            "الرقم المرجعي الأصلي المطبوع",
+            key="retro_doc_no",
+            placeholder="KH-251213-143000",
         )
-        when = f"{matched_when.group(1)} - {matched_when.group(2)}" if matched_when else ""
-        if not ref:
-            st.error("أدخل الرقم المرجعي الأصلي المطبوع.")
-        elif not when:
-            st.error("صيغة التاريخ: 2026/12/13 - 14:30")
-        elif chosen is None:
-            st.error("اختر نوع المحضر أو الإقرار.")
-        elif _doc_no_exists(ref):
-            st.warning(f"الرقم {ref} موجود في الأرشيف. لم يُنشأ تكرار.")
-        else:
-            photo_b64 = ""
-            photo_err = ""
-            if retro_photo is not None:
-                photo_b64, photo_err = _compress_retro_paper(retro_photo)
-                if photo_err:
-                    st.error(photo_err)
-                    photo_b64 = ""
-            if retro_photo is not None and not photo_b64:
-                pass
+        retro_when = st.text_input(
+            "التاريخ والوقت الفعلي الأصلي للمعاملة",
+            key="retro_created_at",
+            placeholder="2026/12/13 - 14:30",
+        )
+        p1, p2, p3 = st.columns(3)
+        with p1:
+            retro_name = st.text_input("اسم الطرف", key="retro_party_name")
+        with p2:
+            retro_id = st.text_input("رقم الهوية / الإقامة", key="retro_party_id")
+        with p3:
+            retro_plate = st.text_input("رقم اللوحة", key="retro_plate")
+        retro_photo = st.file_uploader(
+            "صورة الورقة الرسمية الموقعة (اختياري)",
+            type=["png", "jpg", "jpeg", "webp"],
+            key="retro_paper_photo",
+        )
+        if st.button("💾 حفظ القيد برقمه وتاريخه الأصلي", type="primary", use_container_width=True, key="retro_save"):
+            import gc
+            ref = str(retro_ref or "").strip()
+            matched_when = re.fullmatch(
+                r"(\d{4}/\d{2}/\d{2})\s*-\s*(\d{2}:\d{2}(?::\d{2})?)",
+                str(retro_when or "").strip(),
+            )
+            when = f"{matched_when.group(1)} - {matched_when.group(2)}" if matched_when else ""
+            if not ref:
+                st.error("أدخل الرقم المرجعي الأصلي المطبوع.")
+            elif not when:
+                st.error("صيغة التاريخ: 2026/12/13 - 14:30")
+            elif chosen is None:
+                st.error("اختر نوع المحضر أو الإقرار.")
+            elif _doc_no_exists(ref):
+                st.warning(f"الرقم {ref} موجود في الأرشيف. لم يُنشأ تكرار.")
             else:
-                fid, title, cat = chosen
-                attachments = []
-                if photo_b64:
-                    attachments = [{
-                        "name": "ورقة-رسمية.jpg",
-                        "mime": "image/jpeg",
-                        "b64": photo_b64,
-                        "kind": "image",
-                    }]
-                rec = {
-                    "doc_no": ref,
-                    "form_id": fid,
-                    "form_title": title,
-                    "category": cat,
-                    "party_name": str(retro_name or "").strip(),
-                    "party_id": str(retro_id or "").strip(),
-                    "plate_no": str(retro_plate or "").strip(),
-                    "created_at": when,
-                    "fields": {
+                photo_b64 = ""
+                photo_err = ""
+                if retro_photo is not None:
+                    photo_b64, photo_err = _compress_retro_paper(retro_photo)
+                    if photo_err:
+                        st.error(photo_err)
+                        photo_b64 = ""
+                if retro_photo is not None and not photo_b64:
+                    pass
+                else:
+                    fid, title, cat = chosen
+                    attachments = []
+                    if photo_b64:
+                        attachments = [{
+                            "name": "ورقة-رسمية.jpg",
+                            "mime": "image/jpeg",
+                            "b64": photo_b64,
+                            "kind": "image",
+                        }]
+                    rec = {
+                        "doc_no": ref,
+                        "form_id": fid,
+                        "form_title": title,
+                        "category": cat,
                         "party_name": str(retro_name or "").strip(),
                         "party_id": str(retro_id or "").strip(),
                         "plate_no": str(retro_plate or "").strip(),
-                        "recovered_from": "paper",
-                    },
-                    "legal_text": "قيد إداري بأثر رجعي من الأصل الورقي / PDF بموجب الرقم المرجعي والتاريخ الأصليين.",
-                    "attachment_b64": serialize_attachments(attachments) if attachments else "",
-                    "attachments": attachments,
-                    "show_attachments_in_print": bool(attachments),
-                    "citizen_auth_mode": "قيد بأثر رجعي — أصل ورقي",
-                    "dept_name": "قسم مرور العارضة",
-                    "gps_coords": "بانتظار رصد الموقع",
-                }
-                keep_ready_html = (
-                    cat in ("تكميل", "السير")
-                    or str(fid).startswith(("tak_", "sair_"))
-                    or fid == SAIR_FORM_ID
-                )
-                if keep_ready_html:
-                    try:
-                        form_def = TRAFFIC_FORMS.get(fid)
-                        rec["archived_html"] = build_official_a4_html(
-                            rec, form_def, get_traffic_logo_b64(), interactive_sig=False
-                        )
-                    except Exception:
-                        rec["archived_html"] = ""
-                saved = save_record_to_db(rec, DEVICE_HASH)
-                photo_b64 = ""
-                gc.collect()
-                if saved:
-                    st.success(f"تم قيد {ref} بتاريخه الأصلي {when} ورفعه إلى الخزنة.")
-                else:
-                    st.error("تعذر حفظ القيد على هذا الجهاز.")
+                        "created_at": when,
+                        "fields": {
+                            "party_name": str(retro_name or "").strip(),
+                            "party_id": str(retro_id or "").strip(),
+                            "plate_no": str(retro_plate or "").strip(),
+                            "recovered_from": "paper",
+                        },
+                        "legal_text": "قيد إداري بأثر رجعي من الأصل الورقي / PDF بموجب الرقم المرجعي والتاريخ الأصليين.",
+                        "attachment_b64": serialize_attachments(attachments) if attachments else "",
+                        "attachments": attachments,
+                        "show_attachments_in_print": bool(attachments),
+                        "citizen_auth_mode": "قيد بأثر رجعي — أصل ورقي",
+                        "dept_name": "قسم مرور العارضة",
+                        "gps_coords": "بانتظار رصد الموقع",
+                    }
+                    keep_ready_html = (
+                        cat in ("تكميل", "السير")
+                        or str(fid).startswith(("tak_", "sair_"))
+                        or fid == SAIR_FORM_ID
+                    )
+                    if keep_ready_html:
+                        try:
+                            form_def = TRAFFIC_FORMS.get(fid)
+                            rec["archived_html"] = build_official_a4_html(
+                                rec, form_def, get_traffic_logo_b64(), interactive_sig=False
+                            )
+                        except Exception:
+                            rec["archived_html"] = ""
+                    saved = save_record_to_db(rec, DEVICE_HASH)
+                    photo_b64 = ""
+                    gc.collect()
+                    if saved:
+                        st.success(f"تم قيد {ref} بتاريخه الأصلي {when} ورفعه إلى الخزنة.")
+                    else:
+                        st.error("تعذر حفظ القيد على هذا الجهاز.")
 _khafar_flush_fallback_save()
