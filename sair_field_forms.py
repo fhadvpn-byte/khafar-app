@@ -15,8 +15,6 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 
-from sair_ios_print import engine_b64
-
 _APP_DIR = Path(__file__).resolve().parent
 _SIG_PAD_DIR = _APP_DIR / "sair_sig_pad"
 _SHEET_CLASSES = "page a4-page print-page doc-page sheet a4-sheet"
@@ -1441,270 +1439,225 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
     return True, doc_no, f"{action_kind} في الأرشيف الرسمي  {cloud_note}"
 
 
-def _render_instant_top_print_button(a4_html: str) -> None:
-    b64_a4 = base64.b64encode(a4_html.encode("utf-8")).decode("ascii")
+def build_sair_print_component_html(a4_html: str) -> str:
+    """مكوّن طباعة داخل components.html. ورقة A4 تُمرَّر Base64 فقط."""
+    b64_a4 = base64.b64encode(str(a4_html or "").encode("utf-8")).decode("ascii")
     btn_doc = r"""<!DOCTYPE html>
 <html dir="rtl" lang="ar"><head><meta charset="utf-8">
 <style>
   * { box-sizing: border-box; }
   html, body {
-    margin: 0; padding: 2px; background: transparent; overflow: hidden;
+    margin: 0; padding: 4px; background: transparent; overflow: hidden;
     direction: rtl; font-family: 'Tajawal', 'Cairo', Arial, sans-serif;
   }
-  .bar { display: flex; gap: 8px; width: 100%; }
-  .p-btn {
-    flex: 1.35; min-height: 54px; border-radius: 12px; border: 2.5px solid #FACC15; cursor: pointer;
-    font-family: inherit; font-size: 15px; font-weight: 900; color: #FFFFFF;
-    background: linear-gradient(135deg, #059669 0%, #0E7A5B 100%);
-    box-shadow: 0 4px 12px rgba(5, 150, 105, 0.24);
-    display: flex; align-items: center; justify-content: center; gap: 6px;
-    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
-  }
-  .alt-btn {
-    flex: 1.15; min-height: 54px; border-radius: 12px; border: 2px solid #EAB308; cursor: pointer;
-    font-family: inherit; font-size: 13px; font-weight: 800; line-height: 1.25; color: #FFFFFF;
-    background: linear-gradient(135deg, #064E3B 0%, #0B5D46 100%);
+  .bar { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+  .p-btn, .a-btn {
+    min-height: 52px; border-radius: 12px; cursor: pointer; font-family: inherit;
+    font-weight: 900; color: #FFFFFF; text-decoration: none;
     display: flex; align-items: center; justify-content: center; text-align: center;
+    line-height: 1.25; padding: 8px 10px;
     touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   }
-  .p-btn:active, .alt-btn:active { transform: scale(0.985); }
+  .p-btn {
+    border: 2.5px solid #FACC15; font-size: 15px;
+    background: linear-gradient(135deg, #059669 0%, #0E7A5B 100%);
+  }
+  .a-btn {
+    border: 2px solid #EAB308; font-size: 14px;
+    background: linear-gradient(135deg, #064E3B 0%, #0B5D46 100%);
+  }
+  @media (min-width: 760px) {
+    .bar { flex-direction: row; }
+    .p-btn { flex: 1.2; }
+    .a-btn { flex: 1.15; }
+  }
 </style></head><body>
 <div class="bar">
-  <button type="button" id="khTopPrintBtn" class="p-btn">🖨️ طباعة فورية (A4)</button>
-  <button type="button" id="khTopShareBtn" class="alt-btn">📲 مشاركة / حفظ ملف PDF (للآيفون وواتساب)</button>
+  <button type="button" id="khA4PrintBtn" class="p-btn">🖨️ طباعة فورية (A4) / حفظ PDF</button>
+  <a id="khA4StandaloneLink" class="a-btn" target="_blank" rel="noopener" href="#">📄 فتح ورقة الطباعة المستقلة (للآيفون والجوال)</a>
 </div>
 <script>
-var B64_A4_DOC = "__B64_PAYLOAD__";
-var ENGINE_B64 = "__ENGINE_B64__";
+var B64_A4_DOC = "__B64_A4__";
 
-function khafarDecodeUtf8B64(b64) {
-  var bin = atob(b64);
-  var bytes = new Uint8Array(bin.length);
-  for (var i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return new TextDecoder("utf-8").decode(bytes);
-}
-
-function khafarBuildFullPagePrintCss(baseCss, minHeightRule, zoomVal, scopePrefix) {
-  var NL = String.fromCharCode(10);
-  var pfx = scopePrefix ? (scopePrefix + " ") : "";
-  var scopedBase = scopePrefix ? baseCss.replace(/\.a4-outer-sheet/g, pfx + ".a4-outer-sheet") : baseCss;
-  return (
-    (scopePrefix ? (scopePrefix + " { display: none; }" + NL) : "") +
-    scopedBase + NL +
-    "@media print {" + NL +
-    "  @page { size: A4 portrait; margin: 6mm 7mm; }" + NL +
-    "  html, body {" + NL +
-    "    background: #FFFFFF !important; color: #111827 !important;" + NL +
-    "    margin: 0 !important; padding: 0 !important; width: 100% !important; min-width: 0 !important;" + NL +
-    "    height: auto !important; min-height: 0 !important; overflow: visible !important;" + NL +
-    "    zoom: 1 !important; transform: none !important;" + NL +
-    "    -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important;" + NL +
-    "  }" + NL +
-    (scopePrefix
-      ? ("  html body > *:not(" + scopePrefix + ") { display: none !important; height: 0 !important; overflow: hidden !important; }" + NL +
-         "  html body > " + scopePrefix + ", html body > " + scopePrefix + " * { visibility: visible !important; opacity: 1 !important; }" + NL +
-         "  html body > " + scopePrefix + " { display: block !important; position: static !important; width: 100% !important; margin: 0 !important; padding: 0 !important; background: #FFFFFF !important; direction: rtl !important; zoom: 1 !important; transform: none !important; }" + NL)
-      : "  .no-print { display: none !important; }" + NL) +
-    "  " + pfx + ".a4-outer-sheet {" + NL +
-    "    width: 100% !important; max-width: 100% !important; min-width: 0 !important;" + NL +
-    "    min-height: " + minHeightRule + " !important;" + NL +
-    "    margin: 0 !important; padding: 2.2vw 2.8vw !important;" + NL +
-    "    border: 0.32vw solid #064E3B !important; outline: 0.16vw solid #D4AF37 !important; outline-offset: -0.75vw !important;" + NL +
-    "    box-shadow: none !important; transform: none !important;" + NL +
-    "    display: flex !important; flex-direction: column !important; justify-content: space-between !important;" + NL +
-    "    zoom: " + zoomVal.toFixed(3) + " !important;" + NL +
-    "    page-break-inside: avoid !important; break-inside: avoid !important;" + NL +
-    "    page-break-after: avoid !important; break-after: avoid !important;" + NL +
-    "  }" + NL +
-    "  " + pfx + ".kh-photos-fit { padding: 1.15vw 2.2vw !important; }" + NL +
-    "  " + pfx + ".kh-photos-fit .sec-title { margin: 0.5vw 0 0.3vw 0 !important; padding: 0.4vw 1vw !important; }" + NL +
-    "  " + pfx + ".kh-photos-fit .note-box { padding: 0.65vw 1vw !important; margin-bottom: 0.35vw !important; }" + NL +
-    "  " + pfx + ".kh-photos-fit .sig-tbl { margin-top: 0.4vw !important; }" + NL +
-    "  " + pfx + ".kh-fp-box { page-break-inside: avoid !important; break-inside: avoid !important; }" + NL +
-    "  " + pfx + ".kh-fp-img { display: inline-block !important; width: 36mm !important; height: 24mm !important; object-fit: cover !important; }" + NL +
-    "  " + pfx + ".hdr-tbl { border-bottom-width: 0.3vw !important; margin-bottom: 1.1vw !important; padding-bottom: 0.6vw !important; }" + NL +
-    "  " + pfx + ".hdr-right { font-size: 1.72vw !important; line-height: 1.5 !important; }" + NL +
-    "  " + pfx + ".hdr-left { font-size: 1.62vw !important; line-height: 1.55 !important; padding-right: 1.8vw !important; }" + NL +
-    "  " + pfx + ".a4-logo-img { width: 7.8vw !important; height: 7.8vw !important; margin-bottom: 0.4vw !important; }" + NL +
-    "  " + pfx + ".doc-badge { font-size: 1.92vw !important; padding: 0.5vw 1.7vw !important; border-radius: 0.85vw !important; }" + NL +
-    "  " + pfx + ".doc-sub { font-size: 1.46vw !important; margin-top: 0.3vw !important; }" + NL +
-    "  " + pfx + ".intro-block { font-size: 1.72vw !important; line-height: 1.62 !important; margin: 0.5vw 0 1.1vw 0 !important; }" + NL +
-    "  " + pfx + ".intro-rec { font-size: 1.88vw !important; }" + NL +
-    "  " + pfx + ".closing-line { font-size: 1.72vw !important; margin-top: 1.1vw !important; }" + NL +
-    "  " + pfx + ".sec-title { font-size: 1.75vw !important; padding: 0.65vw 1.3vw !important; margin: 1.1vw 0 0.7vw 0 !important; }" + NL +
-    "  " + pfx + ".grid-tbl { font-size: 1.65vw !important; margin-bottom: 0.8vw !important; }" + NL +
-    "  " + pfx + ".grid-tbl th { font-size: 1.68vw !important; padding: 0.72vw 1.1vw !important; }" + NL +
-    "  " + pfx + ".grid-tbl td { font-size: 1.64vw !important; padding: 0.64vw 1.1vw !important; line-height: 1.36 !important; }" + NL +
-    "  " + pfx + ".note-box { font-size: 1.70vw !important; line-height: 1.78 !important; padding: 1.1vw 1.4vw !important; margin-bottom: 0.9vw !important; }" + NL +
-    "  " + pfx + ".sig-tbl { margin-top: 1.1vw !important; padding-top: 0.7vw !important; border-top-width: 0.24vw !important; }" + NL +
-    "  " + pfx + ".sig-role-txt { font-size: 1.70vw !important; margin-bottom: 0.3vw !important; }" + NL +
-    "  " + pfx + ".sig-person-txt { font-size: 1.64vw !important; margin-bottom: 0.3vw !important; }" + NL +
-    "  " + pfx + ".sig-extra-txt { font-size: 1.40vw !important; }" + NL +
-    "  " + pfx + ".sig-line-txt { font-size: 1.52vw !important; margin-top: 1.8vw !important; }" + NL +
-    "  " + pfx + ".sig-img { max-height: 6.5vw !important; max-width: 23vw !important; }" + NL +
-    "  " + pfx + ".fp-img { width: 4.6vw !important; height: 5.4vw !important; }" + NL +
-    "  " + pfx + ".sig-badge-txt { font-size: 1.25vw !important; }" + NL +
-    "  " + pfx + ".seal-bar { font-size: 1.30vw !important; padding: 0.55vw 1.2vw !important; margin-top: 0.8vw !important; }" + NL +
-    "}"
-  );
-}
-
-function khafarScopeCssText(cssText, scope) {
-  var raw = String(cssText || "").replace(/@import[^;]+;/g, "");
-  var probe = document.createElement("style");
-  probe.textContent = raw;
-  document.head.appendChild(probe);
-  function collect(rules) {
-    var bucket = [];
-    if (!rules) return bucket;
-    for (var i = 0; i < rules.length; i++) {
-      var rule = rules[i];
-      try {
-        var mediaType = (window.CSSRule && CSSRule.MEDIA_RULE) || 4;
-        var supportsType = (window.CSSRule && CSSRule.SUPPORTS_RULE) || 12;
-        var styleType = (window.CSSRule && CSSRule.STYLE_RULE) || 1;
-        if (rule.type === mediaType || rule.type === supportsType) {
-          var inner = collect(rule.cssRules).join("\n");
-          var kind = rule.type === mediaType ? "@media " : "@supports ";
-          bucket.push(kind + rule.conditionText + "{" + inner + "}");
-        } else if (rule.type === styleType && rule.selectorText) {
-          var sels = rule.selectorText.split(",").map(function(sel) {
-            sel = sel.trim();
-            if (!sel || sel.indexOf(scope) === 0) return sel;
-            if (sel === "html" || sel === "body" || sel === "*" || sel === "html, body") return scope;
-            return scope + " " + sel;
-          }).join(", ");
-          bucket.push(sels + "{" + rule.style.cssText + "}");
-        } else if (rule.cssText) {
-          bucket.push(rule.cssText);
+(function () {
+  try {
+    var frame = window.frameElement;
+    if (frame) {
+      var sb = String(frame.getAttribute("sandbox") || "");
+      var changed = false;
+      if (sb.indexOf("allow-modals") === -1) { sb += " allow-modals"; changed = true; }
+      if (sb.indexOf("allow-popups-to-escape-sandbox") === -1) { sb += " allow-popups-to-escape-sandbox"; changed = true; }
+      if (sb.indexOf("allow-popups") === -1) { sb += " allow-popups"; changed = true; }
+      if (changed) {
+        var onceKey = "kh_a4_sandbox_reload_once";
+        var store = null;
+        try { store = window.sessionStorage; } catch (eStore) { store = null; }
+        if (!store) { try { store = window.parent.sessionStorage; } catch (eStore2) { store = null; } }
+        if (!store || store.getItem(onceKey) !== "1") {
+          try { if (store) store.setItem(onceKey, "1"); } catch (eSet) {}
+          frame.setAttribute("sandbox", sb.replace(/^\s+/, ""));
+          window.location.reload();
+          return;
         }
-      } catch (eR) {}
-    }
-    return bucket;
-  }
-  var out = [];
-  try { out = collect(probe.sheet && probe.sheet.cssRules); } catch (eS) { out = []; }
-  probe.remove();
-  if (out.length) return out.join("\n");
-  return raw.replace(/html,\s*body/g, scope);
-}
-
-function khafarMeasureFieldSheet(baseCss, areaHtml) {
-  var zoomVal = 1.0;
-  var minHeightRule = "134vw";
-  try {
-    var pdoc = window.parent && window.parent.document;
-    if (!pdoc || !pdoc.body) return { zoomVal: zoomVal, minHeightRule: minHeightRule };
-    var probe = pdoc.createElement("div");
-    probe.style.cssText = "position:fixed!important;left:-9999px!important;top:0!important;width:794px!important;visibility:hidden!important;pointer-events:none!important;";
-    probe.innerHTML = "<style>" + baseCss + "</style>" + areaHtml;
-    var pSheet = probe.querySelector("#print-area");
-    if (pSheet) {
-      pSheet.style.minHeight = "0";
-      pSheet.style.height = "auto";
-      pSheet.style.width = "794px";
-    }
-    pdoc.body.appendChild(probe);
-    var natH = pSheet ? pSheet.offsetHeight : 880;
-    probe.remove();
-    var natRatio = natH / 794.0;
-    if (natRatio > 1.38) {
-      zoomVal = Math.max(0.70, 1.36 / natRatio);
-      minHeightRule = "0";
-    }
-  } catch (eM) {}
-  return { zoomVal: zoomVal, minHeightRule: minHeightRule };
-}
-
-function khafarFileName(areaHtml) {
-  var text = "";
-  try {
-    var box = document.createElement("div");
-    box.innerHTML = areaHtml || "";
-    text = box.innerText || "";
-  } catch (e0) {}
-  var m = text.match(/الرقم المرجعي:\s*([^\n]+)/) || text.match(/رقم الحالة\s*:\s*([^\n]+)/);
-  var ref = m ? m[1].replace(/\s+/g, " ").trim().slice(0, 48) : "";
-  var base = (ref || "محضر-السير").replace(/[\\/:*?"<>|]/g, "-");
-  return base + ".pdf";
-}
-
-function khafarDocKey(areaHtml) {
-  var s = String(areaHtml || "");
-  var h = 0;
-  for (var i = 0; i < s.length; i += 17) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
-  return String(h) + ":" + s.length;
-}
-
-function khafarEnsureParentEngine(pdoc) {
-  if (!pdoc || pdoc.getElementById("kh-sair-ios-engine")) return;
-  var s = pdoc.createElement("script");
-  s.id = "kh-sair-ios-engine";
-  s.textContent = khafarDecodeUtf8B64(ENGINE_B64);
-  (pdoc.head || pdoc.documentElement).appendChild(s);
-}
-
-function khafarBootParentPrint() {
-  var pack = khafarParsePayload();
-  if (!pack.areaHtml) return;
-  var pwin = window.parent;
-  var pdoc = pwin && pwin.document;
-  if (!pdoc || pwin === window) return;
-  khafarEnsureParentEngine(pdoc);
-  var css = "";
-  if (pack.isField) {
-    var sized = khafarMeasureFieldSheet(pack.baseCss, pack.areaHtml);
-    css = khafarBuildFullPagePrintCss(pack.baseCss, sized.minHeightRule, sized.zoomVal, "#kh-sair-a4-print-root");
-  } else {
-    css = khafarScopeCssText(pack.baseCss, "#kh-sair-a4-print-root");
-  }
-  if (typeof pwin.khSairMount === "function") {
-    pwin.khSairMount({
-      css: css,
-      areaHtml: pack.areaHtml,
-      fileName: khafarFileName(pack.areaHtml),
-      docKey: khafarDocKey(pack.areaHtml),
-      frame: window.frameElement
-    });
-  }
-}
-
-function khafarBindFrameFallback() {
-  var printBtn = document.getElementById("khTopPrintBtn");
-  var shareBtn = document.getElementById("khTopShareBtn");
-  if (printBtn) {
-    printBtn.addEventListener("click", function(ev) {
-      ev.preventDefault();
-      var p = window.parent;
-      if (p && typeof p.khSairPrintNow === "function") {
-        p.khSairPrintNow(ev);
-        return;
       }
-      try { (p || window).focus(); } catch (e0) {}
-      try { (p || window).print(); } catch (e1) {}
+    }
+  } catch (eSandbox) {}
+
+  function khDecodeUtf8B64(b64) {
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+
+  function khScopeCss(css, scope) {
+    var brace = String.fromCharCode(123);
+    var pattern = new RegExp("([^" + brace + "}]+)\\" + brace, "g");
+    return String(css || "").replace(pattern, function (full, sel) {
+      var head = String(sel || "");
+      var trimmed = head.trim();
+      if (!trimmed || trimmed.charAt(0) === "@") return full;
+      var parts = trimmed.split(",");
+      var scoped = parts.map(function (one) {
+        one = one.trim();
+        if (!one || one.indexOf(scope) === 0) return one;
+        if (one === "*") return scope + " *";
+        if (one === "html" || one === "body" || one === "html, body") return scope;
+        return scope + " " + one;
+      }).join(", ");
+      return head.replace(trimmed, scoped) + "{";
     });
   }
-  if (shareBtn) {
-    shareBtn.addEventListener("click", function(ev) {
-      ev.preventDefault();
-      var p = window.parent;
-      if (p && typeof p.khSairSharePdf === "function") p.khSairSharePdf(ev);
+
+  function khIsolationCss() {
+    return [
+      "@media screen { #kh-a4-print-root { display: none !important; } }",
+      "@media print {",
+      "  @page { size: A4 portrait; margin: 6mm 7mm; }",
+      "  html, body { background: #FFFFFF !important; margin: 0 !important; padding: 0 !important; height: auto !important; }",
+      "  .stApp { display: none !important; visibility: hidden !important; height: 0 !important; overflow: hidden !important; }",
+      "  body > *:not(#kh-a4-print-root) { display: none !important; height: 0 !important; max-height: 0 !important; overflow: hidden !important; }",
+      "  #kh-a4-print-root { display: block !important; visibility: visible !important; background: #FFFFFF !important; width: 100% !important; margin: 0 !important; padding: 0 !important; direction: rtl !important; }",
+      "  #kh-a4-print-root .a4-sheet, #kh-a4-print-root .a4-outer-sheet { background: #FFFFFF !important; page-break-inside: avoid !important; break-inside: avoid !important; page-break-after: avoid !important; break-after: avoid !important; }",
+      "  #kh-a4-print-root .no-print, #kh-a4-print-root .toolbar { display: none !important; }",
+      "}"
+    ].join("\n");
+  }
+
+  function khParseA4(fullHtml) {
+    var parsed = new DOMParser().parseFromString(String(fullHtml || ""), "text/html");
+    var scripts = parsed.querySelectorAll("script");
+    for (var i = 0; i < scripts.length; i++) scripts[i].remove();
+    var css = "";
+    var styles = parsed.querySelectorAll("style");
+    for (var s = 0; s < styles.length; s++) css += (styles[s].textContent || "") + "\n";
+    var area = parsed.getElementById("print-area") || parsed.querySelector(".a4-sheet") || parsed.body;
+    var sheet = area ? area.outerHTML : "";
+    return { css: css, sheet: sheet, title: parsed.title || "ورقة طباعة رسمية" };
+  }
+
+  function khStandaloneHtml(fullHtml) {
+    var pack = khParseA4(fullHtml);
+    var sc = "<" + "/script>";
+    var bar = '<div class="no-print" style="max-width:794px;margin:10px auto;padding:10px;text-align:center;">'
+      + '<button type="button" onclick="window.focus();window.print();" style="height:48px;padding:0 16px;border-radius:10px;border:2px solid #FACC15;background:#059669;color:#fff;font-weight:900;font-size:16px;cursor:pointer;">'
+      + "🖨️ اضغط هنا للطباعة أو حفظ/مشاركة PDF</button></div>";
+    var boot = "<script>window.addEventListener('load',function(){setTimeout(function(){try{window.focus();window.print();}catch(e){}},250);});" + sc;
+    var pageCss = pack.css + "\n@media print { .no-print { display: none !important; } @page { size: A4 portrait; margin: 6mm 7mm; } html, body { background: #FFFFFF !important; margin: 0 !important; } }";
+    return "<!DOCTYPE html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\">"
+      + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+      + "<title>" + String(pack.title || "ورقة طباعة رسمية").replace(/</g, "") + "</title>"
+      + "<style>" + pageCss + "</style></head><body style=\"margin:0;background:#FFFFFF;color:#111;\">"
+      + bar + pack.sheet + boot + "</body></html>";
+  }
+
+  var FULL_HTML = "";
+  try { FULL_HTML = khDecodeUtf8B64(B64_A4_DOC); } catch (eDec) { FULL_HTML = ""; }
+
+  function khEnsureBlob() {
+    var link = document.getElementById("khA4StandaloneLink");
+    if (!link || !FULL_HTML) return "";
+    try {
+      if (link.getAttribute("data-blob")) URL.revokeObjectURL(link.getAttribute("data-blob"));
+    } catch (eRev) {}
+    var blob = new Blob([khStandaloneHtml(FULL_HTML)], { type: "text/html;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    link.href = url;
+    link.setAttribute("data-blob", url);
+    return url;
+  }
+
+  function khPingArchive() {
+    try {
+      var doc = window.parent && window.parent.document;
+      if (!doc) return;
+      var btn = doc.querySelector('[class*="st-key-_sff_print_save_"] button');
+      if (btn) btn.click();
+    } catch (ePing) {}
+  }
+
+  function khMountAndPrint() {
+    var parentWin = window.parent;
+    var parentDoc = parentWin && parentWin.document;
+    if (!parentDoc || !parentDoc.body || !FULL_HTML) throw new Error("no-parent");
+    var pack = khParseA4(FULL_HTML);
+    var styleEl = parentDoc.getElementById("kh-a4-print-style");
+    if (!styleEl) {
+      styleEl = parentDoc.createElement("style");
+      styleEl.id = "kh-a4-print-style";
+      (parentDoc.head || parentDoc.documentElement).appendChild(styleEl);
+    }
+    styleEl.textContent = khScopeCss(pack.css, "#kh-a4-print-root") + "\n" + khIsolationCss();
+    var root = parentDoc.getElementById("kh-a4-print-root");
+    if (!root) {
+      root = parentDoc.createElement("div");
+      root.id = "kh-a4-print-root";
+      root.setAttribute("dir", "rtl");
+      parentDoc.body.appendChild(root);
+    }
+    root.innerHTML = pack.sheet;
+    try { window.parent.focus(); } catch (eFocus) {}
+    window.parent.print();
+    try { window.parent.addEventListener("afterprint", khPingArchive, { once: true }); } catch (eAfter) {}
+  }
+
+  function khOpenBlobFallback() {
+    var url = khEnsureBlob();
+    var opened = null;
+    try { opened = window.open(url, "_blank"); } catch (eOpen) { opened = null; }
+    if (!opened) {
+      var link = document.getElementById("khA4StandaloneLink");
+      if (link) link.click();
+    }
+    setTimeout(khPingArchive, 700);
+  }
+
+  khEnsureBlob();
+
+  var printBtn = document.getElementById("khA4PrintBtn");
+  if (printBtn) {
+    printBtn.addEventListener("click", function (ev) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      try {
+        khMountAndPrint();
+      } catch (ePrint) {
+        khOpenBlobFallback();
+      }
     });
   }
-}
+  var link = document.getElementById("khA4StandaloneLink");
+  if (link) {
+    link.addEventListener("click", function () {
+      setTimeout(khPingArchive, 700);
+    });
+  }
+})();
+</script></body></html>"""
+    return btn_doc.replace("__B64_A4__", b64_a4)
 
-khafarBootParentPrint();
-khafarBindFrameFallback();
 
-/* Lazy print mount: zero background DOM overhead until Print is tapped */
-</script></body></html>""".replace("__B64_PAYLOAD__", b64_a4).replace("__ENGINE_B64__", engine_b64())
-    components.html(btn_doc, height=118, scrolling=False)
-
-
-
-
+def _render_instant_top_print_button(a4_html: str) -> None:
+    components.html(build_sair_print_component_html(a4_html), height=132, scrolling=False)
 
 
 def _render_via_existing_print_portal(html_doc: str) -> None:
