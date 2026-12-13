@@ -122,6 +122,327 @@ def db_connect(db_path: str | None = None) -> sqlite3.Connection:
     return conn
 
 
+def checkpoint_wal(db_path: str | None = None) -> bool:
+    """Flush WAL into the main DB file before export/upload/copy."""
+    path = str(db_path or get_unified_db_path())
+    if not path or not os.path.exists(path):
+        return False
+    conn = None
+    try:
+        conn = sqlite3.connect(path, timeout=30.0, check_same_thread=False)
+        conn.execute("PRAGMA busy_timeout = 30000")
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        conn.commit()
+        return True
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _takmeel_db_path() -> str:
+    return os.path.join(_APP_DIR, "takmeel_records.db")
+
+
+_TAKMEEL_TABLES = (
+    "daily_summary",
+    "accidents_daily",
+    "violations_daily",
+    "injured_cases",
+    "monthly_meta",
+)
+
+
+def _ensure_takmeel_tables(conn: sqlite3.Connection) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS daily_summary (
+            g_date TEXT PRIMARY KEY,
+            payload_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS accidents_daily (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            g_date TEXT NOT NULL,
+            row_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS violations_daily (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            g_date TEXT NOT NULL,
+            row_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS injured_cases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            month_key TEXT NOT NULL,
+            incident_no TEXT,
+            name TEXT,
+            accident_date TEXT,
+            place TEXT,
+            place_type TEXT,
+            registry_no TEXT,
+            gender TEXT,
+            nationality TEXT,
+            age_group TEXT,
+            coverage TEXT,
+            hospital_status TEXT,
+            source_day TEXT,
+            active INTEGER DEFAULT 1,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS monthly_meta (
+            month_key TEXT PRIMARY KEY,
+            payload_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        """
+    )
+
+
+def _dump_takmeel_sidecar() -> dict[str, list]:
+    path = _takmeel_db_path()
+    out: dict[str, list] = {t: [] for t in _TAKMEEL_TABLES}
+    if not os.path.exists(path):
+        return out
+    conn = None
+    try:
+        checkpoint_wal(path)
+        conn = sqlite3.connect(path, timeout=30.0, check_same_thread=False)
+        _ensure_takmeel_tables(conn)
+        conn.row_factory = sqlite3.Row
+        for tbl in _TAKMEEL_TABLES:
+            try:
+                out[tbl] = [dict(r) for r in conn.execute(f"SELECT * FROM {tbl}").fetchall()]
+            except Exception:
+                out[tbl] = []
+    except Exception:
+        pass
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return out
+
+
+def _import_takmeel_sidecar(payload: dict) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    path = _takmeel_db_path()
+    conn = None
+    try:
+        parent = os.path.dirname(path) or "."
+        os.makedirs(parent, exist_ok=True)
+        conn = sqlite3.connect(path, timeout=30.0, check_same_thread=False)
+        _ensure_takmeel_tables(conn)
+        # Prefer logical keys over raw AUTOINCREMENT ids to avoid clobbering.
+        key_map = {
+            "daily_summary": "g_date",
+            "monthly_meta": "month_key",
+            "injured_cases": None,
+            "accidents_daily": None,
+            "violations_daily": None,
+        }
+        for tbl in _TAKMEEL_TABLES:
+            rows = payload.get(tbl) or payload.get(f"takmeel_{tbl}") or []
+            if not isinstance(rows, list) or not rows:
+                continue
+            pk = key_map.get(tbl)
+            existing_cols = {r[1] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()}
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                data = {k: v for k, v in row.items() if k in existing_cols}
+                if tbl in ("accidents_daily", "violations_daily", "injured_cases"):
+                    data.pop("id", None)
+                if not data:
+                    continue
+                cols = list(data.keys())
+                ph = ", ".join(["?"] * len(cols))
+                csv_c = ", ".join(cols)
+                if pk and pk in data:
+                    conn.execute(
+                        f"INSERT OR REPLACE INTO {tbl} ({csv_c}) VALUES ({ph})",
+                        [data[c] for c in cols],
+                    )
+                else:
+                    # Dedup soft content rows by JSON body + date when possible.
+                    if tbl in ("accidents_daily", "violations_daily") and data.get("g_date") and data.get("row_json"):
+                        hit = conn.execute(
+                            f"SELECT id FROM {tbl} WHERE g_date=? AND row_json=? LIMIT 1",
+                            (data.get("g_date"), data.get("row_json")),
+                        ).fetchone()
+                        if hit:
+                            continue
+                    if tbl == "injured_cases":
+                        hit = conn.execute(
+                            "SELECT id FROM injured_cases WHERE month_key=? AND IFNULL(incident_no,'')=? "
+                            "AND IFNULL(name,'')=? AND IFNULL(accident_date,'')=? LIMIT 1",
+                            (
+                                data.get("month_key") or "",
+                                data.get("incident_no") or "",
+                                data.get("name") or "",
+                                data.get("accident_date") or "",
+                            ),
+                        ).fetchone()
+                        if hit:
+                            sets = ", ".join(f"{c}=?" for c in cols)
+                            conn.execute(
+                                f"UPDATE injured_cases SET {sets} WHERE id=?",
+                                [data[c] for c in cols] + [hit[0]],
+                            )
+                            continue
+                    conn.execute(f"INSERT OR IGNORE INTO {tbl} ({csv_c}) VALUES ({ph})", [data[c] for c in cols])
+        conn.commit()
+        checkpoint_wal(path)
+        return True
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def _truthy_len(val: Any) -> int:
+    if val is None:
+        return 0
+    if isinstance(val, (bytes, bytearray)):
+        return len(val)
+    return len(str(val))
+
+
+def _row_richness(row: dict) -> tuple:
+    """Higher tuple wins when merging two versions of the same logical record."""
+    return (
+        _truthy_len(row.get("archived_html")),
+        _truthy_len(row.get("signatures_json")),
+        _truthy_len(row.get("attachment_b64")),
+        _truthy_len(row.get("fields_json")),
+        _truthy_len(row.get("legal_text")),
+        _truthy_len(row.get("verify_hash")),
+        str(row.get("created_at") or ""),
+        int(row.get("id") or 0),
+    )
+
+
+def _record_logic_keys(row: dict) -> list[str]:
+    keys: list[str] = []
+    doc = str(row.get("doc_no") or "").strip()
+    vh = str(row.get("verify_hash") or "").strip()
+    if doc:
+        keys.append(f"doc:{doc}")
+    if vh:
+        keys.append(f"vh:{vh}")
+    return keys
+
+
+def _merge_record_lists(local_rows: list[dict], remote_rows: list[dict]) -> list[dict]:
+    """Union archive rows by doc_no / verify_hash, keeping the richer version."""
+    merged: dict[str, dict] = {}
+    order: list[str] = []
+
+    def _ingest(rows: list[dict]) -> None:
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            data = dict(row)
+            keys = _record_logic_keys(data)
+            if not keys:
+                # Fallback: synthetic key from content fingerprint
+                raw = "|".join(
+                    [
+                        str(data.get("form_id") or ""),
+                        str(data.get("created_at") or ""),
+                        str(data.get("party_id") or ""),
+                        str(data.get("plate_no") or ""),
+                        str(int(data.get("id") or 0)),
+                    ]
+                )
+                keys = [f"fb:{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:20]}"]
+            existing_key = None
+            for k in keys:
+                if k in merged:
+                    existing_key = k
+                    break
+            if existing_key is None:
+                primary = keys[0]
+                merged[primary] = data
+                for k in keys[1:]:
+                    merged[k] = data
+                order.append(primary)
+            else:
+                cur = merged[existing_key]
+                winner = data if _row_richness(data) > _row_richness(cur) else cur
+                for k in list(merged.keys()):
+                    if merged[k] is cur or k in keys or k == existing_key:
+                        if k in keys or merged.get(k) is cur:
+                            merged[k] = winner
+                for k in keys:
+                    merged[k] = winner
+                # Keep canonical entry under first known key in order
+                for ok in order:
+                    if merged.get(ok) is cur:
+                        merged[ok] = winner
+                        break
+
+    _ingest(local_rows)
+    _ingest(remote_rows)
+    seen: set[int] = set()
+    out: list[dict] = []
+    for ok in order:
+        row = merged.get(ok)
+        if not isinstance(row, dict):
+            continue
+        rid = id(row)
+        if rid in seen:
+            continue
+        seen.add(rid)
+        clean = dict(row)
+        # Avoid forcing remote AUTOINCREMENT ids onto a different local timeline.
+        clean.pop("id", None)
+        out.append(clean)
+    return out
+
+
+def _pick_better_settings_row(a: dict | None, b: dict | None) -> dict | None:
+    if not a:
+        return dict(b) if isinstance(b, dict) else None
+    if not b:
+        return dict(a)
+    score_a = (
+        str(a.get("updated_at") or ""),
+        _truthy_len(a.get("manager_sig_b64") or a.get("duty_sig_b64")),
+        _truthy_len(a.get("manager_name") or a.get("officer_name") or a.get("duty_name")),
+    )
+    score_b = (
+        str(b.get("updated_at") or ""),
+        _truthy_len(b.get("manager_sig_b64") or b.get("duty_sig_b64")),
+        _truthy_len(b.get("manager_name") or b.get("officer_name") or b.get("duty_name")),
+    )
+    return dict(b if score_b >= score_a else a)
+
+
+def _vault_records_count(payload: dict | None) -> int:
+    if not isinstance(payload, dict):
+        return 0
+    arch = payload.get("archive")
+    if isinstance(arch, list):
+        return len(arch)
+    try:
+        return int(payload.get("records_count") or 0)
+    except Exception:
+        return 0
+
+
 def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
     row = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type=? AND name=? LIMIT 1",
@@ -335,10 +656,13 @@ def _dump_table(conn: sqlite3.Connection, table: str) -> list[dict]:
 
 def export_vault_state(db_path: str | None = None) -> dict:
     path = str(db_path or get_unified_db_path())
+    # Ensure committed WAL frames are visible and durable before dumping rows.
+    checkpoint_wal(path)
     conn = None
     try:
         conn = db_connect(path)
         _ensure_core_tables(conn)
+        tak = _dump_takmeel_sidecar()
         return {
             "version": 2,
             "exported_at": _now_label(),
@@ -349,6 +673,12 @@ def export_vault_state(db_path: str | None = None) -> dict:
             "khafar_visits": _dump_table(conn, "khafar_visits"),
             "khafar_doc_events": _dump_table(conn, "khafar_doc_events"),
             "khafar_stats_meta": _dump_table(conn, "khafar_stats_meta"),
+            "takmeel": tak,
+            "takmeel_daily_summary": tak.get("daily_summary") or [],
+            "takmeel_accidents_daily": tak.get("accidents_daily") or [],
+            "takmeel_violations_daily": tak.get("violations_daily") or [],
+            "takmeel_injured_cases": tak.get("injured_cases") or [],
+            "takmeel_monthly_meta": tak.get("monthly_meta") or [],
         }
     finally:
         if conn is not None:
@@ -375,22 +705,188 @@ def _upsert_rows(conn: sqlite3.Connection, table: str, rows: list[dict], pk: str
             conn.execute(f"INSERT OR IGNORE INTO {table} ({csv_c}) VALUES ({ph})", [data[c] for c in cols])
 
 
-def import_vault_state(payload: dict, db_path: str | None = None) -> bool:
+def _upsert_records_smart(conn: sqlite3.Connection, rows: list[dict]) -> int:
+    """Insert/update archive rows keyed by doc_no / verify_hash (not raw id)."""
+    if not rows:
+        return 0
+    _ensure_core_tables(conn)
+    existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(records)").fetchall()}
+    changed = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        data = {k: v for k, v in row.items() if k in existing_cols and k != "id"}
+        if not data:
+            continue
+        doc = str(data.get("doc_no") or "").strip()
+        vh = str(data.get("verify_hash") or "").strip()
+        existing = None
+        existing_cur = None
+        if doc:
+            existing_cur = conn.execute(
+                "SELECT * FROM records WHERE doc_no=? ORDER BY id DESC LIMIT 1",
+                (doc,),
+            )
+            existing = existing_cur.fetchone()
+        if existing is None and vh:
+            existing_cur = conn.execute(
+                "SELECT * FROM records WHERE verify_hash=? ORDER BY id DESC LIMIT 1",
+                (vh,),
+            )
+            existing = existing_cur.fetchone()
+        if existing is not None and existing_cur is not None:
+            colnames = [d[0] for d in (existing_cur.description or [])]
+            cur = dict(zip(colnames, existing))
+            winner = data if _row_richness(data) >= _row_richness(cur) else None
+            if winner is None:
+                continue
+            sets = ", ".join(f"{c}=?" for c in winner.keys())
+            conn.execute(
+                f"UPDATE records SET {sets} WHERE id=?",
+                list(winner.values()) + [cur["id"]],
+            )
+            changed += 1
+        else:
+            cols = list(data.keys())
+            ph = ", ".join(["?"] * len(cols))
+            csv_c = ", ".join(cols)
+            conn.execute(f"INSERT INTO records ({csv_c}) VALUES ({ph})", [data[c] for c in cols])
+            changed += 1
+    return changed
+
+
+def _merge_device_shifts(conn: sqlite3.Connection, rows: list[dict]) -> None:
+    if not rows:
+        return
+    _ensure_core_tables(conn)
+    existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(device_shifts)").fetchall()}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        data = {k: v for k, v in row.items() if k in existing_cols}
+        dh = str(data.get("device_hash") or "").strip()
+        if not dh:
+            continue
+        cur_ex = conn.execute("SELECT * FROM device_shifts WHERE device_hash=?", (dh,))
+        cur = cur_ex.fetchone()
+        if cur is None:
+            cols = list(data.keys())
+            conn.execute(
+                f"INSERT INTO device_shifts ({', '.join(cols)}) VALUES ({', '.join(['?']*len(cols))})",
+                [data[c] for c in cols],
+            )
+            continue
+        colnames = [d[0] for d in (cur_ex.description or [])]
+        local = dict(zip(colnames, cur))
+        better = _pick_better_settings_row(local, data) or data
+        # Prefer longer duty signature / GPS explicitly.
+        if _truthy_len(data.get("duty_sig_b64")) > _truthy_len(local.get("duty_sig_b64")):
+            better = dict(better)
+            better["duty_sig_b64"] = data.get("duty_sig_b64")
+        if _truthy_len(data.get("default_gps")) > _truthy_len(local.get("default_gps")):
+            better = dict(better)
+            better["default_gps"] = data.get("default_gps")
+        cols = [c for c in better.keys() if c in existing_cols and c != "device_hash"]
+        if not cols:
+            continue
+        sets = ", ".join(f"{c}=?" for c in cols)
+        conn.execute(
+            f"UPDATE device_shifts SET {sets} WHERE device_hash=?",
+            [better[c] for c in cols] + [dh],
+        )
+
+
+def _merge_kv_table(conn: sqlite3.Connection, table: str, rows: list[dict], pk: str) -> None:
+    if not rows:
+        return
+    _ensure_core_tables(conn)
+    existing_cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        data = {k: v for k, v in row.items() if k in existing_cols}
+        if pk not in data:
+            continue
+        cur_ex = conn.execute(f"SELECT * FROM {table} WHERE {pk}=?", (data[pk],))
+        cur = cur_ex.fetchone()
+        if cur is None:
+            cols = list(data.keys())
+            conn.execute(
+                f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join(['?']*len(cols))})",
+                [data[c] for c in cols],
+            )
+            continue
+        colnames = [d[0] for d in (cur_ex.description or [])]
+        local = dict(zip(colnames, cur))
+        # Prefer longer / newer values; never blank out a populated local field with empty remote.
+        merged = dict(local)
+        for k, v in data.items():
+            if k == pk:
+                continue
+            lv = local.get(k)
+            if _truthy_len(v) > _truthy_len(lv):
+                merged[k] = v
+            elif str(data.get("updated_at") or "") > str(local.get("updated_at") or "") and _truthy_len(v) > 0:
+                merged[k] = v
+        cols = [c for c in merged.keys() if c != pk]
+        if not cols:
+            continue
+        sets = ", ".join(f"{c}=?" for c in cols)
+        conn.execute(
+            f"UPDATE {table} SET {sets} WHERE {pk}=?",
+            [merged[c] for c in cols] + [data[pk]],
+        )
+
+
+def import_vault_state(payload: dict, db_path: str | None = None, *, replace_if_remote_ahead: bool = True) -> bool:
     if not isinstance(payload, dict):
         return False
     path = str(db_path or get_unified_db_path())
     conn = None
     try:
+        checkpoint_wal(path)
         conn = db_connect(path)
         _ensure_core_tables(conn)
-        _upsert_rows(conn, "records", payload.get("archive") or [], pk="id")
-        _upsert_rows(conn, "shift_settings", payload.get("shift_settings") or [], pk="id")
-        _upsert_rows(conn, "device_shifts", payload.get("device_shifts") or [], pk="device_hash")
-        _upsert_rows(conn, "manager_settings", payload.get("manager_settings") or [], pk="id")
-        _upsert_rows(conn, "khafar_visits", payload.get("khafar_visits") or [], pk="id")
+        local_arch = _dump_table(conn, "records")
+        remote_arch = payload.get("archive") or []
+        if not isinstance(remote_arch, list):
+            remote_arch = []
+        remote_n = len(remote_arch)
+        local_n = len(local_arch)
+        merged_rows = _merge_record_lists(local_arch, remote_arch)
+        # If cloud is strictly ahead/richer, seed from merged union (never shrink).
+        if replace_if_remote_ahead and remote_n > local_n and len(merged_rows) >= remote_n:
+            pass  # merged_rows already covers both sides
+        _upsert_records_smart(conn, merged_rows)
+
+        # Singleton settings: keep the richer side.
+        for tbl, key in (("shift_settings", "id"), ("manager_settings", "id")):
+            remote_rows = payload.get(tbl) or []
+            local_rows = _dump_table(conn, tbl)
+            local_one = local_rows[0] if local_rows else None
+            remote_one = remote_rows[0] if remote_rows else None
+            better = _pick_better_settings_row(local_one, remote_one)
+            if better:
+                better = dict(better)
+                better["id"] = 1
+                _upsert_rows(conn, tbl, [better], pk="id")
+
+        _merge_device_shifts(conn, payload.get("device_shifts") or [])
+        _merge_kv_table(conn, "khafar_stats_meta", payload.get("khafar_stats_meta") or [], "key")
         _upsert_rows(conn, "khafar_doc_events", payload.get("khafar_doc_events") or [], pk="doc_no")
-        _upsert_rows(conn, "khafar_stats_meta", payload.get("khafar_stats_meta") or [], pk="key")
+        # Visits: additive only
+        _upsert_rows(conn, "khafar_visits", payload.get("khafar_visits") or [], pk="id")
         conn.commit()
+        checkpoint_wal(path)
+
+        tak_payload = payload.get("takmeel") if isinstance(payload.get("takmeel"), dict) else {
+            "daily_summary": payload.get("takmeel_daily_summary") or [],
+            "accidents_daily": payload.get("takmeel_accidents_daily") or [],
+            "violations_daily": payload.get("takmeel_violations_daily") or [],
+            "injured_cases": payload.get("takmeel_injured_cases") or [],
+            "monthly_meta": payload.get("takmeel_monthly_meta") or [],
+        }
+        _import_takmeel_sidecar(tak_payload)
         return True
     except Exception:
         return False
@@ -481,7 +977,8 @@ def _fetch_vault_file(cfg: dict) -> tuple[dict | None, str | None]:
 
 
 def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) -> dict:
-    global _BOOT_RESTORED, _LAST_RESTORE_TRY_TS, _LAST_CORE_DIGEST, _LAST_AUX_DIGEST, _MAX_LOCAL_RECS, _LAST_UPLOAD_TS, _last_backup_status
+    """Smart-merge cloud vault into local DB even when db_path already exists."""
+    global _BOOT_RESTORED, _LAST_RESTORE_TRY_TS, _LAST_CORE_DIGEST, _LAST_AUX_DIGEST, _MAX_LOCAL_RECS, _last_backup_status
     path = str(db_path or get_unified_db_path())
     if not force and _BOOT_RESTORED and os.path.exists(path):
         return {"restored": False, "reason": "already_synced", "configured": True}
@@ -489,52 +986,151 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
     if not force and _LAST_RESTORE_TRY_TS and (now_t - _LAST_RESTORE_TRY_TS < 30.0):
         return {"restored": False, "reason": "throttled", "configured": bool(_CFG_MEM.get("configured"))}
 
-    result = {"restored": False, "reason": "", "configured": False}
+    result = {
+        "restored": False,
+        "reason": "",
+        "configured": False,
+        "local_before": 0,
+        "remote_count": 0,
+        "local_after": 0,
+        "mode": "smart_merge",
+    }
     with _backup_lock:
         if not force and _BOOT_RESTORED and os.path.exists(path):
             return {"restored": False, "reason": "already_synced", "configured": True}
         _LAST_RESTORE_TRY_TS = time.time()
         merge_legacy_databases_into(path)
+        checkpoint_wal(path)
         cfg = get_vault_config()
         result["configured"] = bool(cfg.get("configured"))
         if not cfg.get("configured"):
             result["reason"] = "unconfigured"
             return result
+
+        local_before = 0
+        try:
+            c0 = db_connect(path)
+            _ensure_core_tables(c0)
+            local_before = int(c0.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
+            c0.close()
+        except Exception:
+            local_before = 0
+        result["local_before"] = local_before
+
         data, _sha = _fetch_vault_file(cfg)
         if _FETCH_ERR:
             _last_backup_status = {"ok": False, "at": _now_label(), "msg": _FETCH_ERR}
             result["reason"] = _FETCH_ERR
             return result
-        if data:
-            ok = import_vault_state(data, path)
+        if not data:
+            result["reason"] = "empty_remote"
+            _BOOT_RESTORED = True
+            return result
+
+        remote_n = _vault_records_count(data)
+        result["remote_count"] = remote_n
+
+        # Always pull cloud into a temp file first, then smart-merge into target.
+        tmp_path = None
+        try:
+            fd, tmp_path = tempfile.mkstemp(prefix="khafar_vault_restore_", suffix=".db")
+            os.close(fd)
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+            ok_tmp = import_vault_state(data, tmp_path, replace_if_remote_ahead=True)
+            if not ok_tmp:
+                # Fallback: merge payload directly into the live DB.
+                ok = import_vault_state(data, path, replace_if_remote_ahead=True)
+            else:
+                # Merge temp DB tables into the live path via payload re-export semantics.
+                tmp_state = export_vault_state(tmp_path)
+                # Prefer the richer of local vs remote counts without discarding either side.
+                if remote_n >= local_before:
+                    ok = import_vault_state(tmp_state, path, replace_if_remote_ahead=True)
+                else:
+                    # Cloud older/smaller: still union-merge so local extras survive and
+                    # any cloud-only rows (by doc_no/hash) are recovered.
+                    ok = import_vault_state(tmp_state, path, replace_if_remote_ahead=False)
             result["restored"] = bool(ok)
             if not ok:
                 result["reason"] = "import_failed"
                 return result
+        finally:
+            if tmp_path:
+                for side in (tmp_path, tmp_path + "-wal", tmp_path + "-shm"):
+                    try:
+                        if os.path.exists(side):
+                            os.remove(side)
+                    except Exception:
+                        pass
+
+        checkpoint_wal(path)
         _BOOT_RESTORED = True
         cd, ad, rn = _compute_digests(path)
         _LAST_CORE_DIGEST = cd
         _LAST_AUX_DIGEST = ad
-        _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn)
-        _LAST_UPLOAD_TS = time.time()
+        _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn, remote_n, local_before)
+        result["local_after"] = rn
+        result["reason"] = "merged"
         _last_backup_status = {
             "ok": True,
             "at": _now_label(),
-            "msg": f"\u062c\u0627\u0647\u0632 \u0648\u0645\u062a\u0632\u0627\u0645\u0646 ({rn} \u0633\u062c\u0644)",
+            "msg": f"\u062f\u0645\u062c \u0630\u0643\u064a \u0645\u0646 \u0627\u0644\u0633\u062d\u0627\u0628\u0629 ({rn} \u0633\u062c\u0644 \u0645\u062d\u0644\u064a\u0627\u064b / {remote_n} \u0633\u062d\u0627\u0628\u064a)",
+            "last_success_at": _now_label(),
+            "records": rn,
         }
         return result
 
 
-def _upload_vault_state(cfg: dict, state: dict, sha: str | None = None) -> tuple[bool, str]:
-    global _LAST_REMOTE_SHA
-    repo = cfg["repo"]
-    token = cfg["token"]
-    url = f"https://api.github.com/repos/{repo}/contents/{_VAULT_FILE}"
+def _pack_vault_upload_bytes(state: dict) -> tuple[bytes, int, str]:
     arch_len = len(state.get("archive") or [])
     now_lbl = _now_label()
     raw_bytes = json.dumps(state, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     gz_b64 = base64.b64encode(gzip.compress(raw_bytes, 1)).decode("ascii")
-    wrapped = json.dumps({"version": 2, "exported_at": now_lbl, "records_count": arch_len, "gz": gz_b64}).encode("utf-8")
+    wrapped = json.dumps(
+        {"version": 2, "exported_at": now_lbl, "records_count": arch_len, "gz": gz_b64}
+    ).encode("utf-8")
+    return wrapped, arch_len, now_lbl
+
+
+def _merge_state_with_remote(local_state: dict, rem_data: dict | None, db_path: str) -> dict:
+    """Union-merge remote vault into local DB/state so uploads never shrink the archive."""
+    if not isinstance(rem_data, dict):
+        return local_state
+    remote_n = _vault_records_count(rem_data)
+    local_n = len(local_state.get("archive") or [])
+    if remote_n <= 0 and not rem_data.get("archive"):
+        return local_state
+    # Apply remote into live DB (smart union), then re-export.
+    import_vault_state(rem_data, db_path, replace_if_remote_ahead=True)
+    merged = export_vault_state(db_path)
+    merged_n = len(merged.get("archive") or [])
+    if merged_n < max(local_n, remote_n):
+        # Safety net: rebuild archive list in-memory if DB merge under-counted.
+        union = _merge_record_lists(local_state.get("archive") or [], rem_data.get("archive") or [])
+        merged = dict(merged)
+        merged["archive"] = union
+    return merged
+
+
+def _upload_vault_state(cfg: dict, state: dict, sha: str | None = None, *, db_path: str | None = None) -> tuple[bool, str]:
+    global _LAST_REMOTE_SHA
+    repo = cfg["repo"]
+    token = cfg["token"]
+    url = f"https://api.github.com/repos/{repo}/contents/{_VAULT_FILE}"
+    dbp = str(db_path or get_unified_db_path())
+    checkpoint_wal(dbp)
+
+    # Pre-merge with current remote to avoid clobbering a larger cloud archive.
+    rem_data, rem_sha = _fetch_vault_file(cfg)
+    if rem_data:
+        state = _merge_state_with_remote(state, rem_data, dbp)
+        if rem_sha:
+            sha = rem_sha
+
+    wrapped, arch_len, now_lbl = _pack_vault_upload_bytes(state)
     use_sha = sha or _LAST_REMOTE_SHA
     if not use_sha:
         use_sha, err = _get_remote_file_sha(cfg)
@@ -554,15 +1150,12 @@ def _upload_vault_state(cfg: dict, state: dict, sha: str | None = None) -> tuple
             _LAST_REMOTE_SHA = new_sha
         return True, "\u062a\u0645 \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u0633\u062d\u0627\u0628\u064a"
     if code in (409, 422):
-        rem_data, fresh_sha = _fetch_vault_file(cfg)
-        if rem_data:
-            import_vault_state(rem_data, get_unified_db_path())
-            merged = export_vault_state(get_unified_db_path())
-            m_len = len(merged.get("archive") or [])
-            m_raw = json.dumps(merged, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            m_gz = base64.b64encode(gzip.compress(m_raw, 1)).decode("ascii")
-            m_wrap = json.dumps({"version": 2, "exported_at": _now_label(), "records_count": m_len, "gz": m_gz}).encode("utf-8")
-            body["content"] = base64.b64encode(m_wrap).decode("ascii")
+        rem_data2, fresh_sha = _fetch_vault_file(cfg)
+        if rem_data2:
+            state = _merge_state_with_remote(state, rem_data2, dbp)
+            wrapped2, arch_len, now_lbl = _pack_vault_upload_bytes(state)
+            body["content"] = base64.b64encode(wrapped2).decode("ascii")
+            body["message"] = f"vault sync {now_lbl} ({arch_len} docs)"
         if fresh_sha:
             body["sha"] = fresh_sha
         else:
@@ -577,39 +1170,64 @@ def _upload_vault_state(cfg: dict, state: dict, sha: str | None = None) -> tuple
     return False, str((payload or {}).get("message") or f"HTTP {code}")
 
 
-def _run_backup(cfg: dict | None = None, *, force_upload: bool = False) -> None:
+def _run_backup(cfg: dict | None = None, *, force_upload: bool = False) -> dict:
     global _last_backup_status, _LAST_CORE_DIGEST, _LAST_AUX_DIGEST, _LAST_UPLOAD_TS, _MAX_LOCAL_RECS
     with _backup_lock:
         try:
             ac = cfg if (cfg and cfg.get("configured")) else get_vault_config()
             if not ac.get("configured"):
-                return
+                status = {"ok": False, "at": _now_label(), "msg": "unconfigured"}
+                _last_backup_status = status
+                return status
             dbp = get_unified_db_path()
+            checkpoint_wal(dbp)
             if not _BOOT_RESTORED:
                 restore_vault_if_needed(dbp, force=True)
                 if not _BOOT_RESTORED:
-                    return
+                    status = {"ok": False, "at": _now_label(), "msg": "restore_incomplete"}
+                    _last_backup_status = status
+                    return status
             cd, ad, rn = _compute_digests(dbp)
             _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn)
             if not force_upload:
                 core_changed = bool(cd and cd != _LAST_CORE_DIGEST)
                 aux_due = bool(ad and ad != _LAST_AUX_DIGEST and (time.time() - _LAST_UPLOAD_TS >= _VISIT_BACKUP_MIN_SECONDS))
                 if not core_changed and not aux_due:
-                    return
+                    status = dict(_last_backup_status or {})
+                    status.setdefault("ok", True)
+                    status.setdefault("at", _now_label())
+                    status["msg"] = status.get("msg") or "no_changes"
+                    return status
                 if rn == 0 and _MAX_LOCAL_RECS == 0:
-                    return
+                    status = {"ok": True, "at": _now_label(), "msg": "empty_skip"}
+                    return status
+            # Checkpoint again immediately before reading rows for upload.
+            checkpoint_wal(dbp)
             state = export_vault_state(dbp)
             arch_n = len(state.get("archive") or [])
-            ok, msg = _upload_vault_state(ac, state, _LAST_REMOTE_SHA)
+            ok, msg = _upload_vault_state(ac, state, _LAST_REMOTE_SHA, db_path=dbp)
+            at = _now_label()
             if ok:
                 cd2, ad2, rn2 = _compute_digests(dbp)
                 _LAST_CORE_DIGEST = cd2
                 _LAST_AUX_DIGEST = ad2
-                _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn2)
+                _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn2, arch_n)
                 _LAST_UPLOAD_TS = time.time()
-            _last_backup_status = {"ok": ok, "at": _now_label(), "msg": f"{msg} ({arch_n} \u0633\u062c\u0644)" if ok else msg}
+                status = {
+                    "ok": True,
+                    "at": at,
+                    "msg": f"{msg} ({arch_n} \u0633\u062c\u0644)",
+                    "last_success_at": at,
+                    "records": arch_n,
+                }
+            else:
+                status = {"ok": False, "at": at, "msg": msg, "records": arch_n}
+            _last_backup_status = status
+            return status
         except Exception as exc:
-            _last_backup_status = {"ok": False, "at": _now_label(), "msg": str(exc)}
+            status = {"ok": False, "at": _now_label(), "msg": str(exc)}
+            _last_backup_status = status
+            return status
 
 
 def _backup_worker_loop() -> None:
@@ -639,25 +1257,67 @@ def _ensure_worker_started() -> None:
             _worker_thread.start()
 
 
-def trigger_vault_backup(*, immediate: bool = False, from_visit: bool = False) -> None:
+def trigger_vault_backup(*, immediate: bool = False, from_visit: bool = False, wait_seconds: float = 45.0) -> dict:
+    """Queue a vault backup. immediate=True runs checkpoint+upload synchronously with a safe wait budget."""
     global _PENDING_SYNC, _PENDING_IMMEDIATE, _last_visit_backup_ts
     cfg = get_vault_config()
     if not cfg.get("configured"):
-        return
+        return {"ok": False, "at": _now_label(), "msg": "unconfigured"}
     if from_visit and not immediate:
         now = time.time()
         if now - float(_last_visit_backup_ts or 0) < _VISIT_BACKUP_MIN_SECONDS:
-            return
+            return dict(_last_backup_status or {"ok": True, "at": _now_label(), "msg": "visit_throttled"})
         _last_visit_backup_ts = now
-    _PENDING_SYNC = True
+
     if immediate:
-        _PENDING_IMMEDIATE = True
+        # Durable path for save_record_to_db: checkpoint + upload on this thread,
+        # with a bounded wait so Streamlit requests cannot hang forever.
+        result_box: dict[str, Any] = {"status": None, "err": None}
+
+        def _sync_job() -> None:
+            try:
+                checkpoint_wal(get_unified_db_path())
+                result_box["status"] = _run_backup(cfg, force_upload=True)
+            except Exception as exc:  # noqa: BLE001 — surface to waiter
+                result_box["err"] = str(exc)
+
+        th = threading.Thread(target=_sync_job, name="khafar-vault-sync", daemon=True)
+        th.start()
+        th.join(timeout=max(5.0, float(wait_seconds or 45.0)))
+        if th.is_alive():
+            # Upload still running; keep worker path as safety net.
+            _PENDING_SYNC = True
+            _PENDING_IMMEDIATE = True
+            _ensure_worker_started()
+            _wake_event.set()
+            return {"ok": False, "at": _now_label(), "msg": "timeout_queued"}
+        if result_box.get("err"):
+            _PENDING_SYNC = True
+            _PENDING_IMMEDIATE = True
+            _ensure_worker_started()
+            _wake_event.set()
+            return {"ok": False, "at": _now_label(), "msg": f"fallback_async:{result_box['err']}"}
+        return dict(result_box.get("status") or get_last_backup_status())
+
+    _PENDING_SYNC = True
     _ensure_worker_started()
     _wake_event.set()
+    return dict(_last_backup_status or {"ok": None, "at": _now_label(), "msg": "queued"})
 
 
 def get_last_backup_status() -> dict:
-    return dict(_last_backup_status or {})
+    out = dict(_last_backup_status or {})
+    if _LAST_UPLOAD_TS:
+        try:
+            out.setdefault(
+                "last_success_at",
+                datetime.fromtimestamp(_LAST_UPLOAD_TS, KSA_TZ).strftime("%Y/%m/%d - %H:%M:%S"),
+            )
+        except Exception:
+            pass
+    if "records" not in out and _MAX_LOCAL_RECS:
+        out["records"] = _MAX_LOCAL_RECS
+    return out
 
 
 def render_vault_status_badge(*, key_prefix: str = "vault") -> None:
@@ -671,20 +1331,31 @@ def render_vault_status_badge(*, key_prefix: str = "vault") -> None:
         bd = "#F87171" if bad else "#34d399"
         msg_txt = str(status.get("msg") or "")
         at_txt = str(status.get("at") or "")
+        ok_at = str(status.get("last_success_at") or "")
+        rec_n = status.get("records")
         hdr = ("\u26a0\ufe0f " + msg_txt) if bad else "\u2601\ufe0f \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u0633\u062d\u0627\u0628\u064a \u0627\u0644\u062f\u0627\u0626\u0645 \u0645\u0641\u0639\u0651\u0644 (\u0648\u0636\u0639 \u0627\u0644\u0623\u062f\u0627\u0621 \u0627\u0644\u0633\u0631\u064a\u0639 \u26a1)"
         st.markdown(f"<div style=\"background:{bg};border:1.5px solid {bd};border-radius:12px;padding:10px 12px;margin:8px 0;color:#ecfdf5;font-weight:800;direction:rtl;text-align:right;\">{hdr}</div>", unsafe_allow_html=True)
         c1, c2, c3 = st.columns([1.2, 1.2, 2.2])
         with c1:
             if st.button("\U0001f504 \u062d\u0641\u0638 \u0627\u0644\u0622\u0646", use_container_width=True, key=f"{key_prefix}_s"):
-                _run_backup(cfg, force_upload=True)
+                trigger_vault_backup(immediate=True, wait_seconds=60.0)
                 st.rerun()
         with c2:
             if st.button("\U0001f4e5 \u0627\u0633\u062a\u0631\u062c\u0627\u0639 \u0627\u0644\u0633\u062d\u0627\u0628\u0629", use_container_width=True, key=f"{key_prefix}_r"):
                 restore_vault_if_needed(force=True)
                 st.rerun()
         with c3:
-            if at_txt:
-                st.caption(f"{at_txt} | {msg_txt}")
+            bits = []
+            if ok_at:
+                bits.append(f"\u0622\u062e\u0631 \u0631\u0641\u0639 \u0646\u0627\u062c\u062d: {ok_at}")
+            elif at_txt:
+                bits.append(at_txt)
+            if rec_n is not None:
+                bits.append(f"{rec_n} \u0633\u062c\u0644")
+            if msg_txt:
+                bits.append(msg_txt)
+            if bits:
+                st.caption(" | ".join(bits))
     else:
         st.markdown("<div style=\"background:#13382B;border:1.5px solid #D4AF37;border-radius:12px;padding:10px 12px;margin:8px 0;color:#FEF3C7;font-weight:700;direction:rtl;text-align:right;\">\U0001f510 \u0644\u062a\u0641\u0639\u064a\u0644 \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u062f\u0627\u0626\u0645 \u0623\u0636\u0641 GITHUB_VAULT_TOKEN \u0648 GITHUB_VAULT_REPO \u0641\u064a Streamlit Secrets</div>", unsafe_allow_html=True)
 
@@ -741,19 +1412,25 @@ if "merge_legacy_databases_into" in globals():
 if "restore_vault_if_needed" in globals():
     _orig_restore_vault = restore_vault_if_needed
 
-    def restore_vault_if_needed(target_db_path, *args, **kwargs):
-        _k = str(target_db_path)
+    def restore_vault_if_needed(target_db_path=None, *args, **kwargs):
+        _k = str(target_db_path or get_unified_db_path())
         try:
             import os as _os
-            if not kwargs.get("force") and _k in _KH_PROCESS_RESTORED_DBS and _os.path.exists(_k) and _os.path.getsize(_k) > 4096:
+            # Never skip forced restores; allow smart-merge boot once per process path.
+            if (
+                not kwargs.get("force")
+                and _k in _KH_PROCESS_RESTORED_DBS
+                and _os.path.exists(_k)
+                and _os.path.getsize(_k) > 4096
+            ):
                 return _KH_PROCESS_RESTORED_DBS[_k]
         except Exception:
             pass
-        _res = _orig_restore_vault(target_db_path, *args, **kwargs)
+        _res = _orig_restore_vault(_k if target_db_path is None else target_db_path, *args, **kwargs)
         if isinstance(_res, dict):
             _KH_PROCESS_RESTORED_DBS[_k] = _res
         else:
             _KH_PROCESS_RESTORED_DBS[_k] = {"ok": True}
-        _kh_compact_sqlite_once_if_bloated(target_db_path)
+        _kh_compact_sqlite_once_if_bloated(_k)
         return _res
 # === END_KHAFAR_LOAD_REDUCTION_PROCESS_CACHE ===
