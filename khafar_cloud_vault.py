@@ -848,7 +848,10 @@ def _parse_html_record(html_text: str, filename: str = "") -> dict:
 
 
 def import_merge_from_upload(file_name: str, file_bytes: bytes, db_path: str | None = None) -> dict:
-    """Smart-merge records from a .db / .html / vault .json upload without dropping locals."""
+    """
+    Smart-merge from vault JSON / HTML text only.
+    Raw SQLite (.db) binary uploads are rejected — cloud restore uses Git Blobs only.
+    """
     path = str(db_path or get_unified_db_path())
     name = str(file_name or "").lower()
     raw = bytes(file_bytes or b"")
@@ -857,6 +860,16 @@ def import_merge_from_upload(file_name: str, file_bytes: bytes, db_path: str | N
         if not raw:
             out["reason"] = "empty_file"
             return out
+        # Security: never accept or write user-supplied SQLite database binaries.
+        if (
+            name.endswith(".db")
+            or name.endswith(".sqlite")
+            or name.endswith(".sqlite3")
+            or raw.startswith(b"SQLite format 3")
+        ):
+            out["reason"] = "raw_db_upload_disabled"
+            return out
+
         before = 0
         conn = None
         try:
@@ -895,31 +908,8 @@ def import_merge_from_upload(file_name: str, file_bytes: bytes, db_path: str | N
                 out["reason"] = f"json_decode:{exc}"
                 return out
         else:
-            # Treat as SQLite DB (or .db upload).
-            fd, tmp = tempfile.mkstemp(prefix="khafar_import_", suffix=".db")
-            os.close(fd)
-            try:
-                with open(tmp, "wb") as fh:
-                    fh.write(raw)
-                checkpoint_wal(tmp)
-                # Validate SQLite header
-                with open(tmp, "rb") as fh:
-                    hdr = fh.read(16)
-                if not hdr.startswith(b"SQLite format 3"):
-                    out["reason"] = "not_sqlite"
-                    return out
-                payload = export_vault_state(tmp)
-                out["source"] = "db"
-            except Exception as exc:
-                out["reason"] = f"db_read:{exc}"
-                return out
-            finally:
-                for side in (tmp, tmp + "-wal", tmp + "-shm"):
-                    try:
-                        if os.path.exists(side):
-                            os.remove(side)
-                    except Exception:
-                        pass
+            out["reason"] = "unsupported"
+            return out
 
         if not payload:
             out["reason"] = "unsupported"
@@ -947,10 +937,9 @@ def import_merge_from_upload(file_name: str, file_bytes: bytes, db_path: str | N
         )
         if ok:
             checkpoint_wal(path)
-            # Push union to cloud when credentials exist so recovery sticks.
             try:
                 if is_vault_configured():
-                    trigger_vault_backup(immediate=True, wait_seconds=60.0)
+                    trigger_vault_backup(immediate=False)
             except Exception:
                 pass
         return out
@@ -1870,8 +1859,9 @@ def _upload_vault_state(
     _retry: int = 0,
 ) -> tuple[bool, str]:
     """
-    Checkpoint → read .db bytes → gzip(level=9) → chunk ≤614400 → Git Data API atomic commit.
+    Checkpoint → export vault JSON → gzip(level=9) → chunk ≤614400 → Git Data API atomic commit.
     Writes vault_manifest.json + vault_chunks/part_XXXX.bin (never Contents PUT for payloads).
+    Does not upload raw SQLite .db binaries.
     """
     global _LAST_REMOTE_SHA, _LAST_MANIFEST
     del sha  # Contents-API blob sha no longer drives updates; Git Data API is atomic by commit.
@@ -1886,28 +1876,11 @@ def _upload_vault_state(
         if rem_sha:
             _LAST_REMOTE_SHA = rem_sha
 
-    # Re-checkpoint after merge, then read the unified .db file bytes (preferred payload).
+    # Re-checkpoint after merge, then serialize vault state JSON (not a raw .db file).
     checkpoint_wal(dbp)
     state = export_vault_state(dbp)
-    arch_len = len((state or {}).get("archive") or [])
-    now_lbl = _now_label()
-    try:
-        c_cnt = db_connect(dbp)
-        try:
-            arch_len = int(c_cnt.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
-        finally:
-            c_cnt.close()
-    except Exception:
-        pass
-
-    db_bytes = read_db_file_bytes(dbp)
-    payload_kind = "sqlite_db"
-    if db_bytes and db_bytes.startswith(b"SQLite format 3"):
-        raw_bytes = db_bytes
-    else:
-        # Fallback: JSON vault state bytes if the DB file cannot be snapshotted.
-        raw_bytes, arch_len, now_lbl = _pack_vault_raw_bytes(state)
-        payload_kind = "vault_json"
+    raw_bytes, arch_len, now_lbl = _pack_vault_raw_bytes(state)
+    payload_kind = "vault_json"
 
     parts, meta = _gzip_chunk_payload(raw_bytes)
 
@@ -2282,59 +2255,6 @@ def _render_vault_status_badge_impl(*, key_prefix: str = "vault") -> None:
                 st.caption(" | ".join(bits))
     else:
         st.markdown("<div style=\"background:#13382B;border:1.5px solid #D4AF37;border-radius:12px;padding:10px 12px;margin:8px 0;color:#FEF3C7;font-weight:700;direction:rtl;text-align:right;\">\U0001f510 \u0644\u062a\u0641\u0639\u064a\u0644 \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u062f\u0627\u0626\u0645 \u0623\u0636\u0641 GITHUB_VAULT_TOKEN \u0648 GITHUB_VAULT_REPO \u0641\u064a Streamlit Secrets</div>", unsafe_allow_html=True)
-
-    # Local full-DB export / smart import (available with or without cloud vault).
-    st.markdown(
-        "<div style=\"margin:6px 0 2px;color:#064e3b;font-weight:800;direction:rtl;text-align:right;\">\u0646\u0633\u062e\u0629 \u0645\u062d\u0644\u064a\u0629 \u0648\u062f\u0645\u062c \u0633\u062c\u0644\u0627\u062a</div>",
-        unsafe_allow_html=True,
-    )
-    d1, d2 = st.columns([1, 1])
-    with d1:
-        db_bytes = None
-        try:
-            db_bytes = read_db_file_bytes()
-        except Exception:
-            db_bytes = None
-        stamp = datetime.now(KSA_TZ).strftime("%Y%m%d-%H%M%S")
-        try:
-            st.download_button(
-                label="\U0001f4e5 \u062a\u0646\u0632\u064a\u0644 \u0646\u0633\u062e\u0629 \u0643\u0627\u0645\u0644\u0629 \u0645\u0646 \u0642\u0627\u0639\u062f\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a (.db) \u0639\u0644\u0649 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631",
-                data=db_bytes or b"",
-                file_name=f"khafar_unified_{stamp}.db",
-                mime="application/x-sqlite3",
-                use_container_width=True,
-                key=f"{key_prefix}_dl_db",
-                disabled=not bool(db_bytes),
-            )
-        except Exception as exc:  # noqa: BLE001
-            st.error(f"\u062a\u0639\u0630\u0651\u0631 \u0627\u0644\u062a\u0646\u0632\u064a\u0644: {exc}")
-    with d2:
-        try:
-            up = st.file_uploader(
-                "\U0001f4e4 \u0627\u0633\u062a\u064a\u0631\u0627\u062f \u0648\u062f\u0645\u062c \u0633\u062c\u0644\u0627\u062a \u0645\u0646 \u0645\u0644\u0641 (.db \u0623\u0648 .html)",
-                type=["db", "sqlite", "sqlite3", "html", "htm", "json"],
-                key=f"{key_prefix}_up_merge",
-            )
-        except Exception as exc:  # noqa: BLE001
-            up = None
-            st.error(f"\u062a\u0639\u0630\u0651\u0631 \u0623\u062f\u0627\u0629 \u0627\u0644\u0631\u0641\u0639: {exc}")
-        if up is not None and st.button(
-            "\U0001f4e4 \u0627\u0633\u062a\u064a\u0631\u0627\u062f \u0648\u062f\u0645\u062c \u0633\u062c\u0644\u0627\u062a \u0645\u0646 \u0645\u0644\u0641 (.db \u0623\u0648 .html)",
-            use_container_width=True,
-            key=f"{key_prefix}_do_merge",
-        ):
-            try:
-                result = import_merge_from_upload(getattr(up, "name", "upload"), up.getvalue())
-                if result.get("ok"):
-                    st.success(
-                        f"\u062a\u0645 \u0627\u0644\u062f\u0645\u062c: +{result.get('merged', 0)} "
-                        f"(\u0642\u0628\u0644 {result.get('before')} \u2192 \u0628\u0639\u062f {result.get('after')})"
-                    )
-                    st.rerun()
-                else:
-                    st.error(f"\u0641\u0634\u0644 \u0627\u0644\u0627\u0633\u062a\u064a\u0631\u0627\u062f: {result.get('reason')}")
-            except Exception as exc:  # noqa: BLE001 — surface any decode/merge failure safely
-                st.error(f"\u0641\u0634\u0644 \u0627\u0644\u0627\u0633\u062a\u064a\u0631\u0627\u062f: {exc}")
 
 
 def self_test_chunked_gzip_roundtrip(*, min_raw_bytes: int = 2 * 1024 * 1024 + 64) -> dict:
