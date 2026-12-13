@@ -4369,8 +4369,8 @@ def make_ink_transparent_b64(raw_b64: str, max_w: int = 520, max_h: int = 180) -
 
 
 def compress_signature_b64(raw_b64: str) -> str:
-    """ضغط توقيع مستلم الخفر المناوب إلى PNG صغير بحبر أزرق رسمي #0038A8."""
-    return make_ink_transparent_b64(raw_b64, max_w=480, max_h=160)
+    """ضغط توقيع مستلم الخفر إلى PNG خفيف (أقصى عرض 450) بحبر أزرق وخلفية شفافة."""
+    return make_ink_transparent_b64(raw_b64, max_w=450, max_h=160)
 
 
 def _signature_is_solid_blue_blob(raw_b64: str) -> bool:
@@ -5110,44 +5110,62 @@ def ensure_device_identity() -> tuple[str, str]:
 def get_device_shift(device_hash: str) -> dict:
     if not device_hash:
         return _blank_shift()
+    sig_ready = bool(st.session_state.get("_kh_device_sig_bootstrapped"))
+    cols = "dept_name, officer_rank, officer_name, duty_rank, duty_name, default_gps"
+    if not sig_ready:
+        cols += ", duty_sig_b64"
     conn = db_connect()
     conn.row_factory = sqlite3.Row
     row = conn.execute(
-        "SELECT dept_name, officer_rank, officer_name, duty_rank, duty_name, default_gps, duty_sig_b64 "
-        "FROM device_shifts WHERE device_hash=?",
+        f"SELECT {cols} FROM device_shifts WHERE device_hash=?",
         (device_hash,),
     ).fetchone()
     conn.close()
     if not row:
         return _blank_shift()
     cleaned = _clean_shift(dict(row))
-    raw_sig = str(cleaned.get(DUTY_SIG_KEY) or "").strip()
-    if raw_sig:
-        wipe_corrupt = _signature_is_solid_blue_blob(raw_sig)
-        boosted = "" if wipe_corrupt else compress_signature_b64(raw_sig)
-        store_val = "" if wipe_corrupt else (boosted or "")
-        cleaned[DUTY_SIG_KEY] = store_val
-        should_persist = wipe_corrupt or (bool(boosted) and _signature_needs_ink_repair(raw_sig))
-        if should_persist:
-            try:
-                conn2 = db_connect()
-                conn2.execute(
-                    "UPDATE device_shifts SET duty_sig_b64=? WHERE device_hash=?",
-                    (store_val[:250000] if store_val else "", device_hash),
-                )
-                conn2.commit()
-                conn2.close()
-                try:
-                    khafar_cloud_vault.trigger_vault_backup(immediate=True)
-                except Exception:
-                    pass
-            except Exception:
-                pass
-        if wipe_corrupt or not store_val:
-            st.session_state[DUTY_SIG_KEY] = ""
-        elif store_val:
-            st.session_state[DUTY_SIG_KEY] = store_val
+    if sig_ready:
+        cleaned[DUTY_SIG_KEY] = str(st.session_state.get(DUTY_SIG_KEY) or "")
     return cleaned
+
+
+def persist_device_signature(device_hash: str, signature_b64: str) -> None:
+    """يكتب توقيع هذا الجهاز في SQLite المحلي فقط. لا يرفع ولا يسحب من GitHub."""
+    if not device_hash:
+        return
+    payload = str(signature_b64 or "")[:250000]
+    conn = db_connect()
+    found = conn.execute(
+        "SELECT 1 FROM device_shifts WHERE device_hash=?",
+        (device_hash,),
+    ).fetchone()
+    if found:
+        conn.execute(
+            "UPDATE device_shifts SET duty_sig_b64=? WHERE device_hash=?",
+            (payload, device_hash),
+        )
+    else:
+        conn.execute(
+            """INSERT INTO device_shifts (
+                device_hash, dept_name, officer_rank, officer_name, duty_rank, duty_name, default_gps, duty_sig_b64
+            ) VALUES (?, 'قسم مرور العارضة', 'مستلم الخفر المناوب', '', 'وحدة الحوادث', '', '', ?)""",
+            (device_hash, payload),
+        )
+    conn.commit()
+    conn.close()
+
+
+def remember_personal_signature(payload: str) -> str:
+    """Write-through: التوقيع يصبح مرئياً للنماذج في نفس الدورة عبر session_state."""
+    text = str(payload or "").strip()
+    st.session_state[DUTY_SIG_KEY] = text
+    st.session_state["_duty_sig_draft"] = ""
+    st.session_state["_duty_sig_editing"] = False
+    st.session_state["_kh_device_sig_bootstrapped"] = True
+    mode = str(st.session_state.get("officer_auth_mode") or "")
+    if (not mode) or ("محفوظ" in mode) or (not str(st.session_state.get("officer_stamp_b64") or "").strip()):
+        st.session_state["officer_stamp_b64"] = text
+    return text
 
 
 def device_shift_exists(device_hash: str) -> bool:
@@ -11186,27 +11204,33 @@ if DEVICE_HASH and st.session_state.get("pending_live_gps"):
     update_default_gps(DEVICE_HASH, str(st.session_state.pop("pending_live_gps")))
     st.session_state["gps_live_ok"] = True
 shift = get_device_shift(DEVICE_HASH)
-if shift.get(DUTY_SIG_KEY):
-    st.session_state[DUTY_SIG_KEY] = shift.get(DUTY_SIG_KEY) or ""
-elif DUTY_SIG_KEY not in st.session_state:
-    st.session_state[DUTY_SIG_KEY] = ""
 _mirror_shift = shift if (DEVICE_HASH and device_shift_exists(DEVICE_HASH) and not _wipe_shift) else None
-render_device_bootstrap(
-    _cookie_uid_ready,
-    _mirror_shift,
-    _wipe_shift,
-    duty_sig_b64=str(shift.get(DUTY_SIG_KEY) or ""),
-    preferred_uid=_device_uid,
-)
-if _wipe_shift:
-    st.session_state.pop("wipe_device_shift", None)
-    st.session_state[DUTY_SIG_KEY] = ""
+if _wipe_shift or not st.session_state.get("_kh_device_sig_bootstrapped"):
+    if _wipe_shift:
+        st.session_state[DUTY_SIG_KEY] = ""
+    else:
+        _boot_sig = str(shift.get(DUTY_SIG_KEY) or "").strip()
+        if _boot_sig and _signature_is_solid_blue_blob(_boot_sig):
+            _boot_sig = ""
+        st.session_state[DUTY_SIG_KEY] = _boot_sig
+    render_device_bootstrap(
+        _cookie_uid_ready,
+        _mirror_shift,
+        _wipe_shift,
+        duty_sig_b64=str(st.session_state.get(DUTY_SIG_KEY) or ""),
+        preferred_uid=_device_uid,
+    )
+    st.session_state["_kh_device_sig_bootstrapped"] = True
+    if _wipe_shift:
+        st.session_state.pop("wipe_device_shift", None)
+else:
+    shift[DUTY_SIG_KEY] = str(st.session_state.get(DUTY_SIG_KEY) or "")
 logo_b64_global = get_traffic_logo_b64()
 now_ksa = datetime.now(KSA_TZ)
 
 unit_display = format_entity(shift["officer_rank"], shift["officer_name"])
 duty_display = format_entity(shift["duty_rank"], shift["duty_name"])
-saved_officer_sig = str(shift.get(DUTY_SIG_KEY) or st.session_state.get(DUTY_SIG_KEY) or "").strip()
+saved_officer_sig = str(st.session_state.get(DUTY_SIG_KEY) or "").strip()
 
 VALID_NAV_TABS = ["النماذج الميدانية", "الأرشيف المحلي", "الإحصائيات", "الإعدادات والبصمة"]
 NAV_ALIASES = {
@@ -13945,15 +13969,12 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
             if st.button("💾 اعتماد وحفظ التوقيع في جهازي", type="primary", use_container_width=True, key="duty_sig_save_btn"):
                 payload = str(st.session_state.get("_duty_sig_draft") or "").strip()
                 if not payload:
-                    st.warning("ارسم التوقيع على اللوحة أولاً ثم اضغط حفظ.")
+                    st.warning("ارسم التوقيع على اللوحة أولاً ثم ارفع إصبعك، ثم اضغط حفظ.")
                 else:
                     _, hash_now = ensure_device_identity()
-                    st.session_state[DUTY_SIG_KEY] = payload
-                    st.session_state["_duty_sig_editing"] = False
+                    remember_personal_signature(payload)
                     if hash_now:
-                        cur = get_device_shift(hash_now)
-                        cur[DUTY_SIG_KEY] = payload
-                        save_device_shift(hash_now, cur)
+                        persist_device_signature(hash_now, payload)
                     st.success("حُفظ توقيعك على هذا الجهاز فقط.")
                     safe_rerun()
 

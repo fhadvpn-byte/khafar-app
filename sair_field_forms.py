@@ -564,6 +564,15 @@ def render_accidents_style_signatures_section(
         fp_meta_key = f"_sff_fpmeta_{slot_id}"
         clr_tok_key = f"_sff_clrtok_{slot_id}"
         current_uri = str(st.session_state.get(sig_uri_key) or "")
+        if (
+            not current_uri
+            and "officer" in role_save_tag
+            and not st.session_state.get(f"_sff_skip_device_{slot_id}")
+        ):
+            _device_raw = str(st.session_state.get("duty_sig_b64") or "").strip()
+            if _device_raw:
+                current_uri = _device_raw if _device_raw.startswith("data:") else "data:image/png;base64," + _device_raw
+                st.session_state[sig_uri_key] = current_uri
         sig_meta: dict = {"mode": "paper", "data_uri": "", "badge": ""}
 
         with col_pad:
@@ -582,6 +591,8 @@ def render_accidents_style_signatures_section(
                         if current_uri:
                             st.session_state[sig_uri_key] = ""
                             current_uri = ""
+                        if "officer" in role_save_tag:
+                            st.session_state[f"_sff_skip_device_{slot_id}"] = True
                     elif isinstance(pad_val, str) and pad_val.startswith("data:image/"):
                         if pad_val != current_uri:
                             st.session_state[sig_uri_key] = pad_val
