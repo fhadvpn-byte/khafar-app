@@ -110,21 +110,22 @@ def get_vault_config() -> dict:
         pass
     token = ""
     repo = ""
-    if st is not None:
+    # Prefer environment variables first (safe inside @st.cache_resource boot paths).
+    try:
+        token = str(os.environ.get("GITHUB_VAULT_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+        repo = str(os.environ.get("GITHUB_VAULT_REPO") or os.environ.get("GITHUB_REPO") or "").strip()
+    except Exception:
+        token, repo = "", ""
+    # st.secrets only as a secondary source, never required for boot.
+    if st is not None and (not token or not repo):
         try:
             s = st.secrets
-            token = _secret_lookup(s, "GITHUB_VAULT_TOKEN") or _secret_lookup(s, "GITHUB_TOKEN")
-            repo = _secret_lookup(s, "GITHUB_VAULT_REPO") or _secret_lookup(s, "GITHUB_REPO")
+            if not token:
+                token = _secret_lookup(s, "GITHUB_VAULT_TOKEN") or _secret_lookup(s, "GITHUB_TOKEN")
+            if not repo:
+                repo = _secret_lookup(s, "GITHUB_VAULT_REPO") or _secret_lookup(s, "GITHUB_REPO")
         except Exception:
-            token = token or ""
-            repo = repo or ""
-    try:
-        if not token:
-            token = str(os.environ.get("GITHUB_VAULT_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
-        if not repo:
-            repo = str(os.environ.get("GITHUB_VAULT_REPO") or os.environ.get("GITHUB_REPO") or "").strip()
-    except Exception:
-        pass
+            pass
     if token and not repo:
         repo = "fhadvpn-byte/khafar-data-vault"
     try:
@@ -847,106 +848,15 @@ def _parse_html_record(html_text: str, filename: str = "") -> dict:
     }
 
 
-def import_merge_from_upload(file_name: str, file_bytes: bytes, db_path: str | None = None) -> dict:
-    """
-    Smart-merge from vault JSON / HTML text only.
-    Raw SQLite (.db) binary uploads are rejected — cloud restore uses Git Blobs only.
-    """
-    path = str(db_path or get_unified_db_path())
-    name = str(file_name or "").lower()
-    raw = bytes(file_bytes or b"")
-    out: dict[str, Any] = {"ok": False, "merged": 0, "reason": "", "source": name}
-    try:
-        if not raw:
-            out["reason"] = "empty_file"
-            return out
-        # Security: never accept or write user-supplied SQLite database binaries.
-        if (
-            name.endswith(".db")
-            or name.endswith(".sqlite")
-            or name.endswith(".sqlite3")
-            or raw.startswith(b"SQLite format 3")
-        ):
-            out["reason"] = "raw_db_upload_disabled"
-            return out
+def import_merge_from_upload(file_name: str = "", file_bytes: bytes = b"", db_path: str | None = None) -> dict:
+    """Disabled: raw DB/binary user uploads are not accepted (security). Use cloud restore instead."""
+    return {
+        "ok": False,
+        "merged": 0,
+        "reason": "raw_db_upload_disabled",
+        "source": str(file_name or ""),
+    }
 
-        before = 0
-        conn = None
-        try:
-            conn = db_connect(path)
-            _ensure_core_tables(conn)
-            before = int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
-        finally:
-            if conn is not None:
-                try:
-                    conn.close()
-                except Exception:
-                    pass
-
-        payload: dict | None = None
-        if (
-            name.endswith(".html")
-            or name.endswith(".htm")
-            or raw.lstrip()[:15].lower().startswith(b"<!doctype")
-            or raw.lstrip()[:6].lower().startswith(b"<html")
-        ):
-            try:
-                html_txt = raw.decode("utf-8")
-            except Exception:
-                html_txt = raw.decode("utf-8", errors="replace")
-            payload = {"archive": [_parse_html_record(html_txt, file_name)]}
-            out["source"] = "html"
-        elif name.endswith(".json") or raw.lstrip()[:1] == b"{":
-            try:
-                data = json.loads(raw.decode("utf-8"))
-                if isinstance(data, dict) and data.get("gz"):
-                    data = json.loads(gzip.decompress(base64.b64decode(str(data["gz"]))).decode("utf-8"))
-                if isinstance(data, dict):
-                    payload = data
-                    out["source"] = "json"
-            except Exception as exc:
-                out["reason"] = f"json_decode:{exc}"
-                return out
-        else:
-            out["reason"] = "unsupported"
-            return out
-
-        if not payload:
-            out["reason"] = "unsupported"
-            return out
-        ok = import_vault_state(payload, path, replace_if_remote_ahead=False)
-        after = before
-        conn2 = None
-        try:
-            conn2 = db_connect(path)
-            after = int(conn2.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
-        finally:
-            if conn2 is not None:
-                try:
-                    conn2.close()
-                except Exception:
-                    pass
-        out.update(
-            {
-                "ok": bool(ok),
-                "merged": max(0, after - before),
-                "before": before,
-                "after": after,
-                "reason": "merged" if ok else "import_failed",
-            }
-        )
-        if ok:
-            checkpoint_wal(path)
-            try:
-                if is_vault_configured():
-                    trigger_vault_backup(immediate=False)
-            except Exception:
-                pass
-        return out
-    except Exception as exc:
-        out["reason"] = f"exception:{exc}"
-        out["ok"] = False
-        return out
 
 
 def export_vault_state(db_path: str | None = None) -> dict:
@@ -1528,30 +1438,39 @@ def _fetch_vault_file(cfg: dict) -> tuple[dict | None, str | None]:
     """Restore path: manifest+chunks (Blobs) if present, else legacy single file (Tree+Blobs)."""
     global _FETCH_ERR, _LAST_REMOTE_SHA, _LAST_MANIFEST
     _FETCH_ERR = ""
-    _csha, tree_sha, err = _get_branch_head(cfg)
-    if err:
-        _FETCH_ERR = err
-        return None, None
-    man, man_sha, merr = _fetch_manifest(cfg, tree_sha)
-    if merr and man is None and man_sha:
-        _FETCH_ERR = merr
-        return None, man_sha
-    if isinstance(man, dict) and int(man.get("chunk_count") or 0) > 0:
-        _LAST_MANIFEST = dict(man)
-        _LAST_REMOTE_SHA = man_sha
-        data, derr = _fetch_chunked_vault(cfg, man, tree_sha)
-        if derr:
-            _FETCH_ERR = derr
+    started = time.time()
+    try:
+        _csha, tree_sha, err = _get_branch_head(cfg)
+        if err:
+            _FETCH_ERR = err
+            return None, None
+        if (time.time() - started) > 20.0:
+            _FETCH_ERR = "fetch_budget_exceeded"
+            return None, None
+        man, man_sha, merr = _fetch_manifest(cfg, tree_sha)
+        if merr and man is None and man_sha:
+            _FETCH_ERR = merr
             return None, man_sha
-        return data, man_sha
-    # Legacy 63-record single-file vault.
-    data, leg_sha, lerr = _fetch_legacy_vault_file(cfg, tree_sha)
-    if lerr and not data:
-        _FETCH_ERR = lerr
-        return None, leg_sha
-    if leg_sha:
-        _LAST_REMOTE_SHA = leg_sha
-    return data, leg_sha
+        if isinstance(man, dict) and int(man.get("chunk_count") or 0) > 0:
+            _LAST_MANIFEST = dict(man)
+            _LAST_REMOTE_SHA = man_sha
+            # Prefer JSON vault payloads; sqlite_db snapshots are legacy-only and optional.
+            data, derr = _fetch_chunked_vault(cfg, man, tree_sha)
+            if derr:
+                _FETCH_ERR = derr
+                return None, man_sha
+            return data, man_sha
+        # Legacy 63-record single-file vault.
+        data, leg_sha, lerr = _fetch_legacy_vault_file(cfg, tree_sha)
+        if lerr and not data:
+            _FETCH_ERR = lerr
+            return None, leg_sha
+        if leg_sha:
+            _LAST_REMOTE_SHA = leg_sha
+        return data, leg_sha
+    except Exception as exc:
+        _FETCH_ERR = f"fetch_guard:{exc}"
+        return None, None
 
 
 def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) -> dict:
@@ -2365,10 +2284,7 @@ if "merge_legacy_databases_into" in globals():
         try:
             _res = _orig_merge_legacy_dbs(target_db_path, *args, **kwargs)
             _KH_PROCESS_MERGED_DBS.add(_k)
-            try:
-                _kh_compact_sqlite_once_if_bloated(target_db_path)
-            except Exception:
-                pass
+            # Skip VACUUM during boot/merge — it can stall Streamlit Cloud cold starts.
             return _res
         except Exception:
             return None
@@ -2400,10 +2316,6 @@ if "restore_vault_if_needed" in globals():
         if not isinstance(_res, dict):
             _res = {"restored": False, "reason": "bad_result", "configured": False}
         _KH_PROCESS_RESTORED_DBS[_k] = _res
-        try:
-            _kh_compact_sqlite_once_if_bloated(_k)
-        except Exception:
-            pass
         _BOOT_RESTORED = True
         return _res
 # === END_KHAFAR_LOAD_REDUCTION_PROCESS_CACHE ===
