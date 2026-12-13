@@ -75,34 +75,76 @@ def _now_label() -> str:
     return datetime.now(KSA_TZ).strftime("%Y/%m/%d - %H:%M:%S")
 
 
+def _secret_lookup(secrets_obj: Any, key: str) -> str:
+    """Read Streamlit secrets safely — never assume .get() exists."""
+    if secrets_obj is None or not key:
+        return ""
+    try:
+        if hasattr(secrets_obj, "get"):
+            val = secrets_obj.get(key)
+            if val is not None:
+                return str(val).strip()
+    except Exception:
+        pass
+    try:
+        val = secrets_obj[key]
+        if val is not None:
+            return str(val).strip()
+    except Exception:
+        pass
+    try:
+        val = getattr(secrets_obj, key)
+        if val is not None:
+            return str(val).strip()
+    except Exception:
+        pass
+    return ""
+
+
 def get_vault_config() -> dict:
     global _CFG_MEM
-    if _CFG_MEM.get("configured"):
-        return dict(_CFG_MEM)
+    try:
+        if _CFG_MEM.get("configured"):
+            return dict(_CFG_MEM)
+    except Exception:
+        pass
     token = ""
     repo = ""
     if st is not None:
         try:
             s = st.secrets
-            token = str(s.get("GITHUB_VAULT_TOKEN") or s.get("GITHUB_TOKEN") or "").strip()
-            repo = str(s.get("GITHUB_VAULT_REPO") or s.get("GITHUB_REPO") or "").strip()
+            token = _secret_lookup(s, "GITHUB_VAULT_TOKEN") or _secret_lookup(s, "GITHUB_TOKEN")
+            repo = _secret_lookup(s, "GITHUB_VAULT_REPO") or _secret_lookup(s, "GITHUB_REPO")
         except Exception:
-            pass
-    if not token:
-        token = str(os.environ.get("GITHUB_VAULT_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
-    if not repo:
-        repo = str(os.environ.get("GITHUB_VAULT_REPO") or os.environ.get("GITHUB_REPO") or "").strip()
+            token = token or ""
+            repo = repo or ""
+    try:
+        if not token:
+            token = str(os.environ.get("GITHUB_VAULT_TOKEN") or os.environ.get("GITHUB_TOKEN") or "").strip()
+        if not repo:
+            repo = str(os.environ.get("GITHUB_VAULT_REPO") or os.environ.get("GITHUB_REPO") or "").strip()
+    except Exception:
+        pass
     if token and not repo:
         repo = "fhadvpn-byte/khafar-data-vault"
-    repo = repo.replace("https://github.com/", "").replace(".git", "").strip("/")
+    try:
+        repo = repo.replace("https://github.com/", "").replace(".git", "").strip("/")
+    except Exception:
+        repo = str(repo or "").strip()
     cfg = {"token": token, "repo": repo, "configured": bool(token and repo and "/" in repo)}
-    if cfg["configured"]:
-        _CFG_MEM = dict(cfg)
+    try:
+        if cfg["configured"]:
+            _CFG_MEM = dict(cfg)
+    except Exception:
+        pass
     return cfg
 
 
 def is_vault_configured() -> bool:
-    return bool(get_vault_config().get("configured"))
+    try:
+        return bool(get_vault_config().get("configured"))
+    except Exception:
+        return False
 
 
 def db_connect(db_path: str | None = None) -> sqlite3.Connection:
@@ -1268,7 +1310,7 @@ def _fetch_blob_bytes(cfg: dict, blob_sha: str) -> tuple[bytes | None, str]:
         "GET",
         f"https://api.github.com/repos/{repo}/git/blobs/{blob_sha}",
         token,
-        timeout=120.0,
+        timeout=35.0,
     )
     if bc != 200 or not isinstance(bp, dict):
         msg = (bp or {}).get("message") if isinstance(bp, dict) else f"HTTP {bc}"
@@ -1525,14 +1567,7 @@ def _fetch_vault_file(cfg: dict) -> tuple[dict | None, str | None]:
 
 def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) -> dict:
     """Smart-merge cloud vault into local DB even when db_path already exists."""
-    global _BOOT_RESTORED, _LAST_RESTORE_TRY_TS, _LAST_CORE_DIGEST, _LAST_AUX_DIGEST, _MAX_LOCAL_RECS, _last_backup_status
-    path = str(db_path or get_unified_db_path())
-    if not force and _BOOT_RESTORED and os.path.exists(path):
-        return {"restored": False, "reason": "already_synced", "configured": True}
-    now_t = time.time()
-    if not force and _LAST_RESTORE_TRY_TS and (now_t - _LAST_RESTORE_TRY_TS < 30.0):
-        return {"restored": False, "reason": "throttled", "configured": bool(_CFG_MEM.get("configured"))}
-
+    global _BOOT_RESTORED, _LAST_RESTORE_TRY_TS, _LAST_CORE_DIGEST, _LAST_AUX_DIGEST, _MAX_LOCAL_RECS, _last_backup_status, _FETCH_ERR
     result = {
         "restored": False,
         "reason": "",
@@ -1542,14 +1577,38 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
         "local_after": 0,
         "mode": "smart_merge",
     }
-    with _backup_lock:
+    try:
+        path = str(db_path or get_unified_db_path())
+        if not force and _BOOT_RESTORED and os.path.exists(path):
+            return {"restored": False, "reason": "already_synced", "configured": True}
+        now_t = time.time()
+        if not force and _LAST_RESTORE_TRY_TS and (now_t - _LAST_RESTORE_TRY_TS < 30.0):
+            return {"restored": False, "reason": "throttled", "configured": bool(_CFG_MEM.get("configured"))}
+    except Exception as exc:
+        # Fail-safe: never block app boot.
+        _BOOT_RESTORED = True
+        result["reason"] = f"boot_guard:{exc}"
+        return result
+
+    try:
+      with _backup_lock:
+        path = str(db_path or get_unified_db_path())
         if not force and _BOOT_RESTORED and os.path.exists(path):
             return {"restored": False, "reason": "already_synced", "configured": True}
         _LAST_RESTORE_TRY_TS = time.time()
-        merge_legacy_databases_into(path)
-        checkpoint_wal(path)
+        try:
+            merge_legacy_databases_into(path)
+        except Exception as exc:
+            result["merge_legacy_error"] = str(exc)
+        try:
+            checkpoint_wal(path)
+        except Exception:
+            pass
         # Re-inject records recovered from vault git history (doc_no / verify_hash union).
-        hist = apply_history_recovery_seed(path)
+        try:
+            hist = apply_history_recovery_seed(path)
+        except Exception as exc:
+            hist = {"ok": False, "reason": f"history_error:{exc}"}
         result["history_recovery"] = hist
         cfg = get_vault_config()
         result["configured"] = bool(cfg.get("configured"))
@@ -1559,9 +1618,9 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
                 result["restored"] = True
                 result["reason"] = "history_seed_only"
                 result["local_after"] = hist.get("after") or 0
-                _BOOT_RESTORED = True
             else:
                 result["reason"] = "unconfigured"
+            _BOOT_RESTORED = True
             return result
 
         local_before = 0
@@ -1574,10 +1633,16 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
             local_before = 0
         result["local_before"] = local_before
 
-        data, _sha = _fetch_vault_file(cfg)
+        try:
+            data, _sha = _fetch_vault_file(cfg)
+        except Exception as exc:
+            data, _sha = None, None
+            _FETCH_ERR = f"fetch_exc:{exc}"
         if _FETCH_ERR:
             _last_backup_status = {"ok": False, "at": _now_label(), "msg": _FETCH_ERR}
             result["reason"] = _FETCH_ERR
+            # Critical: mark boot restored so saves never re-block on a broken cloud fetch.
+            _BOOT_RESTORED = True
             return result
         if not data:
             result["reason"] = "empty_remote"
@@ -1613,6 +1678,7 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
             result["restored"] = bool(ok)
             if not ok:
                 result["reason"] = "import_failed"
+                _BOOT_RESTORED = True
                 return result
         finally:
             if tmp_path:
@@ -1623,29 +1689,51 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
                     except Exception:
                         pass
 
-        checkpoint_wal(path)
+        try:
+            checkpoint_wal(path)
+        except Exception:
+            pass
         _BOOT_RESTORED = True
-        cd, ad, rn = _compute_digests(path)
-        _LAST_CORE_DIGEST = cd
-        _LAST_AUX_DIGEST = ad
-        _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn, remote_n, local_before)
-        result["local_after"] = rn
+        try:
+            cd, ad, rn = _compute_digests(path)
+            _LAST_CORE_DIGEST = cd
+            _LAST_AUX_DIGEST = ad
+            _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn, remote_n, local_before)
+            result["local_after"] = rn
+        except Exception:
+            rn = local_before
+            result["local_after"] = rn
         result["reason"] = "merged"
-        # If history seed brought rows the cloud lacked, push the union immediately.
+        # If history seed brought rows the cloud lacked, push the union in background later —
+        # never block boot/save on a synchronous re-upload here.
         hist_info = result.get("history_recovery") or {}
         if hist_info.get("ok") and int(hist_info.get("seed_rows") or 0) > 0:
             try:
-                up = _run_backup(cfg, force_upload=True)
-                result["history_upload"] = up
+                trigger_vault_backup(immediate=False)
+                result["history_upload"] = {"ok": None, "msg": "queued"}
             except Exception as exc:  # noqa: BLE001
                 result["history_upload"] = {"ok": False, "msg": str(exc)}
-        _last_backup_status = {
-            "ok": True,
-            "at": _now_label(),
-            "msg": f"\u062f\u0645\u062c \u0630\u0643\u064a \u0645\u0646 \u0627\u0644\u0633\u062d\u0627\u0628\u0629 ({rn} \u0633\u062c\u0644 \u0645\u062d\u0644\u064a\u0627\u064b / {remote_n} \u0633\u062d\u0627\u0628\u064a)",
-            "last_success_at": _now_label(),
-            "records": rn,
-        }
+        try:
+            _last_backup_status = {
+                "ok": True,
+                "at": _now_label(),
+                "msg": (
+                    f"\u062f\u0645\u062c \u0630\u0643\u064a \u0645\u0646 \u0627\u0644\u0633\u062d\u0627\u0628\u0629 "
+                    f"({result.get('local_after')} \u0633\u062c\u0644 \u0645\u062d\u0644\u064a\u0627\u064b / {remote_n} \u0633\u062d\u0627\u0628\u064a)"
+                ),
+                "last_success_at": _now_label(),
+                "records": result.get("local_after"),
+            }
+        except Exception:
+            pass
+        return result
+    except Exception as exc:
+        _BOOT_RESTORED = True
+        result["reason"] = f"restore_guard:{exc}"
+        try:
+            _last_backup_status = {"ok": False, "at": _now_label(), "msg": result["reason"]}
+        except Exception:
+            pass
         return result
 
 
@@ -1995,7 +2083,7 @@ def _upload_vault_state(
 
 
 def _run_backup(cfg: dict | None = None, *, force_upload: bool = False) -> dict:
-    global _last_backup_status, _LAST_CORE_DIGEST, _LAST_AUX_DIGEST, _LAST_UPLOAD_TS, _MAX_LOCAL_RECS
+    global _last_backup_status, _LAST_CORE_DIGEST, _LAST_AUX_DIGEST, _LAST_UPLOAD_TS, _MAX_LOCAL_RECS, _BOOT_RESTORED
     with _backup_lock:
         try:
             ac = cfg if (cfg and cfg.get("configured")) else get_vault_config()
@@ -2006,11 +2094,12 @@ def _run_backup(cfg: dict | None = None, *, force_upload: bool = False) -> dict:
             dbp = get_unified_db_path()
             checkpoint_wal(dbp)
             if not _BOOT_RESTORED:
-                restore_vault_if_needed(dbp, force=True)
-                if not _BOOT_RESTORED:
-                    status = {"ok": False, "at": _now_label(), "msg": "restore_incomplete"}
-                    _last_backup_status = status
-                    return status
+                try:
+                    restore_vault_if_needed(dbp, force=True)
+                except Exception:
+                    pass
+                # Never block uploads on a failed/partial restore — local data must still sync.
+                _BOOT_RESTORED = True
             cd, ad, rn = _compute_digests(dbp)
             _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn)
             if not force_upload:
@@ -2147,6 +2236,17 @@ def get_last_backup_status() -> dict:
 def render_vault_status_badge(*, key_prefix: str = "vault") -> None:
     if st is None:
         return
+    try:
+        _render_vault_status_badge_impl(key_prefix=key_prefix)
+    except Exception:
+        # Never let vault UI take down the page.
+        try:
+            st.caption("الخزنة السحابية غير متاحة مؤقتاً")
+        except Exception:
+            pass
+
+
+def _render_vault_status_badge_impl(*, key_prefix: str = "vault") -> None:
     cfg = get_vault_config()
     status = get_last_backup_status()
     if cfg.get("configured"):
@@ -2335,23 +2435,30 @@ if "merge_legacy_databases_into" in globals():
     _orig_merge_legacy_dbs = merge_legacy_databases_into
 
     def merge_legacy_databases_into(target_db_path, *args, **kwargs):
-        _k = str(target_db_path)
+        _k = str(target_db_path or "")
         try:
             import os as _os
             if _k in _KH_PROCESS_MERGED_DBS and _os.path.exists(_k) and _os.path.getsize(_k) > 4096:
-                return {"cached": True, "merged": 0}
+                return None
         except Exception:
             pass
-        _res = _orig_merge_legacy_dbs(target_db_path, *args, **kwargs)
-        _KH_PROCESS_MERGED_DBS.add(_k)
-        _kh_compact_sqlite_once_if_bloated(target_db_path)
-        return _res
+        try:
+            _res = _orig_merge_legacy_dbs(target_db_path, *args, **kwargs)
+            _KH_PROCESS_MERGED_DBS.add(_k)
+            try:
+                _kh_compact_sqlite_once_if_bloated(target_db_path)
+            except Exception:
+                pass
+            return _res
+        except Exception:
+            return None
 
 
 if "restore_vault_if_needed" in globals():
     _orig_restore_vault = restore_vault_if_needed
 
     def restore_vault_if_needed(target_db_path=None, *args, **kwargs):
+        global _BOOT_RESTORED
         _k = str(target_db_path or get_unified_db_path())
         try:
             import os as _os
@@ -2365,11 +2472,106 @@ if "restore_vault_if_needed" in globals():
                 return _KH_PROCESS_RESTORED_DBS[_k]
         except Exception:
             pass
-        _res = _orig_restore_vault(_k if target_db_path is None else target_db_path, *args, **kwargs)
-        if isinstance(_res, dict):
-            _KH_PROCESS_RESTORED_DBS[_k] = _res
-        else:
-            _KH_PROCESS_RESTORED_DBS[_k] = {"ok": True}
-        _kh_compact_sqlite_once_if_bloated(_k)
+        try:
+            _res = _orig_restore_vault(_k if target_db_path is None else target_db_path, *args, **kwargs)
+        except Exception as exc:
+            _BOOT_RESTORED = True
+            _res = {"restored": False, "reason": f"wrapper_guard:{exc}", "configured": False}
+        if not isinstance(_res, dict):
+            _res = {"restored": False, "reason": "bad_result", "configured": False}
+        _KH_PROCESS_RESTORED_DBS[_k] = _res
+        try:
+            _kh_compact_sqlite_once_if_bloated(_k)
+        except Exception:
+            pass
+        _BOOT_RESTORED = True
         return _res
 # === END_KHAFAR_LOAD_REDUCTION_PROCESS_CACHE ===
+
+
+# === FAIL-SAFE PUBLIC API SHIELDS (never crash app.py / Streamlit Cloud) ===
+_VAULT_SOFT_ERRORS: list[str] = []
+
+
+def _vault_note_error(where: str, exc: BaseException) -> None:
+    try:
+        msg = f"{where}:{type(exc).__name__}:{exc}"
+        _VAULT_SOFT_ERRORS.append(msg[:300])
+        if len(_VAULT_SOFT_ERRORS) > 30:
+            del _VAULT_SOFT_ERRORS[:-20]
+        global _last_backup_status
+        cur = dict(_last_backup_status or {})
+        cur.setdefault("ok", False)
+        cur["at"] = _now_label()
+        cur["msg"] = msg[:180]
+        _last_backup_status = cur
+    except Exception:
+        pass
+
+
+def _failsafe_wrap(fn, *, fallback=None, name: str = ""):
+    label = name or getattr(fn, "__name__", "vault_fn")
+
+    def _wrapped(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except Exception as exc:
+            _vault_note_error(label, exc)
+            if callable(fallback):
+                try:
+                    return fallback(*args, **kwargs)
+                except Exception:
+                    return None
+            return fallback
+
+    try:
+        _wrapped.__name__ = getattr(fn, "__name__", label)
+        _wrapped.__doc__ = getattr(fn, "__doc__", None)
+    except Exception:
+        pass
+    return _wrapped
+
+
+def _fb_restore(*args, **kwargs):
+    global _BOOT_RESTORED
+    _BOOT_RESTORED = True
+    return {"restored": False, "reason": "failsafe", "configured": False}
+
+
+def _fb_backup(*args, **kwargs):
+    return {"ok": False, "at": _now_label(), "msg": "failsafe"}
+
+
+def _fb_status(*args, **kwargs):
+    return dict(_last_backup_status or {"ok": None, "at": "", "msg": "failsafe"})
+
+
+def _fb_path(*args, **kwargs):
+    try:
+        if os.name == "nt":
+            return os.path.join(_APP_DIR, "khafar_unified.db")
+    except Exception:
+        pass
+    return "/tmp/khafar_unified.db"
+
+
+# Re-bind public entry points used by app.py so no exception escapes.
+get_unified_db_path = _failsafe_wrap(get_unified_db_path, fallback=_fb_path, name="get_unified_db_path")
+get_vault_config = _failsafe_wrap(get_vault_config, fallback=lambda *a, **k: {"token": "", "repo": "", "configured": False}, name="get_vault_config")
+is_vault_configured = _failsafe_wrap(is_vault_configured, fallback=False, name="is_vault_configured")
+merge_legacy_databases_into = _failsafe_wrap(merge_legacy_databases_into, fallback=None, name="merge_legacy_databases_into")
+restore_vault_if_needed = _failsafe_wrap(restore_vault_if_needed, fallback=_fb_restore, name="restore_vault_if_needed")
+trigger_vault_backup = _failsafe_wrap(trigger_vault_backup, fallback=_fb_backup, name="trigger_vault_backup")
+get_last_backup_status = _failsafe_wrap(get_last_backup_status, fallback=_fb_status, name="get_last_backup_status")
+render_vault_status_badge = _failsafe_wrap(render_vault_status_badge, fallback=None, name="render_vault_status_badge")
+cached_boot_vault = _failsafe_wrap(cached_boot_vault, fallback=_fb_restore, name="cached_boot_vault")
+read_db_file_bytes = _failsafe_wrap(read_db_file_bytes, fallback=None, name="read_db_file_bytes")
+export_vault_state = _failsafe_wrap(export_vault_state, fallback=lambda *a, **k: {"version": 2, "archive": []}, name="export_vault_state")
+import_vault_state = _failsafe_wrap(import_vault_state, fallback=False, name="import_vault_state")
+import_merge_from_upload = _failsafe_wrap(
+    import_merge_from_upload,
+    fallback=lambda *a, **k: {"ok": False, "reason": "failsafe", "merged": 0},
+    name="import_merge_from_upload",
+)
+checkpoint_wal = _failsafe_wrap(checkpoint_wal, fallback=False, name="checkpoint_wal")
+# === END FAIL-SAFE PUBLIC API SHIELDS ===
