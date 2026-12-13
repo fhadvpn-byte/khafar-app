@@ -1056,6 +1056,15 @@ def _dump_table(conn: sqlite3.Connection, table: str) -> list[dict]:
     return [dict(r) for r in conn.execute(f"SELECT * FROM {table}").fetchall()]
 
 
+def _export_device_shifts_without_signatures(conn: sqlite3.Connection) -> list[dict]:
+    """أسماء المناوبة تُزامن، وصورة توقيع الفرد تبقى على جهازه ولا تُرفع للخزنة."""
+    rows = _dump_table(conn, "device_shifts")
+    for row in rows:
+        if isinstance(row, dict):
+            row["duty_sig_b64"] = ""
+    return rows
+
+
 def _history_recovery_path() -> str:
     return os.path.join(_APP_DIR, _HISTORY_RECOVERY_FILE)
 
@@ -1164,7 +1173,7 @@ def export_vault_state(db_path: str | None = None) -> dict:
             "exported_at": _now_label(),
             "archive": archive,
             "shift_settings": _dump_table(conn, "shift_settings"),
-            "device_shifts": _dump_table(conn, "device_shifts"),
+            "device_shifts": _export_device_shifts_without_signatures(conn),
             "manager_settings": _dump_table(conn, "manager_settings"),
             "khafar_visits": _dump_table(conn, "khafar_visits"),
             "khafar_doc_events": _dump_table(conn, "khafar_doc_events"),
@@ -1266,6 +1275,7 @@ def _merge_device_shifts(conn: sqlite3.Connection, rows: list[dict]) -> None:
             continue
         cur_ex = conn.execute("SELECT * FROM device_shifts WHERE device_hash=?", (dh,))
         cur = cur_ex.fetchone()
+        data.pop("duty_sig_b64", None)
         if cur is None:
             cols = list(data.keys())
             conn.execute(
@@ -1276,10 +1286,8 @@ def _merge_device_shifts(conn: sqlite3.Connection, rows: list[dict]) -> None:
         colnames = [d[0] for d in (cur_ex.description or [])]
         local = dict(zip(colnames, cur))
         better = _pick_better_settings_row(local, data) or data
-        # Prefer longer duty signature / GPS explicitly.
-        if _truthy_len(data.get("duty_sig_b64")) > _truthy_len(local.get("duty_sig_b64")):
-            better = dict(better)
-            better["duty_sig_b64"] = data.get("duty_sig_b64")
+        better = dict(better)
+        better.pop("duty_sig_b64", None)
         if _truthy_len(data.get("default_gps")) > _truthy_len(local.get("default_gps")):
             better = dict(better)
             better["default_gps"] = data.get("default_gps")
