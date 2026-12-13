@@ -13801,10 +13801,6 @@ elif st.session_state.nav_tab == "الإحصائيات":
     all_archived = search_records_db("", DEVICE_HASH, all_devices=True)
     try:
         khafar_stats.configure(DB_PATH)
-        try:
-            khafar_cloud_vault.render_vault_status_badge(key_prefix="stats_vault")
-        except Exception:
-            pass
         khafar_stats.render_stats_dashboard(
             archive_records=all_archived,
             current_officer_name=unit_display,
