@@ -23,7 +23,9 @@ except Exception:
 KSA_TZ = timezone(timedelta(hours=3))
 _APP_DIR = os.path.dirname(os.path.abspath(__file__))
 _VAULT_FILE = "khafar_vault_state.json"
+_HISTORY_RECOVERY_FILE = "vault_history_recovery.json.gz"
 _VISIT_BACKUP_MIN_SECONDS = 600
+_HISTORY_RECOVERY_APPLIED = False
 
 _backup_lock = threading.RLock()
 _wake_event = threading.Event()
@@ -654,6 +656,254 @@ def _dump_table(conn: sqlite3.Connection, table: str) -> list[dict]:
     return [dict(r) for r in conn.execute(f"SELECT * FROM {table}").fetchall()]
 
 
+def _history_recovery_path() -> str:
+    return os.path.join(_APP_DIR, _HISTORY_RECOVERY_FILE)
+
+
+def load_history_recovery_payload() -> dict | None:
+    """Load the gzipped archive recovered from khafar-data-vault git history."""
+    path = _history_recovery_path()
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        return None
+    try:
+        raw = gzip.decompress(open(path, "rb").read())
+        data = json.loads(raw.decode("utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def apply_history_recovery_seed(db_path: str | None = None, *, force: bool = False) -> dict:
+    """Union-merge historically recovered records into the live DB (never shrinks)."""
+    global _HISTORY_RECOVERY_APPLIED
+    path = str(db_path or get_unified_db_path())
+    out = {"ok": False, "merged": 0, "reason": "", "docs": []}
+    if _HISTORY_RECOVERY_APPLIED and not force:
+        out["reason"] = "already_applied"
+        return out
+    payload = load_history_recovery_payload()
+    if not payload:
+        out["reason"] = "no_seed"
+        _HISTORY_RECOVERY_APPLIED = True
+        return out
+    arch = payload.get("archive") or []
+    if not isinstance(arch, list) or not arch:
+        out["reason"] = "empty_seed"
+        _HISTORY_RECOVERY_APPLIED = True
+        return out
+    before = 0
+    conn = None
+    try:
+        conn = db_connect(path)
+        _ensure_core_tables(conn)
+        before = int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    ok = import_vault_state({"archive": arch}, path, replace_if_remote_ahead=False)
+    after = before
+    conn2 = None
+    try:
+        conn2 = db_connect(path)
+        after = int(conn2.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
+    finally:
+        if conn2 is not None:
+            try:
+                conn2.close()
+            except Exception:
+                pass
+    docs = []
+    for row in arch:
+        if isinstance(row, dict):
+            doc = str(row.get("doc_no") or "").strip()
+            if doc:
+                docs.append(doc)
+    out.update(
+        {
+            "ok": bool(ok),
+            "merged": max(0, after - before),
+            "before": before,
+            "after": after,
+            "seed_rows": len(arch),
+            "docs": docs,
+            "reason": "merged" if ok else "import_failed",
+        }
+    )
+    if ok:
+        _HISTORY_RECOVERY_APPLIED = True
+        checkpoint_wal(path)
+    return out
+
+
+def read_db_file_bytes(db_path: str | None = None) -> bytes | None:
+    """Checkpoint WAL then return a consistent snapshot of the SQLite file."""
+    path = str(db_path or get_unified_db_path())
+    if not path or not os.path.exists(path):
+        return None
+    checkpoint_wal(path)
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+        return data if data else None
+    except Exception:
+        return None
+
+
+def _parse_html_record(html_text: str, filename: str = "") -> dict:
+    """Build a minimal archive row from a saved A4/HTML export."""
+    import re
+
+    text = str(html_text or "")
+    doc = ""
+    vh = ""
+    m = re.search(r"DOC:([^|<\s\"']+)", text, re.I)
+    if m:
+        doc = m.group(1).strip()
+    if not doc:
+        m = re.search(
+            r"(?:رقم\s*(?:المعاملة|المحضر|الوثيقة)|doc[_ ]?no)\s*[:：]?\s*([^\s<]{3,80})",
+            text,
+            re.I,
+        )
+        if m:
+            doc = re.sub(r"<[^>]+>", "", m.group(1)).strip()
+    m = re.search(r"(KHF-[0-9A-F]{10,})", text, re.I)
+    if m:
+        vh = m.group(1).upper()
+    if not vh:
+        m = re.search(r"SEAL:([0-9A-Za-z\-]+)", text)
+        if m:
+            vh = m.group(1).strip()
+    if not doc:
+        stem = os.path.splitext(os.path.basename(filename or "import"))[0]
+        doc = stem or f"HTML-{datetime.now(KSA_TZ).strftime('%y%m%d-%H%M%S')}"
+    if not vh:
+        vh = "KHF-" + hashlib.sha256((doc + "|" + text[:2000]).encode("utf-8")).hexdigest()[:16].upper()
+    return {
+        "doc_no": doc,
+        "form_id": "html_import",
+        "form_title": "استيراد HTML",
+        "category": "مستورد",
+        "party_name": "",
+        "party_id": "",
+        "plate_no": "",
+        "gps_coords": "",
+        "created_at": _now_label(),
+        "fields_json": "{}",
+        "legal_text": "",
+        "verify_hash": vh,
+        "archived_html": text,
+        "signatures_json": "{}",
+        "device_hash": "html-import",
+    }
+
+
+def import_merge_from_upload(file_name: str, file_bytes: bytes, db_path: str | None = None) -> dict:
+    """Smart-merge records from a .db / .html / vault .json upload without dropping locals."""
+    path = str(db_path or get_unified_db_path())
+    name = str(file_name or "").lower()
+    raw = bytes(file_bytes or b"")
+    out: dict[str, Any] = {"ok": False, "merged": 0, "reason": "", "source": name}
+    if not raw:
+        out["reason"] = "empty_file"
+        return out
+    before = 0
+    conn = None
+    try:
+        conn = db_connect(path)
+        _ensure_core_tables(conn)
+        before = int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    payload: dict | None = None
+    if name.endswith(".html") or name.endswith(".htm") or raw.lstrip()[:15].lower().startswith(b"<!doctype") or raw.lstrip()[:6].lower().startswith(b"<html"):
+        try:
+            html_txt = raw.decode("utf-8")
+        except Exception:
+            html_txt = raw.decode("utf-8", errors="replace")
+        payload = {"archive": [_parse_html_record(html_txt, file_name)]}
+        out["source"] = "html"
+    elif name.endswith(".json") or raw.lstrip()[:1] == b"{":
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            if isinstance(data, dict) and data.get("gz"):
+                data = json.loads(gzip.decompress(base64.b64decode(str(data["gz"])) ).decode("utf-8"))
+            if isinstance(data, dict):
+                payload = data
+                out["source"] = "json"
+        except Exception as exc:
+            out["reason"] = f"json_decode:{exc}"
+            return out
+    else:
+        # Treat as SQLite DB (or .db upload).
+        fd, tmp = tempfile.mkstemp(prefix="khafar_import_", suffix=".db")
+        os.close(fd)
+        try:
+            with open(tmp, "wb") as fh:
+                fh.write(raw)
+            checkpoint_wal(tmp)
+            # Validate SQLite header
+            with open(tmp, "rb") as fh:
+                hdr = fh.read(16)
+            if not hdr.startswith(b"SQLite format 3"):
+                out["reason"] = "not_sqlite"
+                return out
+            payload = export_vault_state(tmp)
+            out["source"] = "db"
+        except Exception as exc:
+            out["reason"] = f"db_read:{exc}"
+            return out
+        finally:
+            for side in (tmp, tmp + "-wal", tmp + "-shm"):
+                try:
+                    if os.path.exists(side):
+                        os.remove(side)
+                except Exception:
+                    pass
+
+    if not payload:
+        out["reason"] = "unsupported"
+        return out
+    ok = import_vault_state(payload, path, replace_if_remote_ahead=False)
+    after = before
+    conn2 = None
+    try:
+        conn2 = db_connect(path)
+        after = int(conn2.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
+    finally:
+        if conn2 is not None:
+            try:
+                conn2.close()
+            except Exception:
+                pass
+    out.update(
+        {
+            "ok": bool(ok),
+            "merged": max(0, after - before),
+            "before": before,
+            "after": after,
+            "reason": "merged" if ok else "import_failed",
+        }
+    )
+    if ok:
+        checkpoint_wal(path)
+        # Push union to cloud when credentials exist so recovery sticks.
+        try:
+            if is_vault_configured():
+                trigger_vault_backup(immediate=True, wait_seconds=60.0)
+        except Exception:
+            pass
+    return out
+
+
 def export_vault_state(db_path: str | None = None) -> dict:
     path = str(db_path or get_unified_db_path())
     # Ensure committed WAL frames are visible and durable before dumping rows.
@@ -1001,10 +1251,20 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
         _LAST_RESTORE_TRY_TS = time.time()
         merge_legacy_databases_into(path)
         checkpoint_wal(path)
+        # Re-inject records recovered from vault git history (doc_no / verify_hash union).
+        hist = apply_history_recovery_seed(path)
+        result["history_recovery"] = hist
         cfg = get_vault_config()
         result["configured"] = bool(cfg.get("configured"))
         if not cfg.get("configured"):
-            result["reason"] = "unconfigured"
+            # Even without cloud creds, local history seed still applies.
+            if hist.get("ok"):
+                result["restored"] = True
+                result["reason"] = "history_seed_only"
+                result["local_after"] = hist.get("after") or 0
+                _BOOT_RESTORED = True
+            else:
+                result["reason"] = "unconfigured"
             return result
 
         local_before = 0
@@ -1074,6 +1334,14 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
         _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn, remote_n, local_before)
         result["local_after"] = rn
         result["reason"] = "merged"
+        # If history seed brought rows the cloud lacked, push the union immediately.
+        hist_info = result.get("history_recovery") or {}
+        if hist_info.get("ok") and int(hist_info.get("seed_rows") or 0) > 0:
+            try:
+                up = _run_backup(cfg, force_upload=True)
+                result["history_upload"] = up
+            except Exception as exc:  # noqa: BLE001
+                result["history_upload"] = {"ok": False, "msg": str(exc)}
         _last_backup_status = {
             "ok": True,
             "at": _now_label(),
@@ -1358,6 +1626,49 @@ def render_vault_status_badge(*, key_prefix: str = "vault") -> None:
                 st.caption(" | ".join(bits))
     else:
         st.markdown("<div style=\"background:#13382B;border:1.5px solid #D4AF37;border-radius:12px;padding:10px 12px;margin:8px 0;color:#FEF3C7;font-weight:700;direction:rtl;text-align:right;\">\U0001f510 \u0644\u062a\u0641\u0639\u064a\u0644 \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u062f\u0627\u0626\u0645 \u0623\u0636\u0641 GITHUB_VAULT_TOKEN \u0648 GITHUB_VAULT_REPO \u0641\u064a Streamlit Secrets</div>", unsafe_allow_html=True)
+
+    # Local full-DB export / smart import (available with or without cloud vault).
+    st.markdown(
+        "<div style=\"margin:6px 0 2px;color:#064e3b;font-weight:800;direction:rtl;text-align:right;\">\u0646\u0633\u062e\u0629 \u0645\u062d\u0644\u064a\u0629 \u0648\u062f\u0645\u062c \u0633\u062c\u0644\u0627\u062a</div>",
+        unsafe_allow_html=True,
+    )
+    d1, d2 = st.columns([1, 1])
+    with d1:
+        db_bytes = None
+        try:
+            db_bytes = read_db_file_bytes()
+        except Exception:
+            db_bytes = None
+        stamp = datetime.now(KSA_TZ).strftime("%Y%m%d-%H%M%S")
+        st.download_button(
+            label="\U0001f4e5 \u062a\u0646\u0632\u064a\u0644 \u0646\u0633\u062e\u0629 \u0643\u0627\u0645\u0644\u0629 \u0645\u0646 \u0642\u0627\u0639\u062f\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a (.db) \u0639\u0644\u0649 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631",
+            data=db_bytes or b"",
+            file_name=f"khafar_unified_{stamp}.db",
+            mime="application/x-sqlite3",
+            use_container_width=True,
+            key=f"{key_prefix}_dl_db",
+            disabled=not bool(db_bytes),
+        )
+    with d2:
+        up = st.file_uploader(
+            "\U0001f4e4 \u0627\u0633\u062a\u064a\u0631\u0627\u062f \u0648\u062f\u0645\u062c \u0633\u062c\u0644\u0627\u062a \u0645\u0646 \u0645\u0644\u0641 (.db \u0623\u0648 .html)",
+            type=["db", "sqlite", "sqlite3", "html", "htm", "json"],
+            key=f"{key_prefix}_up_merge",
+        )
+        if up is not None and st.button(
+            "\U0001f4e4 \u0627\u0633\u062a\u064a\u0631\u0627\u062f \u0648\u062f\u0645\u062c \u0633\u062c\u0644\u0627\u062a \u0645\u0646 \u0645\u0644\u0641 (.db \u0623\u0648 .html)",
+            use_container_width=True,
+            key=f"{key_prefix}_do_merge",
+        ):
+            result = import_merge_from_upload(getattr(up, "name", "upload"), up.getvalue())
+            if result.get("ok"):
+                st.success(
+                    f"\u062a\u0645 \u0627\u0644\u062f\u0645\u062c: +{result.get('merged', 0)} "
+                    f"(\u0642\u0628\u0644 {result.get('before')} \u2192 \u0628\u0639\u062f {result.get('after')})"
+                )
+                st.rerun()
+            else:
+                st.error(f"\u0641\u0634\u0644 \u0627\u0644\u0627\u0633\u062a\u064a\u0631\u0627\u062f: {result.get('reason')}")
 
 
 def cached_boot_vault(db_path: str | None = None) -> dict:
