@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import gc
 import gzip
 import hashlib
 import json
@@ -28,8 +29,27 @@ _CHUNK_DIR = "vault_chunks"
 _CHUNK_MAX = 614400  # 600 KiB — Git Contents PUT is unsafe for large payloads
 _HISTORY_RECOVERY_FILE = "vault_history_recovery.json.gz"
 _VISIT_BACKUP_MIN_SECONDS = 600
+_NET_TIMEOUT = 12.0  # keep Streamlit Cloud restore/upload under memory+time budget
 _HISTORY_RECOVERY_APPLIED = False
 _LAST_MANIFEST: dict[str, Any] | None = None
+
+
+def _gc_now() -> None:
+    try:
+        gc.collect()
+    except Exception:
+        pass
+
+
+def _unlink_quiet(*paths: str) -> None:
+    for p in paths:
+        if not p:
+            continue
+        try:
+            if os.path.exists(p):
+                os.remove(p)
+        except Exception:
+            pass
 
 _backup_lock = threading.RLock()
 _wake_event = threading.Event()
@@ -782,6 +802,12 @@ def apply_history_recovery_seed(db_path: str | None = None, *, force: bool = Fal
     if ok:
         _HISTORY_RECOVERY_APPLIED = True
         checkpoint_wal(path)
+    try:
+        del payload
+        del arch
+    except Exception:
+        pass
+    _gc_now()
     return out
 
 
@@ -1032,7 +1058,7 @@ def _github_api(
     token: str,
     body: dict | None = None,
     *,
-    timeout: float = 90.0,
+    timeout: float = _NET_TIMEOUT,
 ) -> tuple[int, Any]:
     data = None
     headers = {
@@ -1046,7 +1072,7 @@ def _github_api(
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=float(timeout or 90.0)) as resp:
+        with urllib.request.urlopen(req, timeout=float(timeout or _NET_TIMEOUT)) as resp:
             raw = resp.read().decode("utf-8")
             return int(resp.status), (json.loads(raw) if raw else {})
     except urllib.error.HTTPError as exc:
@@ -1135,19 +1161,43 @@ def _fetch_blob_bytes(cfg: dict, blob_sha: str) -> tuple[bytes | None, str]:
         "GET",
         f"https://api.github.com/repos/{repo}/git/blobs/{blob_sha}",
         token,
-        timeout=35.0,
+        timeout=_NET_TIMEOUT,
     )
     if bc != 200 or not isinstance(bp, dict):
         msg = (bp or {}).get("message") if isinstance(bp, dict) else f"HTTP {bc}"
         return None, f"Blob HTTP {bc}: {msg}"
     raw = _decode_blob_payload(bp)
+    # Drop API payload ASAP — base64 content doubles RAM while both live.
+    try:
+        if isinstance(bp, dict):
+            bp.pop("content", None)
+    except Exception:
+        pass
+    del bp
     if raw is None:
         return None, "empty_blob"
     return raw, ""
 
 
+def _fetch_blob_to_file(cfg: dict, blob_sha: str, out_path: str, *, append: bool = False) -> tuple[int, str]:
+    """Decode one Git blob and write/append bytes to disk. Returns (bytes_written, err)."""
+    raw, err = _fetch_blob_bytes(cfg, blob_sha)
+    if err or raw is None:
+        return 0, err or "empty_blob"
+    try:
+        with open(out_path, "ab" if append else "wb") as fh:
+            fh.write(raw)
+        n = len(raw)
+    except Exception as exc:
+        return 0, f"write:{exc}"
+    finally:
+        del raw
+        _gc_now()
+    return n, ""
+
+
 def _find_tree_entry_sha(cfg: dict, path: str, tree_sha: str | None = None) -> tuple[str | None, str]:
-    """Locate a path in the git tree (recursive) and return its blob sha."""
+    """Locate a path in the *latest* git tree tip only (no commit-history walk)."""
     repo = cfg["repo"]
     token = cfg["token"]
     tsha = tree_sha
@@ -1159,28 +1209,41 @@ def _find_tree_entry_sha(cfg: dict, path: str, tree_sha: str | None = None) -> t
         "GET",
         f"https://api.github.com/repos/{repo}/git/trees/{tsha}?recursive=1",
         token,
-        timeout=90.0,
+        timeout=_NET_TIMEOUT,
     )
     if code != 200 or not isinstance(tree, dict):
         return None, f"tree HTTP {code}"
     want = str(path).lstrip("/")
+    found = None
     for ent in tree.get("tree") or []:
         if isinstance(ent, dict) and str(ent.get("path") or "") == want and ent.get("type") == "blob":
-            return (str(ent.get("sha") or "") or None), ""
-    return None, ""
+            found = (str(ent.get("sha") or "") or None)
+            break
+    # Free recursive tree payload before returning.
+    try:
+        if isinstance(tree, dict):
+            tree.pop("tree", None)
+    except Exception:
+        pass
+    del tree
+    _gc_now()
+    return found, ""
 
 
 def _create_blob(cfg: dict, raw: bytes) -> tuple[str | None, str]:
     repo = cfg["repo"]
     token = cfg["token"]
-    body = {"content": base64.b64encode(raw).decode("ascii"), "encoding": "base64"}
+    b64 = base64.b64encode(raw).decode("ascii")
+    body = {"content": b64, "encoding": "base64"}
+    del b64
     code, payload = _github_api(
         "POST",
         f"https://api.github.com/repos/{repo}/git/blobs",
         token,
         body,
-        timeout=120.0,
+        timeout=_NET_TIMEOUT,
     )
+    del body
     if code not in (200, 201) or not isinstance(payload, dict):
         msg = (payload or {}).get("message") if isinstance(payload, dict) else f"HTTP {code}"
         return None, f"blob create {code}: {msg}"
@@ -1197,33 +1260,90 @@ def _chunk_bytes(data: bytes, chunk_max: int = _CHUNK_MAX) -> list[bytes]:
     return [data[i : i + size] for i in range(0, len(data), size)]
 
 
+def _sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while True:
+            buf = fh.read(1024 * 1024)
+            if not buf:
+                break
+            h.update(buf)
+    return h.hexdigest()
+
+
+def _gzip_file_to_path(src_path: str, gz_path: str, *, compresslevel: int = 9) -> int:
+    """Stream-gzip src_path → gz_path. Returns gzip size."""
+    with open(src_path, "rb") as src, gzip.open(gz_path, "wb", compresslevel=compresslevel) as dst:
+        while True:
+            buf = src.read(1024 * 1024)
+            if not buf:
+                break
+            dst.write(buf)
+    return int(os.path.getsize(gz_path))
+
+
 def _gzip_chunk_payload(raw_bytes: bytes) -> tuple[list[bytes], dict[str, Any]]:
-    """gzip(level=9) then split into ≤614400-byte parts. Returns (chunks, meta)."""
-    gz = gzip.compress(raw_bytes, compresslevel=9)
-    digest = hashlib.sha256(raw_bytes).hexdigest()
-    parts = _chunk_bytes(gz, _CHUNK_MAX)
-    meta = {
-        "chunk_count": len(parts),
-        "total_size": len(raw_bytes),
-        "gzip_size": len(gz),
-        "sha256": digest,
-        "encoding": "gzip",
-        "compresslevel": 9,
-        "chunk_max": _CHUNK_MAX,
-    }
-    return parts, meta
+    """gzip(level=9) then split into ≤614400-byte parts via tempfile (test/compat helper)."""
+    fd_raw, raw_path = tempfile.mkstemp(prefix="khafar_vault_raw_")
+    fd_gz, gz_path = tempfile.mkstemp(prefix="khafar_vault_gz_")
+    os.close(fd_raw)
+    os.close(fd_gz)
+    parts: list[bytes] = []
+    try:
+        with open(raw_path, "wb") as fh:
+            fh.write(raw_bytes)
+        digest = _sha256_file(raw_path)
+        gz_size = _gzip_file_to_path(raw_path, gz_path, compresslevel=9)
+        with open(gz_path, "rb") as fh:
+            while True:
+                part = fh.read(_CHUNK_MAX)
+                if not part:
+                    break
+                parts.append(part)
+        meta = {
+            "chunk_count": len(parts),
+            "total_size": len(raw_bytes),
+            "gzip_size": gz_size,
+            "sha256": digest,
+            "encoding": "gzip",
+            "compresslevel": 9,
+            "chunk_max": _CHUNK_MAX,
+        }
+        return parts, meta
+    finally:
+        _unlink_quiet(raw_path, gz_path)
+        _gc_now()
 
 
 def _reassemble_gzip_chunks(parts: list[bytes], expected_sha256: str) -> tuple[bytes | None, str]:
-    gz = b"".join(parts)
+    """Compat helper for tests — prefer disk path APIs in production restore."""
+    fd, gz_path = tempfile.mkstemp(prefix="khafar_vault_reasm_")
+    os.close(fd)
     try:
-        raw = gzip.decompress(gz)
+        with open(gz_path, "wb") as fh:
+            for part in parts:
+                fh.write(part)
+        fd2, raw_path = tempfile.mkstemp(prefix="khafar_vault_raw_out_")
+        os.close(fd2)
+        try:
+            with gzip.open(gz_path, "rb") as src, open(raw_path, "wb") as dst:
+                while True:
+                    buf = src.read(1024 * 1024)
+                    if not buf:
+                        break
+                    dst.write(buf)
+            got = _sha256_file(raw_path)
+            if expected_sha256 and got != str(expected_sha256).lower() and got != str(expected_sha256):
+                return None, f"sha256_mismatch:{got}"
+            with open(raw_path, "rb") as fh:
+                return fh.read(), ""
+        finally:
+            _unlink_quiet(raw_path)
     except Exception as exc:
         return None, f"gunzip:{exc}"
-    got = hashlib.sha256(raw).hexdigest()
-    if expected_sha256 and got != str(expected_sha256).lower() and got != str(expected_sha256):
-        return None, f"sha256_mismatch:{got}"
-    return raw, ""
+    finally:
+        _unlink_quiet(gz_path)
+        _gc_now()
 
 
 def _decode_vault_payload_bytes(raw: bytes) -> dict | None:
@@ -1263,8 +1383,23 @@ def _fetch_manifest(cfg: dict, tree_sha: str | None = None) -> tuple[dict | None
     return man, sha, ""
 
 
+def _state_from_sqlite_db_path(db_path: str) -> tuple[dict | None, str]:
+    """Export vault state from a SQLite file on disk (no second in-memory .db copy)."""
+    try:
+        if not db_path or not os.path.exists(db_path):
+            return None, "missing_db"
+        with open(db_path, "rb") as fh:
+            head = fh.read(16)
+        if not head.startswith(b"SQLite format 3"):
+            return None, "not_sqlite"
+        checkpoint_wal(db_path)
+        return export_vault_state(db_path), ""
+    except Exception as exc:
+        return None, f"sqlite_export:{exc}"
+
+
 def _state_from_sqlite_db_bytes(db_bytes: bytes) -> tuple[dict | None, str]:
-    """Import a raw SQLite .db snapshot into an in-memory vault state dict."""
+    """Compat: write bytes to tempfile then export (prefer path-based restore)."""
     raw = bytes(db_bytes or b"")
     if not raw.startswith(b"SQLite format 3"):
         return None, "not_sqlite"
@@ -1273,59 +1408,100 @@ def _state_from_sqlite_db_bytes(db_bytes: bytes) -> tuple[dict | None, str]:
     try:
         with open(tmp, "wb") as fh:
             fh.write(raw)
-        checkpoint_wal(tmp)
-        return export_vault_state(tmp), ""
+        del raw
+        _gc_now()
+        return _state_from_sqlite_db_path(tmp)
     except Exception as exc:
         return None, f"sqlite_export:{exc}"
     finally:
-        for side in (tmp, tmp + "-wal", tmp + "-shm"):
-            try:
-                if os.path.exists(side):
-                    os.remove(side)
-            except Exception:
-                pass
+        _unlink_quiet(tmp, tmp + "-wal", tmp + "-shm")
+        _gc_now()
 
 
 def _fetch_chunked_vault(cfg: dict, manifest: dict, tree_sha: str | None = None) -> tuple[dict | None, str]:
-    """Assemble gzip chunks listed in vault_manifest.json via Blobs API."""
+    """Assemble latest gzip chunks via Blobs → tempfile (no multi-copy RAM stacks)."""
     chunks_meta = manifest.get("chunks") or []
     n = int(manifest.get("chunk_count") or len(chunks_meta) or 0)
     if n <= 0:
         return None, "manifest_empty_chunks"
-    parts: list[bytes] = []
-    for i in range(n):
-        ent = chunks_meta[i] if i < len(chunks_meta) and isinstance(chunks_meta[i], dict) else {}
-        blob_sha = str(ent.get("sha") or "")
-        path = str(ent.get("path") or f"{_CHUNK_DIR}/part_{i:04d}.bin")
-        if not blob_sha:
-            blob_sha, ferr = _find_tree_entry_sha(cfg, path, tree_sha)
-            if ferr or not blob_sha:
-                return None, f"chunk_{i}_missing:{ferr}"
-        raw, berr = _fetch_blob_bytes(cfg, blob_sha)
-        if berr or raw is None:
-            return None, f"chunk_{i}:{berr}"
-        parts.append(raw)
-    raw_payload, rerr = _reassemble_gzip_chunks(parts, str(manifest.get("sha256") or ""))
-    if rerr or raw_payload is None:
-        return None, rerr or "reassemble_failed"
 
-    payload_kind = str(manifest.get("payload_kind") or "").strip().lower()
-    if payload_kind in ("sqlite_db", "db", "sqlite") or raw_payload.startswith(b"SQLite format 3"):
-        data, derr = _state_from_sqlite_db_bytes(raw_payload)
-        if derr or not isinstance(data, dict):
-            return None, derr or "sqlite_state_failed"
-        return data, ""
+    tmp_dir = tempfile.mkdtemp(prefix="khafar_vault_fetch_")
+    gz_path = os.path.join(tmp_dir, "payload.gz")
+    raw_path = os.path.join(tmp_dir, "payload.bin")
+    db_tmp = os.path.join(tmp_dir, "payload.db")
 
-    data = _decode_vault_payload_bytes(raw_payload)
-    if not isinstance(data, dict):
-        # Payload is plain UTF-8 JSON of the vault state (not the legacy gz wrapper).
+    try:
+        # Append each chunk to a single gzip file on disk — never keep parts[] in RAM.
+        for i in range(n):
+            ent = chunks_meta[i] if i < len(chunks_meta) and isinstance(chunks_meta[i], dict) else {}
+            blob_sha = str(ent.get("sha") or "")
+            path = str(ent.get("path") or f"{_CHUNK_DIR}/part_{i:04d}.bin")
+            if not blob_sha:
+                blob_sha, ferr = _find_tree_entry_sha(cfg, path, tree_sha)
+                if ferr or not blob_sha:
+                    return None, f"chunk_{i}_missing:{ferr}"
+            written, berr = _fetch_blob_to_file(cfg, blob_sha, gz_path, append=(i > 0))
+            if berr or written <= 0:
+                return None, f"chunk_{i}:{berr or 'empty'}"
+
         try:
-            data = json.loads(raw_payload.decode("utf-8"))
+            with gzip.open(gz_path, "rb") as src, open(raw_path, "wb") as dst:
+                while True:
+                    buf = src.read(1024 * 1024)
+                    if not buf:
+                        break
+                    dst.write(buf)
         except Exception as exc:
-            return None, f"state_json:{exc}"
-    if not isinstance(data, dict):
-        return None, "state_not_object"
-    return data, ""
+            return None, f"gunzip:{exc}"
+        _unlink_quiet(gz_path)
+        _gc_now()
+
+        expect = str(manifest.get("sha256") or "")
+        if expect:
+            got = _sha256_file(raw_path)
+            if got != expect.lower() and got != expect:
+                return None, f"sha256_mismatch:{got}"
+
+        payload_kind = str(manifest.get("payload_kind") or "").strip().lower()
+        with open(raw_path, "rb") as fh:
+            head = fh.read(16)
+
+        if payload_kind in ("sqlite_db", "db", "sqlite") or head.startswith(b"SQLite format 3"):
+            os.replace(raw_path, db_tmp)
+            data, derr = _state_from_sqlite_db_path(db_tmp)
+            if derr or not isinstance(data, dict):
+                return None, derr or "sqlite_state_failed"
+            return data, ""
+
+        # JSON vault state — load once from disk.
+        with open(raw_path, "rb") as fh:
+            raw_payload = fh.read()
+        _unlink_quiet(raw_path)
+        _gc_now()
+
+        data = _decode_vault_payload_bytes(raw_payload)
+        if not isinstance(data, dict):
+            try:
+                data = json.loads(raw_payload.decode("utf-8"))
+            except Exception as exc:
+                del raw_payload
+                _gc_now()
+                return None, f"state_json:{exc}"
+        del raw_payload
+        _gc_now()
+        if not isinstance(data, dict):
+            return None, "state_not_object"
+        return data, ""
+    except Exception as exc:
+        return None, f"chunk_fetch:{exc}"
+    finally:
+        try:
+            import shutil
+
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        except Exception:
+            pass
+        _gc_now()
 
 
 def _fetch_legacy_vault_file(cfg: dict, tree_sha: str | None = None) -> tuple[dict | None, str | None, str]:
@@ -1438,16 +1614,17 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
                 checkpoint_wal(path)
             except Exception:
                 pass
-            # Re-inject records recovered from vault git history (doc_no / verify_hash union).
-            try:
-                hist = apply_history_recovery_seed(path)
-            except Exception as exc:
-                hist = {"ok": False, "reason": f"history_error:{exc}"}
-            result["history_recovery"] = hist
             cfg = get_vault_config()
             result["configured"] = bool(cfg.get("configured"))
+
+            # Local one-shot seed only when cloud is unavailable — never walk remote git history.
+            hist: dict[str, Any] = {"ok": False, "reason": "skipped_cloud"}
             if not cfg.get("configured"):
-                # Even without cloud creds, local history seed still applies.
+                try:
+                    hist = apply_history_recovery_seed(path)
+                except Exception as exc:
+                    hist = {"ok": False, "reason": f"history_error:{exc}"}
+                result["history_recovery"] = hist
                 if hist.get("ok"):
                     result["restored"] = True
                     result["reason"] = "history_seed_only"
@@ -1455,7 +1632,9 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
                 else:
                     result["reason"] = "unconfigured"
                 _BOOT_RESTORED = True
+                _gc_now()
                 return result
+            result["history_recovery"] = hist
 
             local_before = 0
             try:
@@ -1467,6 +1646,7 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
                 local_before = 0
             result["local_before"] = local_before
 
+            data = None
             try:
                 data, _sha = _fetch_vault_file(cfg)
             except Exception as exc:
@@ -1475,53 +1655,38 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
             if _FETCH_ERR:
                 _last_backup_status = {"ok": False, "at": _now_label(), "msg": _FETCH_ERR}
                 result["reason"] = _FETCH_ERR
-                # Critical: mark boot restored so saves never re-block on a broken cloud fetch.
                 _BOOT_RESTORED = True
+                _gc_now()
                 return result
             if not data:
                 result["reason"] = "empty_remote"
                 _BOOT_RESTORED = True
+                _gc_now()
                 return result
 
             remote_n = _vault_records_count(data)
             result["remote_count"] = remote_n
 
-            # Always pull cloud into a temp file first, then smart-merge into target.
-            tmp_path = None
+            # Single-pass smart merge into the live DB — no temp-DB re-export (saves a full RAM copy).
             try:
-                fd, tmp_path = tempfile.mkstemp(prefix="khafar_vault_restore_", suffix=".db")
-                os.close(fd)
+                ok = import_vault_state(
+                    data,
+                    path,
+                    replace_if_remote_ahead=(remote_n >= local_before),
+                )
+            finally:
                 try:
-                    os.remove(tmp_path)
+                    del data
                 except Exception:
                     pass
-                ok_tmp = import_vault_state(data, tmp_path, replace_if_remote_ahead=True)
-                if not ok_tmp:
-                    # Fallback: merge payload directly into the live DB.
-                    ok = import_vault_state(data, path, replace_if_remote_ahead=True)
-                else:
-                    # Merge temp DB tables into the live path via payload re-export semantics.
-                    tmp_state = export_vault_state(tmp_path)
-                    # Prefer the richer of local vs remote counts without discarding either side.
-                    if remote_n >= local_before:
-                        ok = import_vault_state(tmp_state, path, replace_if_remote_ahead=True)
-                    else:
-                        # Cloud older/smaller: still union-merge so local extras survive and
-                        # any cloud-only rows (by doc_no/hash) are recovered.
-                        ok = import_vault_state(tmp_state, path, replace_if_remote_ahead=False)
-                result["restored"] = bool(ok)
-                if not ok:
-                    result["reason"] = "import_failed"
-                    _BOOT_RESTORED = True
-                    return result
-            finally:
-                if tmp_path:
-                    for side in (tmp_path, tmp_path + "-wal", tmp_path + "-shm"):
-                        try:
-                            if os.path.exists(side):
-                                os.remove(side)
-                        except Exception:
-                            pass
+                _gc_now()
+
+            result["restored"] = bool(ok)
+            if not ok:
+                result["reason"] = "import_failed"
+                _BOOT_RESTORED = True
+                _gc_now()
+                return result
 
             try:
                 checkpoint_wal(path)
@@ -1537,15 +1702,6 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
             except Exception:
                 result["local_after"] = local_before
             result["reason"] = "merged"
-            # If history seed brought rows the cloud lacked, queue background upload —
-            # never block boot/save on a synchronous re-upload here.
-            hist_info = result.get("history_recovery") or {}
-            if hist_info.get("ok") and int(hist_info.get("seed_rows") or 0) > 0:
-                try:
-                    trigger_vault_backup(immediate=False)
-                    result["history_upload"] = {"ok": None, "msg": "queued"}
-                except Exception as exc:  # noqa: BLE001
-                    result["history_upload"] = {"ok": False, "msg": str(exc)}
             try:
                 _last_backup_status = {
                     "ok": True,
@@ -1559,6 +1715,7 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
                 }
             except Exception:
                 pass
+            _gc_now()
             return result
     except Exception as exc:
         _BOOT_RESTORED = True
@@ -1567,6 +1724,7 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
             _last_backup_status = {"ok": False, "at": _now_label(), "msg": result["reason"]}
         except Exception:
             pass
+        _gc_now()
         return result
 
 
@@ -1587,18 +1745,23 @@ def _merge_state_with_remote(local_state: dict, rem_data: dict | None, db_path: 
     if not isinstance(rem_data, dict):
         return local_state
     remote_n = _vault_records_count(rem_data)
-    local_n = len(local_state.get("archive") or [])
+    local_n = len((local_state or {}).get("archive") or [])
     if remote_n <= 0 and not rem_data.get("archive"):
         return local_state
-    # Apply remote into live DB (smart union), then re-export.
-    import_vault_state(rem_data, db_path, replace_if_remote_ahead=True)
+    # Apply remote into live DB (smart union), then drop remote payload before re-export.
+    try:
+        import_vault_state(rem_data, db_path, replace_if_remote_ahead=True)
+    finally:
+        try:
+            rem_data.clear()
+        except Exception:
+            pass
+        _gc_now()
     merged = export_vault_state(db_path)
     merged_n = len(merged.get("archive") or [])
     if merged_n < max(local_n, remote_n):
-        # Safety net: rebuild archive list in-memory if DB merge under-counted.
-        union = _merge_record_lists(local_state.get("archive") or [], rem_data.get("archive") or [])
-        merged = dict(merged)
-        merged["archive"] = union
+        # Safety: keep whatever the DB now holds; avoid rebuilding giant unions in RAM.
+        pass
     return merged
 
 
@@ -1642,7 +1805,7 @@ def _atomic_git_commit_files(
         f"https://api.github.com/repos/{repo}/git/trees",
         token,
         tree_body,
-        timeout=120.0,
+        timeout=_NET_TIMEOUT,
     )
     if tc not in (200, 201) or not isinstance(tree_payload, dict):
         msg = (tree_payload or {}).get("message") if isinstance(tree_payload, dict) else f"HTTP {tc}"
@@ -1662,7 +1825,7 @@ def _atomic_git_commit_files(
         f"https://api.github.com/repos/{repo}/git/commits",
         token,
         commit_body,
-        timeout=90.0,
+        timeout=_NET_TIMEOUT,
     )
     if cc not in (200, 201) or not isinstance(commit_payload, dict):
         msg = (commit_payload or {}).get("message") if isinstance(commit_payload, dict) else f"HTTP {cc}"
@@ -1677,7 +1840,7 @@ def _atomic_git_commit_files(
         ref_url,
         token,
         {"sha": new_commit, "force": False},
-        timeout=60.0,
+        timeout=_NET_TIMEOUT,
     )
     if rc == 404:
         # Branch missing — create it.
@@ -1686,7 +1849,7 @@ def _atomic_git_commit_files(
             f"https://api.github.com/repos/{repo}/git/refs",
             token,
             {"ref": f"refs/heads/{branch}", "sha": new_commit},
-            timeout=60.0,
+            timeout=_NET_TIMEOUT,
         )
     if rc not in (200, 201):
         msg = (ref_payload or {}).get("message") if isinstance(ref_payload, dict) else f"HTTP {rc}"
@@ -1703,200 +1866,245 @@ def _upload_vault_state(
     _retry: int = 0,
 ) -> tuple[bool, str]:
     """
-    Checkpoint → export vault JSON → gzip(level=9) → chunk ≤614400 → Git Data API atomic commit.
-    Writes vault_manifest.json + vault_chunks/part_XXXX.bin (never Contents PUT for payloads).
-    Does not upload raw SQLite .db binaries.
+    Checkpoint → export vault JSON to tempfile → gzip → chunk ≤614400 → Git Data API.
+    Uses disk for raw/gzip payloads to avoid stacking Base64+bytes copies in RAM.
     """
     global _LAST_REMOTE_SHA, _LAST_MANIFEST
     del sha  # Contents-API blob sha no longer drives updates; Git Data API is atomic by commit.
     dbp = str(db_path or get_unified_db_path())
-    # Before reading DB: open SQLite briefly, WAL checkpoint(TRUNCATE), then close.
     checkpoint_wal(dbp)
 
-    # Pre-merge with current remote (manifest chunks or legacy 63-record file) — never shrink.
+    # Pre-merge with *latest* remote tip only (no commit-history walk).
     rem_data, rem_sha = _fetch_vault_file(cfg)
     if rem_data:
-        state = _merge_state_with_remote(state, rem_data, dbp)
+        state = _merge_state_with_remote(state or {}, rem_data, dbp)
         if rem_sha:
             _LAST_REMOTE_SHA = rem_sha
+        rem_data = None
+        _gc_now()
 
-    # Re-checkpoint after merge, then serialize vault state JSON (not a raw .db file).
     checkpoint_wal(dbp)
     state = export_vault_state(dbp)
-    raw_bytes, arch_len, now_lbl = _pack_vault_raw_bytes(state)
+    arch_len = len((state or {}).get("archive") or [])
+    now_lbl = _now_label()
     payload_kind = "vault_json"
 
-    parts, meta = _gzip_chunk_payload(raw_bytes)
-
-    chunk_entries: list[dict[str, Any]] = []
-    for i, part in enumerate(parts):
-        if len(part) > _CHUNK_MAX:
-            return False, f"chunk_{i}_too_large:{len(part)}"
-        path = f"{_CHUNK_DIR}/part_{i:04d}.bin"
-        blob_sha, berr = _create_blob(cfg, part)
-        if berr or not blob_sha:
-            return False, berr or f"chunk blob:{path}"
-        chunk_entries.append(
-            {
-                "index": i,
-                "path": path,
-                "size": len(part),
-                "sha": blob_sha,
-            }
-        )
-
-    manifest = {
-        "version": 2,
-        "format": "khafar-vault-chunked-gzip",
-        "payload_kind": payload_kind,
-        "chunk_count": meta["chunk_count"],
-        "parts": meta["chunk_count"],
-        "total_size": meta["total_size"],
-        "gzip_size": meta["gzip_size"],
-        "compressed_size": meta["gzip_size"],
-        "original_size": meta["total_size"],
-        "sha256": meta["sha256"],
-        "records_count": arch_len,
-        "uploaded_at": now_lbl,
-        "encoding": "gzip",
-        "compresslevel": 9,
-        "chunk_max": _CHUNK_MAX,
-        "chunks": chunk_entries,
-        "part_names": [str(e["path"]) for e in chunk_entries],
-        "legacy_file": _VAULT_FILE,
-    }
-    man_bytes = json.dumps(manifest, ensure_ascii=False, separators=(",", ":"), indent=2).encode("utf-8")
-
-    repo = cfg["repo"]
-    token = cfg["token"]
-    parent_sha, base_tree, err = _get_branch_head(cfg, "main")
-    if err and not parent_sha:
-        return False, err
-
-    tree_entries: list[dict[str, Any]] = []
-    for ent in chunk_entries:
-        tree_entries.append(
-            {
-                "path": ent["path"],
-                "mode": "100644",
-                "type": "blob",
-                "sha": ent["sha"],
-            }
-        )
-    man_sha, merr = _create_blob(cfg, man_bytes)
-    if merr or not man_sha:
-        return False, merr or "manifest blob"
-    tree_entries.append(
-        {
-            "path": _MANIFEST_FILE,
-            "mode": "100644",
-            "type": "blob",
-            "sha": man_sha,
-        }
-    )
-
-    # Drop obsolete higher-index chunk files left from a previous larger backup.
-    keep_paths = {str(e["path"]) for e in chunk_entries} | {_MANIFEST_FILE}
-    if base_tree:
+    tmp_dir = tempfile.mkdtemp(prefix="khafar_vault_up_")
+    raw_path = os.path.join(tmp_dir, "state.json")
+    gz_path = os.path.join(tmp_dir, "state.json.gz")
+    try:
+        with open(raw_path, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, ensure_ascii=False, separators=(",", ":"))
         try:
-            trc, trp = _github_api(
-                "GET",
-                f"https://api.github.com/repos/{repo}/git/trees/{base_tree}?recursive=1",
-                token,
-                timeout=90.0,
-            )
-            if trc == 200 and isinstance(trp, dict):
-                for node in trp.get("tree") or []:
-                    if not isinstance(node, dict):
-                        continue
-                    if str(node.get("type") or "") != "blob":
-                        continue
-                    path = str(node.get("path") or "")
-                    if path.startswith(f"{_CHUNK_DIR}/") and path.endswith(".bin") and path not in keep_paths:
-                        tree_entries.append(
-                            {
-                                "path": path,
-                                "mode": "100644",
-                                "type": "blob",
-                                "sha": None,
-                            }
-                        )
+            state.clear()
         except Exception:
             pass
+        state = {}
+        _gc_now()
 
-    tree_body: dict[str, Any] = {"tree": tree_entries}
-    if base_tree:
-        tree_body["base_tree"] = base_tree
-    tc, tree_payload = _github_api(
-        "POST",
-        f"https://api.github.com/repos/{repo}/git/trees",
-        token,
-        tree_body,
-        timeout=120.0,
-    )
-    if tc not in (200, 201) or not isinstance(tree_payload, dict):
-        msg = (tree_payload or {}).get("message") if isinstance(tree_payload, dict) else f"HTTP {tc}"
-        return False, f"tree {tc}: {msg}"
-    new_tree = str(tree_payload.get("sha") or "") or None
-    if not new_tree:
-        return False, "tree: empty sha"
+        digest = _sha256_file(raw_path)
+        total_size = int(os.path.getsize(raw_path))
+        gzip_size = _gzip_file_to_path(raw_path, gz_path, compresslevel=9)
+        _unlink_quiet(raw_path)
+        _gc_now()
 
-    commit_body: dict[str, Any] = {
-        "message": f"vault chunked sync {now_lbl} ({arch_len} docs, {meta['chunk_count']} parts)",
-        "tree": new_tree,
-    }
-    if parent_sha:
-        commit_body["parents"] = [parent_sha]
-    cc, commit_payload = _github_api(
-        "POST",
-        f"https://api.github.com/repos/{repo}/git/commits",
-        token,
-        commit_body,
-        timeout=90.0,
-    )
-    if cc not in (200, 201) or not isinstance(commit_payload, dict):
-        if _retry < 1 and (
-            cc in (409, 422) or "conflict" in str((commit_payload or {}).get("message") or "").lower()
-        ):
+        # One disk pass: read ≤600KiB, upload blob, discard bytes before next chunk.
+        chunk_entries: list[dict[str, Any]] = []
+        with open(gz_path, "rb") as fh:
+            i = 0
+            while True:
+                part = fh.read(_CHUNK_MAX)
+                if not part:
+                    break
+                path = f"{_CHUNK_DIR}/part_{i:04d}.bin"
+                part_size = len(part)
+                blob_sha, berr = _create_blob(cfg, part)
+                del part
+                _gc_now()
+                if berr or not blob_sha:
+                    return False, berr or f"chunk blob:{path}"
+                chunk_entries.append(
+                    {"index": i, "path": path, "size": part_size, "sha": blob_sha}
+                )
+                i += 1
+
+        meta = {
+            "chunk_count": len(chunk_entries),
+            "total_size": total_size,
+            "gzip_size": gzip_size,
+            "sha256": digest,
+            "encoding": "gzip",
+            "compresslevel": 9,
+            "chunk_max": _CHUNK_MAX,
+        }
+
+        manifest = {
+            "version": 2,
+            "format": "khafar-vault-chunked-gzip",
+            "payload_kind": payload_kind,
+            "chunk_count": meta["chunk_count"],
+            "parts": meta["chunk_count"],
+            "total_size": meta["total_size"],
+            "gzip_size": meta["gzip_size"],
+            "compressed_size": meta["gzip_size"],
+            "original_size": meta["total_size"],
+            "sha256": meta["sha256"],
+            "records_count": arch_len,
+            "uploaded_at": now_lbl,
+            "encoding": "gzip",
+            "compresslevel": 9,
+            "chunk_max": _CHUNK_MAX,
+            "chunks": chunk_entries,
+            "part_names": [str(e["path"]) for e in chunk_entries],
+            "legacy_file": _VAULT_FILE,
+        }
+        man_bytes = json.dumps(manifest, ensure_ascii=False, separators=(",", ":"), indent=2).encode("utf-8")
+
+        repo = cfg["repo"]
+        token = cfg["token"]
+        parent_sha, base_tree, err = _get_branch_head(cfg, "main")
+        if err and not parent_sha:
+            return False, err
+
+        tree_entries: list[dict[str, Any]] = []
+        for ent in chunk_entries:
+            tree_entries.append(
+                {
+                    "path": ent["path"],
+                    "mode": "100644",
+                    "type": "blob",
+                    "sha": ent["sha"],
+                }
+            )
+        man_sha, merr = _create_blob(cfg, man_bytes)
+        del man_bytes
+        if merr or not man_sha:
+            return False, merr or "manifest blob"
+        tree_entries.append(
+            {
+                "path": _MANIFEST_FILE,
+                "mode": "100644",
+                "type": "blob",
+                "sha": man_sha,
+            }
+        )
+
+        # Drop obsolete higher-index chunk files left from a previous larger backup (latest tree only).
+        keep_paths = {str(e["path"]) for e in chunk_entries} | {_MANIFEST_FILE}
+        if base_tree:
+            try:
+                trc, trp = _github_api(
+                    "GET",
+                    f"https://api.github.com/repos/{repo}/git/trees/{base_tree}?recursive=1",
+                    token,
+                    timeout=_NET_TIMEOUT,
+                )
+                if trc == 200 and isinstance(trp, dict):
+                    for node in trp.get("tree") or []:
+                        if not isinstance(node, dict):
+                            continue
+                        if str(node.get("type") or "") != "blob":
+                            continue
+                        path = str(node.get("path") or "")
+                        if path.startswith(f"{_CHUNK_DIR}/") and path.endswith(".bin") and path not in keep_paths:
+                            tree_entries.append(
+                                {
+                                    "path": path,
+                                    "mode": "100644",
+                                    "type": "blob",
+                                    "sha": None,
+                                }
+                            )
+                    try:
+                        trp.pop("tree", None)
+                    except Exception:
+                        pass
+                del trp
+                _gc_now()
+            except Exception:
+                pass
+
+        tree_body: dict[str, Any] = {"tree": tree_entries}
+        if base_tree:
+            tree_body["base_tree"] = base_tree
+        tc, tree_payload = _github_api(
+            "POST",
+            f"https://api.github.com/repos/{repo}/git/trees",
+            token,
+            tree_body,
+            timeout=_NET_TIMEOUT,
+        )
+        if tc not in (200, 201) or not isinstance(tree_payload, dict):
+            msg = (tree_payload or {}).get("message") if isinstance(tree_payload, dict) else f"HTTP {tc}"
+            return False, f"tree {tc}: {msg}"
+        new_tree = str(tree_payload.get("sha") or "") or None
+        if not new_tree:
+            return False, "tree: empty sha"
+
+        commit_body: dict[str, Any] = {
+            "message": f"vault chunked sync {now_lbl} ({arch_len} docs, {meta['chunk_count']} parts)",
+            "tree": new_tree,
+        }
+        if parent_sha:
+            commit_body["parents"] = [parent_sha]
+        cc, commit_payload = _github_api(
+            "POST",
+            f"https://api.github.com/repos/{repo}/git/commits",
+            token,
+            commit_body,
+            timeout=_NET_TIMEOUT,
+        )
+        if cc not in (200, 201) or not isinstance(commit_payload, dict):
+            if _retry < 1 and (
+                cc in (409, 422) or "conflict" in str((commit_payload or {}).get("message") or "").lower()
+            ):
+                rem2, _ = _fetch_vault_file(cfg)
+                if rem2:
+                    state2 = _merge_state_with_remote({}, rem2, dbp)
+                    return _upload_vault_state(cfg, state2, None, db_path=dbp, _retry=_retry + 1)
+            msg = (commit_payload or {}).get("message") if isinstance(commit_payload, dict) else f"HTTP {cc}"
+            return False, f"commit {cc}: {msg}"
+        new_commit = str(commit_payload.get("sha") or "") or None
+        if not new_commit:
+            return False, "commit: empty sha"
+
+        rc, ref_payload = _github_api(
+            "PATCH",
+            f"https://api.github.com/repos/{repo}/git/refs/heads/main",
+            token,
+            {"sha": new_commit, "force": False},
+            timeout=_NET_TIMEOUT,
+        )
+        if rc == 422 and _retry < 1:
             rem2, _ = _fetch_vault_file(cfg)
             if rem2:
-                state = _merge_state_with_remote(state, rem2, dbp)
-                return _upload_vault_state(cfg, state, None, db_path=dbp, _retry=_retry + 1)
-        msg = (commit_payload or {}).get("message") if isinstance(commit_payload, dict) else f"HTTP {cc}"
-        return False, f"commit {cc}: {msg}"
-    new_commit = str(commit_payload.get("sha") or "") or None
-    if not new_commit:
-        return False, "commit: empty sha"
+                state2 = _merge_state_with_remote({}, rem2, dbp)
+                return _upload_vault_state(cfg, state2, None, db_path=dbp, _retry=_retry + 1)
+            msg = (ref_payload or {}).get("message") if isinstance(ref_payload, dict) else f"HTTP {rc}"
+            return False, f"ref {rc}: {msg}"
+        if rc == 404:
+            rc, ref_payload = _github_api(
+                "POST",
+                f"https://api.github.com/repos/{repo}/git/refs",
+                token,
+                {"ref": "refs/heads/main", "sha": new_commit},
+                timeout=_NET_TIMEOUT,
+            )
+        if rc not in (200, 201):
+            msg = (ref_payload or {}).get("message") if isinstance(ref_payload, dict) else f"HTTP {rc}"
+            return False, f"ref {rc}: {msg}"
 
-    rc, ref_payload = _github_api(
-        "PATCH",
-        f"https://api.github.com/repos/{repo}/git/refs/heads/main",
-        token,
-        {"sha": new_commit, "force": False},
-        timeout=60.0,
-    )
-    if rc == 422 and _retry < 1:
-        rem2, _ = _fetch_vault_file(cfg)
-        if rem2:
-            state = _merge_state_with_remote(state, rem2, dbp)
-            return _upload_vault_state(cfg, state, None, db_path=dbp, _retry=_retry + 1)
-        msg = (ref_payload or {}).get("message") if isinstance(ref_payload, dict) else f"HTTP {rc}"
-        return False, f"ref {rc}: {msg}"
-    if rc == 404:
-        rc, ref_payload = _github_api(
-            "POST",
-            f"https://api.github.com/repos/{repo}/git/refs",
-            token,
-            {"ref": "refs/heads/main", "sha": new_commit},
-            timeout=60.0,
-        )
-    if rc not in (200, 201):
-        msg = (ref_payload or {}).get("message") if isinstance(ref_payload, dict) else f"HTTP {rc}"
-        return False, f"ref {rc}: {msg}"
+        _LAST_REMOTE_SHA = man_sha
+        _LAST_MANIFEST = dict(manifest)
+        return True, "\u062a\u0645 \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u0633\u062d\u0627\u0628\u064a"
+    finally:
+        try:
+            import shutil
 
-    _LAST_REMOTE_SHA = man_sha
-    _LAST_MANIFEST = dict(manifest)
-    return True, "\u062a\u0645 \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u0633\u062d\u0627\u0628\u064a"
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        except Exception:
+            pass
+        _gc_now()
 
 
 def _run_backup(cfg: dict | None = None, *, force_upload: bool = False) -> dict:
@@ -1958,6 +2166,8 @@ def _run_backup(cfg: dict | None = None, *, force_upload: bool = False) -> dict:
             status = {"ok": False, "at": _now_label(), "msg": str(exc)}
             _last_backup_status = status
             return status
+        finally:
+            _gc_now()
 
 
 def _backup_worker_loop() -> None:

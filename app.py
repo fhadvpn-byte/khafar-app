@@ -5570,6 +5570,10 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
     conn.commit()
     conn.close()
     try:
+        search_records_db.clear()
+    except Exception:
+        pass
+    try:
         khafar_stats.log_document_certified(rec)
     except Exception:
         pass
@@ -5861,47 +5865,90 @@ auto_save_to_archive = _khafar_wrap_manual_archive(auto_save_to_archive, 'auto_s
 auto_save_to_archive = _khafar_wrap_manual_archive(auto_save_to_archive, 'auto_save_to_archive')
 
 
+# أعمدة خفيفة لقائمة الأرشيف/الإحصائيات — بدون archived_html والمرفقات الضخمة.
+_RECORDS_LIST_COLS = (
+    "id, doc_no, form_id, form_title, category, party_name, party_id, plate_no, "
+    "gps_coords, created_at, fields_json, legal_text, "
+    "citizen_auth_mode, officer_auth_mode, duty_auth_mode, verify_hash, device_hash, "
+    "signatures_json, officer_full, duty_full, dept_name, receiver_name, receiver_role, "
+    "length(COALESCE(citizen_stamp_b64,'')) AS _len_citizen_stamp, "
+    "length(COALESCE(officer_stamp_b64,'')) AS _len_officer_stamp, "
+    "length(COALESCE(duty_stamp_b64,'')) AS _len_duty_stamp, "
+    "length(COALESCE(attachment_b64,'')) AS _len_attachment"
+)
+
+
+@st.cache_data(ttl=120, max_entries=10, show_spinner=False)
 def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool = False) -> list:
-    """جلب السجلات. عند all_devices=True تُعرض كل سجلات القسم دون فلتر device_hash (مهم للآيفون)."""
+    """جلب قائمة السجلات بدون archived_html/الصور الثقيلة (مهم لحد ذاكرة Streamlit Cloud)."""
     conn = db_connect()
     conn.row_factory = sqlite3.Row
     q = (q or "").strip()
-    if all_devices or not device_hash:
-        if not all_devices and not device_hash:
-            conn.close()
-            return []
-        if not q:
-            rows = conn.execute("SELECT * FROM records ORDER BY id DESC").fetchall()
+    cols = _RECORDS_LIST_COLS
+    try:
+        if all_devices or not device_hash:
+            if not all_devices and not device_hash:
+                return []
+            if not q:
+                rows = conn.execute(f"SELECT {cols} FROM records ORDER BY id DESC").fetchall()
+            else:
+                like = f"%{q}%"
+                rows = conn.execute(
+                    f"""
+                    SELECT {cols} FROM records
+                    WHERE party_id LIKE ? OR plate_no LIKE ? OR party_name LIKE ? OR doc_no LIKE ? OR form_title LIKE ?
+                    ORDER BY id DESC
+                    """,
+                    (like, like, like, like, like),
+                ).fetchall()
         else:
-            like = f"%{q}%"
-            rows = conn.execute(
-                """
-                SELECT * FROM records
-                WHERE party_id LIKE ? OR plate_no LIKE ? OR party_name LIKE ? OR doc_no LIKE ? OR form_title LIKE ?
-                ORDER BY id DESC
-                """,
-                (like, like, like, like, like),
-            ).fetchall()
-    else:
-        if not q:
-            rows = conn.execute(
-                "SELECT * FROM records WHERE device_hash=? ORDER BY id DESC",
-                (device_hash,),
-            ).fetchall()
-        else:
-            like = f"%{q}%"
-            rows = conn.execute(
-                """
-                SELECT * FROM records
-                WHERE device_hash=? AND (
-                    party_id LIKE ? OR plate_no LIKE ? OR party_name LIKE ? OR doc_no LIKE ? OR form_title LIKE ?
-                )
-                ORDER BY id DESC
-                """,
-                (device_hash, like, like, like, like, like),
-            ).fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
+            if not q:
+                rows = conn.execute(
+                    f"SELECT {cols} FROM records WHERE device_hash=? ORDER BY id DESC",
+                    (device_hash,),
+                ).fetchall()
+            else:
+                like = f"%{q}%"
+                rows = conn.execute(
+                    f"""
+                    SELECT {cols} FROM records
+                    WHERE device_hash=? AND (
+                        party_id LIKE ? OR plate_no LIKE ? OR party_name LIKE ? OR doc_no LIKE ? OR form_title LIKE ?
+                    )
+                    ORDER BY id DESC
+                    """,
+                    (device_hash, like, like, like, like, like),
+                ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            # مؤشرات خفيفة للإحصائيات بدل سحب Base64 الكامل.
+            if int(d.pop("_len_citizen_stamp", 0) or 0) > 40:
+                d["citizen_stamp_b64"] = "1"
+            if int(d.pop("_len_officer_stamp", 0) or 0) > 40:
+                d["officer_stamp_b64"] = "1"
+            if int(d.pop("_len_duty_stamp", 0) or 0) > 40:
+                d["duty_stamp_b64"] = "1"
+            if int(d.pop("_len_attachment", 0) or 0) > 40:
+                d["attachment_b64"] = "1"
+            d["archived_html"] = ""
+            out.append(d)
+        return out
+    finally:
+        conn.close()
+
+
+def get_record_by_id(rec_id: int) -> dict | None:
+    """جلب سجل واحد كاملاً (بما فيه archived_html) عند المعاينة/الطباعة فقط."""
+    conn = db_connect()
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute("SELECT * FROM records WHERE id=? LIMIT 1", (int(rec_id),)).fetchone()
+        return dict(row) if row else None
+    except Exception:
+        return None
+    finally:
+        conn.close()
 
 
 def count_records_db() -> int:
@@ -5922,6 +5969,10 @@ def delete_record_db(rec_id: int, device_hash: str = "", *, force: bool = False)
         conn.execute("DELETE FROM records WHERE id=? AND device_hash=?", (rec_id, device_hash))
     conn.commit()
     conn.close()
+    try:
+        search_records_db.clear()
+    except Exception:
+        pass
     try:
         khafar_cloud_vault.trigger_vault_backup(immediate=True)
     except Exception:
@@ -13311,6 +13362,80 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
     )
     records = search_records_db(search_q, DEVICE_HASH, all_devices=bool(show_all_dept))
 
+    def _prepare_archive_a4(rec_light: dict) -> tuple[dict, str]:
+        """حمّل السجل الكامل وابنِ HTML فقط عند الطلب (معاينة/تنزيل/تعديل)."""
+        full = get_record_by_id(int(rec_light.get("id") or 0)) or dict(rec_light)
+        f_def = TRAFFIC_FORMS.get(full.get("form_id") or "")
+        arch_fields = full.get("fields")
+        if not isinstance(arch_fields, dict):
+            try:
+                arch_fields = json.loads(full.get("fields_json") or "{}")
+            except Exception:
+                arch_fields = {}
+        arch_sigs = {}
+        raw_sigs = full.get("signatures_json")
+        if isinstance(raw_sigs, str) and raw_sigs.strip():
+            try:
+                parsed_sigs = json.loads(raw_sigs)
+                if isinstance(parsed_sigs, dict):
+                    arch_sigs = parsed_sigs
+            except Exception:
+                arch_sigs = {}
+        elif isinstance(raw_sigs, dict):
+            arch_sigs = raw_sigs
+        if isinstance(arch_fields, dict):
+            party_from_fields = arch_fields.get("__party_stamps") or {}
+            live_from_fields = arch_fields.get("__live_sig_pads") or {}
+            if not isinstance(party_from_fields, dict):
+                party_from_fields = {}
+            if not isinstance(live_from_fields, dict):
+                live_from_fields = {}
+            merged_party = {**party_from_fields, **{k: v for k, v in arch_sigs.items() if k not in ("officer", "duty")}}
+            merged_live = {**live_from_fields, **arch_sigs}
+            full = {
+                **full,
+                "fields": arch_fields,
+                "party_stamps": merged_party,
+                "live_sig_pads": merged_live,
+                "citizen_stamp_b64": full.get("citizen_stamp_b64")
+                    or arch_sigs.get("citizen")
+                    or arch_sigs.get("p1")
+                    or arch_sigs.get("guarantor")
+                    or "",
+                "officer_stamp_b64": full.get("officer_stamp_b64") or arch_sigs.get("officer") or "",
+                "duty_stamp_b64": full.get("duty_stamp_b64") or arch_sigs.get("duty") or "",
+                "signatures_json": raw_sigs if isinstance(raw_sigs, str) else json.dumps(arch_sigs, ensure_ascii=False),
+                "_archive_view": True,
+            }
+        arch_sigs_only = collect_signatures_map(full, include_session=False)
+        saved_html = str(full.get("archived_html") or "").strip()
+        _arch_fid = str(full.get("form_id") or "")
+        _arch_cat = str(full.get("category") or "")
+        _is_settlement_arch = _arch_fid == "decl_settlement"
+        _is_takmeel_arch = _arch_cat == "تكميل" or _arch_fid.startswith("tak_")
+        _is_sair_arch = (
+            _arch_cat == "السير"
+            or _arch_fid.startswith("sair_")
+            or _arch_fid == SAIR_FORM_ID
+        )
+        if _is_settlement_arch:
+            full = {
+                **full,
+                "attachment_b64": "",
+                "attachments": [],
+                "show_attachments_in_print": False,
+            }
+            arch_html = build_official_a4_html(full, f_def, logo_b64_global, interactive_sig=False)
+            arch_html = embed_signatures_in_html(arch_html, arch_sigs_only)
+        elif (_is_takmeel_arch or _is_sair_arch) and saved_html:
+            arch_html = saved_html
+        elif saved_html and "slot_" in saved_html:
+            arch_html = embed_signatures_in_html(saved_html, arch_sigs_only)
+        else:
+            arch_html = build_official_a4_html(full, f_def, logo_b64_global, interactive_sig=False)
+            arch_html = embed_signatures_in_html(arch_html, arch_sigs_only)
+        return full, arch_html
+
     if not records:
         st.info("لا توجد سجلات محفوظة" + (" على السيرفر." if show_all_dept else " على هذا الجهاز."))
     else:
@@ -13330,98 +13455,34 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                     )
                     st.write(f"**ختم التحقق الرقمي:** `{_archive_safe_text(r.get('verify_hash'), '-')}`")
                     st.caption(f"التصنيف: {_archive_safe_text(r.get('category'), '-')}")
-                f_def = TRAFFIC_FORMS.get(r.get("form_id") or "")
-                arch_fields = r.get("fields")
-                if not isinstance(arch_fields, dict):
-                    try:
-                        arch_fields = json.loads(r.get("fields_json") or "{}")
-                    except Exception:
-                        arch_fields = {}
-                arch_sigs = {}
-                raw_sigs = r.get("signatures_json")
-                if isinstance(raw_sigs, str) and raw_sigs.strip():
-                    try:
-                        parsed_sigs = json.loads(raw_sigs)
-                        if isinstance(parsed_sigs, dict):
-                            arch_sigs = parsed_sigs
-                    except Exception:
-                        arch_sigs = {}
-                elif isinstance(raw_sigs, dict):
-                    arch_sigs = raw_sigs
-                if isinstance(arch_fields, dict):
-                    party_from_fields = arch_fields.get("__party_stamps") or {}
-                    live_from_fields = arch_fields.get("__live_sig_pads") or {}
-                    if not isinstance(party_from_fields, dict):
-                        party_from_fields = {}
-                    if not isinstance(live_from_fields, dict):
-                        live_from_fields = {}
-                    merged_party = {**party_from_fields, **{k: v for k, v in arch_sigs.items() if k not in ("officer", "duty")}}
-                    merged_live = {**live_from_fields, **arch_sigs}
-                    r = {
-                        **r,
-                        "fields": arch_fields,
-                        "party_stamps": merged_party,
-                        "live_sig_pads": merged_live,
-                        "citizen_stamp_b64": r.get("citizen_stamp_b64")
-                            or arch_sigs.get("citizen")
-                            or arch_sigs.get("p1")
-                            or arch_sigs.get("guarantor")
-                            or "",
-                        "officer_stamp_b64": r.get("officer_stamp_b64") or arch_sigs.get("officer") or "",
-                        "duty_stamp_b64": r.get("duty_stamp_b64") or arch_sigs.get("duty") or "",
-                        "signatures_json": raw_sigs if isinstance(raw_sigs, str) else json.dumps(arch_sigs, ensure_ascii=False),
-                        "_archive_view": True,
-                    }
-                arch_sigs_only = collect_signatures_map(r, include_session=False)
-                saved_html = str(r.get("archived_html") or "").strip()
-                _arch_fid = str(r.get("form_id") or "")
-                _arch_cat = str(r.get("category") or "")
-                # سجلات التنازل القديمة: أعد البناء بلا مرفقات حتى لو وُجدت في archived_html
-                _is_settlement_arch = _arch_fid == "decl_settlement"
-                _is_takmeel_arch = _arch_cat == "تكميل" or _arch_fid.startswith("tak_")
-                _is_sair_arch = (
-                    _arch_cat == "السير"
-                    or _arch_fid.startswith("sair_")
-                    or _arch_fid == SAIR_FORM_ID
-                )
-                if _is_settlement_arch:
-                    r = {
-                        **r,
-                        "attachment_b64": "",
-                        "attachments": [],
-                        "show_attachments_in_print": False,
-                    }
-                    arch_html = build_official_a4_html(r, f_def, logo_b64_global, interactive_sig=False)
-                    arch_html = embed_signatures_in_html(arch_html, arch_sigs_only)
-                elif (_is_takmeel_arch or _is_sair_arch) and saved_html:
-                    # لقطات التكميل/السير تُعرض كما حُفظت (قوالب مستقلة)
-                    arch_html = saved_html
-                elif saved_html and "slot_" in saved_html:
-                    arch_html = embed_signatures_in_html(saved_html, arch_sigs_only)
-                else:
-                    arch_html = build_official_a4_html(r, f_def, logo_b64_global, interactive_sig=False)
-                    arch_html = embed_signatures_in_html(arch_html, arch_sigs_only)
                 with c_edit:
                     if st.button("✏️ استدعاء وتعديل كسجل جديد", key=f"edit_{r['id']}", use_container_width=True):
-                        # تخزين انتقالي فقط — التطبيق يتم في بداية الدورة التالية قبل رسم التنقل
-                        st.session_state["_pending_archive_recall"] = dict(r)
+                        full_rec, _ = _prepare_archive_a4(r)
+                        st.session_state["_pending_archive_recall"] = dict(full_rec)
                         safe_rerun()
                 with c_dl:
-                    st.download_button(
-                        "⬇️ تنزيل A4",
-                        data=arch_html.encode("utf-8"),
-                        file_name=f"{r['doc_no']}.html",
-                        mime="text/html",
-                        key=f"dl_{r['id']}",
-                        use_container_width=True,
-                    )
+                    prep_key = f"prep_dl_{r['id']}"
+                    if st.button("⬇️ تجهيز نسخة للتنزيل", key=prep_key, use_container_width=True):
+                        _full_dl, _html_dl = _prepare_archive_a4(r)
+                        st.session_state[f"_arch_dl_html_{r['id']}"] = _html_dl
+                        st.session_state[f"_arch_dl_name_{r['id']}"] = f"{_full_dl.get('doc_no') or r.get('doc_no') or 'doc'}.html"
+                    ready_html = st.session_state.get(f"_arch_dl_html_{r['id']}")
+                    if ready_html:
+                        st.download_button(
+                            "⬇️ تنزيل A4",
+                            data=str(ready_html).encode("utf-8"),
+                            file_name=str(st.session_state.get(f"_arch_dl_name_{r['id']}") or f"{r.get('doc_no')}.html"),
+                            mime="text/html",
+                            key=f"dl_{r['id']}",
+                            use_container_width=True,
+                        )
                 with c_del:
                     if st.button("🗑️ حذف السجل", key=f"del_{r['id']}", use_container_width=True):
                         delete_record_db(r["id"], DEVICE_HASH, force=bool(show_all_dept))
                         safe_rerun()
 
                 if st.checkbox("عرض ومعاينة ورقة الـ A4 الرسمية للطباعة", key=f"chk_prev_{r['id']}"):
-                    # interactive_sig=False — لا لوحات فارغة تمسح التواقيع المحفوظة
+                    _full_prev, arch_html = _prepare_archive_a4(r)
                     components.html(arch_html, height=1850, scrolling=True)
 
 

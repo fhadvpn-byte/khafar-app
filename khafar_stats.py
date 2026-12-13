@@ -597,14 +597,37 @@ def _load_doc_events() -> list[dict]:
 
 
 def _load_records_direct() -> list[dict]:
+    # بدون archived_html/المرفقات الضخمة — الإحصائيات تحتاج الميتاداتا فقط.
+    cols = (
+        "id, doc_no, form_id, form_title, category, party_name, party_id, plate_no, "
+        "gps_coords, created_at, fields_json, legal_text, verify_hash, device_hash, "
+        "signatures_json, officer_full, duty_full, dept_name, "
+        "length(COALESCE(citizen_stamp_b64,'')) AS _lc, "
+        "length(COALESCE(officer_stamp_b64,'')) AS _lo, "
+        "length(COALESCE(duty_stamp_b64,'')) AS _ld, "
+        "length(COALESCE(attachment_b64,'')) AS _la"
+    )
     for dbp in _candidate_db_paths(_STATS_DB):
         try:
             c = _stats_connect(dbp)
             if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='records' LIMIT 1").fetchone():
                 c.row_factory = sqlite3.Row
-                rows = [dict(r) for r in c.execute('SELECT * FROM records ORDER BY rowid DESC').fetchall()]
+                rows = []
+                for r in c.execute(f"SELECT {cols} FROM records ORDER BY rowid DESC").fetchall():
+                    d = dict(r)
+                    if int(d.pop("_lc", 0) or 0) > 40:
+                        d["citizen_stamp_b64"] = "1"
+                    if int(d.pop("_lo", 0) or 0) > 40:
+                        d["officer_stamp_b64"] = "1"
+                    if int(d.pop("_ld", 0) or 0) > 40:
+                        d["duty_stamp_b64"] = "1"
+                    if int(d.pop("_la", 0) or 0) > 40:
+                        d["attachment_b64"] = "1"
+                    d["archived_html"] = ""
+                    rows.append(d)
                 c.close()
-                if rows: return rows
+                if rows:
+                    return rows
             c.close()
         except Exception:
             pass
