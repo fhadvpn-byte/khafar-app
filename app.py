@@ -13296,11 +13296,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 use_saved_officer_sig = False
                 manual_sig_key = f"manual_officer_sig_{_auth_sk}"
                 if saved_officer_sig:
-                    st.success(
-                        "✅ تم إدراج توقيع ضابط الخفر المحفوظ من الإعدادات تلقائياً"
-                        if is_toxicology_form
-                        else "✅ تم إدراج توقيع مستلم الخفر المناوب المحفوظ من الإعدادات تلقائياً"
-                    )
+                    st.success("✅ تم إدراج توقيعك الشخصي المحفوظ على هذا الجهاز تلقائياً")
                     st.checkbox(
                         "✏️ التوقيع يدوياً لهذا النموذج فقط",
                         key=manual_sig_key,
@@ -13836,14 +13832,13 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
     except Exception:
         st.caption("تعذر تجهيز النسخة المحلية لقاعدة البيانات.")
 
-    if "settings_subtab" not in st.session_state:
+    if "settings_subtab" not in st.session_state or st.session_state.settings_subtab not in ("duty", "otg"):
         st.session_state.settings_subtab = "duty"
     _settings_labels = [
         ("duty", "👮 مناوبة الخفر"),
-        ("manager", "✍️ توقيع مدير الحوادث"),
         ("otg", "🧬 بصمة الشحن OTG"),
     ]
-    _scols = st.columns(3)
+    _scols = st.columns(2)
     for _i, (_sk, _sl) in enumerate(_settings_labels):
         with _scols[_i]:
             if st.button(
@@ -13856,30 +13851,11 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                 safe_rerun()
 
     sett_tab = st.session_state.settings_subtab == "duty"
-    mgr_tab = st.session_state.settings_subtab == "manager"
     otg_tab = st.session_state.settings_subtab == "otg"
 
     if sett_tab:
         st.caption("إعدادات المناوبة والموقع تُحفظ على هذا الجوال فقط، ولا يراها من يفتح الرابط من جهاز آخر.")
         st.markdown("#### 1) بيانات مستلم الخفر المناوب")
-        roster = load_duty_roster()
-        roster_labels = ["— اختر من القائمة السريعة —"] + [
-            f"{(x.get('rank') or '').strip()} {(x.get('name') or '').strip()}".strip() for x in roster
-        ]
-        pick = st.selectbox("⚡ قائمة اختيار سريع للمناوبين المحفوظين", options=roster_labels, key="duty_roster_pick")
-        if pick and pick != roster_labels[0]:
-            idx = roster_labels.index(pick) - 1
-            if 0 <= idx < len(roster):
-                chosen = roster[idx]
-                if st.button("✅ اعتماد المناوب المختار", type="primary", use_container_width=True, key="duty_roster_apply"):
-                    _, hash_now = ensure_device_identity()
-                    cur = get_device_shift(hash_now)
-                    cur["officer_rank"] = chosen.get("rank") or cur.get("officer_rank") or "مستلم الخفر المناوب"
-                    cur["officer_name"] = chosen.get("name") or ""
-                    cur[DUTY_SIG_KEY] = st.session_state.get(DUTY_SIG_KEY) or cur.get(DUTY_SIG_KEY) or ""
-                    save_device_shift(hash_now, cur)
-                    st.success("تم اعتماد بيانات المناوب من القائمة السريعة.")
-                    safe_rerun()
         with st.form("shift_update_form"):
             s_dept = st.text_input("القسم", value=shift["dept_name"], disabled=True)
             r1, r2 = st.columns([1, 2])
@@ -13932,133 +13908,73 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                 st.success("تم حفظ الإعدادات على هذا الجهاز فقط.")
                 safe_rerun()
 
-        rc1, rc2 = st.columns(2)
-        with rc1:
-            if st.button("➕ حفظ المناوب الحالي في القائمة السريعة", use_container_width=True, key="duty_roster_add"):
-                cur_rank = str(shift.get("officer_rank") or "مستلم الخفر المناوب").strip()
-                cur_name = str(shift.get("officer_name") or "").strip()
-                if not cur_name:
-                    st.warning("أدخل اسم المناوب أولاً ثم احفظه في القائمة.")
-                else:
-                    items = load_duty_roster()
-                    items.append({"rank": cur_rank, "name": cur_name})
-                    save_duty_roster(items)
-                    st.success("تم حفظ المناوب في القائمة السريعة.")
-                    safe_rerun()
-        with rc2:
-            if roster and st.button("🗑️ حذف المناوب المختار من القائمة", use_container_width=True, key="duty_roster_del"):
-                if pick and pick != roster_labels[0]:
-                    idx = roster_labels.index(pick) - 1
-                    items = load_duty_roster()
-                    if 0 <= idx < len(items):
-                        items.pop(idx)
-                        save_duty_roster(items)
-                        st.success("تم حذف المناوب من القائمة السريعة.")
-                        safe_rerun()
-
-        st.markdown("#### 2) لوحة التوقيع المعتمد لمستلم الخفر")
-        st.caption("يُحفظ التوقيع على هذا الجهاز فقط (SQLite + localStorage) ولا يُوضع في الكوكيز حتى لا يتجاوز حد 4KB.")
-        officer_saved_now = str(st.session_state.get(DUTY_SIG_KEY) or shift.get(DUTY_SIG_KEY) or "").strip()
-        officer_pad_val = sig_pad(
-            key="officer_settings_sig_pad",
-            title="ارسم توقيع مستلم الخفر المناوب هنا (حبر أزرق رسمي #0038A8)",
-            subtitle="ارسم ثم ارفع الإصبع أو القلم — يُعتمد التوقيع ويُحفظ تلقائياً دون زر.",
-            saved=officer_saved_now,
-            ls_key=DUTY_SIG_LS_KEY,
-            pad_id="officer",
-            accent="#0038A8",
-        )
-        _officer_sig_before = str(st.session_state.get(DUTY_SIG_KEY) or shift.get(DUTY_SIG_KEY) or "").strip()
-        officer_pad_event = consume_sig_pad_result(officer_pad_val, kind="officer")
-        if officer_pad_event:
-            action = str(officer_pad_event.get("action") or "")
-            data_url_raw = str(officer_pad_event.get("data_url") or "").strip()
-            _, hash_now = ensure_device_identity()
-            if action == "clear" or data_url_raw == "__CLEARED__":
+        st.markdown("#### توقيعي الشخصي على هذا الجهاز فقط")
+        personal_sig = str(st.session_state.get(DUTY_SIG_KEY) or shift.get(DUTY_SIG_KEY) or "").strip()
+        editing_sig = bool(st.session_state.get("_duty_sig_editing"))
+        if personal_sig and not editing_sig:
+            st.markdown(
+                "<div style='background:#FFFFFF;border:1px solid #D6D3C4;border-radius:12px;"
+                "padding:12px;text-align:center;margin:8px 0;'>"
+                "<div style='color:#0A211A;font-weight:800;margin-bottom:8px;'>"
+                "✅ توقيعك الشخصي محفوظ على هذا الجهاز وجاهز للإدراج التلقائي</div>"
+                f"<img alt='توقيعي' src='data:image/png;base64,{personal_sig}' "
+                "style='background:#FFFFFF;max-width:240px;height:auto;'/>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            if st.button("🔄 تغيير / مسح توقيعي", use_container_width=True, key="duty_sig_change_btn"):
                 st.session_state[DUTY_SIG_KEY] = ""
-                st.session_state["_officer_upload_token"] = ""
-                st.session_state.pop("_khafar_mu_files_duty_sig_upload_mu", None)
-                st.session_state.pop("_khafar_mu_token_duty_sig_upload_mu", None)
+                st.session_state["_duty_sig_draft"] = ""
+                st.session_state["_duty_sig_editing"] = True
+                st.session_state.pop("_sigpad_ts_officer_personal", None)
+                _, hash_now = ensure_device_identity()
                 if hash_now:
                     cur = get_device_shift(hash_now)
                     cur[DUTY_SIG_KEY] = ""
                     save_device_shift(hash_now, cur)
-                if _officer_sig_before:
-                    safe_rerun()
-            else:
-                raw_b64 = strip_signature_data_url(data_url_raw)
-                # قبول data:image مباشرة حتى لو فشل الضغط الجزئي
-                payload = compress_signature_b64(raw_b64) if raw_b64 else ""
-                if not payload and raw_b64 and len(raw_b64) > 40:
-                    payload = raw_b64[:250000]
-                if payload:
+                st.html(
+                    "<script>try{localStorage.removeItem('khafar_duty_sig');"
+                    "localStorage.removeItem('pad_officer');}catch(e){}</script>"
+                )
+                safe_rerun()
+        else:
+            st.caption("يُحفظ توقيعك على جوالك الشخصي فقط ولا يظهر لأي فرد آخر، ويُدرج تلقائياً في محاضرك.")
+            officer_pad_val = sig_pad(
+                key="officer_settings_sig_pad",
+                title="ارسم توقيعك هنا",
+                subtitle="",
+                saved="",
+                ls_key=DUTY_SIG_LS_KEY,
+                pad_id="officer_personal",
+                accent="#0038A8",
+            )
+            officer_pad_event = consume_sig_pad_result(officer_pad_val, kind="officer_personal")
+            if officer_pad_event:
+                action = str(officer_pad_event.get("action") or "")
+                data_url_raw = str(officer_pad_event.get("data_url") or "").strip()
+                if action == "clear" or data_url_raw == "__CLEARED__":
+                    st.session_state["_duty_sig_draft"] = ""
+                else:
+                    raw_b64 = strip_signature_data_url(data_url_raw)
+                    payload = compress_signature_b64(raw_b64) if raw_b64 else ""
+                    if not payload and raw_b64 and len(raw_b64) > 40:
+                        payload = raw_b64[:250000]
+                    if payload:
+                        st.session_state["_duty_sig_draft"] = payload
+            if st.button("💾 حفظ توقيعي في هذا الجهاز فقط", type="primary", use_container_width=True, key="duty_sig_save_btn"):
+                payload = str(st.session_state.get("_duty_sig_draft") or "").strip()
+                if not payload:
+                    st.warning("ارسم التوقيع على اللوحة أولاً ثم اضغط حفظ.")
+                else:
+                    _, hash_now = ensure_device_identity()
                     st.session_state[DUTY_SIG_KEY] = payload
+                    st.session_state["_duty_sig_editing"] = False
                     if hash_now:
                         cur = get_device_shift(hash_now)
                         cur[DUTY_SIG_KEY] = payload
                         save_device_shift(hash_now, cur)
-                    if payload != _officer_sig_before:
-                        safe_rerun()
-                else:
-                    st.warning("تعذّر قراءة التوقيع المرسوم — أعد الرسم على اللوحة.")
-
-        sig_upload = khafar_file_uploader(
-            "أو ارفع صورة توقيع شفافة (من المعرض أو الكاميرا) — تُعتمد تلقائياً فور الاختيار",
-            key="duty_sig_upload_mu",
-            accept_multiple_files=False,
-            allow_pdf=False,
-            preserve_alpha=True,
-            help=UPLOAD_HELP_CAPTION + " يُحوَّل الحبر تلقائياً إلى الأزرق الرسمي #0038A8.",
-        )
-        if sig_upload is not None:
-            processed, err = process_uploaded_attachment_with_status(sig_upload, purpose="signature")
-            if not processed:
-                st.warning(err or "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF.")
-            else:
-                payload = compress_signature_b64((processed or {}).get("b64") or "")
-                if not payload:
-                    st.warning("تعذّر اعتماد صورة التوقيع المرفوعة — جرّب صورة أوضح أو صيغة أخرى.")
-                else:
-                    raw_name = str(getattr(sig_upload, "name", "") or "sig")
-                    upload_token = hashlib.sha256(
-                        f"{raw_name}|{len(payload)}|{payload[:96]}".encode("utf-8")
-                    ).hexdigest()
-                    if st.session_state.get("_officer_upload_token") != upload_token:
-                        _, hash_now = ensure_device_identity()
-                        if not _cookie_uid_ready:
-                            st.caption("⏳ تتم مزامنة تعريف الجهاز مع المتصفح — الحفظ بالمعرّف الاحتياطي متاح الآن.")
-                        st.session_state[DUTY_SIG_KEY] = payload
-                        cur = get_device_shift(hash_now)
-                        cur[DUTY_SIG_KEY] = payload
-                        save_device_shift(hash_now, cur)
-                        st.session_state["_officer_upload_token"] = upload_token
-                        st.success("✅ تم اعتماد صورة التوقيع المرفوعة تلقائياً وهي جاهزة للظهور في التقرير المطبوع")
-                        safe_rerun()
-        if st.button("🧹 مسح التوقيع", use_container_width=True, key="duty_sig_clear_btn"):
-            st.session_state[DUTY_SIG_KEY] = ""
-            st.session_state["_officer_upload_token"] = ""
-            st.session_state.pop("_khafar_mu_files_duty_sig_upload_mu", None)
-            st.session_state.pop("_khafar_mu_token_duty_sig_upload_mu", None)
-            if DEVICE_HASH:
-                cur = get_device_shift(DEVICE_HASH)
-                cur[DUTY_SIG_KEY] = ""
-                save_device_shift(DEVICE_HASH, cur)
-            st.success("تم مسح التوقيع من اللوحة والإعدادات والخزنة السحابية.")
-            safe_rerun()
-
-        preview_sig = str(st.session_state.get(DUTY_SIG_KEY) or shift.get(DUTY_SIG_KEY) or "").strip()
-        if preview_sig:
-            st.markdown(
-                "<div style='background:#0f3d2e;border:1px solid #34d399;border-radius:10px;padding:10px 12px;"
-                "color:#ecfdf5;font-weight:800;margin:8px 0;'>✅ التوقيع المعتمد محفوظ ومفعّل تلقائياً في جميع النماذج</div>",
-                unsafe_allow_html=True,
-            )
-            try:
-                st.image(base64.b64decode(preview_sig), caption="معاينة توقيع مستلم الخفر المناوب المعتمد", width=280)
-            except Exception:
-                st.caption("تعذّر عرض معاينة التوقيع المحفوظ.")
-        else:
-            st.info("لا يوجد توقيع محفوظ حالياً — ارسم على اللوحة أو ارفع صورة ليُعتمد تلقائياً.")
+                    st.success("حُفظ توقيعك على هذا الجهاز فقط.")
+                    safe_rerun()
 
         st.markdown("#### 3) إعدادات الموقع للكمبيوتر المكتبي (GPS)")
         with st.expander("🖥️ مسار بديل للحاسوب (بدون شريحة GPS)", expanded=False):
@@ -14096,11 +14012,12 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                     safe_rerun()
 
 
-    if mgr_tab:
+    with st.expander("🔐 إعداد إداري: توقيع مدير الحوادث", expanded=False):
+        st.caption("هذا القسم للمدير فقط. لا تُعرض صورة التوقيع ولا أدواته قبل إدخال الرمز.")
         st.markdown("### ✍️ اعتماد التوقيع الحي لمدير وحدة الحوادث")
         st.caption(
-            "محمي برمز سري. ارسم على اللوحة ثم ارفع الإصبع ليُعتمد التوقيع تلقائياً، "
-            "أو ارفع صورة مساندة — يُحفظ في SQLite ويظهر لجميع أفراد الخفر تلقائياً بحبر أزرق رسمي."
+            "بعد إدخال الرمز: ارسم التوقيع أو ارفع صورته. يُدرج في خانة اعتماد قوالب A4 كما هو، "
+            "ولا يظهر للأفراد من هذه الشاشة."
         )
         if "manager_pin_ok" not in st.session_state:
             st.session_state.manager_pin_ok = False
@@ -14163,7 +14080,7 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
             mgr_pad_val = sig_pad(
                 key="manager_settings_sig_pad",
                 title="توقيع مدير وحدة الحوادث (إصبع أو قلم — حبر أزرق رسمي #0038A8)",
-                subtitle="ارسم ثم ارفع الإصبع أو القلم — يُعتمد التوقيع ويُحفظ تلقائياً لجميع الأفراد.",
+                subtitle="ارسم ثم ارفع الإصبع أو القلم — يُعتمد التوقيع بعد الرمز فقط.",
                 saved=mgr_saved_now,
                 ls_key="khafar_manager_sig",
                 pad_id="manager",
