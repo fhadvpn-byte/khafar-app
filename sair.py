@@ -947,19 +947,26 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     display: none !important; /* حراسة أخيرة: لا تُعرض صورة الحالة داخل خانة التوقيع */
   }}
   @media print {{
-    @page {{ size: A4 portrait; margin: 6mm; }}
+    @page {{ size: A4 portrait; margin: 7mm !important; }}
     html, body {{
       margin: 0 !important; padding: 0 !important; width: 100% !important;
-      height: auto !important; min-height: 0 !important; background: #fff !important;
+      height: auto !important; min-height: 0 !important; background: #FFFFFF !important;
       -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !important;
       font-family: 'Tajawal', 'Arial', sans-serif !important;
     }}
     .a4-sheet {{
-      display: block !important; width: 100% !important; max-width: 100% !important;
-      min-width: 0 !important; height: auto !important; min-height: 0 !important;
-      margin: 0 !important; padding: 8px 10px !important;
+      display: block !important; box-sizing: border-box !important;
+      width: 100% !important; max-width: 100% !important; min-width: 0 !important;
+      margin: 0 auto !important; padding: 8px 10px !important;
+      min-height: 274mm !important; max-height: 279mm !important;
+      height: auto !important; overflow: hidden !important;
       border: none !important; box-shadow: none !important; outline: none !important;
+      page-break-inside: avoid !important; break-inside: avoid !important;
       page-break-after: avoid !important; break-after: avoid !important;
+      transform: none !important; zoom: 1 !important;
+    }}
+    .a4-sheet table {{
+      width: 100% !important; max-width: 100% !important; box-sizing: border-box !important;
     }}
     .report-frame {{
       border: none !important; box-shadow: none !important; outline: none !important;

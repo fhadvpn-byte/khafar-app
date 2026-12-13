@@ -884,7 +884,7 @@ def _build_a4_shell(
   @import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@500;700;800;900&display=swap');
   @page {
     size: A4 portrait;
-    margin: 6mm 7mm;
+    margin: 7mm !important;
   }
   * {
     box-sizing: border-box;
@@ -940,6 +940,33 @@ def _build_a4_shell(
     border: 1px solid #9CA3AF;
   }
   @media print {
+    html, body {
+      margin: 0 !important;
+      padding: 0 !important;
+      width: 100% !important;
+      background: #FFFFFF !important;
+    }
+    .a4-outer-sheet, .a4-sheet {
+      box-sizing: border-box !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      min-width: 0 !important;
+      margin: 0 auto !important;
+      min-height: 274mm !important;
+      max-height: 279mm !important;
+      height: auto !important;
+      overflow: hidden !important;
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
+      page-break-after: avoid !important;
+      transform: none !important;
+      zoom: 1 !important;
+    }
+    .a4-outer-sheet table, .a4-sheet table {
+      width: 100% !important;
+      max-width: 100% !important;
+      box-sizing: border-box !important;
+    }
     .kh-fp-box { page-break-inside: avoid !important; break-inside: avoid !important; }
     .kh-fp-img {
       display: inline-block !important;
@@ -1529,17 +1556,46 @@ var B64_A4_DOC = "__B64_A4__";
     });
   }
 
+  function khPrintGeometryCss(scope) {
+    var p = scope ? (scope + " ") : "";
+    return [
+      "@page { size: A4 portrait; margin: 7mm !important; }",
+      "html, body { margin: 0 !important; padding: 0 !important; width: 100% !important; background: #FFFFFF !important; height: auto !important; }",
+      (scope ? (scope + " { display: block !important; visibility: visible !important; box-sizing: border-box !important; width: 100% !important; max-width: 100% !important; min-width: 0 !important; margin: 0 auto !important; padding: 0 !important; background: #FFFFFF !important; direction: rtl !important; }") : ""),
+      p + ".a4-sheet, " + p + ".a4-outer-sheet {",
+      "  box-sizing: border-box !important;",
+      "  width: 100% !important;",
+      "  max-width: 100% !important;",
+      "  min-width: 0 !important;",
+      "  margin: 0 auto !important;",
+      "  min-height: 274mm !important;",
+      "  max-height: 279mm !important;",
+      "  height: auto !important;",
+      "  overflow: hidden !important;",
+      "  page-break-inside: avoid !important;",
+      "  break-inside: avoid !important;",
+      "  page-break-after: avoid !important;",
+      "  break-after: avoid !important;",
+      "  background: #FFFFFF !important;",
+      "  transform: none !important;",
+      "  zoom: 1 !important;",
+      "}",
+      p + ".a4-sheet table, " + p + ".a4-outer-sheet table {",
+      "  width: 100% !important;",
+      "  max-width: 100% !important;",
+      "  box-sizing: border-box !important;",
+      "}",
+      p + ".no-print, " + p + ".toolbar { display: none !important; }"
+    ].join("\n");
+  }
+
   function khIsolationCss() {
     return [
       "@media screen { #kh-a4-print-root { display: none !important; } }",
       "@media print {",
-      "  @page { size: A4 portrait; margin: 6mm 7mm; }",
-      "  html, body { background: #FFFFFF !important; margin: 0 !important; padding: 0 !important; height: auto !important; }",
       "  .stApp { display: none !important; visibility: hidden !important; height: 0 !important; overflow: hidden !important; }",
       "  body > *:not(#kh-a4-print-root) { display: none !important; height: 0 !important; max-height: 0 !important; overflow: hidden !important; }",
-      "  #kh-a4-print-root { display: block !important; visibility: visible !important; background: #FFFFFF !important; width: 100% !important; margin: 0 !important; padding: 0 !important; direction: rtl !important; }",
-      "  #kh-a4-print-root .a4-sheet, #kh-a4-print-root .a4-outer-sheet { background: #FFFFFF !important; page-break-inside: avoid !important; break-inside: avoid !important; page-break-after: avoid !important; break-after: avoid !important; }",
-      "  #kh-a4-print-root .no-print, #kh-a4-print-root .toolbar { display: none !important; }",
+      khPrintGeometryCss("#kh-a4-print-root"),
       "}"
     ].join("\n");
   }
@@ -1563,7 +1619,7 @@ var B64_A4_DOC = "__B64_A4__";
       + '<button type="button" onclick="window.focus();window.print();" style="height:48px;padding:0 16px;border-radius:10px;border:2px solid #FACC15;background:#059669;color:#fff;font-weight:900;font-size:16px;cursor:pointer;">'
       + "🖨️ اضغط هنا للطباعة أو حفظ/مشاركة PDF</button></div>";
     var boot = "<script>window.addEventListener('load',function(){setTimeout(function(){try{window.focus();window.print();}catch(e){}},250);});" + sc;
-    var pageCss = pack.css + "\n@media print { .no-print { display: none !important; } @page { size: A4 portrait; margin: 6mm 7mm; } html, body { background: #FFFFFF !important; margin: 0 !important; } }";
+    var pageCss = pack.css + "\n@media print {\n" + khPrintGeometryCss("") + "\n.no-print { display: none !important; }\n}";
     return "<!DOCTYPE html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\">"
       + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
       + "<title>" + String(pack.title || "ورقة طباعة رسمية").replace(/</g, "") + "</title>"
