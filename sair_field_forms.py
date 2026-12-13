@@ -683,10 +683,13 @@ def render_accidents_style_signatures_section(
                     "code": f"KH-SAIR-{raw_hash}",
                     "ts": _ksa_now().strftime("%Y/%m/%d - %H:%M"),
                 }
+                st.session_state[f"_sff_pending_autosave_{form_id}"] = True
                 st.rerun()
         else:
             if st.button(" فك القفل لتعديل البيانات أو التوقيع", use_container_width=True, key=f"_sff_unlockbtn_{form_id}"):
                 st.session_state[lock_key] = False
+                st.session_state.pop(f"_sff_saved_fp_{form_id}", None)
+                st.session_state.pop(f"_sff_pending_autosave_{form_id}", None)
                 st.rerun()
 
     seal_obj = st.session_state.get(seal_key)
@@ -1237,6 +1240,8 @@ def _reset_sair_draft(form_id: str, prefix: str) -> None:
     st.session_state[f"_sff_stable_ref_{form_id}"] = f"{prefix}-{_ksa_now().strftime('%m%d-%H%M%S')}"
     st.session_state[f"_sff_locked_{form_id}"] = False
     st.session_state.pop(f"_sff_seal_{form_id}", None)
+    st.session_state.pop(f"_sff_saved_fp_{form_id}", None)
+    st.session_state.pop(f"_sff_pending_autosave_{form_id}", None)
     st.session_state.pop(f"_sff_deftm_{form_id[:2]}", None)
     try:
         import sair as _sair_photos
@@ -1321,6 +1326,7 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
     con = kcv.db_connect() if hasattr(kcv, "db_connect") else sqlite3.connect(str(kcv.get_unified_db_path()))
     action_kind = "حفظ"
     saved_id = 0
+    now_str = _ksa_now().strftime(_CREATED_AT_FMT)
     try:
         cols_meta = con.execute("PRAGMA table_info(records)").fetchall()
         table_cols = [r[1] for r in cols_meta]
@@ -1380,7 +1386,10 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
         }
 
         write_cols = [c for c in table_cols if c != "id" and c in row_values]
-        existing = con.execute("SELECT id FROM records WHERE doc_no = ? LIMIT 1", (doc_no,)).fetchone()
+        existing = con.execute("SELECT id, created_at FROM records WHERE doc_no = ? LIMIT 1", (doc_no,)).fetchone()
+        if existing and str(existing[1] or "").strip():
+            now_str = str(existing[1]).strip()
+            row_values["created_at"] = now_str
         if existing:
             upd_cols = [c for c in write_cols if c != "doc_no"]
             set_clause = ", ".join(f'"{c}" = ?' for c in upd_cols)
@@ -1652,6 +1661,32 @@ function khafarParsePayload() {
   return { parsed: parsed, baseCss: cssParts.join(NL), areaHtml: area ? area.outerHTML : "" };
 }
 
+function khafarClickArchiveSave() {
+  try {
+    var doc = null;
+    try { doc = window.parent && window.parent.document; } catch (e0) { doc = null; }
+    if (!doc) doc = document;
+    var btn = doc.querySelector('[class*="st-key-_sff_print_save_"] button');
+    if (btn) btn.click();
+  } catch (e1) {}
+}
+function khafarPingArchiveSave() {
+  setTimeout(khafarClickArchiveSave, 60);
+}
+function khafarArmArchiveSaveAfterPrint() {
+  var done = false;
+  function go() {
+    if (done) return;
+    done = true;
+    khafarClickArchiveSave();
+  }
+  try {
+    var tgt = window.parent || window;
+    tgt.addEventListener("afterprint", go, { once: true });
+  } catch (e2) {}
+  setTimeout(go, 20000);
+}
+
 function khafarExecFullPageA4Print(forceStandaloneTab) {
   var pack = khafarParsePayload();
   if (!pack.areaHtml) return;
@@ -1661,6 +1696,7 @@ function khafarExecFullPageA4Print(forceStandaloneTab) {
 
   if (forceStandaloneTab || isIOS) {
     khafarOpenStandalonePrintTab(pack.parsed, pack.baseCss, pack.areaHtml);
+    khafarPingArchiveSave();
     return;
   }
 
@@ -1673,6 +1709,7 @@ function khafarExecFullPageA4Print(forceStandaloneTab) {
   if (khafarMountInParent(pack.parsed, pack.baseCss, pack.areaHtml)) {
     try {
       var pw = window.parent;
+      khafarArmArchiveSaveAfterPrint();
       if (typeof pw.__khafarTopExecPrint === "function") {
         pw.__khafarTopExecPrint();
       } else {
@@ -1684,6 +1721,7 @@ function khafarExecFullPageA4Print(forceStandaloneTab) {
   }
 
   khafarOpenStandalonePrintTab(pack.parsed, pack.baseCss, pack.areaHtml);
+  khafarPingArchiveSave();
 }
 
 /* Lazy print mount: zero background DOM overhead until Print is tapped */
@@ -1700,47 +1738,63 @@ def _render_via_existing_print_portal(html_doc: str) -> None:
     components.html(html_doc, height=560, scrolling=False)
 
 
+def _maybe_autosave_sair_doc(
+    doc_pack: dict,
+    a4_html: str,
+    sig_blocks: list,
+    seal_info: dict | None,
+    form_id: str,
+) -> None:
+    ref_no = str(doc_pack.get("ref_no") or "").strip()
+    if not ref_no or ref_no == "SAIR" or not str(a4_html or "").strip():
+        return
+    fp = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
+    fp_key = f"_sff_saved_fp_{form_id}"
+    if st.session_state.get(fp_key) == fp:
+        return
+    try:
+        ok, _saved_no, _note = _archive_sair_to_official_vault(doc_pack, a4_html, sig_blocks, seal_info)
+        if ok:
+            st.session_state[fp_key] = fp
+    except Exception as exc:
+        st.error(f" تعذر الحفظ التلقائي في الأرشيف: {exc}")
+
+
 def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: dict | None) -> None:
     doc_pack = dict(st.session_state.get("_sff_last_ready_doc") or {})
     form_id = str(doc_pack.get("form_type") or "sair")
     ref_no = str(doc_pack.get("ref_no") or "SAIR")
     prefix = ref_no.split("-")[0] if "-" in ref_no else "SAIR"
-
-    flash_key = f"_sff_arch_flash_{form_id}"
-    flash_msg = st.session_state.pop(flash_key, "")
-    if flash_msg:
-        st.success(flash_msg)
+    pending_save = bool(st.session_state.pop(f"_sff_pending_autosave_{form_id}", False))
 
     st.markdown(
         '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
         'border-radius:14px;padding:10px 16px;margin:12px 0 8px 0;color:#FFFFFF;">'
-        '<div style="font-size:15.5px;font-weight:800;color:#FACC15;"> الطباعة الرسمية الفورية (صفحة A4 كاملة) والرفع للأرشيف</div>'
+        '<div style="font-size:15.5px;font-weight:800;color:#FACC15;"> الطباعة الرسمية الفورية (صفحة A4 كاملة)</div>'
         '<div style="font-size:12.5px;color:#FFFFFF;">اضغط زر الطباعة أدناه لطباعة الوثيقة أو حفظها PDF بملء صفحة A4 واحدة فورا أو فعل المعاينة المرئية عند الحاجة.</div>'
         "</div>",
         unsafe_allow_html=True,
     )
 
     _render_instant_top_print_button(a4_html)
+    st.markdown(
+        '<div style="color:#065F46;font-size:14.5px;font-weight:700;margin:8px 2px 10px 2px;">'
+        "✅ يُحفظ تلقائياً في الأرشيف الرسمي والسحابة"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        '<style>[class*="st-key-_sff_print_save_"]{position:absolute!important;width:0!important;height:0!important;'
+        "overflow:hidden!important;opacity:0!important;pointer-events:none!important;margin:0!important;padding:0!important;}</style>",
+        unsafe_allow_html=True,
+    )
+    print_hit = st.button("حفظ تلقائي عند الطباعة", key=f"_sff_print_save_{form_id}")
+    if pending_save or print_hit:
+        _maybe_autosave_sair_doc(doc_pack, a4_html, sig_blocks, seal_info, form_id)
 
-    ab1, ab2 = st.columns([2.2, 1.0])
-    with ab1:
-        if st.button(
-            " اعتماد ورفع للأرشيف الرسمي والسحابة",
-            type="primary",
-            use_container_width=True,
-            key=f"_sff_arch_btn_{form_id}",
-        ):
-            try:
-                ok, saved_no, status_note = _archive_sair_to_official_vault(doc_pack, a4_html, sig_blocks, seal_info)
-                if ok:
-                    st.session_state[flash_key] = f" تم اعتماد الوثيقة ({saved_no}) بنجاح ({status_note})  ستجدها في تبويب  الأرشيف."
-                    st.rerun()
-            except Exception as exc:
-                st.error(f" تعذر الحفظ في الأرشيف: {exc}")
-    with ab2:
-        if st.button(" بدء محضر / رقم جديد", use_container_width=True, key=f"_sff_newdoc_{form_id}"):
-            _reset_sair_draft(form_id, prefix)
-            st.rerun()
+    if st.button(" بدء محضر / رقم جديد", use_container_width=True, key=f"_sff_newdoc_{form_id}"):
+        _reset_sair_draft(form_id, prefix)
+        st.rerun()
 
     show_prev = st.toggle(
         " عرض معاينة الورقة الرسمية (A4) على الشاشة قبل الطباعة",
