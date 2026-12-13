@@ -5576,6 +5576,7 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
             values,
         )
     conn.commit()
+    rid = int(existing_id or 0)
     try:
         rid = existing_id or int((conn.execute("SELECT last_insert_rowid()").fetchone() or [0])[0] or 0)
         if rid:
@@ -5593,7 +5594,11 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
     except Exception:
         pass
     try:
-        khafar_cloud_vault.trigger_vault_backup(immediate=True)
+        khafar_cloud_vault.schedule_record_cloud_push(
+            int(rid or 0),
+            doc_no,
+            str(rec.get("created_at") or ""),
+        )
     except Exception:
         pass
     return True

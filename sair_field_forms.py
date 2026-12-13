@@ -1320,6 +1320,7 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
     import khafar_cloud_vault as kcv
     con = kcv.db_connect() if hasattr(kcv, "db_connect") else sqlite3.connect(str(kcv.get_unified_db_path()))
     action_kind = "حفظ"
+    saved_id = 0
     try:
         cols_meta = con.execute("PRAGMA table_info(records)").fetchall()
         table_cols = [r[1] for r in cols_meta]
@@ -1418,24 +1419,11 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
         pass
 
     cloud_note = "محفوظ في قاعدة الأرشيف الموحدة"
-    trig_fn = getattr(kcv, "trigger_vault_backup", None)
-    if callable(trig_fn):
+    push_fn = getattr(kcv, "schedule_record_cloud_push", None)
+    if callable(push_fn):
         try:
-            sig = inspect.signature(trig_fn)
-            kw_call = {}
-            for p_name, p_obj in sig.parameters.items():
-                if p_name in ("force", "immediate", "sync_now"):
-                    kw_call[p_name] = True
-                elif p_name in ("reason", "label", "source", "note"):
-                    kw_call[p_name] = f"sair archive {doc_no}"
-            trig_fn(**kw_call)
-            cloud_note = "تم الحفظ والمزامنة مع الخزنة السحابية"
-        except TypeError:
-            try:
-                trig_fn()
-                cloud_note = "تم الحفظ وطلب المزامنة السحابية"
-            except Exception:
-                pass
+            push_fn(int(saved_id or 0), doc_no, now_str)
+            cloud_note = "حُفظ محلياً، ومزامنة هذا المحضر تعمل في الخلفية"
         except Exception:
             pass
 
