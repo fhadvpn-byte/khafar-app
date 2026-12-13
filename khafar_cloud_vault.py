@@ -785,80 +785,6 @@ def apply_history_recovery_seed(db_path: str | None = None, *, force: bool = Fal
     return out
 
 
-def read_db_file_bytes(db_path: str | None = None) -> bytes | None:
-    """Checkpoint WAL then return a consistent snapshot of the SQLite file."""
-    path = str(db_path or get_unified_db_path())
-    if not path or not os.path.exists(path):
-        return None
-    checkpoint_wal(path)
-    try:
-        with open(path, "rb") as fh:
-            data = fh.read()
-        return data if data else None
-    except Exception:
-        return None
-
-
-def _parse_html_record(html_text: str, filename: str = "") -> dict:
-    """Build a minimal archive row from a saved A4/HTML export."""
-    import re
-
-    text = str(html_text or "")
-    doc = ""
-    vh = ""
-    m = re.search(r"DOC:([^|<\s\"']+)", text, re.I)
-    if m:
-        doc = m.group(1).strip()
-    if not doc:
-        m = re.search(
-            r"(?:رقم\s*(?:المعاملة|المحضر|الوثيقة)|doc[_ ]?no)\s*[:：]?\s*([^\s<]{3,80})",
-            text,
-            re.I,
-        )
-        if m:
-            doc = re.sub(r"<[^>]+>", "", m.group(1)).strip()
-    m = re.search(r"(KHF-[0-9A-F]{10,})", text, re.I)
-    if m:
-        vh = m.group(1).upper()
-    if not vh:
-        m = re.search(r"SEAL:([0-9A-Za-z\-]+)", text)
-        if m:
-            vh = m.group(1).strip()
-    if not doc:
-        stem = os.path.splitext(os.path.basename(filename or "import"))[0]
-        doc = stem or f"HTML-{datetime.now(KSA_TZ).strftime('%y%m%d-%H%M%S')}"
-    if not vh:
-        vh = "KHF-" + hashlib.sha256((doc + "|" + text[:2000]).encode("utf-8")).hexdigest()[:16].upper()
-    return {
-        "doc_no": doc,
-        "form_id": "html_import",
-        "form_title": "استيراد HTML",
-        "category": "مستورد",
-        "party_name": "",
-        "party_id": "",
-        "plate_no": "",
-        "gps_coords": "",
-        "created_at": _now_label(),
-        "fields_json": "{}",
-        "legal_text": "",
-        "verify_hash": vh,
-        "archived_html": text,
-        "signatures_json": "{}",
-        "device_hash": "html-import",
-    }
-
-
-def import_merge_from_upload(file_name: str = "", file_bytes: bytes = b"", db_path: str | None = None) -> dict:
-    """Disabled: raw DB/binary user uploads are not accepted (security). Use cloud restore instead."""
-    return {
-        "ok": False,
-        "merged": 0,
-        "reason": "raw_db_upload_disabled",
-        "source": str(file_name or ""),
-    }
-
-
-
 def export_vault_state(db_path: str | None = None) -> dict:
     path = str(db_path or get_unified_db_path())
     # Ensure committed WAL frames are visible and durable before dumping rows.
@@ -1499,142 +1425,141 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
         return result
 
     try:
-      with _backup_lock:
-        path = str(db_path or get_unified_db_path())
-        if not force and _BOOT_RESTORED and os.path.exists(path):
-            return {"restored": False, "reason": "already_synced", "configured": True}
-        _LAST_RESTORE_TRY_TS = time.time()
-        try:
-            merge_legacy_databases_into(path)
-        except Exception as exc:
-            result["merge_legacy_error"] = str(exc)
-        try:
-            checkpoint_wal(path)
-        except Exception:
-            pass
-        # Re-inject records recovered from vault git history (doc_no / verify_hash union).
-        try:
-            hist = apply_history_recovery_seed(path)
-        except Exception as exc:
-            hist = {"ok": False, "reason": f"history_error:{exc}"}
-        result["history_recovery"] = hist
-        cfg = get_vault_config()
-        result["configured"] = bool(cfg.get("configured"))
-        if not cfg.get("configured"):
-            # Even without cloud creds, local history seed still applies.
-            if hist.get("ok"):
-                result["restored"] = True
-                result["reason"] = "history_seed_only"
-                result["local_after"] = hist.get("after") or 0
-            else:
-                result["reason"] = "unconfigured"
-            _BOOT_RESTORED = True
-            return result
-
-        local_before = 0
-        try:
-            c0 = db_connect(path)
-            _ensure_core_tables(c0)
-            local_before = int(c0.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
-            c0.close()
-        except Exception:
-            local_before = 0
-        result["local_before"] = local_before
-
-        try:
-            data, _sha = _fetch_vault_file(cfg)
-        except Exception as exc:
-            data, _sha = None, None
-            _FETCH_ERR = f"fetch_exc:{exc}"
-        if _FETCH_ERR:
-            _last_backup_status = {"ok": False, "at": _now_label(), "msg": _FETCH_ERR}
-            result["reason"] = _FETCH_ERR
-            # Critical: mark boot restored so saves never re-block on a broken cloud fetch.
-            _BOOT_RESTORED = True
-            return result
-        if not data:
-            result["reason"] = "empty_remote"
-            _BOOT_RESTORED = True
-            return result
-
-        remote_n = _vault_records_count(data)
-        result["remote_count"] = remote_n
-
-        # Always pull cloud into a temp file first, then smart-merge into target.
-        tmp_path = None
-        try:
-            fd, tmp_path = tempfile.mkstemp(prefix="khafar_vault_restore_", suffix=".db")
-            os.close(fd)
+        with _backup_lock:
+            path = str(db_path or get_unified_db_path())
+            if not force and _BOOT_RESTORED and os.path.exists(path):
+                return {"restored": False, "reason": "already_synced", "configured": True}
+            _LAST_RESTORE_TRY_TS = time.time()
             try:
-                os.remove(tmp_path)
+                merge_legacy_databases_into(path)
+            except Exception as exc:
+                result["merge_legacy_error"] = str(exc)
+            try:
+                checkpoint_wal(path)
             except Exception:
                 pass
-            ok_tmp = import_vault_state(data, tmp_path, replace_if_remote_ahead=True)
-            if not ok_tmp:
-                # Fallback: merge payload directly into the live DB.
-                ok = import_vault_state(data, path, replace_if_remote_ahead=True)
-            else:
-                # Merge temp DB tables into the live path via payload re-export semantics.
-                tmp_state = export_vault_state(tmp_path)
-                # Prefer the richer of local vs remote counts without discarding either side.
-                if remote_n >= local_before:
-                    ok = import_vault_state(tmp_state, path, replace_if_remote_ahead=True)
+            # Re-inject records recovered from vault git history (doc_no / verify_hash union).
+            try:
+                hist = apply_history_recovery_seed(path)
+            except Exception as exc:
+                hist = {"ok": False, "reason": f"history_error:{exc}"}
+            result["history_recovery"] = hist
+            cfg = get_vault_config()
+            result["configured"] = bool(cfg.get("configured"))
+            if not cfg.get("configured"):
+                # Even without cloud creds, local history seed still applies.
+                if hist.get("ok"):
+                    result["restored"] = True
+                    result["reason"] = "history_seed_only"
+                    result["local_after"] = hist.get("after") or 0
                 else:
-                    # Cloud older/smaller: still union-merge so local extras survive and
-                    # any cloud-only rows (by doc_no/hash) are recovered.
-                    ok = import_vault_state(tmp_state, path, replace_if_remote_ahead=False)
-            result["restored"] = bool(ok)
-            if not ok:
-                result["reason"] = "import_failed"
+                    result["reason"] = "unconfigured"
                 _BOOT_RESTORED = True
                 return result
-        finally:
-            if tmp_path:
-                for side in (tmp_path, tmp_path + "-wal", tmp_path + "-shm"):
-                    try:
-                        if os.path.exists(side):
-                            os.remove(side)
-                    except Exception:
-                        pass
 
-        try:
-            checkpoint_wal(path)
-        except Exception:
-            pass
-        _BOOT_RESTORED = True
-        try:
-            cd, ad, rn = _compute_digests(path)
-            _LAST_CORE_DIGEST = cd
-            _LAST_AUX_DIGEST = ad
-            _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn, remote_n, local_before)
-            result["local_after"] = rn
-        except Exception:
-            rn = local_before
-            result["local_after"] = rn
-        result["reason"] = "merged"
-        # If history seed brought rows the cloud lacked, push the union in background later —
-        # never block boot/save on a synchronous re-upload here.
-        hist_info = result.get("history_recovery") or {}
-        if hist_info.get("ok") and int(hist_info.get("seed_rows") or 0) > 0:
+            local_before = 0
             try:
-                trigger_vault_backup(immediate=False)
-                result["history_upload"] = {"ok": None, "msg": "queued"}
-            except Exception as exc:  # noqa: BLE001
-                result["history_upload"] = {"ok": False, "msg": str(exc)}
-        try:
-            _last_backup_status = {
-                "ok": True,
-                "at": _now_label(),
-                "msg": (
-                    f"\u062f\u0645\u062c \u0630\u0643\u064a \u0645\u0646 \u0627\u0644\u0633\u062d\u0627\u0628\u0629 "
-                    f"({result.get('local_after')} \u0633\u062c\u0644 \u0645\u062d\u0644\u064a\u0627\u064b / {remote_n} \u0633\u062d\u0627\u0628\u064a)"
-                ),
-                "last_success_at": _now_label(),
-                "records": result.get("local_after"),
-            }
-        except Exception:
-            pass
-        return result
+                c0 = db_connect(path)
+                _ensure_core_tables(c0)
+                local_before = int(c0.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
+                c0.close()
+            except Exception:
+                local_before = 0
+            result["local_before"] = local_before
+
+            try:
+                data, _sha = _fetch_vault_file(cfg)
+            except Exception as exc:
+                data, _sha = None, None
+                _FETCH_ERR = f"fetch_exc:{exc}"
+            if _FETCH_ERR:
+                _last_backup_status = {"ok": False, "at": _now_label(), "msg": _FETCH_ERR}
+                result["reason"] = _FETCH_ERR
+                # Critical: mark boot restored so saves never re-block on a broken cloud fetch.
+                _BOOT_RESTORED = True
+                return result
+            if not data:
+                result["reason"] = "empty_remote"
+                _BOOT_RESTORED = True
+                return result
+
+            remote_n = _vault_records_count(data)
+            result["remote_count"] = remote_n
+
+            # Always pull cloud into a temp file first, then smart-merge into target.
+            tmp_path = None
+            try:
+                fd, tmp_path = tempfile.mkstemp(prefix="khafar_vault_restore_", suffix=".db")
+                os.close(fd)
+                try:
+                    os.remove(tmp_path)
+                except Exception:
+                    pass
+                ok_tmp = import_vault_state(data, tmp_path, replace_if_remote_ahead=True)
+                if not ok_tmp:
+                    # Fallback: merge payload directly into the live DB.
+                    ok = import_vault_state(data, path, replace_if_remote_ahead=True)
+                else:
+                    # Merge temp DB tables into the live path via payload re-export semantics.
+                    tmp_state = export_vault_state(tmp_path)
+                    # Prefer the richer of local vs remote counts without discarding either side.
+                    if remote_n >= local_before:
+                        ok = import_vault_state(tmp_state, path, replace_if_remote_ahead=True)
+                    else:
+                        # Cloud older/smaller: still union-merge so local extras survive and
+                        # any cloud-only rows (by doc_no/hash) are recovered.
+                        ok = import_vault_state(tmp_state, path, replace_if_remote_ahead=False)
+                result["restored"] = bool(ok)
+                if not ok:
+                    result["reason"] = "import_failed"
+                    _BOOT_RESTORED = True
+                    return result
+            finally:
+                if tmp_path:
+                    for side in (tmp_path, tmp_path + "-wal", tmp_path + "-shm"):
+                        try:
+                            if os.path.exists(side):
+                                os.remove(side)
+                        except Exception:
+                            pass
+
+            try:
+                checkpoint_wal(path)
+            except Exception:
+                pass
+            _BOOT_RESTORED = True
+            try:
+                cd, ad, rn = _compute_digests(path)
+                _LAST_CORE_DIGEST = cd
+                _LAST_AUX_DIGEST = ad
+                _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn, remote_n, local_before)
+                result["local_after"] = rn
+            except Exception:
+                result["local_after"] = local_before
+            result["reason"] = "merged"
+            # If history seed brought rows the cloud lacked, queue background upload —
+            # never block boot/save on a synchronous re-upload here.
+            hist_info = result.get("history_recovery") or {}
+            if hist_info.get("ok") and int(hist_info.get("seed_rows") or 0) > 0:
+                try:
+                    trigger_vault_backup(immediate=False)
+                    result["history_upload"] = {"ok": None, "msg": "queued"}
+                except Exception as exc:  # noqa: BLE001
+                    result["history_upload"] = {"ok": False, "msg": str(exc)}
+            try:
+                _last_backup_status = {
+                    "ok": True,
+                    "at": _now_label(),
+                    "msg": (
+                        f"\u062f\u0645\u062c \u0630\u0643\u064a \u0645\u0646 \u0627\u0644\u0633\u062d\u0627\u0628\u0629 "
+                        f"({result.get('local_after')} \u0633\u062c\u0644 \u0645\u062d\u0644\u064a\u0627\u064b / {remote_n} \u0633\u062d\u0627\u0628\u064a)"
+                    ),
+                    "last_success_at": _now_label(),
+                    "records": result.get("local_after"),
+                }
+            except Exception:
+                pass
+            return result
     except Exception as exc:
         _BOOT_RESTORED = True
         result["reason"] = f"restore_guard:{exc}"
@@ -2397,13 +2322,7 @@ trigger_vault_backup = _failsafe_wrap(trigger_vault_backup, fallback=_fb_backup,
 get_last_backup_status = _failsafe_wrap(get_last_backup_status, fallback=_fb_status, name="get_last_backup_status")
 render_vault_status_badge = _failsafe_wrap(render_vault_status_badge, fallback=None, name="render_vault_status_badge")
 cached_boot_vault = _failsafe_wrap(cached_boot_vault, fallback=_fb_restore, name="cached_boot_vault")
-read_db_file_bytes = _failsafe_wrap(read_db_file_bytes, fallback=None, name="read_db_file_bytes")
 export_vault_state = _failsafe_wrap(export_vault_state, fallback=lambda *a, **k: {"version": 2, "archive": []}, name="export_vault_state")
 import_vault_state = _failsafe_wrap(import_vault_state, fallback=False, name="import_vault_state")
-import_merge_from_upload = _failsafe_wrap(
-    import_merge_from_upload,
-    fallback=lambda *a, **k: {"ok": False, "reason": "failsafe", "merged": 0},
-    name="import_merge_from_upload",
-)
 checkpoint_wal = _failsafe_wrap(checkpoint_wal, fallback=False, name="checkpoint_wal")
 # === END FAIL-SAFE PUBLIC API SHIELDS ===
