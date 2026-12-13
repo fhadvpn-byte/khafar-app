@@ -7,6 +7,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import threading
@@ -389,10 +390,338 @@ def _truthy_len(val: Any) -> int:
     return len(str(val))
 
 
+_HEAVY_RECORD_COLS = (
+    "citizen_stamp_b64",
+    "officer_stamp_b64",
+    "duty_stamp_b64",
+    "attachment_b64",
+    "signatures_json",
+    "archived_html",
+)
+_HEAVY_FIELD_KEYS = {
+    "field_photos",
+    "attachments",
+    "attachment_b64",
+    "__party_stamps",
+    "__live_sig_pads",
+}
+_SHARD_INDEX_CACHE: dict[str, Any] | None = None
+_SHARD_TREE_CACHE: dict[str, str] | None = None
+
+
+def _ensure_archive_media(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS archive_media (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            record_id INTEGER NOT NULL,
+            doc_no TEXT,
+            slot TEXT NOT NULL,
+            payload TEXT NOT NULL,
+            updated_at TEXT,
+            UNIQUE(record_id, slot)
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_archive_media_doc ON archive_media(doc_no, slot)"
+    )
+
+
+def _looks_like_b64(value: str) -> bool:
+    text = str(value or "").strip()
+    if text.startswith("data:image"):
+        return True
+    if len(text) < 400:
+        return False
+    sample = text[:80]
+    return all(ch.isalnum() or ch in "+/=\n\r" for ch in sample)
+
+
+def _split_fields_json(raw: str) -> tuple[str, str]:
+    """يفصل مفاتيح الصور عن الفهرس النصي دون حذفها."""
+    if not raw or not str(raw).strip().startswith("{"):
+        return str(raw or ""), ""
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return str(raw or ""), ""
+    if not isinstance(data, dict):
+        return str(raw or ""), ""
+    heavy: dict[str, Any] = {}
+    light: dict[str, Any] = {}
+    for key, val in data.items():
+        key_s = str(key)
+        bulky = False
+        if key_s in _HEAVY_FIELD_KEYS or key_s.startswith("__sig_"):
+            bulky = True
+        elif isinstance(val, str) and _looks_like_b64(val):
+            bulky = True
+        elif isinstance(val, list) and val and isinstance(val[0], dict) and any(
+            k in val[0] for k in ("b64", "data_url", "data")
+        ):
+            bulky = True
+        if bulky:
+            heavy[key_s] = val
+        else:
+            light[key_s] = val
+    light_raw = json.dumps(light, ensure_ascii=False)
+    heavy_raw = json.dumps(heavy, ensure_ascii=False) if heavy else ""
+    return light_raw, heavy_raw
+
+
+def _media_weight(conn: sqlite3.Connection, record_id: int) -> int:
+    try:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(length(payload)), 0) FROM archive_media WHERE record_id=?",
+            (int(record_id),),
+        ).fetchone()
+        return int(row[0] or 0) if row else 0
+    except Exception:
+        return 0
+
+
+def spill_record_heavy(conn: sqlite3.Connection, record_id: int) -> int:
+    """ينسخ الحقول الثقيلة إلى archive_media ثم يفرّغها من صف records بعد نجاح النسخ."""
+    rid = int(record_id or 0)
+    if rid <= 0:
+        return 0
+    _ensure_archive_media(conn)
+    conn.row_factory = sqlite3.Row
+    row = conn.execute("SELECT * FROM records WHERE id=? LIMIT 1", (rid,)).fetchone()
+    if not row:
+        return 0
+    data = dict(row)
+    doc_no = str(data.get("doc_no") or "")
+    now = _now_label()
+    moved = 0
+    for slot in _HEAVY_RECORD_COLS:
+        payload = str(data.get(slot) or "")
+        if len(payload) <= 40:
+            continue
+        conn.execute(
+            """
+            INSERT INTO archive_media (record_id, doc_no, slot, payload, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(record_id, slot) DO UPDATE SET
+                doc_no=excluded.doc_no,
+                payload=excluded.payload,
+                updated_at=excluded.updated_at
+            """,
+            (rid, doc_no, slot, payload, now),
+        )
+        empty = "{}" if slot == "signatures_json" else ""
+        conn.execute(f"UPDATE records SET {slot}=? WHERE id=?", (empty, rid))
+        moved += 1
+    light, heavy = _split_fields_json(str(data.get("fields_json") or ""))
+    if heavy:
+        conn.execute(
+            """
+            INSERT INTO archive_media (record_id, doc_no, slot, payload, updated_at)
+            VALUES (?, ?, 'fields_heavy', ?, ?)
+            ON CONFLICT(record_id, slot) DO UPDATE SET
+                doc_no=excluded.doc_no,
+                payload=excluded.payload,
+                updated_at=excluded.updated_at
+            """,
+            (rid, doc_no, heavy, now),
+        )
+        conn.execute("UPDATE records SET fields_json=? WHERE id=?", (light, rid))
+        moved += 1
+    return moved
+
+
+def hydrate_record_media(conn: sqlite3.Connection, record: dict) -> dict:
+    """يعيد الصور والتواقيع إلى مفاتيح السجل المعتادة عند فتح محضر واحد فقط."""
+    if not isinstance(record, dict):
+        return record
+    rid = int(record.get("id") or 0)
+    if rid <= 0:
+        return record
+    try:
+        _ensure_archive_media(conn)
+        rows = conn.execute(
+            "SELECT slot, payload FROM archive_media WHERE record_id=?",
+            (rid,),
+        ).fetchall()
+    except Exception:
+        return record
+    fields_heavy = ""
+    for slot, payload in rows:
+        slot_s = str(slot or "")
+        text = str(payload or "")
+        if not text:
+            continue
+        if slot_s == "fields_heavy":
+            fields_heavy = text
+            continue
+        current = str(record.get(slot_s) or "")
+        if len(text) > len(current):
+            record[slot_s] = text
+    if fields_heavy:
+        try:
+            heavy = json.loads(fields_heavy)
+            base_raw = str(record.get("fields_json") or "")
+            base = json.loads(base_raw) if base_raw.strip().startswith("{") else {}
+            if not isinstance(base, dict):
+                base = {}
+            if isinstance(heavy, dict):
+                base.update(heavy)
+            record["fields_json"] = json.dumps(base, ensure_ascii=False)
+        except Exception:
+            pass
+    return record
+
+
+def migrate_archive_media_once(db_path: str | None = None) -> dict:
+    """ترحيل لمرة واحدة: لا يحذف أي محضر، وينفّذ VACUUM مرة واحدة بعد النقل."""
+    path = str(db_path or get_unified_db_path())
+    out = {"moved": 0, "vacuum": False}
+    conn = None
+    try:
+        conn = db_connect(path)
+        _ensure_core_tables(conn)
+        _ensure_archive_media(conn)
+        ids = [
+            int(r[0])
+            for r in conn.execute(
+                """
+                SELECT id FROM records WHERE
+                    length(COALESCE(citizen_stamp_b64,'')) > 40
+                    OR length(COALESCE(officer_stamp_b64,'')) > 40
+                    OR length(COALESCE(duty_stamp_b64,'')) > 40
+                    OR length(COALESCE(attachment_b64,'')) > 40
+                    OR length(COALESCE(signatures_json,'')) > 80
+                    OR length(COALESCE(archived_html,'')) > 80
+                    OR fields_json LIKE '%"b64"%'
+                    OR fields_json LIKE '%field_photos%'
+                    OR fields_json LIKE '%__sig_%'
+                """
+            ).fetchall()
+        ]
+        for rid in ids:
+            out["moved"] += int(spill_record_heavy(conn, rid) or 0)
+        conn.commit()
+        if out["moved"] and _table_exists(conn, "khafar_stats_meta"):
+            done = conn.execute(
+                "SELECT value FROM khafar_stats_meta WHERE key=? LIMIT 1",
+                ("media_vacuum_once",),
+            ).fetchone()
+            if not done:
+                conn.commit()
+                try:
+                    conn.isolation_level = None
+                    conn.execute("VACUUM")
+                    out["vacuum"] = True
+                except Exception:
+                    out["vacuum"] = False
+                try:
+                    conn.isolation_level = ""
+                except Exception:
+                    pass
+                if out["vacuum"]:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO khafar_stats_meta (key, value) VALUES (?, ?)",
+                        ("media_vacuum_once", "1"),
+                    )
+                    conn.commit()
+        return out
+    except Exception as exc:
+        out["error"] = str(exc)
+        return out
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        _gc_now()
+
+
+def fetch_record_media_if_missing(record_id: int, doc_no: str, db_path: str | None = None) -> bool:
+    """يسحب ملفات صور محضر واحد من الخزنة فقط إن لم تكن موجودة محلياً."""
+    global _SHARD_INDEX_CACHE
+    rid = int(record_id or 0)
+    doc = str(doc_no or "").strip()
+    if rid <= 0 or not doc:
+        return False
+    index = _SHARD_INDEX_CACHE if isinstance(_SHARD_INDEX_CACHE, dict) else None
+    if not index:
+        return False
+    wanted = []
+    for item in index.get("media") or []:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("doc_no") or "") == doc:
+            wanted.append(item)
+    if not wanted:
+        return False
+    path = str(db_path or get_unified_db_path())
+    conn = None
+    pulled = False
+    try:
+        conn = db_connect(path)
+        _ensure_archive_media(conn)
+        have = {
+            str(r[0])
+            for r in conn.execute(
+                "SELECT slot FROM archive_media WHERE record_id=? AND length(payload) > 40",
+                (rid,),
+            ).fetchall()
+        }
+        cfg = get_vault_config()
+        if not cfg.get("configured"):
+            return False
+        tree = _cached_shard_tree(cfg)
+        for item in wanted:
+            slot = str(item.get("slot") or "")
+            rel = str(item.get("path") or "")
+            if not slot or slot in have or not rel:
+                continue
+            sha = tree.get(rel) or ""
+            if not sha:
+                continue
+            raw, err = _fetch_blob_bytes(cfg, sha)
+            if err or not raw:
+                continue
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except Exception:
+                body = {}
+            payload = str((body or {}).get("payload") or "")
+            if len(payload) <= 40:
+                continue
+            conn.execute(
+                """
+                INSERT INTO archive_media (record_id, doc_no, slot, payload, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(record_id, slot) DO UPDATE SET
+                    payload=excluded.payload,
+                    updated_at=excluded.updated_at
+                """,
+                (rid, doc, slot, payload, _now_label()),
+            )
+            pulled = True
+            del raw
+            _gc_now()
+        if pulled:
+            conn.commit()
+        return pulled
+    except Exception:
+        return False
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 def _row_richness(row: dict) -> tuple:
     """Higher tuple wins when merging two versions of the same logical record."""
+    media_w = int(row.get("_media_weight") or 0)
     return (
-        _truthy_len(row.get("archived_html")),
+        _truthy_len(row.get("archived_html")) + media_w,
         _truthy_len(row.get("signatures_json")),
         _truthy_len(row.get("attachment_b64")),
         _truthy_len(row.get("fields_json")),
@@ -521,6 +850,10 @@ def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
 
 
 def _ensure_core_tables(conn: sqlite3.Connection) -> None:
+    try:
+        _ensure_archive_media(conn)
+    except Exception:
+        pass
     db_list = conn.execute("PRAGMA database_list").fetchall()
     main_file = str(db_list[0][2] or "") if db_list else ""
     abs_m = os.path.abspath(main_file) if main_file else ""
@@ -894,6 +1227,7 @@ def _upsert_records_smart(conn: sqlite3.Connection, rows: list[dict]) -> int:
         if existing is not None and existing_cur is not None:
             colnames = [d[0] for d in (existing_cur.description or [])]
             cur = dict(zip(colnames, existing))
+            cur["_media_weight"] = _media_weight(conn, int(cur.get("id") or 0))
             winner = data if _row_richness(data) >= _row_richness(cur) else None
             if winner is None:
                 continue
@@ -1591,6 +1925,12 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
         path = str(db_path or get_unified_db_path())
         if not force and _BOOT_RESTORED and os.path.exists(path):
             return {"restored": False, "reason": "already_synced", "configured": True}
+        if st is not None and not force:
+            try:
+                if st.session_state.get("_kh_vault_pull_once"):
+                    return {"restored": False, "reason": "session_guard", "configured": True}
+            except Exception:
+                pass
         now_t = time.time()
         if not force and _LAST_RESTORE_TRY_TS and (now_t - _LAST_RESTORE_TRY_TS < 30.0):
             return {"restored": False, "reason": "throttled", "configured": bool(_CFG_MEM.get("configured"))}
@@ -1647,12 +1987,42 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
             result["local_before"] = local_before
 
             data = None
+            shard_state, shard_index = None, {}
             try:
-                data, _sha = _fetch_vault_file(cfg)
-            except Exception as exc:
-                data, _sha = None, None
-                _FETCH_ERR = f"fetch_exc:{exc}"
-            if _FETCH_ERR:
+                shard_state, shard_index = _fetch_monthly_text_shards(cfg)
+            except Exception:
+                shard_state, shard_index = None, {}
+            if shard_state and (shard_state.get("archive") or shard_state.get("takmeel")):
+                data = shard_state
+                result["mode"] = "monthly_shards"
+            covers_legacy = bool((shard_index or {}).get("covers_legacy")) and bool(
+                data and data.get("archive")
+            )
+            if not covers_legacy:
+                try:
+                    legacy, _sha = _fetch_vault_file(cfg)
+                except Exception as exc:
+                    legacy, _sha = None, None
+                    if data is None:
+                        _FETCH_ERR = f"fetch_exc:{exc}"
+                if legacy:
+                    if data and isinstance(data.get("archive"), list):
+                        legacy_arch = list(legacy.get("archive") or [])
+                        legacy["archive"] = _merge_record_lists(legacy_arch, data.get("archive") or [])
+                    data = legacy
+                    result["mode"] = "legacy_fallback" if result.get("mode") != "monthly_shards" else "shards_plus_legacy"
+            if st is not None:
+                try:
+                    st.session_state["_kh_vault_pull_once"] = True
+                    if isinstance(_SHARD_INDEX_CACHE, dict):
+                        st.session_state["_kh_vault_shard_index"] = {
+                            "months": _SHARD_INDEX_CACHE.get("months") or [],
+                            "covers_legacy": bool(_SHARD_INDEX_CACHE.get("covers_legacy")),
+                            "media_count": len(_SHARD_INDEX_CACHE.get("media") or []),
+                        }
+                except Exception:
+                    pass
+            if _FETCH_ERR and data is None:
                 _last_backup_status = {"ok": False, "at": _now_label(), "msg": _FETCH_ERR}
                 result["reason"] = _FETCH_ERR
                 _BOOT_RESTORED = True
@@ -1857,6 +2227,229 @@ def _atomic_git_commit_files(
     return True, "ok", new_commit
 
 
+def _month_key(created_at: str) -> str:
+    matched = re.search(r"(\d{4})[/-](\d{2})", str(created_at or ""))
+    if not matched:
+        return "unknown"
+    return f"{matched.group(1)}_{matched.group(2)}"
+
+
+def _safe_shard_token(value: str) -> str:
+    token = re.sub(r"[^0-9A-Za-z._-]+", "_", str(value or "doc")).strip("._")
+    return (token or "doc")[:80]
+
+
+def _cached_shard_tree(cfg: dict) -> dict[str, str]:
+    global _SHARD_TREE_CACHE
+    if isinstance(_SHARD_TREE_CACHE, dict):
+        return _SHARD_TREE_CACHE
+    out: dict[str, str] = {}
+    try:
+        _parent, base_tree, _err = _get_branch_head(cfg, "main")
+        if not base_tree:
+            _SHARD_TREE_CACHE = out
+            return out
+        repo = cfg["repo"]
+        token = cfg["token"]
+        code, payload = _github_api(
+            "GET",
+            f"https://api.github.com/repos/{repo}/git/trees/{base_tree}?recursive=1",
+            token,
+            timeout=_NET_TIMEOUT,
+        )
+        if code == 200 and isinstance(payload, dict):
+            for node in payload.get("tree") or []:
+                if isinstance(node, dict) and str(node.get("type") or "") == "blob":
+                    path = str(node.get("path") or "")
+                    sha = str(node.get("sha") or "")
+                    if path and sha:
+                        out[path] = sha
+            try:
+                payload.pop("tree", None)
+            except Exception:
+                pass
+    except Exception:
+        out = {}
+    _SHARD_TREE_CACHE = out
+    return out
+
+
+def _load_shard_index(cfg: dict) -> dict | None:
+    global _SHARD_INDEX_CACHE
+    if isinstance(_SHARD_INDEX_CACHE, dict):
+        return _SHARD_INDEX_CACHE
+    tree = _cached_shard_tree(cfg)
+    sha = tree.get("vault_shards/index.json") or ""
+    if not sha:
+        return None
+    raw, err = _fetch_blob_bytes(cfg, sha)
+    if err or not raw:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except Exception:
+        return None
+    if isinstance(data, dict):
+        _SHARD_INDEX_CACHE = data
+        return data
+    return None
+
+
+def _fetch_monthly_text_shards(cfg: dict) -> tuple[dict | None, dict]:
+    """يسحب الفهرس وملفات النص الشهرية فقط، دون ملفات الصور."""
+    index = _load_shard_index(cfg)
+    if not index:
+        return None, {}
+    tree = _cached_shard_tree(cfg)
+    archive: list[dict] = []
+    for month in index.get("months") or []:
+        rel = f"vault_shards/records_{month}.json"
+        sha = tree.get(rel) or ""
+        if not sha:
+            continue
+        raw, err = _fetch_blob_bytes(cfg, sha)
+        if err or not raw:
+            continue
+        try:
+            rows = json.loads(raw.decode("utf-8"))
+        except Exception:
+            rows = []
+        if isinstance(rows, list):
+            archive.extend(row for row in rows if isinstance(row, dict))
+        del raw
+        _gc_now()
+    meta: dict[str, Any] = {}
+    meta_sha = tree.get("vault_shards/meta.json") or ""
+    if meta_sha:
+        raw, err = _fetch_blob_bytes(cfg, meta_sha)
+        if raw and not err:
+            try:
+                parsed = json.loads(raw.decode("utf-8"))
+                if isinstance(parsed, dict):
+                    meta = parsed
+            except Exception:
+                meta = {}
+            del raw
+    state = dict(meta)
+    state["archive"] = archive
+    state["version"] = 3
+    state.setdefault("format", "khafar-monthly-shards")
+    return state, index
+
+
+def _stage_monthly_shards(cfg: dict, db_path: str, tree_entries: list[dict]) -> None:
+    """يرفع النص مقسماً بالشهر والصور كملفات مستقلة، دون تجميعها في JSON واحد."""
+    global _SHARD_INDEX_CACHE, _SHARD_TREE_CACHE
+    migrate_archive_media_once(db_path)
+    conn = db_connect(db_path)
+    try:
+        _ensure_core_tables(conn)
+        _ensure_archive_media(conn)
+        conn.row_factory = sqlite3.Row
+        light_cols = [
+            "id", "doc_no", "form_id", "form_title", "category", "party_name", "party_id",
+            "plate_no", "gps_coords", "created_at", "fields_json", "legal_text",
+            "citizen_auth_mode", "officer_auth_mode", "duty_auth_mode", "verify_hash",
+            "device_hash", "officer_full", "duty_full", "dept_name", "receiver_name",
+            "receiver_role",
+        ]
+        present = {r[1] for r in conn.execute("PRAGMA table_info(records)").fetchall()}
+        cols = [c for c in light_cols if c in present]
+        by_month: dict[str, list[dict]] = {}
+        for row in conn.execute(f"SELECT {', '.join(cols)} FROM records ORDER BY id"):
+            item = dict(row)
+            month = _month_key(str(item.get("created_at") or ""))
+            by_month.setdefault(month, []).append(item)
+        media_index: list[dict] = []
+        media_rows = conn.execute(
+            "SELECT record_id, doc_no, slot, payload FROM archive_media WHERE length(payload) > 40"
+        )
+        for record_id, doc_no, slot, payload in media_rows:
+            month = "unknown"
+            try:
+                created = conn.execute(
+                    "SELECT created_at FROM records WHERE id=? LIMIT 1",
+                    (int(record_id),),
+                ).fetchone()
+                month = _month_key(str(created[0] if created else ""))
+            except Exception:
+                month = "unknown"
+            rel = (
+                f"vault_shards/media/{month}/"
+                f"{_safe_shard_token(str(doc_no))}_{int(record_id)}__{_safe_shard_token(str(slot))}.json"
+            )
+            body = json.dumps(
+                {
+                    "record_id": int(record_id),
+                    "doc_no": str(doc_no or ""),
+                    "slot": str(slot or ""),
+                    "payload": str(payload or ""),
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+            blob_sha, berr = _create_blob(cfg, body)
+            del body
+            if berr or not blob_sha:
+                continue
+            tree_entries.append({"path": rel, "mode": "100644", "type": "blob", "sha": blob_sha})
+            media_index.append(
+                {
+                    "doc_no": str(doc_no or ""),
+                    "record_id": int(record_id),
+                    "slot": str(slot or ""),
+                    "month": month,
+                    "path": rel,
+                }
+            )
+            _gc_now()
+        for month, rows in by_month.items():
+            rel = f"vault_shards/records_{month}.json"
+            raw = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            blob_sha, berr = _create_blob(cfg, raw)
+            del raw
+            if berr or not blob_sha:
+                continue
+            tree_entries.append({"path": rel, "mode": "100644", "type": "blob", "sha": blob_sha})
+        full = export_vault_state(db_path)
+        meta = {k: v for k, v in (full or {}).items() if k != "archive"}
+        try:
+            full.clear()
+        except Exception:
+            pass
+        meta_raw = json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        meta_sha, merr = _create_blob(cfg, meta_raw)
+        del meta_raw
+        if meta_sha and not merr:
+            tree_entries.append(
+                {"path": "vault_shards/meta.json", "mode": "100644", "type": "blob", "sha": meta_sha}
+            )
+        index = {
+            "version": 1,
+            "format": "khafar-monthly-shards",
+            "covers_legacy": True,
+            "months": sorted(by_month.keys()),
+            "records_count": sum(len(v) for v in by_month.values()),
+            "media": media_index,
+            "uploaded_at": _now_label(),
+        }
+        index_raw = json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        index_sha, ierr = _create_blob(cfg, index_raw)
+        del index_raw
+        if index_sha and not ierr:
+            tree_entries.append(
+                {"path": "vault_shards/index.json", "mode": "100644", "type": "blob", "sha": index_sha}
+            )
+        _SHARD_INDEX_CACHE = index
+        _SHARD_TREE_CACHE = None
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+        _gc_now()
+
+
 def _upload_vault_state(
     cfg: dict,
     state: dict,
@@ -1873,6 +2466,10 @@ def _upload_vault_state(
     del sha  # Contents-API blob sha no longer drives updates; Git Data API is atomic by commit.
     dbp = str(db_path or get_unified_db_path())
     checkpoint_wal(dbp)
+    try:
+        migrate_archive_media_once(dbp)
+    except Exception:
+        pass
 
     # Pre-merge with *latest* remote tip only (no commit-history walk).
     rem_data, rem_sha = _fetch_vault_file(cfg)
@@ -2024,6 +2621,10 @@ def _upload_vault_state(
             except Exception:
                 pass
 
+        try:
+            _stage_monthly_shards(cfg, dbp, tree_entries)
+        except Exception:
+            pass
         tree_body: dict[str, Any] = {"tree": tree_entries}
         if base_tree:
             tree_body["base_tree"] = base_tree

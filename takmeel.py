@@ -194,6 +194,12 @@ def push_takmeel_to_main_archive(
             try:
                 import khafar_cloud_vault as _kv
                 _c = _kv.db_connect()
+                _kv._ensure_archive_media(_c)
+                _c.execute(
+                    "DELETE FROM archive_media WHERE record_id IN ("
+                    "SELECT id FROM records WHERE doc_no = ? AND id < (SELECT MAX(id) FROM records WHERE doc_no = ?))",
+                    (doc_no, doc_no),
+                )
                 _c.execute("DELETE FROM records WHERE doc_no = ? AND id < (SELECT MAX(id) FROM records WHERE doc_no = ?)", (doc_no, doc_no))
                 _c.commit()
                 _c.close()

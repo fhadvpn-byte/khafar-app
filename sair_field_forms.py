@@ -1386,6 +1386,13 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
             )
             action_kind = "إدراج"
         con.commit()
+        try:
+            saved_id = existing[0] if existing else con.execute("SELECT last_insert_rowid()").fetchone()[0]
+            if saved_id:
+                kcv.spill_record_heavy(con, int(saved_id))
+                con.commit()
+        except Exception:
+            pass
     finally:
         try:
             con.close()
