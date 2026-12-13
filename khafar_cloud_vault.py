@@ -2260,6 +2260,52 @@ def get_last_backup_status() -> dict:
     return out
 
 
+def render_local_db_download(*, key_prefix: str = "settings_local_db") -> None:
+    """Prepare a full .db download only after an explicit click — never on every rerun."""
+    if st is None:
+        return
+    ready_key = f"{key_prefix}_bytes"
+    name_key = f"{key_prefix}_name"
+    if st.button(
+        "📦 تجهيز نسخة قاعدة البيانات للتنزيل (.db)",
+        key=f"{key_prefix}_prep",
+        use_container_width=True,
+    ):
+        path = get_unified_db_path()
+        blob = b""
+        try:
+            if not path or not os.path.exists(path):
+                st.error("ملف قاعدة البيانات غير موجود على هذا الجهاز.")
+            else:
+                checkpoint_wal(path)
+                with open(path, "rb") as fh:
+                    blob = fh.read()
+                st.session_state[ready_key] = blob
+                st.session_state[name_key] = "khafar-archive.db"
+                st.success("تم دمج ملف WAL وتجهيز النسخة. استخدم زر التنزيل ثم فرّغ الذاكرة.")
+        except Exception as exc:
+            st.session_state.pop(ready_key, None)
+            st.error(f"تعذر تجهيز النسخة: {exc}")
+        finally:
+            blob = b""
+            _gc_now()
+    ready = st.session_state.get(ready_key)
+    if ready:
+        st.download_button(
+            "⬇️ تنزيل ملف قاعدة البيانات (.db)",
+            data=ready,
+            file_name=str(st.session_state.get(name_key) or "khafar-archive.db"),
+            mime="application/octet-stream",
+            key=f"{key_prefix}_dl",
+            use_container_width=True,
+        )
+        if st.button("🧹 تفريغ النسخة من الذاكرة", key=f"{key_prefix}_drop", use_container_width=True):
+            st.session_state.pop(ready_key, None)
+            st.session_state.pop(name_key, None)
+            _gc_now()
+            st.rerun()
+
+
 def render_vault_status_badge(*, key_prefix: str = "vault") -> None:
     if st is None:
         return
