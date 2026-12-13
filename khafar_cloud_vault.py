@@ -1396,6 +1396,29 @@ def _fetch_manifest(cfg: dict, tree_sha: str | None = None) -> tuple[dict | None
     return man, sha, ""
 
 
+def _state_from_sqlite_db_bytes(db_bytes: bytes) -> tuple[dict | None, str]:
+    """Import a raw SQLite .db snapshot into an in-memory vault state dict."""
+    raw = bytes(db_bytes or b"")
+    if not raw.startswith(b"SQLite format 3"):
+        return None, "not_sqlite"
+    fd, tmp = tempfile.mkstemp(prefix="khafar_vault_chunk_db_", suffix=".db")
+    os.close(fd)
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(raw)
+        checkpoint_wal(tmp)
+        return export_vault_state(tmp), ""
+    except Exception as exc:
+        return None, f"sqlite_export:{exc}"
+    finally:
+        for side in (tmp, tmp + "-wal", tmp + "-shm"):
+            try:
+                if os.path.exists(side):
+                    os.remove(side)
+            except Exception:
+                pass
+
+
 def _fetch_chunked_vault(cfg: dict, manifest: dict, tree_sha: str | None = None) -> tuple[dict | None, str]:
     """Assemble gzip chunks listed in vault_manifest.json via Blobs API."""
     chunks_meta = manifest.get("chunks") or []
@@ -1415,14 +1438,22 @@ def _fetch_chunked_vault(cfg: dict, manifest: dict, tree_sha: str | None = None)
         if berr or raw is None:
             return None, f"chunk_{i}:{berr}"
         parts.append(raw)
-    raw_state, rerr = _reassemble_gzip_chunks(parts, str(manifest.get("sha256") or ""))
-    if rerr or raw_state is None:
+    raw_payload, rerr = _reassemble_gzip_chunks(parts, str(manifest.get("sha256") or ""))
+    if rerr or raw_payload is None:
         return None, rerr or "reassemble_failed"
-    data = _decode_vault_payload_bytes(raw_state)
+
+    payload_kind = str(manifest.get("payload_kind") or "").strip().lower()
+    if payload_kind in ("sqlite_db", "db", "sqlite") or raw_payload.startswith(b"SQLite format 3"):
+        data, derr = _state_from_sqlite_db_bytes(raw_payload)
+        if derr or not isinstance(data, dict):
+            return None, derr or "sqlite_state_failed"
+        return data, ""
+
+    data = _decode_vault_payload_bytes(raw_payload)
     if not isinstance(data, dict):
         # Payload is plain UTF-8 JSON of the vault state (not the legacy gz wrapper).
         try:
-            data = json.loads(raw_state.decode("utf-8"))
+            data = json.loads(raw_payload.decode("utf-8"))
         except Exception as exc:
             return None, f"state_json:{exc}"
     if not isinstance(data, dict):
@@ -1751,13 +1782,13 @@ def _upload_vault_state(
     _retry: int = 0,
 ) -> tuple[bool, str]:
     """
-    Checkpoint → serialize → gzip(level=9) → chunk ≤614400 → Git Data API atomic commit.
+    Checkpoint → read .db bytes → gzip(level=9) → chunk ≤614400 → Git Data API atomic commit.
     Writes vault_manifest.json + vault_chunks/part_XXXX.bin (never Contents PUT for payloads).
     """
     global _LAST_REMOTE_SHA, _LAST_MANIFEST
     del sha  # Contents-API blob sha no longer drives updates; Git Data API is atomic by commit.
     dbp = str(db_path or get_unified_db_path())
-    # Before reading DB: WAL checkpoint then close.
+    # Before reading DB: open SQLite briefly, WAL checkpoint(TRUNCATE), then close.
     checkpoint_wal(dbp)
 
     # Pre-merge with current remote (manifest chunks or legacy 63-record file) — never shrink.
@@ -1767,14 +1798,35 @@ def _upload_vault_state(
         if rem_sha:
             _LAST_REMOTE_SHA = rem_sha
 
-    # Re-checkpoint after merge side-effects, then export fresh bytes.
+    # Re-checkpoint after merge, then read the unified .db file bytes (preferred payload).
     checkpoint_wal(dbp)
     state = export_vault_state(dbp)
-    raw_bytes, arch_len, now_lbl = _pack_vault_raw_bytes(state)
+    arch_len = len((state or {}).get("archive") or [])
+    now_lbl = _now_label()
+    try:
+        c_cnt = db_connect(dbp)
+        try:
+            arch_len = int(c_cnt.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
+        finally:
+            c_cnt.close()
+    except Exception:
+        pass
+
+    db_bytes = read_db_file_bytes(dbp)
+    payload_kind = "sqlite_db"
+    if db_bytes and db_bytes.startswith(b"SQLite format 3"):
+        raw_bytes = db_bytes
+    else:
+        # Fallback: JSON vault state bytes if the DB file cannot be snapshotted.
+        raw_bytes, arch_len, now_lbl = _pack_vault_raw_bytes(state)
+        payload_kind = "vault_json"
+
     parts, meta = _gzip_chunk_payload(raw_bytes)
 
     chunk_entries: list[dict[str, Any]] = []
     for i, part in enumerate(parts):
+        if len(part) > _CHUNK_MAX:
+            return False, f"chunk_{i}_too_large:{len(part)}"
         path = f"{_CHUNK_DIR}/part_{i:04d}.bin"
         blob_sha, berr = _create_blob(cfg, part)
         if berr or not blob_sha:
@@ -1789,11 +1841,15 @@ def _upload_vault_state(
         )
 
     manifest = {
-        "version": 1,
+        "version": 2,
         "format": "khafar-vault-chunked-gzip",
+        "payload_kind": payload_kind,
         "chunk_count": meta["chunk_count"],
+        "parts": meta["chunk_count"],
         "total_size": meta["total_size"],
         "gzip_size": meta["gzip_size"],
+        "compressed_size": meta["gzip_size"],
+        "original_size": meta["total_size"],
         "sha256": meta["sha256"],
         "records_count": arch_len,
         "uploaded_at": now_lbl,
@@ -1801,6 +1857,7 @@ def _upload_vault_state(
         "compresslevel": 9,
         "chunk_max": _CHUNK_MAX,
         "chunks": chunk_entries,
+        "part_names": [str(e["path"]) for e in chunk_entries],
         "legacy_file": _VAULT_FILE,
     }
     man_bytes = json.dumps(manifest, ensure_ascii=False, separators=(",", ":"), indent=2).encode("utf-8")
@@ -1832,6 +1889,35 @@ def _upload_vault_state(
             "sha": man_sha,
         }
     )
+
+    # Drop obsolete higher-index chunk files left from a previous larger backup.
+    keep_paths = {str(e["path"]) for e in chunk_entries} | {_MANIFEST_FILE}
+    if base_tree:
+        try:
+            trc, trp = _github_api(
+                "GET",
+                f"https://api.github.com/repos/{repo}/git/trees/{base_tree}?recursive=1",
+                token,
+                timeout=90.0,
+            )
+            if trc == 200 and isinstance(trp, dict):
+                for node in trp.get("tree") or []:
+                    if not isinstance(node, dict):
+                        continue
+                    if str(node.get("type") or "") != "blob":
+                        continue
+                    path = str(node.get("path") or "")
+                    if path.startswith(f"{_CHUNK_DIR}/") and path.endswith(".bin") and path not in keep_paths:
+                        tree_entries.append(
+                            {
+                                "path": path,
+                                "mode": "100644",
+                                "type": "blob",
+                                "sha": None,
+                            }
+                        )
+        except Exception:
+            pass
 
     tree_body: dict[str, Any] = {"tree": tree_entries}
     if base_tree:
@@ -2110,21 +2196,28 @@ def render_vault_status_badge(*, key_prefix: str = "vault") -> None:
         except Exception:
             db_bytes = None
         stamp = datetime.now(KSA_TZ).strftime("%Y%m%d-%H%M%S")
-        st.download_button(
-            label="\U0001f4e5 \u062a\u0646\u0632\u064a\u0644 \u0646\u0633\u062e\u0629 \u0643\u0627\u0645\u0644\u0629 \u0645\u0646 \u0642\u0627\u0639\u062f\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a (.db) \u0639\u0644\u0649 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631",
-            data=db_bytes or b"",
-            file_name=f"khafar_unified_{stamp}.db",
-            mime="application/x-sqlite3",
-            use_container_width=True,
-            key=f"{key_prefix}_dl_db",
-            disabled=not bool(db_bytes),
-        )
+        try:
+            st.download_button(
+                label="\U0001f4e5 \u062a\u0646\u0632\u064a\u0644 \u0646\u0633\u062e\u0629 \u0643\u0627\u0645\u0644\u0629 \u0645\u0646 \u0642\u0627\u0639\u062f\u0629 \u0627\u0644\u0628\u064a\u0627\u0646\u0627\u062a (.db) \u0639\u0644\u0649 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631",
+                data=db_bytes or b"",
+                file_name=f"khafar_unified_{stamp}.db",
+                mime="application/x-sqlite3",
+                use_container_width=True,
+                key=f"{key_prefix}_dl_db",
+                disabled=not bool(db_bytes),
+            )
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"\u062a\u0639\u0630\u0651\u0631 \u0627\u0644\u062a\u0646\u0632\u064a\u0644: {exc}")
     with d2:
-        up = st.file_uploader(
-            "\U0001f4e4 \u0627\u0633\u062a\u064a\u0631\u0627\u062f \u0648\u062f\u0645\u062c \u0633\u062c\u0644\u0627\u062a \u0645\u0646 \u0645\u0644\u0641 (.db \u0623\u0648 .html)",
-            type=["db", "sqlite", "sqlite3", "html", "htm", "json"],
-            key=f"{key_prefix}_up_merge",
-        )
+        try:
+            up = st.file_uploader(
+                "\U0001f4e4 \u0627\u0633\u062a\u064a\u0631\u0627\u062f \u0648\u062f\u0645\u062c \u0633\u062c\u0644\u0627\u062a \u0645\u0646 \u0645\u0644\u0641 (.db \u0623\u0648 .html)",
+                type=["db", "sqlite", "sqlite3", "html", "htm", "json"],
+                key=f"{key_prefix}_up_merge",
+            )
+        except Exception as exc:  # noqa: BLE001
+            up = None
+            st.error(f"\u062a\u0639\u0630\u0651\u0631 \u0623\u062f\u0627\u0629 \u0627\u0644\u0631\u0641\u0639: {exc}")
         if up is not None and st.button(
             "\U0001f4e4 \u0627\u0633\u062a\u064a\u0631\u0627\u062f \u0648\u062f\u0645\u062c \u0633\u062c\u0644\u0627\u062a \u0645\u0646 \u0645\u0644\u0641 (.db \u0623\u0648 .html)",
             use_container_width=True,
