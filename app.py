@@ -4195,17 +4195,27 @@ def _init_db_at(path: str) -> str:
 
 @st.cache_resource
 def _cached_boot_cloud_vault(db_path: str) -> dict:
-    """دمج قواعد الخزنة واسترجاعها مرة واحدة عند إقلاع حاوية السيرفر."""
+    """دمج قواعد الخزنة واسترجاعها مرة واحدة عند إقلاع حاوية السيرفر.
+
+    لا تستدعِ ودجات Streamlit هنا — فقط دوال الخزنة المغلفة بـ fail-safe.
+    """
     try:
         khafar_cloud_vault.merge_legacy_databases_into(db_path)
-        return khafar_cloud_vault.restore_vault_if_needed(db_path)
+    except Exception:
+        pass
+    try:
+        out = khafar_cloud_vault.restore_vault_if_needed(db_path)
+        return out if isinstance(out, dict) else {"restored": False, "reason": "bad_result", "configured": False}
     except Exception as exc:
         return {"restored": False, "reason": f"boot_error:{exc}", "configured": False}
 
 
 def _boot_cloud_vault() -> dict:
     """استرجاع الخزنة السحابية مرة واحدة عند إقلاع حاوية السيرفر."""
-    return _cached_boot_cloud_vault(str(DB_PATH or ""))
+    try:
+        return _cached_boot_cloud_vault(str(DB_PATH or ""))
+    except Exception as exc:
+        return {"restored": False, "reason": f"boot_outer:{exc}", "configured": False}
 
 
 @st.cache_resource
