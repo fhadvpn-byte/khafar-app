@@ -53,6 +53,7 @@ def _unlink_quiet(*paths: str) -> None:
             pass
 
 _backup_lock = threading.RLock()
+_record_push_lock = threading.Lock()
 _wake_event = threading.Event()
 _worker_lock = threading.Lock()
 _worker_thread: threading.Thread | None = None
@@ -72,6 +73,8 @@ _MAX_LOCAL_RECS = 0
 
 _PENDING_SYNC = False
 _PENDING_IMMEDIATE = False
+_MEM_MONTH_DOCS: dict[str, set[str]] = {}
+_MEM_DOCS_SEEDED = False
 _last_visit_backup_ts = 0.0
 _last_backup_status: dict[str, Any] = {"ok": None, "at": "", "msg": ""}
 
@@ -2836,6 +2839,189 @@ def _ensure_worker_started() -> None:
             _worker_thread.start()
 
 
+def _seed_mem_month_docs(db_path: str) -> None:
+    """فهرس أرقام المحاضر في الذاكرة من SQLite المحلي، بدون تنزيل ملفات GitHub."""
+    global _MEM_DOCS_SEEDED
+    if _MEM_DOCS_SEEDED:
+        return
+    grouped: dict[str, set[str]] = {}
+    conn = db_connect(db_path)
+    try:
+        for doc, created in conn.execute("SELECT doc_no, created_at FROM records"):
+            doc_s = str(doc or "").strip()
+            if not doc_s:
+                continue
+            grouped.setdefault(_month_key(str(created or "")), set()).add(doc_s)
+    finally:
+        conn.close()
+    with _record_push_lock:
+        for month, docs in grouped.items():
+            _MEM_MONTH_DOCS.setdefault(month, set()).update(docs)
+        _MEM_DOCS_SEEDED = True
+
+
+def _snapshot_record_shard(db_path: str, record_id: int, doc_no: str, created_at: str) -> dict | None:
+    """ينسخ صفوف شهر هذا المحضر ومرفقاته فقط إلى قواميس عادية قبل الخيط."""
+    month = _month_key(str(created_at or ""))
+    rid = int(record_id or 0)
+    doc = str(doc_no or "").strip()
+    conn = db_connect(db_path)
+    try:
+        _ensure_core_tables(conn)
+        _ensure_archive_media(conn)
+        conn.row_factory = sqlite3.Row
+        light_cols = [
+            "id", "doc_no", "form_id", "form_title", "category", "party_name", "party_id",
+            "plate_no", "gps_coords", "created_at", "fields_json", "legal_text",
+            "citizen_auth_mode", "officer_auth_mode", "duty_auth_mode", "verify_hash",
+            "device_hash", "officer_full", "duty_full", "dept_name", "receiver_name",
+            "receiver_role",
+        ]
+        present = {r[1] for r in conn.execute("PRAGMA table_info(records)").fetchall()}
+        cols = [c for c in light_cols if c in present]
+        month_rows: list[dict] = []
+        if cols:
+            for row in conn.execute(f"SELECT {', '.join(cols)} FROM records ORDER BY id"):
+                item = {k: row[k] for k in row.keys()}
+                if _month_key(str(item.get("created_at") or "")) == month:
+                    month_rows.append(item)
+        media: list[dict] = []
+        if rid > 0:
+            media_rows = conn.execute(
+                "SELECT record_id, doc_no, slot, payload FROM archive_media "
+                "WHERE record_id=? AND length(payload) > 40",
+                (rid,),
+            )
+            for record_id_v, doc_v, slot, payload in media_rows:
+                rel = (
+                    f"vault_shards/media/{month}/"
+                    f"{_safe_shard_token(str(doc_v or doc))}_{int(record_id_v)}__{_safe_shard_token(str(slot))}.json"
+                )
+                body = json.dumps(
+                    {
+                        "record_id": int(record_id_v),
+                        "doc_no": str(doc_v or doc),
+                        "slot": str(slot or ""),
+                        "payload": str(payload or ""),
+                    },
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+                media.append({"path": rel, "body": body, "doc_no": str(doc_v or doc), "slot": str(slot or ""), "record_id": int(record_id_v)})
+    finally:
+        conn.close()
+    local_docs = {str(item.get("doc_no") or "").strip() for item in month_rows if str(item.get("doc_no") or "").strip()}
+    if doc and doc not in local_docs:
+        local_docs.add(doc)
+    known = set(_MEM_MONTH_DOCS.get(month) or ())
+    if known - local_docs:
+        return None
+    index_copy = None
+    if isinstance(_SHARD_INDEX_CACHE, dict):
+        try:
+            index_copy = json.loads(json.dumps(_SHARD_INDEX_CACHE, ensure_ascii=False))
+        except Exception:
+            index_copy = None
+    return {
+        "month": month,
+        "doc_no": doc,
+        "record_id": rid,
+        "month_rows": month_rows,
+        "local_docs": local_docs,
+        "media": media,
+        "index": index_copy,
+    }
+
+
+def _push_one_record_shard(cfg: dict, snap: dict) -> None:
+    """يرفع ملف شهر واحد ومرفقات هذا المحضر. لا يستدعي Streamlit."""
+    global _SHARD_INDEX_CACHE
+    month = str(snap.get("month") or "unknown")
+    files: dict[str, bytes] = {
+        f"vault_shards/records_{month}.json": json.dumps(
+            snap.get("month_rows") or [],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    }
+    media_index: list[dict] = []
+    for item in snap.get("media") or []:
+        path = str(item.get("path") or "")
+        body = item.get("body")
+        if not path or not isinstance(body, (bytes, bytearray)):
+            continue
+        files[path] = bytes(body)
+        media_index.append(
+            {
+                "doc_no": str(item.get("doc_no") or ""),
+                "record_id": int(item.get("record_id") or 0),
+                "slot": str(item.get("slot") or ""),
+                "month": month,
+                "path": path,
+            }
+        )
+    index = snap.get("index")
+    if isinstance(index, dict):
+        months = set(index.get("months") or [])
+        months.add(month)
+        kept = []
+        doc = str(snap.get("doc_no") or "")
+        rid = int(snap.get("record_id") or 0)
+        for old in index.get("media") or []:
+            if not isinstance(old, dict):
+                continue
+            same = str(old.get("doc_no") or "") == doc and int(old.get("record_id") or 0) == rid
+            if not same:
+                kept.append(old)
+        kept.extend(media_index)
+        index["months"] = sorted(months)
+        index["media"] = kept
+        index["covers_legacy"] = False
+        index["uploaded_at"] = _now_label()
+        files["vault_shards/index.json"] = json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ok, _msg, _sha = _atomic_git_commit_files(
+        cfg,
+        files=files,
+        message=f"shard {snap.get('doc_no') or month}",
+    )
+    if not ok:
+        return
+    docs = set(snap.get("local_docs") or ())
+    _MEM_MONTH_DOCS.setdefault(month, set()).update(docs)
+    if isinstance(index, dict):
+        _SHARD_INDEX_CACHE = index
+
+
+def schedule_record_cloud_push(record_id: int, doc_no: str, created_at: str, db_path: str | None = None) -> dict:
+    """يحفظ لقطة المحضر ثم يرفع شهره ومرفقاته في خيط خلفي دون تجميد الواجهة."""
+    cfg = dict(get_vault_config() or {})
+    if not cfg.get("configured"):
+        return {"ok": False, "at": _now_label(), "msg": "unconfigured"}
+    cfg_plain = {
+        "token": str(cfg.get("token") or ""),
+        "repo": str(cfg.get("repo") or ""),
+        "configured": True,
+    }
+    dbp = str(db_path or get_unified_db_path())
+    try:
+        _seed_mem_month_docs(dbp)
+        snap = _snapshot_record_shard(dbp, int(record_id or 0), str(doc_no or ""), str(created_at or ""))
+    except Exception as exc:
+        return {"ok": False, "at": _now_label(), "msg": str(exc)}
+    if not snap:
+        return {"ok": False, "at": _now_label(), "msg": "refuse_shrink_month"}
+
+    def _job(box_cfg: dict = cfg_plain, box_snap: dict = snap) -> None:
+        with _record_push_lock:
+            try:
+                _push_one_record_shard(box_cfg, box_snap)
+            except Exception:
+                return
+
+    threading.Thread(target=_job, name="khafar-record-shard", daemon=True).start()
+    return {"ok": None, "at": _now_label(), "msg": "queued_shard"}
+
+
 def trigger_vault_backup(*, immediate: bool = False, from_visit: bool = False, wait_seconds: float = 45.0) -> dict:
     """Queue a vault backup. immediate=True runs checkpoint+upload synchronously with a safe wait budget."""
     global _PENDING_SYNC, _PENDING_IMMEDIATE, _last_visit_backup_ts
@@ -2849,34 +3035,14 @@ def trigger_vault_backup(*, immediate: bool = False, from_visit: bool = False, w
         _last_visit_backup_ts = now
 
     if immediate:
-        # Durable path for save_record_to_db: checkpoint + upload on this thread,
-        # with a bounded wait so Streamlit requests cannot hang forever.
-        result_box: dict[str, Any] = {"status": None, "err": None}
-
-        def _sync_job() -> None:
-            try:
-                checkpoint_wal(get_unified_db_path())
-                result_box["status"] = _run_backup(cfg, force_upload=True)
-            except Exception as exc:  # noqa: BLE001 — surface to waiter
-                result_box["err"] = str(exc)
-
-        th = threading.Thread(target=_sync_job, name="khafar-vault-sync", daemon=True)
-        th.start()
-        th.join(timeout=max(5.0, float(wait_seconds or 45.0)))
-        if th.is_alive():
-            # Upload still running; keep worker path as safety net.
-            _PENDING_SYNC = True
-            _PENDING_IMMEDIATE = True
-            _ensure_worker_started()
-            _wake_event.set()
-            return {"ok": False, "at": _now_label(), "msg": "timeout_queued"}
-        if result_box.get("err"):
-            _PENDING_SYNC = True
-            _PENDING_IMMEDIATE = True
-            _ensure_worker_started()
-            _wake_event.set()
-            return {"ok": False, "at": _now_label(), "msg": f"fallback_async:{result_box['err']}"}
-        return dict(result_box.get("status") or get_last_backup_status())
+        # لا يُنتظر الرفع على خيط الواجهة. النسخة الكاملة تبقى للزر اليدوي وفي الخلفية فقط.
+        del wait_seconds
+        _PENDING_SYNC = True
+        _PENDING_IMMEDIATE = True
+        _CFG_MEM = dict(cfg)
+        _ensure_worker_started()
+        _wake_event.set()
+        return {"ok": None, "at": _now_label(), "msg": "queued_background"}
 
     _PENDING_SYNC = True
     _ensure_worker_started()
