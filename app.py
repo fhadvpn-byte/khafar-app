@@ -5886,7 +5886,7 @@ _RECORDS_LIST_COLS = (
 
 @st.cache_data(ttl=120, max_entries=10, show_spinner=False)
 def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool = False) -> list:
-    """جلب قائمة السجلات بدون archived_html/الصور الثقيلة (مهم لحد ذاكرة Streamlit Cloud)."""
+    """كل المحاضر النصية لكل الشهور والسنوات. بلا LIMIT وبلا حصر بالشهر. الصور تُحمَّل لاحقاً."""
     conn = db_connect()
     try:
         khafar_cloud_vault.ensure_archive_media(conn) if hasattr(khafar_cloud_vault, "ensure_archive_media") else khafar_cloud_vault._ensure_archive_media(conn)

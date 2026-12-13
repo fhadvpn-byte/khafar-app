@@ -1153,10 +1153,16 @@ def export_vault_state(db_path: str | None = None) -> dict:
         conn = db_connect(path)
         _ensure_core_tables(conn)
         tak = _dump_takmeel_sidecar()
+        archive = _dump_table(conn, "records")
+        for row in archive:
+            try:
+                hydrate_record_media(conn, row)
+            except Exception:
+                pass
         return {
             "version": 2,
             "exported_at": _now_label(),
-            "archive": _dump_table(conn, "records"),
+            "archive": archive,
             "shift_settings": _dump_table(conn, "shift_settings"),
             "device_shifts": _dump_table(conn, "device_shifts"),
             "manager_settings": _dump_table(conn, "manager_settings"),
@@ -1987,30 +1993,34 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
             result["local_before"] = local_before
 
             data = None
-            shard_state, shard_index = None, {}
+            shard_state = None
             try:
-                shard_state, shard_index = _fetch_monthly_text_shards(cfg)
+                shard_state, _shard_index = _fetch_monthly_text_shards(cfg)
             except Exception:
-                shard_state, shard_index = None, {}
-            if shard_state and (shard_state.get("archive") or shard_state.get("takmeel")):
-                data = shard_state
-                result["mode"] = "monthly_shards"
-            covers_legacy = bool((shard_index or {}).get("covers_legacy")) and bool(
-                data and data.get("archive")
-            )
-            if not covers_legacy:
-                try:
-                    legacy, _sha = _fetch_vault_file(cfg)
-                except Exception as exc:
-                    legacy, _sha = None, None
-                    if data is None:
-                        _FETCH_ERR = f"fetch_exc:{exc}"
-                if legacy:
-                    if data and isinstance(data.get("archive"), list):
-                        legacy_arch = list(legacy.get("archive") or [])
-                        legacy["archive"] = _merge_record_lists(legacy_arch, data.get("archive") or [])
-                    data = legacy
-                    result["mode"] = "legacy_fallback" if result.get("mode") != "monthly_shards" else "shards_plus_legacy"
+                shard_state = None
+            try:
+                legacy, _sha = _fetch_vault_file(cfg)
+            except Exception as exc:
+                legacy, _sha = None, None
+                if shard_state is None:
+                    _FETCH_ERR = f"fetch_exc:{exc}"
+            archives: list[dict] = []
+            if shard_state and isinstance(shard_state.get("archive"), list):
+                archives.append(shard_state)
+            if legacy and isinstance(legacy.get("archive"), list):
+                archives.append(legacy)
+            if archives:
+                data = dict(archives[0])
+                merged_arch: list[dict] = []
+                for piece in archives:
+                    merged_arch = _merge_record_lists(merged_arch, piece.get("archive") or [])
+                    for key, val in piece.items():
+                        if key == "archive":
+                            continue
+                        if val and not data.get(key):
+                            data[key] = val
+                data["archive"] = merged_arch
+                result["mode"] = "union_all_months_and_legacy"
             if st is not None:
                 try:
                     st.session_state["_kh_vault_pull_once"] = True
@@ -2296,14 +2306,19 @@ def _load_shard_index(cfg: dict) -> dict | None:
 
 
 def _fetch_monthly_text_shards(cfg: dict) -> tuple[dict | None, dict]:
-    """يسحب الفهرس وملفات النص الشهرية فقط، دون ملفات الصور."""
-    index = _load_shard_index(cfg)
-    if not index:
-        return None, {}
+    """يسحب كل ملفات النص الشهرية الموجودة في الشجرة، دون ملفات الصور."""
+    index = _load_shard_index(cfg) or {}
     tree = _cached_shard_tree(cfg)
+    paths = sorted(
+        path for path in tree
+        if path.startswith("vault_shards/records_") and path.endswith(".json")
+    )
+    if not paths and index:
+        paths = [f"vault_shards/records_{month}.json" for month in (index.get("months") or [])]
+    if not paths and not index:
+        return None, {}
     archive: list[dict] = []
-    for month in index.get("months") or []:
-        rel = f"vault_shards/records_{month}.json"
+    for rel in paths:
         sha = tree.get(rel) or ""
         if not sha:
             continue
@@ -2427,7 +2442,7 @@ def _stage_monthly_shards(cfg: dict, db_path: str, tree_entries: list[dict]) -> 
         index = {
             "version": 1,
             "format": "khafar-monthly-shards",
-            "covers_legacy": True,
+            "covers_legacy": False,
             "months": sorted(by_month.keys()),
             "records_count": sum(len(v) for v in by_month.values()),
             "media": media_index,
@@ -2473,7 +2488,13 @@ def _upload_vault_state(
 
     # Pre-merge with *latest* remote tip only (no commit-history walk).
     rem_data, rem_sha = _fetch_vault_file(cfg)
+    remote_docs: set[str] = set()
     if rem_data:
+        for row in rem_data.get("archive") or []:
+            if isinstance(row, dict):
+                doc = str(row.get("doc_no") or "").strip()
+                if doc:
+                    remote_docs.add(doc)
         state = _merge_state_with_remote(state or {}, rem_data, dbp)
         if rem_sha:
             _LAST_REMOTE_SHA = rem_sha
@@ -2482,6 +2503,15 @@ def _upload_vault_state(
 
     checkpoint_wal(dbp)
     state = export_vault_state(dbp)
+    local_docs: set[str] = set()
+    for row in (state or {}).get("archive") or []:
+        if isinstance(row, dict):
+            doc = str(row.get("doc_no") or "").strip()
+            if doc:
+                local_docs.add(doc)
+    missing_remote = remote_docs - local_docs
+    if missing_remote:
+        return False, f"refuse_shrink:{len(missing_remote)}"
     arch_len = len((state or {}).get("archive") or [])
     now_lbl = _now_label()
     payload_kind = "vault_json"

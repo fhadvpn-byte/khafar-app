@@ -597,7 +597,7 @@ def _load_doc_events() -> list[dict]:
 
 
 def _load_records_direct() -> list[dict]:
-    # بدون archived_html/المرفقات الضخمة — الإحصائيات تحتاج الميتاداتا فقط.
+    # كل المحاضر النصية لكل الشهور. بلا LIMIT. الصور تبقى خارج هذا الاستعلام.
     cols = (
         "id, doc_no, form_id, form_title, category, party_name, party_id, plate_no, "
         "gps_coords, created_at, fields_json, legal_text, verify_hash, device_hash, "
