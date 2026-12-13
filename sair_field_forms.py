@@ -15,6 +15,8 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 
+from sair_ios_print import engine_b64
+
 _APP_DIR = Path(__file__).resolve().parent
 _SIG_PAD_DIR = _APP_DIR / "sair_sig_pad"
 _SHEET_CLASSES = "page a4-page print-page doc-page sheet a4-sheet"
@@ -1451,30 +1453,29 @@ def _render_instant_top_print_button(a4_html: str) -> None:
   }
   .bar { display: flex; gap: 8px; width: 100%; }
   .p-btn {
-    flex: 2; height: 50px; border-radius: 12px; border: 2.5px solid #FACC15; cursor: pointer;
+    flex: 1.35; min-height: 54px; border-radius: 12px; border: 2.5px solid #FACC15; cursor: pointer;
     font-family: inherit; font-size: 15px; font-weight: 900; color: #FFFFFF;
     background: linear-gradient(135deg, #059669 0%, #0E7A5B 100%);
     box-shadow: 0 4px 12px rgba(5, 150, 105, 0.24);
-    display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   }
   .alt-btn {
-    flex: 1.1; height: 50px; border-radius: 12px; border: 2px solid #EAB308; cursor: pointer;
-    font-family: inherit; font-size: 13.5px; font-weight: 800; color: #FFFFFF;
+    flex: 1.15; min-height: 54px; border-radius: 12px; border: 2px solid #EAB308; cursor: pointer;
+    font-family: inherit; font-size: 13px; font-weight: 800; line-height: 1.25; color: #FFFFFF;
     background: linear-gradient(135deg, #064E3B 0%, #0B5D46 100%);
-    display: flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap;
+    display: flex; align-items: center; justify-content: center; text-align: center;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
   }
   .p-btn:active, .alt-btn:active { transform: scale(0.985); }
 </style></head><body>
 <div class="bar">
-  <button type="button" id="khTopPrintBtn" class="p-btn" onclick="khafarExecFullPageA4Print(false)">
-     طباعة فورية (A4) / PDF
-  </button>
-  <button type="button" class="alt-btn" onclick="khafarExecFullPageA4Print(true)">
-     صفحة طباعة مستقلة
-  </button>
+  <button type="button" id="khTopPrintBtn" class="p-btn">🖨️ طباعة فورية (A4)</button>
+  <button type="button" id="khTopShareBtn" class="alt-btn">📲 مشاركة / حفظ ملف PDF (للآيفون وواتساب)</button>
 </div>
 <script>
 var B64_A4_DOC = "__B64_PAYLOAD__";
+var ENGINE_B64 = "__ENGINE_B64__";
 
 function khafarDecodeUtf8B64(b64) {
   var bin = atob(b64);
@@ -1550,61 +1551,52 @@ function khafarBuildFullPagePrintCss(baseCss, minHeightRule, zoomVal, scopePrefi
   );
 }
 
-function khafarOpenStandalonePrintTab(parsedDoc, baseCss, areaHtml) {
-  var SC_OPEN = "<" + "scr" + "ipt>";
-  var SC_CLOSE = "</" + "scr" + "ipt>";
-  var printCss = khafarBuildFullPagePrintCss(baseCss, "134vw", 1.0, "");
-  var topBar =
-    '<div class="no-print" style="max-width:794px;margin:10px auto;padding:10px 14px;border-radius:12px;' +
-    'background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;' +
-    'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;direction:rtl;font-family:Tajawal,Arial,sans-serif;">' +
-    '<span style="color:#FACC15;font-weight:800;font-size:14px;"> وثيقة رسمية جاهزة للطباعة (A4 صفحة كاملة)</span>' +
-    '<div style="display:flex;gap:8px;">' +
-    '<button type="button" onclick="window.focus();window.print();" style="height:40px;padding:0 16px;border-radius:9px;border:1.5px solid #FACC15;background:#059669;color:#fff;font-weight:800;font-size:14px;cursor:pointer;"> طباعة / حفظ PDF</button>' +
-    '<button type="button" onclick="window.close();" style="height:40px;padding:0 12px;border-radius:9px;border:1.5px solid #FCA5A5;background:#FEF2F2;color:#991B1B;font-weight:800;font-size:13px;cursor:pointer;"> إغلاق</button>' +
-    '</div></div>';
-
-  var standalone =
-    "<!DOCTYPE html><html lang='ar' dir='rtl'><head><meta charset='utf-8'>" +
-    "<meta name='viewport' content='width=device-width, initial-scale=1.0'>" +
-    "<title>" + (parsedDoc.title || "وثيقة رسمية - وحدة السير") + "</title>" +
-    "<style>" + printCss + "</style></head><body style='background:#F3F4F6;margin:0;padding:8px;'>" +
-    topBar + areaHtml +
-    SC_OPEN + "setTimeout(function(){try{window.focus();window.print();}catch(e){}},320);" + SC_CLOSE +
-    "</body></html>";
-
-  try {
-    var blob = new Blob([standalone], { type: "text/html;charset=utf-8" });
-    var url = URL.createObjectURL(blob);
-    var w = window.open(url, "_blank");
-    if (w) return true;
-  } catch (e) {}
-
-  var w2 = window.open("", "_blank");
-  if (w2 && w2.document) {
-    w2.document.open();
-    w2.document.write(standalone);
-    w2.document.close();
-    return true;
+function khafarScopeCssText(cssText, scope) {
+  var raw = String(cssText || "").replace(/@import[^;]+;/g, "");
+  var probe = document.createElement("style");
+  probe.textContent = raw;
+  document.head.appendChild(probe);
+  function collect(rules) {
+    var bucket = [];
+    if (!rules) return bucket;
+    for (var i = 0; i < rules.length; i++) {
+      var rule = rules[i];
+      try {
+        var mediaType = (window.CSSRule && CSSRule.MEDIA_RULE) || 4;
+        var supportsType = (window.CSSRule && CSSRule.SUPPORTS_RULE) || 12;
+        var styleType = (window.CSSRule && CSSRule.STYLE_RULE) || 1;
+        if (rule.type === mediaType || rule.type === supportsType) {
+          var inner = collect(rule.cssRules).join("\n");
+          var kind = rule.type === mediaType ? "@media " : "@supports ";
+          bucket.push(kind + rule.conditionText + "{" + inner + "}");
+        } else if (rule.type === styleType && rule.selectorText) {
+          var sels = rule.selectorText.split(",").map(function(sel) {
+            sel = sel.trim();
+            if (!sel || sel.indexOf(scope) === 0) return sel;
+            if (sel === "html" || sel === "body" || sel === "*" || sel === "html, body") return scope;
+            return scope + " " + sel;
+          }).join(", ");
+          bucket.push(sels + "{" + rule.style.cssText + "}");
+        } else if (rule.cssText) {
+          bucket.push(rule.cssText);
+        }
+      } catch (eR) {}
+    }
+    return bucket;
   }
-  return false;
+  var out = [];
+  try { out = collect(probe.sheet && probe.sheet.cssRules); } catch (eS) { out = []; }
+  probe.remove();
+  if (out.length) return out.join("\n");
+  return raw.replace(/html,\s*body/g, scope);
 }
 
-function khafarMountInParent(parsed, baseCss, areaHtml) {
+function khafarMeasureFieldSheet(baseCss, areaHtml) {
+  var zoomVal = 1.0;
+  var minHeightRule = "134vw";
   try {
-    var pw = window.parent;
-    var pdoc = pw && pw.document;
-    if (!pdoc || !pdoc.body || !pdoc.head) return false;
-
-    if (!pdoc.getElementById("khafar-sair-top-engine")) {
-      var eng = pdoc.createElement("scr" + "ipt");
-      eng.id = "khafar-sair-top-engine";
-      eng.textContent =
-        "window.__khafarTopExecPrint = function(){ try{ window.focus(); window.print(); }catch(e){} };" +
-        "window.addEventListener('afterprint', function(){ var m=document.getElementById('khafar-sair-print-mount'); if(m) m.style.display='none'; });";
-      pdoc.head.appendChild(eng);
-    }
-
+    var pdoc = window.parent && window.parent.document;
+    if (!pdoc || !pdoc.body) return { zoomVal: zoomVal, minHeightRule: minHeightRule };
     var probe = pdoc.createElement("div");
     probe.style.cssText = "position:fixed!important;left:-9999px!important;top:0!important;width:794px!important;visibility:hidden!important;pointer-events:none!important;";
     probe.innerHTML = "<style>" + baseCss + "</style>" + areaHtml;
@@ -1617,116 +1609,98 @@ function khafarMountInParent(parsed, baseCss, areaHtml) {
     pdoc.body.appendChild(probe);
     var natH = pSheet ? pSheet.offsetHeight : 880;
     probe.remove();
-
     var natRatio = natH / 794.0;
-    var zoomVal = 1.0;
-    var minHeightRule = "134vw";
     if (natRatio > 1.38) {
       zoomVal = Math.max(0.70, 1.36 / natRatio);
       minHeightRule = "0";
     }
-
-    var oldStyle = pdoc.getElementById("khafar-sair-print-style");
-    if (oldStyle) oldStyle.remove();
-    var oldMount = pdoc.getElementById("khafar-sair-print-mount");
-    if (oldMount) oldMount.remove();
-
-    var stEl = pdoc.createElement("style");
-    stEl.id = "khafar-sair-print-style";
-    stEl.textContent = khafarBuildFullPagePrintCss(baseCss, minHeightRule, zoomVal, "#khafar-sair-print-mount");
-    pdoc.head.appendChild(stEl);
-
-    var mount = pdoc.createElement("div");
-    mount.id = "khafar-sair-print-mount";
-    mount.setAttribute("dir", "rtl");
-    mount.innerHTML = areaHtml;
-    pdoc.body.appendChild(mount);
-    return true;
-  } catch (e) {
-    return false;
-  }
+  } catch (eM) {}
+  return { zoomVal: zoomVal, minHeightRule: minHeightRule };
 }
 
-function khafarParsePayload() {
-  var NL = String.fromCharCode(10);
-  var rawHtml = khafarDecodeUtf8B64(B64_A4_DOC);
-  var parser = new DOMParser();
-  var parsed = parser.parseFromString(rawHtml, "text/html");
-  var area = parsed.getElementById("print-area");
-  var cssParts = [];
-  var stNodes = parsed.querySelectorAll("style");
-  for (var i = 0; i < stNodes.length; i++) {
-    cssParts.push(stNodes[i].textContent || "");
-  }
-  return { parsed: parsed, baseCss: cssParts.join(NL), areaHtml: area ? area.outerHTML : "" };
-}
-
-function khafarClickArchiveSave() {
+function khafarFileName(areaHtml) {
+  var text = "";
   try {
-    var doc = null;
-    try { doc = window.parent && window.parent.document; } catch (e0) { doc = null; }
-    if (!doc) doc = document;
-    var btn = doc.querySelector('[class*="st-key-_sff_print_save_"] button');
-    if (btn) btn.click();
-  } catch (e1) {}
-}
-function khafarPingArchiveSave() {
-  setTimeout(khafarClickArchiveSave, 60);
-}
-function khafarArmArchiveSaveAfterPrint() {
-  var done = false;
-  function go() {
-    if (done) return;
-    done = true;
-    khafarClickArchiveSave();
-  }
-  try {
-    var tgt = window.parent || window;
-    tgt.addEventListener("afterprint", go, { once: true });
-  } catch (e2) {}
-  setTimeout(go, 20000);
+    var box = document.createElement("div");
+    box.innerHTML = areaHtml || "";
+    text = box.innerText || "";
+  } catch (e0) {}
+  var m = text.match(/الرقم المرجعي:\s*([^\n]+)/) || text.match(/رقم الحالة\s*:\s*([^\n]+)/);
+  var ref = m ? m[1].replace(/\s+/g, " ").trim().slice(0, 48) : "";
+  var base = (ref || "محضر-السير").replace(/[\\/:*?"<>|]/g, "-");
+  return base + ".pdf";
 }
 
-function khafarExecFullPageA4Print(forceStandaloneTab) {
+function khafarDocKey(areaHtml) {
+  var s = String(areaHtml || "");
+  var h = 0;
+  for (var i = 0; i < s.length; i += 17) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+  return String(h) + ":" + s.length;
+}
+
+function khafarEnsureParentEngine(pdoc) {
+  if (!pdoc || pdoc.getElementById("kh-sair-ios-engine")) return;
+  var s = pdoc.createElement("script");
+  s.id = "kh-sair-ios-engine";
+  s.textContent = khafarDecodeUtf8B64(ENGINE_B64);
+  (pdoc.head || pdoc.documentElement).appendChild(s);
+}
+
+function khafarBootParentPrint() {
   var pack = khafarParsePayload();
   if (!pack.areaHtml) return;
-
-  var ua = navigator.userAgent || "";
-  var isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-
-  if (forceStandaloneTab || isIOS) {
-    khafarOpenStandalonePrintTab(pack.parsed, pack.baseCss, pack.areaHtml);
-    khafarPingArchiveSave();
-    return;
+  var pwin = window.parent;
+  var pdoc = pwin && pwin.document;
+  if (!pdoc || pwin === window) return;
+  khafarEnsureParentEngine(pdoc);
+  var css = "";
+  if (pack.isField) {
+    var sized = khafarMeasureFieldSheet(pack.baseCss, pack.areaHtml);
+    css = khafarBuildFullPagePrintCss(pack.baseCss, sized.minHeightRule, sized.zoomVal, "#kh-sair-a4-print-root");
+  } else {
+    css = khafarScopeCssText(pack.baseCss, "#kh-sair-a4-print-root");
   }
-
-  var btn = document.getElementById("khTopPrintBtn");
-  if (btn) {
-    btn.innerHTML = " جاري فتح الطباعة...";
-    setTimeout(function() { btn.innerHTML = " طباعة فورية (A4) / PDF"; }, 1800);
+  if (typeof pwin.khSairMount === "function") {
+    pwin.khSairMount({
+      css: css,
+      areaHtml: pack.areaHtml,
+      fileName: khafarFileName(pack.areaHtml),
+      docKey: khafarDocKey(pack.areaHtml),
+      frame: window.frameElement
+    });
   }
-
-  if (khafarMountInParent(pack.parsed, pack.baseCss, pack.areaHtml)) {
-    try {
-      var pw = window.parent;
-      khafarArmArchiveSaveAfterPrint();
-      if (typeof pw.__khafarTopExecPrint === "function") {
-        pw.__khafarTopExecPrint();
-      } else {
-        pw.focus();
-        pw.print();
-      }
-      return;
-    } catch (e) {}
-  }
-
-  khafarOpenStandalonePrintTab(pack.parsed, pack.baseCss, pack.areaHtml);
-  khafarPingArchiveSave();
 }
 
+function khafarBindFrameFallback() {
+  var printBtn = document.getElementById("khTopPrintBtn");
+  var shareBtn = document.getElementById("khTopShareBtn");
+  if (printBtn) {
+    printBtn.addEventListener("click", function(ev) {
+      ev.preventDefault();
+      var p = window.parent;
+      if (p && typeof p.khSairPrintNow === "function") {
+        p.khSairPrintNow(ev);
+        return;
+      }
+      try { (p || window).focus(); } catch (e0) {}
+      try { (p || window).print(); } catch (e1) {}
+    });
+  }
+  if (shareBtn) {
+    shareBtn.addEventListener("click", function(ev) {
+      ev.preventDefault();
+      var p = window.parent;
+      if (p && typeof p.khSairSharePdf === "function") p.khSairSharePdf(ev);
+    });
+  }
+}
+
+khafarBootParentPrint();
+khafarBindFrameFallback();
+
 /* Lazy print mount: zero background DOM overhead until Print is tapped */
-</script></body></html>""".replace("__B64_PAYLOAD__", b64_a4)
-    components.html(btn_doc, height=58, scrolling=False)
+</script></body></html>""".replace("__B64_PAYLOAD__", b64_a4).replace("__ENGINE_B64__", engine_b64())
+    components.html(btn_doc, height=118, scrolling=False)
 
 
 

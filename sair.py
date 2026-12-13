@@ -1124,7 +1124,7 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
         sig_block=signature_img_html_ph,
     )
 
-    # مستند مستقل لـ window.open — رموز نائبة فقط (تُملأ من المعاينة)
+    # نسخة خفيفة للوسائط داخل المعاينة — الطباعة نفسها تتم من زر الصفحة الأم
     full_print_html = f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
@@ -1300,63 +1300,18 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     var now = Date.now();
     if (window.__sairSafePrintAt && (now - window.__sairSafePrintAt) < 900) return false;
     window.__sairSafePrintAt = now;
-
-    function queueSairArchivePing(){{
-      setTimeout(function(){{
-        try {{
-          var doc = null;
-          try {{ doc = window.parent && window.parent.document; }} catch (eDoc) {{ doc = null; }}
-          if (!doc) doc = document;
-          var btn = doc.querySelector('[class*="st-key-_sff_print_save_orig"] button');
-          if (btn) btn.click();
-        }} catch (ePing) {{}}
-      }}, 60);
-    }}
-    function armSairArchiveAfterPrint(){{
-      var done = false;
-      function go(){{
-        if (done) return;
-        done = true;
-        queueSairArchivePing();
-      }}
-      try {{
-        var tgt = window.parent || window;
-        tgt.addEventListener("afterprint", go, {{ once: true }});
-      }} catch (eArm) {{}}
-      setTimeout(go, 20000);
-    }}
-
-    // أ) بوابة الصفحة الأب — محمية بالكامل من SecurityError
     try {{
-      var ctx = getParentCtx();
-      if (ctx) {{
-        var portal = injectPortal(ctx);
-        applyZoom(ctx, portal);
-        try {{ ctx.win.focus(); }} catch (eF) {{}}
-        try {{ armSairArchiveAfterPrint(); ctx.win.print(); return false; }} catch (ePr) {{}}
+      var p = window.parent;
+      if (p && typeof p.khSairPrintNow === "function") {{
+        p.khSairPrintNow(ev);
+        return false;
       }}
-    }} catch (eA) {{}}
-
-    // ب) نافذة منبثقة بمستند كامل مع تعبئة الوسائط من المعاينة
+    }} catch (eP) {{}}
     try {{
-      var printWin = null;
-      try {{ printWin = window.open("", "_blank"); }} catch (eOpen) {{ printWin = null; }}
-      if (printWin && !printWin.closed) {{
-        try {{
-          printWin.document.open();
-          printWin.document.write(withMedia(FULL_HTML));
-          printWin.document.close();
-          queueSairArchivePing();
-          return false;
-        }} catch (eWrite) {{
-          try {{ printWin.close(); }} catch (eClose) {{}}
-        }}
-      }}
-    }} catch (eB) {{}}
-
-    // ج) طباعة الإطار الحالي كآخر مسار
-    try {{ window.focus(); }} catch (eC0) {{}}
-    try {{ armSairArchiveAfterPrint(); window.print(); }} catch (eC1) {{}}
+      var pw = window.parent || window;
+      try {{ pw.focus(); }} catch (eF) {{}}
+      pw.print();
+    }} catch (ePr) {{}}
     return false;
   }}
 
@@ -1388,8 +1343,8 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
 <style>{report_css}</style>
 </head>
 <body>
-<div class="toolbar no-print">
-  <button class="print-btn" type="button" data-khafar-print="1" onclick="sairSafePrint(event)">🖨️ طباعة / حفظ PDF (1/1)</button>
+<div class="toolbar no-print" style="display:none">
+  <button class="print-btn" type="button" data-khafar-print="1" onclick="sairSafePrint(event)">🖨️ طباعة فورية (A4)</button>
 </div>
 {portal_sheet_html}
 {safe_print_js}
@@ -2130,6 +2085,11 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
         "</div>",
         unsafe_allow_html=True,
     )
+    try:
+        import sair_field_forms as _sff_print
+        _sff_print._render_instant_top_print_button(a4_html)
+    except Exception:
+        st.warning("تعذر تجهيز زر الطباعة على هذا الجهاز.")
     st.markdown(
         '<style>[class*="st-key-_sff_print_save_orig"]{position:absolute!important;width:0!important;height:0!important;'
         "overflow:hidden!important;opacity:0!important;pointer-events:none!important;margin:0!important;padding:0!important;}</style>",
