@@ -1020,36 +1020,61 @@ html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#e2e8f0}
 .z-pct{{background:#fff;color:#000;border-radius:8px;padding:6px 10px;font-weight:900;min-width:58px;text-align:center}}
 .preview-scroll{{width:100%;max-width:100%;height:780px;max-height:780px;overflow-x:hidden;overflow-y:auto;margin:0 auto;box-sizing:border-box;padding:0}}
 table td,table th,.a4 td,.a4 th{{white-space:normal!important;word-break:normal!important;overflow-wrap:break-word!important;overflow:visible!important}}
-.a4{{width:100%;max-width:794px;margin:0 auto;background:#fff;color:#000000!important;border:2px solid #000000;padding:6mm 8mm;direction:rtl;box-sizing:border-box;overflow:visible;box-shadow:0 10px 30px rgba(6,78,59,0.12)}}
+/* ورقة التكميل (حوادث/مخالفات/شهري): ترتيب من الأعلى دون فجوة تحت الترويسة */
+.a4,.a4.takmeel-sheet,#a4Sheet.takmeel-sheet{{
+  width:100%!important;max-width:794px;margin:0 auto;background:#FFFFFF!important;color:#000000!important;
+  display:flex!important;flex-direction:column!important;justify-content:flex-start!important;
+  min-height:277mm!important;height:auto!important;max-height:278mm!important;overflow:visible!important;
+  padding:7px 9px 9px 9px!important;direction:rtl;box-sizing:border-box!important;
+  border:2px solid #065F46!important;outline:1px solid #A7F3D0!important;outline-offset:-5px!important;
+  border-radius:0!important;box-shadow:0 10px 30px rgba(6,78,59,0.12);
+}}
 .a4,.a4 *{{color:#000000!important;opacity:1!important}}
 .a4 .txt-red,.a4 .note-red{{color:#c00000!important}}
-table{{width:100%;max-width:100%;border-collapse:collapse;margin:4px 0;table-layout:fixed;box-sizing:border-box}}
+table{{width:100%;max-width:100%;border-collapse:collapse;margin:0;table-layout:fixed;box-sizing:border-box}}
 th,td{{border:1.4px solid #000000!important;padding:4px 6px!important;text-align:center;vertical-align:middle;font-size:13px!important;line-height:1.3!important;font-weight:600!important;overflow:visible!important}}
-th{{background:#d9ead3;font-size:12.5px!important;font-weight:700!important;height:34px!important;min-height:34px!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-td{{height:32px!important;min-height:32px!important;font-size:13px!important;font-weight:600!important}}
+th{{background:#d9ead3;font-size:12.5px!important;font-weight:800!important;padding:9px 6px!important;height:auto!important;min-height:36px!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+td{{height:32px!important;min-height:30px!important;font-size:13px!important;font-weight:600!important}}
 .lbl{{background:#f4f7f6;font-size:12.5px!important;font-weight:700!important;text-align:right;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-.hdr{{display:grid;grid-template-columns:1fr 2.2fr 1fr;align-items:center;gap:6px;margin-bottom:6px;border-bottom:2px solid #000;padding-bottom:4px;width:100%;max-width:100%;box-sizing:border-box}}
+.hdr{{display:grid;grid-template-columns:1fr 2.2fr 1fr;align-items:center;gap:6px;margin:0 0 10px 0!important;border-bottom:2px solid #065F46;padding-bottom:4px;width:100%;max-width:100%;box-sizing:border-box;flex:0 0 auto!important}}
 .hdr-title{{text-align:center;font-size:16px;font-weight:700!important;line-height:1.4}}
 .logo-img{{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}}
 .note-red{{color:#c00000!important;font-size:12.5px;font-weight:700;margin-top:6px}}
-.foot{{display:flex;justify-content:space-between;margin-top:8px;font-size:13.5px;font-weight:600;width:100%;max-width:100%;box-sizing:border-box}}
+.takmeel-fill-tbl{{flex:1 1 auto!important;margin:0!important;margin-top:0!important;width:100%!important;height:100%}}
+.takmeel-fill-tbl th{{padding:9px 6px!important;font-weight:800!important}}
+.takmeel-fill-tbl td{{height:32px!important;min-height:30px!important;max-height:34px;vertical-align:middle!important}}
+.takmeel-main{{flex:1 1 auto!important;display:flex!important;flex-direction:column!important;gap:6px;margin:0!important;min-height:0}}
+.foot{{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:auto!important;flex:0 0 auto!important;padding:6px 12px;font-size:13.5px;font-weight:600;width:100%;max-width:100%;box-sizing:border-box;border:1.2px solid #065F46;background:#F0FDF4;direction:rtl}}
+.footer-meta{{margin-top:auto!important;flex:0 0 auto!important;width:100%}}
 /* متن رسمي متوازن إن وُجد في لقطات/معاينة التكميل — بلا تمدد لأسطر المخاطبة القصيرة */
 .legal-addr{{direction:rtl;text-align:center!important;text-align-last:center!important;line-height:1.35;word-spacing:normal;font-size:13.5px;font-weight:500}}
 .legal-salam{{direction:rtl;text-align:right!important;text-align-last:right!important;line-height:1.35;word-spacing:normal;font-size:13.5px;font-weight:500}}
 .legal-letter-body,.legal-prose{{direction:rtl;text-align:justify!important;text-justify:inter-word;text-align-last:right!important;line-height:1.75;word-spacing:normal;overflow-wrap:break-word;white-space:normal;font-size:13.5px!important;font-weight:500!important}}
+.a4-monthly{{display:flex!important;flex-direction:column!important;flex:1 1 auto!important;min-height:0;height:100%;width:100%;box-sizing:border-box}}
 .a4-monthly .hdr-title{{font-size:15px}}
-.a4-monthly th{{height:34px!important;min-height:34px!important;font-size:12.5px!important;font-weight:700!important}}
-.a4-monthly td{{height:32px!important;min-height:32px!important;padding:4px 6px!important;font-size:13px!important;font-weight:600!important}}
+.a4-monthly th{{height:auto!important;min-height:36px!important;padding:9px 6px!important;font-size:12.5px!important;font-weight:800!important}}
+.a4-monthly td{{height:32px!important;min-height:30px!important;padding:4px 6px!important;font-size:13px!important;font-weight:600!important}}
 @media print{{
   @page{{size:A4 portrait;margin:5mm}}
   html,body{{margin:0!important;padding:0!important;width:100%!important;height:auto!important;min-height:0!important;background:#fff!important;overflow:visible!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}}
   .no-print,.zoom-bar,.kh-studio-bar{{display:none!important}}
   .preview-scroll{{display:block!important;overflow:visible!important;height:auto!important;min-height:0!important;max-height:none!important;width:100%!important;margin:0!important;padding:0!important}}
-  .a4{{display:block!important;width:100%!important;max-width:100%!important;min-width:0!important;height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;margin:0!important;border:none!important;padding:5mm 6mm!important;box-shadow:none!important;transform:none!important;box-sizing:border-box!important;page-break-inside:avoid!important;page-break-after:avoid!important;break-inside:avoid!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}}
-  .a4-monthly{{padding:2.5mm 3.5mm!important}}
-  table,.foot{{page-break-inside:avoid!important;break-inside:avoid!important;width:100%!important;max-width:100%!important}}
-  th{{height:34px!important;min-height:34px!important;font-size:12.5px!important;font-weight:700!important;background:#d9ead3!important;padding:4px 6px!important;border:1.4px solid #000000!important}}
-  td{{height:32px!important;min-height:32px!important;font-size:13px!important;font-weight:600!important;padding:4px 6px!important;line-height:1.3!important;border:1.4px solid #000000!important}}
+  .a4,.a4.takmeel-sheet,#a4Sheet.takmeel-sheet{{
+    display:flex!important;flex-direction:column!important;justify-content:flex-start!important;
+    width:100%!important;max-width:100%!important;min-width:0!important;
+    height:auto!important;min-height:277mm!important;max-height:278mm!important;overflow:visible!important;
+    margin:0!important;padding:7px 9px 9px 9px!important;box-shadow:none!important;transform:none!important;
+    box-sizing:border-box!important;page-break-inside:avoid!important;page-break-after:avoid!important;break-inside:avoid!important;
+    border:2px solid #065F46!important;outline:1px solid #A7F3D0!important;outline-offset:-5px!important;
+    background:#FFFFFF!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;
+  }}
+  .hdr{{margin:0 0 10px 0!important;flex:0 0 auto!important}}
+  .takmeel-fill-tbl,.takmeel-main{{flex:1 1 auto!important;margin:0!important}}
+  .foot,.footer-meta{{margin-top:auto!important;flex:0 0 auto!important}}
+  .a4-monthly{{display:flex!important;flex-direction:column!important;flex:1 1 auto!important;padding:0!important}}
+  table,.foot,.footer-meta{{page-break-inside:avoid!important;break-inside:avoid!important;width:100%!important;max-width:100%!important}}
+  th{{height:auto!important;min-height:36px!important;font-size:12.5px!important;font-weight:800!important;background:#d9ead3!important;padding:9px 6px!important;border:1.4px solid #000000!important}}
+  td{{height:32px!important;min-height:30px!important;font-size:13px!important;font-weight:600!important;padding:4px 6px!important;line-height:1.3!important;border:1.4px solid #000000!important}}
   .lbl{{background:#f4f7f6!important;font-size:12.5px!important;font-weight:700!important}}
   .bg-green{{background:#d9ead3!important}}
   .bg-blue{{background:#dce6f1!important}}
@@ -1064,7 +1089,7 @@ td{{height:32px!important;min-height:32px!important;font-size:13px!important;fon
 </style></head><body>
 <div class="kh-studio">
 {_zoom_controls_html()}
-<div class="preview-scroll" id="previewScroll"><div class="a4" id="a4Sheet">{body}</div></div>
+<div class="preview-scroll" id="previewScroll"><div class="a4 takmeel-sheet has-photos" id="a4Sheet">{body}</div></div>
 </div>
 {_zoom_script()}
 </body></html>"""
@@ -1486,7 +1511,7 @@ def build_accidents_a4(rows: list[dict], dates: dict, prepared_by: str, phone: s
       <div class="hdr-title">{html.escape(title)}</div>
       <div style="text-align:center">{_logo_img(logo_b64)}</div>
     </div>
-    <table>
+    <table class="takmeel-fill-tbl">
       <tr><th style="word-break:normal!important;overflow-wrap:normal!important;word-wrap:normal!important;"><span style="white-space:nowrap!important;">رقم</span> <span style="white-space:nowrap!important;">الحادث</span></th><th style="word-break:normal!important;overflow-wrap:normal!important;word-wrap:normal!important;"><span style="white-space:nowrap!important;">اسم</span> <span style="white-space:nowrap!important;">الطريق</span></th><th style="word-break:normal!important;overflow-wrap:normal!important;word-wrap:normal!important;"><span style="white-space:nowrap!important;">رقم</span> <span style="white-space:nowrap!important;">الطريق</span></th><th style="word-break:normal!important;overflow-wrap:normal!important;word-wrap:normal!important;"><span style="white-space:nowrap!important;">جسامة</span> <span style="white-space:nowrap!important;">الحادث</span></th>
           <th style="word-break:normal!important;overflow-wrap:normal!important;word-wrap:normal!important;"><span style="white-space:nowrap!important;">نوع</span> <span style="white-space:nowrap!important;">الحادث</span></th><th style="word-break:normal!important;overflow-wrap:normal!important;word-wrap:normal!important;"><span style="white-space:nowrap!important;">سبب</span> <span style="white-space:nowrap!important;">الحادث</span></th><th style="word-break:normal!important;overflow-wrap:normal!important;word-wrap:normal!important;"><span style="white-space:nowrap!important;">جنس</span> <span style="white-space:nowrap!important;">السائق</span></th><th style="word-break:normal!important;overflow-wrap:normal!important;word-wrap:normal!important;"><span style="white-space:nowrap!important;">جنسية</span> <span style="white-space:nowrap!important;">السائق</span></th><th style="word-break:normal!important;overflow-wrap:normal!important;word-wrap:normal!important;"><span style="white-space:nowrap!important;">جهة</span> <span style="white-space:nowrap!important;">التغطية</span></th></tr>
       {''.join(lines)}
@@ -1520,7 +1545,7 @@ def build_violations_a4(rows: list[dict], dates: dict, prepared_by: str, phone: 
       <div class="hdr-title">{html.escape(title)}</div>
       <div style="text-align:center">{_logo_img(logo_b64)}</div>
     </div>
-    <table>
+    <table class="takmeel-fill-tbl">
       <tr><th>عدد</th><th>رقم الحادث</th><th>رقم المخالفة</th><th>نوع المخالفة</th><th>نوع الحادث</th></tr>
       {''.join(lines)}
     </table>
@@ -1543,6 +1568,7 @@ def build_monthly_injured_a4(stats: dict, month_ar: str, year: int, prepared_by:
       <div class="hdr-title">{html.escape(title)}</div>
       <div style="text-align:center">{_logo_img(logo_b64, 42)}</div>
     </div>
+    <div class="takmeel-main">
     <table>
       <tr>
         <th colspan="4">عدد الحوادث الإصابات (حسب المكان)</th>
@@ -1576,6 +1602,7 @@ def build_monthly_injured_a4(stats: dict, month_ar: str, year: int, prepared_by:
         <td>{sum(_i(ages.get(k)) for k in AGE_BUCKETS[:5])}</td>
       </tr>
     </table>
+    </div>
     <table class="footer-meta">
       <tr><td class="lbl">اسم معد البيان</td><td>{_cell_text(prepared_by)}</td>
           <td class="lbl">رقم الجوال</td><td>{_cell_text(phone)}</td></tr>
