@@ -44,7 +44,8 @@ def studio_css() -> str:
 #kh-preview-viewport, .kh-preview-viewport{
   direction:ltr!important;text-align:center!important;overflow:auto!important;
   background:#DDE5DF!important;padding:12px!important;box-sizing:border-box!important;
-  width:100%!important;max-width:100%!important;height:780px;max-height:780px!important;
+  width:100%!important;max-width:100%!important;
+  height:840px!important;min-height:840px!important;max-height:none!important;
   -webkit-overflow-scrolling:touch!important;margin:0!important;
   display:block!important;
 }
@@ -71,11 +72,14 @@ def studio_css() -> str:
   width:794px!important;max-width:794px!important;min-width:794px!important;
   margin:0!important;box-sizing:border-box!important;
 }
-@media (max-width: 820px){
+@media (max-width: 767px){
   .kh-studio-bar{gap:6px!important;}
   .kh-studio-badge{font-size:12.5px!important;}
   .kh-studio-actions .kh-z-btn, .kh-studio-actions button[data-kh-z]{padding:5px 9px!important;font-size:12px!important;}
-  #kh-preview-viewport, .kh-preview-viewport{padding:10px!important;max-height:780px!important;}
+  #kh-preview-viewport, .kh-preview-viewport{
+    padding:10px!important;
+    height:540px!important;min-height:520px!important;max-height:none!important;
+  }
 }
 @media print{
   .kh-studio-bar, .no-print{display:none!important;}
@@ -83,7 +87,7 @@ def studio_css() -> str:
   #kh-preview-sizer, .kh-preview-sizer,
   #kh-preview-paper, .kh-preview-paper{
     display:block!important;position:static!important;transform:none!important;
-    width:100%!important;height:auto!important;max-height:none!important;
+    width:100%!important;height:auto!important;max-height:none!important;min-height:0!important;
     overflow:visible!important;margin:0!important;padding:0!important;
     box-shadow:none!important;background:#fff!important;text-align:right!important;
   }
@@ -92,7 +96,7 @@ def studio_css() -> str:
 
 
 def studio_js(*, bar_id: str = "zoomBar") -> str:
-    """سكربت موحّد: يغلّف الورقة داخل sizer/paper ويحسب الملاءمة للجوال وسطح المكتب."""
+    """سكربت موحّد: يغلّف الورقة داخل sizer/paper ويحسب الملاءمة بالعرض فقط."""
     return f"""
 <script>
 (function(){{
@@ -185,6 +189,7 @@ def studio_js(*, bar_id: str = "zoomBar") -> str:
         sheet.style.setProperty('margin', '0', 'important');
         sheet.style.setProperty('zoom', '1', 'important');
       }}
+      /* الأبعاد البرمجية لـ sizer فقط — ممنوع تعديل viewport.style.height */
       sizer.style.width = Math.round(794 * scale) + 'px';
       sizer.style.height = Math.round(h * scale) + 'px';
       viewport.style.setProperty('direction', 'ltr', 'important');
@@ -192,34 +197,16 @@ def studio_js(*, bar_id: str = "zoomBar") -> str:
       viewport.style.setProperty('overflow', 'auto', 'important');
       viewport.style.setProperty('display', 'block', 'important');
       if (mode === 'fit') {{
-        var mobile = availWCheck(viewport) < 794;
-        if (mobile) {{
-          var targetH = Math.min(780, Math.round(h * scale) + 28);
-          viewport.style.setProperty('height', targetH + 'px', 'important');
-          viewport.style.setProperty('max-height', '780px', 'important');
-        }} else {{
-          viewport.style.setProperty('height', '780px', 'important');
-          viewport.style.setProperty('max-height', '780px', 'important');
-        }}
         viewport.scrollTop = 0;
         viewport.scrollLeft = 0;
       }}
     }}
 
-    function availWCheck(vp){{
-      return Math.max(240, (vp.clientWidth || 320) - 24);
-    }}
-
     function fit(){{
-      var availW = availWCheck(viewport);
-      var h = naturalH();
-      var next;
-      if (availW < 794) {{
-        next = availW / 794;
-      }} else {{
-        var availH = Math.max(320, (viewport.clientHeight || 780) - 24);
-        next = Math.min(1.0, availH / h, availW / 794);
-      }}
+      /* ملاءمة بالعرض فقط — ممنوع القسمة على viewport.clientHeight */
+      var availW = Math.max(260, viewport.clientWidth - 28);
+      var paperW = Math.max(794, paper.scrollWidth || 794);
+      var next = Math.min(1.0, availW / paperW);
       apply(next, 'fit');
     }}
 

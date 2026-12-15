@@ -873,8 +873,10 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     overflow: visible !important; white-space: normal !important; padding-left: 2px !important;
   }}
   .toolbar, .print-btn, [data-khafar-print] {{ display: none !important; }}
-  @media (max-width: 820px) {{
-    #kh-preview-viewport, .kh-preview-viewport {{ max-height: 780px !important; }}
+  @media (max-width: 767px) {{
+    #kh-preview-viewport, .kh-preview-viewport {{
+      height: 540px !important; min-height: 520px !important; max-height: none !important;
+    }}
   }}
   .top-header {{
     width: 100%; border-collapse: collapse; margin-bottom: 10px; table-layout: fixed;
@@ -2141,7 +2143,7 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
             key="sair_dl_html",
         )
 
-    components.html(a4_html, height=900, scrolling=True)
+    components.html(a4_html, height=920, scrolling=True)
 
 # === KHAFAR_SAIR_SUITE_HOOK ===
 try:

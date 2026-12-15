@@ -1917,7 +1917,7 @@ def _render_instant_top_print_button(a4_html: str) -> None:
 
 
 def _render_via_existing_print_portal(html_doc: str) -> None:
-    components.html(html_doc, height=900, scrolling=True)
+    components.html(html_doc, height=920, scrolling=True)
 
 
 def _maybe_autosave_sair_doc(

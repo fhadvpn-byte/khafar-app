@@ -576,4 +576,4 @@ def render_daily52_ui(def_off_name: str = "", def_hijri: str = "", logo_b64: str
     except Exception:
         from khafar_pdf import render_pdf_action_bar
         render_pdf_action_bar(a4_doc, file_name=f"{ref_no}.pdf", key_prefix=f"sff_d52_{g_iso}")
-        components.html(a4_doc, height=980, scrolling=True)
+        components.html(a4_doc, height=920, scrolling=True)

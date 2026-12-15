@@ -8064,8 +8064,9 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             overflow: auto !important;
             padding: 12px !important;
             margin: 0 !important;
-            height: 780px;
-            max-height: 780px !important;
+            height: 840px !important;
+            min-height: 840px !important;
+            max-height: none !important;
             box-sizing: border-box !important;
             background: #DDE5DF !important;
             display: block !important;
@@ -8148,15 +8149,16 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             background-color: #0f3d2e !important;
         }}
     }}
-    @media only screen and (max-width: 820px) {{
+    @media only screen and (max-width: 767px) {{
         .a4-preview-viewport, #a4PreviewViewport, #kh-preview-viewport {{
             direction: ltr !important;
             text-align: center !important;
             width: 100% !important;
             max-width: 100% !important;
             overflow: auto !important;
-            height: auto !important;
-            max-height: 780px !important;
+            height: 540px !important;
+            min-height: 520px !important;
+            max-height: none !important;
             padding: 10px !important;
             box-sizing: border-box !important;
         }}
@@ -9822,30 +9824,14 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     try {{ window.fitSinglePageForPrint = balanceA4Page; }} catch (e) {{}}
 
     function syncIframeHeight() {{
-        // مرة واحدة فقط من ارتفاع الورقة الفعلي — بلا حلقة ResizeObserver/scrollHeight للجسم
-        try {{
-            var frame = document.getElementById("a4PageFrame") || document.querySelector(".a4-page-frame");
-            var frameH = 0;
-            if (frame) {{
-                var rect = frame.getBoundingClientRect();
-                frameH = Math.ceil((rect && rect.height) ? rect.height : (frame.offsetHeight || 0));
-            }}
-            var h = Math.max(125, Math.ceil(frameH + 24));
-            if (h > 1220) h = 1220;
-            if (window.frameElement) {{
-                window.frameElement.style.height = h + "px";
-                window.frameElement.style.minHeight = "0";
-                window.frameElement.style.maxHeight = "1220px";
-                window.frameElement.setAttribute("height", String(h));
-            }}
-        }} catch (eSync) {{}}
+        // ارتفاع إطار Streamlit يُحدَّد من بايثون (height=920) — لا نعيد ضبطه برمجياً
+        return;
     }}
     try {{ window.syncIframeHeight = syncIframeHeight; }} catch (eW) {{}}
 
     function fitA4Preview() {{
         // المعاينة تُدار حصراً عبر khafar_preview_studio — لا flex/center ولا zoom على الإطار
         if (window.matchMedia && window.matchMedia("print").matches) return;
-        try {{ if (typeof syncIframeHeight === "function") syncIframeHeight(); }} catch (eFit) {{}}
     }}
 
     function syncAllLivePads() {{
@@ -9863,7 +9849,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         const ios = /iPad|iPhone|iPod/.test(navigator.userAgent)
             || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
         if (viewport) {{
-            viewport.style.height = "auto";
+            /* ممنوع تعديل viewport.style.height — CSS / Streamlit يحدّدان الارتفاع */
             viewport.style.overflow = "visible";
             viewport.style.zoom = "";
             viewport.style.maxHeight = "none";
@@ -9913,8 +9899,9 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         const frame = document.getElementById("a4PageFrame");
         const paper = document.getElementById("a4Sheet");
         if (viewport) {{
+            /* ممنوع تعديل viewport.style.height — أعد خصائص التمرير فقط واترك CSS يحدّد الارتفاع */
             viewport.style.overflow = "auto";
-            viewport.style.maxHeight = "780px";
+            try {{ viewport.style.removeProperty("max-height"); }} catch (eMh) {{}}
         }}
         try {{
             var wrap = document.getElementById("kh-preview-paper");
@@ -10411,14 +10398,22 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
       text-align: center !important;
       overflow: auto !important;
       padding: 12px !important;
-      height: 780px !important;
-      max-height: 780px !important;
+      height: 840px !important;
+      min-height: 840px !important;
+      max-height: none !important;
       box-sizing: border-box !important;
       background: #DDE5DF !important;
       -webkit-overflow-scrolling: touch !important;
       display: block !important;
       justify-content: unset !important;
       align-items: unset !important;
+    }}
+    @media (max-width: 767px) {{
+      #khafarZoomViewport, #a4PreviewViewport, #kh-preview-viewport, .kh-preview-viewport, .a4-preview-viewport {{
+        height: 540px !important;
+        min-height: 520px !important;
+        max-height: none !important;
+      }}
     }}
   }}
   @media print {{
@@ -11277,21 +11272,8 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
   // =========================================================
   (function() {{
     window.__syncKhafarFrameHeight = function() {{
-      try {{
-        if (typeof syncIframeHeight === 'function') {{
-          syncIframeHeight();
-          return;
-        }}
-        if (window.frameElement) {{
-          var frameEl = document.getElementById('a4PageFrame') || document.querySelector('.a4-page-frame');
-          var frameH = frameEl ? Math.ceil((frameEl.getBoundingClientRect().height || frameEl.offsetHeight || 0)) : 900;
-          var totalH = Math.max(125, Math.min(1220, frameH + 24));
-          window.frameElement.style.height = totalH + 'px';
-          window.frameElement.style.minHeight = '0';
-          window.frameElement.style.maxHeight = '1220px';
-          window.frameElement.setAttribute('height', String(totalH));
-        }}
-      }} catch (e) {{}}
+      /* ارتفاع إطار Streamlit ثابت من بايثون (height=920) — لا إعادة ضبط */
+      return;
     }};
   }})();
 
@@ -14145,7 +14127,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     file_name=f"{ref_number or 'محضر_رسمي'}.pdf",
                     key_prefix="acc_live",
                 )
-                preview_h = 980
+                preview_h = 920
                 # تشغيل سكربت المعاينة/الطباعة داخل components.html فقط — دون st.markdown
                 components.html(a4_html, height=preview_h, scrolling=True)
 
@@ -14323,7 +14305,7 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                         file_name=f"{_full_prev.get('doc_no') or r.get('doc_no') or 'محضر'}.pdf",
                         key_prefix=f"arch_{r['id']}",
                     )
-                    components.html(arch_html, height=980, scrolling=True)
+                    components.html(arch_html, height=920, scrolling=True)
 
 
 # =====================================================================
