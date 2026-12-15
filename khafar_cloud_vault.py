@@ -412,6 +412,160 @@ _SHARD_INDEX_CACHE: dict[str, Any] | None = None
 _SHARD_TREE_CACHE: dict[str, str] | None = None
 
 
+_DELETED_FILE = "vault_shards/deleted_ids.json"
+
+
+def _ensure_deleted_ids(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS deleted_ids (
+            doc_no TEXT PRIMARY KEY,
+            record_id TEXT,
+            verify_hash TEXT,
+            deleted_at TEXT
+        )
+        """
+    )
+
+
+def _blank_deleted_index() -> dict[str, set[str]]:
+    return {"docs": set(), "ids": set(), "vhs": set()}
+
+
+def _remember_deleted_row(index: dict[str, set[str]], doc_no: str, record_id: Any, verify_hash: str) -> None:
+    doc = str(doc_no or "").strip()
+    vh = str(verify_hash or "").strip()
+    rid = str(record_id or "").strip()
+    if doc:
+        index["docs"].add(doc)
+    if vh:
+        index["vhs"].add(vh)
+    if rid and rid not in ("0", "None"):
+        index["ids"].add(rid)
+
+
+def _deleted_index_from_conn(conn: sqlite3.Connection) -> dict[str, set[str]]:
+    index = _blank_deleted_index()
+    try:
+        _ensure_deleted_ids(conn)
+        for doc_no, record_id, verify_hash in conn.execute(
+            "SELECT doc_no, record_id, verify_hash FROM deleted_ids"
+        ):
+            _remember_deleted_row(index, str(doc_no or ""), record_id, str(verify_hash or ""))
+    except Exception:
+        return index
+    return index
+
+
+def _row_is_deleted(row: dict, index: dict[str, set[str]]) -> bool:
+    """الاستبعاد السحابي بالمرجع الثابت doc_no / verify_hash. رقم id المحلي لا يُسقط سجلاً آخر."""
+    if not isinstance(row, dict) or not index:
+        return False
+    doc = str(row.get("doc_no") or "").strip()
+    if doc and doc in index.get("docs", ()):
+        return True
+    vh = str(row.get("verify_hash") or "").strip()
+    if vh and vh in index.get("vhs", ()):
+        return True
+    return False
+
+
+def note_deleted_record(conn: sqlite3.Connection, *, doc_no: str, record_id: Any, verify_hash: str) -> str:
+    """يسجّل شاهد حذف متعمد. المفتاح الأساسي هو doc_no حتى يبقى ثابتاً بين الأجهزة."""
+    _ensure_deleted_ids(conn)
+    doc = str(doc_no or "").strip()
+    vh = str(verify_hash or "").strip()
+    rid = str(record_id or "").strip()
+    key = doc or (f"vh:{vh}" if vh else f"id:{rid}")
+    conn.execute(
+        """
+        INSERT INTO deleted_ids (doc_no, record_id, verify_hash, deleted_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(doc_no) DO UPDATE SET
+            record_id=excluded.record_id,
+            verify_hash=CASE
+                WHEN length(COALESCE(excluded.verify_hash, '')) > length(COALESCE(deleted_ids.verify_hash, ''))
+                THEN excluded.verify_hash ELSE deleted_ids.verify_hash END,
+            deleted_at=excluded.deleted_at
+        """,
+        (key, rid, vh, _now_label()),
+    )
+    return key
+
+
+def _deleted_items_from_conn(conn: sqlite3.Connection) -> list[dict[str, str]]:
+    _ensure_deleted_ids(conn)
+    items: list[dict[str, str]] = []
+    for doc_no, record_id, verify_hash, deleted_at in conn.execute(
+        "SELECT doc_no, record_id, verify_hash, deleted_at FROM deleted_ids ORDER BY deleted_at"
+    ):
+        items.append(
+            {
+                "doc_no": str(doc_no or ""),
+                "record_id": str(record_id or ""),
+                "verify_hash": str(verify_hash or ""),
+                "deleted_at": str(deleted_at or ""),
+            }
+        )
+    return items
+
+
+def absorb_deleted_items(conn: sqlite3.Connection, items: Any) -> None:
+    """يضيف شواهد الحذف القادمة من السحابة دون حذف أي شاهد محلي."""
+    if not isinstance(items, list):
+        return
+    _ensure_deleted_ids(conn)
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        doc = str(item.get("doc_no") or "").strip()
+        vh = str(item.get("verify_hash") or "").strip()
+        rid = str(item.get("record_id") or "").strip()
+        if not doc and not vh and not rid:
+            continue
+        note_deleted_record(conn, doc_no=doc, record_id=rid, verify_hash=vh)
+
+
+def tombstone_doc_set(db_path: str | None = None) -> set[str]:
+    path = str(db_path or get_unified_db_path())
+    conn = db_connect(path)
+    try:
+        return set(_deleted_index_from_conn(conn).get("docs") or ())
+    finally:
+        conn.close()
+
+
+def purge_tombstoned_records(conn: sqlite3.Connection) -> int:
+    """يحذف من القاعدة المحلية أي صف عاد رغم وجوده في شواهد الحذف، مع وسائطه."""
+    index = _deleted_index_from_conn(conn)
+    if not index["docs"] and not index["vhs"]:
+        return 0
+    _ensure_archive_media(conn)
+    removed = 0
+    targets: list[tuple[int, str]] = []
+    for row in conn.execute("SELECT id, doc_no, verify_hash FROM records"):
+        item = {"id": row[0], "doc_no": row[1], "verify_hash": row[2]}
+        if _row_is_deleted(item, index):
+            targets.append((int(row[0] or 0), str(row[1] or "")))
+    for rid, doc in targets:
+        if rid:
+            conn.execute("DELETE FROM archive_media WHERE record_id=?", (rid,))
+        if doc:
+            conn.execute("DELETE FROM archive_media WHERE doc_no=?", (doc,))
+        cur = conn.execute("DELETE FROM records WHERE id=?", (rid,))
+        removed += int(cur.rowcount or 0)
+    return removed
+
+
+def _filter_live_rows(rows: list, index: dict[str, set[str]]) -> list:
+    kept = []
+    for row in rows or []:
+        if isinstance(row, dict) and _row_is_deleted(row, index):
+            continue
+        kept.append(row)
+    return kept
+
+
 def _ensure_archive_media(conn: sqlite3.Connection) -> None:
     conn.execute(
         """
@@ -1171,9 +1325,13 @@ def export_vault_state(db_path: str | None = None) -> dict:
                 hydrate_record_media(conn, row)
             except Exception:
                 pass
+        deleted_ids = _deleted_items_from_conn(conn)
+        deleted_index = _deleted_index_from_conn(conn)
+        archive = _filter_live_rows(archive, deleted_index)
         return {
             "version": 2,
             "exported_at": _now_label(),
+            "deleted_ids": deleted_ids,
             "archive": archive,
             "shift_settings": _dump_table(conn, "shift_settings"),
             "device_shifts": _export_device_shifts_without_signatures(conn),
@@ -1219,8 +1377,11 @@ def _upsert_records_smart(conn: sqlite3.Connection, rows: list[dict]) -> int:
         return 0
     _ensure_core_tables(conn)
     existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(records)").fetchall()}
+    deleted_index = _deleted_index_from_conn(conn)
     changed = 0
     for row in rows:
+        if _row_is_deleted(row, deleted_index):
+            continue
         if not isinstance(row, dict):
             continue
         data = {k: v for k, v in row.items() if k in existing_cols and k != "id"}
@@ -1355,10 +1516,13 @@ def import_vault_state(payload: dict, db_path: str | None = None, *, replace_if_
         checkpoint_wal(path)
         conn = db_connect(path)
         _ensure_core_tables(conn)
-        local_arch = _dump_table(conn, "records")
+        absorb_deleted_items(conn, payload.get("deleted_ids") or [])
+        deleted_index = _deleted_index_from_conn(conn)
+        local_arch = _filter_live_rows(_dump_table(conn, "records"), deleted_index)
         remote_arch = payload.get("archive") or []
         if not isinstance(remote_arch, list):
             remote_arch = []
+        remote_arch = _filter_live_rows(remote_arch, deleted_index)
         remote_n = len(remote_arch)
         local_n = len(local_arch)
         merged_rows = _merge_record_lists(local_arch, remote_arch)
@@ -1366,6 +1530,7 @@ def import_vault_state(payload: dict, db_path: str | None = None, *, replace_if_
         if replace_if_remote_ahead and remote_n > local_n and len(merged_rows) >= remote_n:
             pass  # merged_rows already covers both sides
         _upsert_records_smart(conn, merged_rows)
+        purge_tombstoned_records(conn)
 
         # Singleton settings: keep the richer side.
         for tbl, key in (("shift_settings", "id"), ("manager_settings", "id")):
@@ -2031,6 +2196,13 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
                         if val and not data.get(key):
                             data[key] = val
                 data["archive"] = merged_arch
+                deleted_acc: list = []
+                for piece in archives:
+                    extra = piece.get("deleted_ids") if isinstance(piece, dict) else None
+                    if isinstance(extra, list):
+                        deleted_acc.extend(extra)
+                if deleted_acc:
+                    data["deleted_ids"] = deleted_acc
                 result["mode"] = "union_all_months_and_legacy"
             if st is not None:
                 try:
@@ -2356,7 +2528,33 @@ def _fetch_monthly_text_shards(cfg: dict) -> tuple[dict | None, dict]:
             except Exception:
                 meta = {}
             del raw
+    deleted_items: list = []
+    deleted_sha = tree.get(_DELETED_FILE) or ""
+    if deleted_sha:
+        raw, err = _fetch_blob_bytes(cfg, deleted_sha)
+        if raw and not err:
+            try:
+                parsed_deleted = json.loads(raw.decode("utf-8"))
+                if isinstance(parsed_deleted, list):
+                    deleted_items.extend(item for item in parsed_deleted if isinstance(item, dict))
+            except Exception:
+                pass
+            del raw
+    meta_deleted = meta.get("deleted_ids") if isinstance(meta, dict) else None
+    if isinstance(meta_deleted, list):
+        deleted_items.extend(item for item in meta_deleted if isinstance(item, dict))
+    if deleted_items:
+        deleted_index = _blank_deleted_index()
+        for item in deleted_items:
+            _remember_deleted_row(
+                deleted_index,
+                str(item.get("doc_no") or ""),
+                item.get("record_id"),
+                str(item.get("verify_hash") or ""),
+            )
+        archive = _filter_live_rows(archive, deleted_index)
     state = dict(meta)
+    state["deleted_ids"] = deleted_items
     state["archive"] = archive
     state["version"] = 3
     state.setdefault("format", "khafar-monthly-shards")
@@ -2483,6 +2681,7 @@ def _upload_vault_state(
     *,
     db_path: str | None = None,
     _retry: int = 0,
+    allow_delete: bool = False,
 ) -> tuple[bool, str]:
     """
     Checkpoint → export vault JSON to tempfile → gzip → chunk ≤614400 → Git Data API.
@@ -2521,6 +2720,9 @@ def _upload_vault_state(
             if doc:
                 local_docs.add(doc)
     missing_remote = remote_docs - local_docs
+    # allow_delete يتجاوز الحارس للأرقام المسجّلة في deleted_ids فقط. أي نقص آخر يُرفض.
+    if allow_delete:
+        missing_remote -= tombstone_doc_set(dbp)
     if missing_remote:
         return False, f"refuse_shrink:{len(missing_remote)}"
     arch_len = len((state or {}).get("archive") or [])
@@ -2703,7 +2905,9 @@ def _upload_vault_state(
                 rem2, _ = _fetch_vault_file(cfg)
                 if rem2:
                     state2 = _merge_state_with_remote({}, rem2, dbp)
-                    return _upload_vault_state(cfg, state2, None, db_path=dbp, _retry=_retry + 1)
+                    return _upload_vault_state(
+                        cfg, state2, None, db_path=dbp, _retry=_retry + 1, allow_delete=allow_delete
+                    )
             msg = (commit_payload or {}).get("message") if isinstance(commit_payload, dict) else f"HTTP {cc}"
             return False, f"commit {cc}: {msg}"
         new_commit = str(commit_payload.get("sha") or "") or None
@@ -2721,7 +2925,9 @@ def _upload_vault_state(
             rem2, _ = _fetch_vault_file(cfg)
             if rem2:
                 state2 = _merge_state_with_remote({}, rem2, dbp)
-                return _upload_vault_state(cfg, state2, None, db_path=dbp, _retry=_retry + 1)
+                return _upload_vault_state(
+                    cfg, state2, None, db_path=dbp, _retry=_retry + 1, allow_delete=allow_delete
+                )
             msg = (ref_payload or {}).get("message") if isinstance(ref_payload, dict) else f"HTTP {rc}"
             return False, f"ref {rc}: {msg}"
         if rc == 404:
@@ -2785,7 +2991,9 @@ def _run_backup(cfg: dict | None = None, *, force_upload: bool = False) -> dict:
             checkpoint_wal(dbp)
             state = export_vault_state(dbp)
             arch_n = len(state.get("archive") or [])
-            ok, msg = _upload_vault_state(ac, state, _LAST_REMOTE_SHA, db_path=dbp)
+            ok, msg = _upload_vault_state(
+                ac, state, _LAST_REMOTE_SHA, db_path=dbp, allow_delete=True
+            )
             at = _now_label()
             if ok:
                 cd2, ad2, rn2 = _compute_digests(dbp)
@@ -2914,6 +3122,8 @@ def _snapshot_record_shard(db_path: str, record_id: int, doc_no: str, created_at
     if doc and doc not in local_docs:
         local_docs.add(doc)
     known = set(_MEM_MONTH_DOCS.get(month) or ())
+    # أرقام الحذف المتعمد لا تُحسب نقصاً عرضياً، فيُسمح برفع شهر أصغر بعدها.
+    known -= tombstone_doc_set(db_path)
     if known - local_docs:
         return None
     index_copy = None
@@ -2967,10 +3177,14 @@ def _push_one_record_shard(cfg: dict, snap: dict) -> None:
         kept = []
         doc = str(snap.get("doc_no") or "")
         rid = int(snap.get("record_id") or 0)
+        dropping = bool(snap.get("allow_delete"))
         for old in index.get("media") or []:
             if not isinstance(old, dict):
                 continue
-            same = str(old.get("doc_no") or "") == doc and int(old.get("record_id") or 0) == rid
+            same_doc = str(old.get("doc_no") or "") == doc
+            same = same_doc and int(old.get("record_id") or 0) == rid
+            if dropping and same_doc:
+                continue
             if not same:
                 kept.append(old)
         kept.extend(media_index)
@@ -2979,6 +3193,9 @@ def _push_one_record_shard(cfg: dict, snap: dict) -> None:
         index["covers_legacy"] = False
         index["uploaded_at"] = _now_label()
         files["vault_shards/index.json"] = json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    deleted_items = snap.get("deleted_items")
+    if isinstance(deleted_items, list):
+        files[_DELETED_FILE] = json.dumps(deleted_items, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     ok, _msg, _sha = _atomic_git_commit_files(
         cfg,
         files=files,
@@ -2990,6 +3207,135 @@ def _push_one_record_shard(cfg: dict, snap: dict) -> None:
     _MEM_MONTH_DOCS.setdefault(month, set()).update(docs)
     if isinstance(index, dict):
         _SHARD_INDEX_CACHE = index
+
+
+def _fetch_remote_deleted_items(cfg: dict) -> list[dict]:
+    tree = _cached_shard_tree(cfg)
+    sha = str(tree.get(_DELETED_FILE) or "")
+    if not sha:
+        return []
+    raw, err = _fetch_blob_bytes(cfg, sha)
+    if err or not raw:
+        return []
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except Exception:
+        return []
+    if not isinstance(data, list):
+        return []
+    return [item for item in data if isinstance(item, dict)]
+
+
+def _union_deleted_items(*groups: list) -> list[dict]:
+    merged: dict[str, dict] = {}
+    for group in groups:
+        for item in group or []:
+            if not isinstance(item, dict):
+                continue
+            doc = str(item.get("doc_no") or "").strip()
+            vh = str(item.get("verify_hash") or "").strip()
+            key = doc or (f"vh:{vh}" if vh else "")
+            if not key:
+                continue
+            current = {
+                "doc_no": doc or key,
+                "record_id": str(item.get("record_id") or ""),
+                "verify_hash": vh,
+                "deleted_at": str(item.get("deleted_at") or ""),
+            }
+            prev = merged.get(key)
+            if prev is None or current["deleted_at"] >= str(prev.get("deleted_at") or ""):
+                merged[key] = current
+    return list(merged.values())
+
+
+def schedule_record_cloud_delete(
+    record_id: int,
+    doc_no: str,
+    created_at: str,
+    db_path: str | None = None,
+) -> dict:
+    """يرفع شاهد الحذف وشهر المحضر في خيط خلفي مع allow_delete حتى لا يعيد السحاب السجل."""
+    cfg = dict(get_vault_config() or {})
+    if not cfg.get("configured"):
+        return {"ok": False, "at": _now_label(), "msg": "unconfigured"}
+    cfg_plain = {
+        "token": str(cfg.get("token") or ""),
+        "repo": str(cfg.get("repo") or ""),
+        "configured": True,
+    }
+    dbp = str(db_path or get_unified_db_path())
+    doc = str(doc_no or "").strip()
+    month = _month_key(str(created_at or ""))
+    try:
+        known = _MEM_MONTH_DOCS.get(month)
+        if isinstance(known, set) and doc:
+            known.discard(doc)
+    except Exception:
+        pass
+    snap: dict | None
+    try:
+        _seed_mem_month_docs(dbp)
+        snap = _snapshot_record_shard(dbp, int(record_id or 0), doc, str(created_at or ""))
+    except Exception:
+        snap = None
+    conn = db_connect(dbp)
+    try:
+        local_items = _deleted_items_from_conn(conn)
+    finally:
+        conn.close()
+    if not isinstance(snap, dict):
+        snap = {
+            "month": month,
+            "doc_no": doc,
+            "record_id": int(record_id or 0),
+            "month_rows": [],
+            "media": [],
+            "index": None,
+            "skip_month": True,
+        }
+    snap["allow_delete"] = True
+    snap["deleted_items"] = local_items
+
+    def _job(box_cfg: dict = cfg_plain, box_snap: dict = snap, box_db: str = dbp) -> None:
+        global _SHARD_TREE_CACHE
+        with _record_push_lock:
+            try:
+                remote_items = _fetch_remote_deleted_items(box_cfg)
+                union = _union_deleted_items(remote_items, box_snap.get("deleted_items") or [])
+                box_snap["deleted_items"] = union
+                conn2 = db_connect(box_db)
+                try:
+                    absorb_deleted_items(conn2, union)
+                    conn2.commit()
+                finally:
+                    conn2.close()
+                if box_snap.get("skip_month"):
+                    _atomic_git_commit_files(
+                        box_cfg,
+                        files={
+                            _DELETED_FILE: json.dumps(
+                                union, ensure_ascii=False, separators=(",", ":")
+                            ).encode("utf-8")
+                        },
+                        message=f"delete {box_snap.get('doc_no') or ''}",
+                    )
+                else:
+                    if not isinstance(box_snap.get("index"), dict):
+                        loaded = _load_shard_index(box_cfg)
+                        if isinstance(loaded, dict):
+                            box_snap["index"] = loaded
+                    _push_one_record_shard(box_cfg, box_snap)
+                dropped = str(box_snap.get("doc_no") or "").strip()
+                bucket = _MEM_MONTH_DOCS.get(str(box_snap.get("month") or ""))
+                if isinstance(bucket, set) and dropped:
+                    bucket.discard(dropped)
+                _SHARD_TREE_CACHE = None
+            except Exception:
+                return
+
+    threading.Thread(target=_job, name="khafar-record-delete", daemon=True).start()
+    return {"ok": None, "at": _now_label(), "msg": "queued_delete", "allow_delete": True}
 
 
 def schedule_record_cloud_push(record_id: int, doc_no: str, created_at: str, db_path: str | None = None) -> dict:

@@ -5952,9 +5952,15 @@ def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool =
                     """,
                     (device_hash, like, like, like, like, like),
                 ).fetchall()
+        try:
+            deleted_index = khafar_cloud_vault._deleted_index_from_conn(conn)
+        except Exception:
+            deleted_index = {"docs": set(), "ids": set(), "vhs": set()}
         out = []
         for r in rows:
             d = dict(r)
+            if khafar_cloud_vault._row_is_deleted(d, deleted_index):
+                continue
             # مؤشرات خفيفة للإحصائيات بدل سحب Base64 الكامل.
             if int(d.pop("_len_citizen_stamp", 0) or 0) > 40:
                 d["citizen_stamp_b64"] = _MEDIA_LIST_MARK
@@ -6024,34 +6030,109 @@ def count_records_db() -> int:
         conn.close()
 
 
-def delete_record_db(rec_id: int, device_hash: str = "", *, force: bool = False):
+def _forget_archive_session(rec_key: str, doc_no: str = "") -> None:
+    """يمسح معاينة هذا السجل من ذاكرة الجلسة حتى لا تُعاد قراءته بعد الحذف."""
+    key = str(rec_key or "").strip()
+    doc = str(doc_no or "").strip()
+    if key:
+        for prefix in (
+            "_arch_dl_html_",
+            "_arch_dl_name_",
+            "confirm_del_",
+            "prep_dl_",
+        ):
+            st.session_state.pop(f"{prefix}{key}", None)
+    pending = st.session_state.get("_khafar_pending_archive_rec")
+    if isinstance(pending, dict) and doc and str(pending.get("doc_no") or "").strip() == doc:
+        st.session_state.pop("_khafar_pending_archive_rec", None)
+    st.session_state.pop("_kh_vault_shard_index", None)
+    st.session_state["_kh_archive_index_epoch"] = uuid.uuid4().hex
+
+
+def delete_record_db(rec_id: int | str, device_hash: str = "", *, force: bool = False) -> bool:
+    """يحذف السجل ووسائطه حسب id أو doc_no، ويسجّل شاهد حذف حتى لا تعيده السحابة."""
     conn = db_connect()
+    removed = 0
+    rid = 0
+    doc_no = ""
+    created_at = ""
+    ok = False
     try:
         khafar_cloud_vault._ensure_archive_media(conn)
-        if force or not device_hash:
-            conn.execute("DELETE FROM archive_media WHERE record_id=?", (rec_id,))
-            conn.execute("DELETE FROM records WHERE id=?", (rec_id,))
+        khafar_cloud_vault._ensure_deleted_ids(conn)
+        doc_hint = ""
+        try:
+            rid_lookup: int | None = int(rec_id)
+        except (TypeError, ValueError):
+            rid_lookup = None
+            doc_hint = str(rec_id or "").strip()
+        row = None
+        if rid_lookup is not None:
+            row = conn.execute(
+                "SELECT id, doc_no, verify_hash, created_at, device_hash FROM records WHERE id=? LIMIT 1",
+                (rid_lookup,),
+            ).fetchone()
+        if row is None and doc_hint:
+            row = conn.execute(
+                "SELECT id, doc_no, verify_hash, created_at, device_hash FROM records WHERE doc_no=? ORDER BY id DESC LIMIT 1",
+                (doc_hint,),
+            ).fetchone()
+        if row is None:
+            return False
+        rid = int(row[0] or 0)
+        doc_no = str(row[1] or "").strip()
+        verify_hash = str(row[2] or "").strip()
+        created_at = str(row[3] or "")
+        owner = str(row[4] or "")
+        if not force and device_hash and owner and owner != device_hash:
+            return False
+        khafar_cloud_vault.note_deleted_record(
+            conn, doc_no=doc_no, record_id=rid, verify_hash=verify_hash
+        )
+        ids = {rid}
+        if doc_no:
+            for extra in conn.execute("SELECT id FROM records WHERE doc_no=?", (doc_no,)):
+                try:
+                    ids.add(int(extra[0]))
+                except (TypeError, ValueError):
+                    continue
+        for one_id in ids:
+            if one_id:
+                conn.execute("DELETE FROM archive_media WHERE record_id=?", (one_id,))
+        if doc_no:
+            conn.execute("DELETE FROM archive_media WHERE doc_no=?", (doc_no,))
+        if doc_no:
+            cur = conn.execute("DELETE FROM records WHERE doc_no=? OR id=?", (doc_no, rid))
         else:
-            conn.execute(
-                "DELETE FROM archive_media WHERE record_id IN (SELECT id FROM records WHERE id=? AND device_hash=?)",
-                (rec_id, device_hash),
-            )
-            conn.execute("DELETE FROM records WHERE id=? AND device_hash=?", (rec_id, device_hash))
+            cur = conn.execute("DELETE FROM records WHERE id=?", (rid,))
+        removed = int(cur.rowcount or 0)
+        if removed < 1:
+            conn.rollback()
+            return False
+        conn.commit()
+        ok = True
     except Exception:
-        if force or not device_hash:
-            conn.execute("DELETE FROM records WHERE id=?", (rec_id,))
-        else:
-            conn.execute("DELETE FROM records WHERE id=? AND device_hash=?", (rec_id, device_hash))
-    conn.commit()
-    conn.close()
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return False
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    if not ok:
+        return False
     try:
         search_records_db.clear()
     except Exception:
         pass
     try:
-        khafar_cloud_vault.trigger_vault_backup(immediate=True)
+        khafar_cloud_vault.schedule_record_cloud_delete(rid, doc_no, created_at, DB_PATH)
     except Exception:
         pass
+    return removed > 0
 
 
 def render_device_bootstrap(
@@ -13783,11 +13864,16 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
         st.info("لا توجد سجلات محفوظة" + (" على السيرفر." if show_all_dept else " على هذا الجهاز."))
     else:
         for r in records:
+            rec_raw = r.get("id")
+            rec_key = str(rec_raw if rec_raw is not None else r.get("doc_no") or "").strip()
+            confirm_key = f"confirm_del_{rec_key}"
+            pending_delete = bool(st.session_state.get(confirm_key))
             with st.expander(
                 f"📌 {_archive_safe_text(r.get('form_title'), r.get('form_id') or 'وثيقة')}  —  "
                 f"{_archive_safe_text(r.get('party_name'), 'غير محدد')}  |  "
                 f"اللوحة: {_archive_safe_text(r.get('plate_no'))}  |  "
-                f"({_archive_safe_text(r.get('doc_no'), '-')})"
+                f"({_archive_safe_text(r.get('doc_no'), '-')})",
+                expanded=pending_delete,
             ):
                 c_info, c_edit, c_dl, c_del = st.columns([2.4, 1.2, 1, 1])
                 with c_info:
@@ -13820,8 +13906,31 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                             use_container_width=True,
                         )
                 with c_del:
-                    if st.button("🗑️ حذف السجل", key=f"del_{r['id']}", use_container_width=True):
-                        delete_record_db(r["id"], DEVICE_HASH, force=bool(show_all_dept))
+                    if pending_delete:
+                        yes_del = st.button(
+                            "نعم، احذف نهائياً",
+                            key=f"confirm_del_yes_{rec_key}",
+                            use_container_width=True,
+                        )
+                        no_del = st.button(
+                            "إلغاء",
+                            key=f"confirm_del_no_{rec_key}",
+                            use_container_width=True,
+                        )
+                        if yes_del:
+                            removed = delete_record_db(rec_raw if rec_raw is not None else rec_key, DEVICE_HASH, force=True)
+                            st.session_state.pop(confirm_key, None)
+                            if removed:
+                                _forget_archive_session(rec_key, str(r.get("doc_no") or ""))
+                                st.toast("✅ تم حذف السجل نهائياً")
+                                safe_rerun()
+                            else:
+                                st.error("تعذر حذف السجل من قاعدة البيانات.")
+                        elif no_del:
+                            st.session_state[confirm_key] = False
+                            safe_rerun()
+                    elif st.button("🗑️ حذف السجل", key=f"del_{rec_key}", use_container_width=True):
+                        st.session_state[confirm_key] = True
                         safe_rerun()
 
                 if st.checkbox("عرض ومعاينة ورقة الـ A4 الرسمية للطباعة", key=f"chk_prev_{r['id']}"):
