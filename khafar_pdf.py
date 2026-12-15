@@ -25,7 +25,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 _CACHE_KEY = "_khafar_pdf_cache"
-_CACHE_PREFIX = "pdf_v11_"
+_CACHE_PREFIX = "pdf_v12_"
 _CACHE_LIMIT = 15
 
 def _candidate_browsers() -> list[Path]:
@@ -262,13 +262,21 @@ def _prepare_a4_html(html_content: str, single_page: bool = True) -> str:
       card.style.setProperty('min-height', Math.floor(H - 2) + 'px', 'important');
       card.style.setProperty('display', 'flex', 'important');
       card.style.setProperty('flex-direction', 'column', 'important');
-      var kids = Array.from(card.children).filter(function(c) {{
-        return c.tagName !== 'STYLE' && c.tagName !== 'SCRIPT' && getComputedStyle(c).display !== 'none';
+      card.style.setProperty('justify-content', 'flex-start', 'important');
+      /* التذييل فقط — ممنوع margin-top:auto على الجداول أو :last-child عشوائياً */
+      var footer = null;
+      Array.from(card.children).forEach(function(c) {{
+        if (c.tagName === 'STYLE' || c.tagName === 'SCRIPT') return;
+        if (c.matches && c.matches('.foot, .waqoat-foot, .sig-footer, .footer-meta, .a4-footer-zone, .a4-row-bot, .sig-bottom-cell')) {{
+          footer = c;
+        }}
       }});
-      if (kids.length >= 3) {{
-        var idx = kids.length >= 4 ? kids.length - 2 : kids.length - 1;
-        kids[idx].setAttribute('data-khafar-mt', '1');
-        kids[idx].style.setProperty('margin-top', 'auto', 'important');
+      if (!footer) {{
+        footer = card.querySelector('.foot, .waqoat-foot, .sig-footer, .footer-meta, .a4-footer-zone');
+      }}
+      if (footer && footer.tagName !== 'TABLE' && !footer.classList.contains('takmeel-fill-tbl')) {{
+        footer.setAttribute('data-khafar-mt', '1');
+        footer.style.setProperty('margin-top', 'auto', 'important');
       }}
     }}
   }}
@@ -525,6 +533,33 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
     background: #FFFFFF !important;
     padding: 0 !important;
   }
+  /* نماذج التكميل الإحصائية: دائماً من الأعلى بلا space-between */
+  #a4Sheet.takmeel-sheet,
+  #a4Sheet.takmeel-waqoat,
+  .a4.takmeel-sheet,
+  .a4.takmeel-waqoat {
+    justify-content: flex-start !important;
+  }
+  #a4Sheet.takmeel-sheet .hdr,
+  .a4.takmeel-sheet .hdr {
+    margin: 0 0 10px 0 !important;
+    flex: 0 0 auto !important;
+  }
+  #a4Sheet.takmeel-sheet .takmeel-fill-tbl,
+  #a4Sheet.takmeel-sheet .takmeel-main,
+  .a4.takmeel-sheet .takmeel-fill-tbl,
+  .a4.takmeel-sheet .takmeel-main {
+    margin-top: 0 !important;
+    flex: 1 1 auto !important;
+  }
+  #a4Sheet.no-photos .a4-row-mid,
+  #a4Sheet.no-photos .legal-wrap-cell,
+  .a4-sheet.a4-paper.no-photos .a4-row-mid,
+  .a4-sheet.a4-paper.no-photos .legal-wrap-cell {
+    flex: 1 1 auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+  }
   #a4Sheet .sig-footer,
   .a4-sheet.a4-paper .sig-footer {
     display: flex !important;
@@ -555,7 +590,7 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
     object-fit: cover !important;
     border-radius: 6px !important;
   }
-  /* بدون صور: توزيع فخم على كامل الورقة دون فجوة وسطى */
+  /* بدون صور: flex-start + تمدد صندوق النص — بلا space-between يكسر جداول التكميل */
   #a4Sheet.no-photos,
   .a4-sheet.a4-paper.no-photos,
   #a4Sheet:not(.has-photos):not(:has(img.att-img)):not(:has(.report-attachments img)),
@@ -563,7 +598,7 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
     min-height: 281mm !important;
     max-height: 281mm !important;
     height: auto !important;
-    justify-content: space-between !important;
+    justify-content: flex-start !important;
   }
   #a4Sheet.no-photos .a4-row-bot,
   #a4Sheet.no-photos .sig-footer,
@@ -574,7 +609,7 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
   #a4Sheet:not(.has-photos):not(:has(img.att-img)) .a4-row-bot,
   #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-footer,
   #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-bottom-cell {
-    margin-top: 0 !important;
+    margin-top: auto !important;
     padding-top: 8px !important;
   }
   #a4Sheet.no-photos table.data-tbl th,
@@ -590,7 +625,14 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
   #a4Sheet.no-photos .legal-box,
   .a4-sheet.a4-paper.no-photos .legal-box,
   #a4Sheet:not(.has-photos):not(:has(img.att-img)) .legal-box {
+    flex: 1 1 auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: flex-start !important;
+    margin-top: 12px !important;
+    margin-bottom: 12px !important;
     padding: 20px 22px !important;
+    box-sizing: border-box !important;
   }
   #a4Sheet.no-photos .legal-box .legal-body,
   #a4Sheet.no-photos .legal-box .legal-title,
@@ -624,10 +666,19 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
   .a4-sheet.a4-paper table.data-tbl th {
     border: 1px solid #065F46 !important;
   }
+  /* التذييل/التواقيع فقط — لا تطبّق على الجداول الإحصائية */
   .a4-footer-zone,
   .a4-outer-sheet .a4-footer-zone,
-  .a4 .sig-footer {
+  .a4 .sig-footer,
+  .a4 .foot,
+  .a4 .waqoat-foot,
+  .a4 .footer-meta {
     margin-top: auto !important;
+  }
+  .a4 table,
+  .a4 .takmeel-fill-tbl,
+  .a4 .takmeel-main {
+    margin-top: 0 !important;
   }
   button, .no-print, .print-btn, .print-toolbar, .print-actions, [onclick*="print"] {
     display: none !important;

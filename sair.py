@@ -869,13 +869,20 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     padding: 6px 12px; font-weight: 800; cursor: pointer; font-size: 12.5px;
   }}
   .kh-studio-stage {{
-    height: 780px; max-height: 780px; overflow-x: hidden; overflow-y: auto;
-    display: flex; justify-content: center;
+    height: 780px; max-height: 780px;
+    display: flex !important; justify-content: center !important; align-items: flex-start !important;
+    overflow-x: hidden !important; overflow-y: auto !important; padding: 16px !important;
+    box-sizing: border-box;
+  }}
+  #sairPreviewSizer {{
+    margin: 0 auto; position: relative; overflow: visible;
+    transform-origin: top center !important;
   }}
   .a4-sheet {{
-    width: 794px; max-width: 100%; margin: 0 auto 16px auto; padding: 10px 14px;
+    width: 794px; max-width: 794px; margin: 0 auto; padding: 10px 14px;
     background: #fff; border: none !important;
     box-shadow: 0 10px 30px rgba(6, 78, 59, 0.12) !important; outline: none !important;
+    transform-origin: top center !important;
   }}
   table td, table th, .a4-sheet td, .a4-sheet th {{
     white-space: normal !important; word-break: normal !important;
@@ -1397,15 +1404,32 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
   var stage = document.getElementById("sairPreviewStage");
   var sheet = stage && stage.querySelector(".a4-sheet");
   if (!stage || !sheet) return;
+  var sizer = document.getElementById("sairPreviewSizer");
+  if (!sizer) {{
+    sizer = document.createElement("div");
+    sizer.id = "sairPreviewSizer";
+    stage.insertBefore(sizer, sheet);
+    sizer.appendChild(sheet);
+  }}
   var scale = 1;
   function apply(next) {{
-    scale = Math.max(0.35, Math.min(2, next));
-    sheet.style.zoom = String(scale);
-    sheet.style.transform = "none";
+    scale = Math.max(0.35, Math.min(2, Math.round(next * 100) / 100));
+    sheet.style.zoom = "1";
+    sheet.style.setProperty("transform-origin", "top center", "important");
+    sheet.style.setProperty("transform", "scale(" + scale + ")", "important");
+    sheet.style.setProperty("width", "794px", "important");
     sheet.style.margin = "0 auto";
+    var paperH = Math.max(sheet.scrollHeight || 0, sheet.offsetHeight || 0, 1045);
+    sizer.style.width = Math.ceil(794 * scale) + "px";
+    sizer.style.height = Math.ceil(paperH * scale) + "px";
+    stage.style.display = "flex";
+    stage.style.justifyContent = "center";
+    stage.style.alignItems = "flex-start";
+    stage.scrollTop = 0;
   }}
   function fit() {{
-    var avail = (stage.clientWidth || 794) - 8;
+    sheet.style.transform = "none";
+    var avail = (stage.clientWidth || 794) - 32;
     apply(Math.min(1, avail / 794));
   }}
   document.querySelectorAll("[data-sz]").forEach(function(btn) {{
@@ -1417,7 +1441,14 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
       else apply(parseFloat(act) || 1);
     }});
   }});
-  fit();
+  function bootFit() {{ try {{ fit(); }} catch (e) {{}} }}
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootFit);
+  else bootFit();
+  window.addEventListener("load", function() {{ bootFit(); setTimeout(bootFit, 120); }});
+  if (window.ResizeObserver) {{
+    try {{ new ResizeObserver(function() {{ bootFit(); }}).observe(stage); }} catch (e) {{}}
+  }}
+  window.addEventListener("resize", bootFit);
 }})();
 </script>
 </body>

@@ -885,68 +885,42 @@ def _zoom_script() -> str:
   var scroller=document.getElementById('previewScroll');
   var pctEl=document.getElementById('zoomPct');
   if(!sheet||!scroller) return;
+  var sizer=document.getElementById('previewSizer');
+  if(!sizer){
+    sizer=document.createElement('div');
+    sizer.id='previewSizer';
+    sizer.style.cssText='margin:0 auto;position:relative;overflow:visible;width:100%;max-width:794px;';
+    scroller.insertBefore(sizer, sheet);
+    sizer.appendChild(sheet);
+  }
   var zoom=1;
-  function clamp(v){ return Math.max(0.55, Math.min(2.2, Math.round(v*100)/100)); }
+  function clamp(v){ return Math.max(0.35, Math.min(2.2, Math.round(v*100)/100)); }
   function apply(){
-    sheet.style.zoom=String(zoom);
-    sheet.style.transform='';
-    sheet.style.transformOrigin='top right';
-    scroller.style.overflow='auto';
-    scroller.style.height='auto';
+    sheet.style.zoom='1';
+    sheet.style.setProperty('transform-origin','top center','important');
+    sheet.style.setProperty('transform','scale('+zoom+')','important');
+    sheet.style.setProperty('width','794px','important');
+    sheet.style.setProperty('max-width','794px','important');
+    sheet.style.setProperty('margin','0 auto','important');
+    var paperH=Math.max(sheet.scrollHeight||0, sheet.offsetHeight||0, 1045);
+    sizer.style.width=Math.ceil(794*zoom)+'px';
+    sizer.style.height=Math.ceil(paperH*zoom)+'px';
+    scroller.style.display='flex';
+    scroller.style.justifyContent='center';
+    scroller.style.alignItems='flex-start';
+    scroller.style.overflowX='hidden';
+    scroller.style.overflowY='auto';
+    scroller.scrollTop=0;
     if(pctEl) pctEl.textContent=Math.round(zoom*100)+'%';
     try{ localStorage.setItem(KEY, String(zoom)); }catch(e){}
   }
   function fit(){
-    var avail=scroller.clientWidth||scroller.parentElement.clientWidth||794;
-    var base=sheet.offsetWidth||794;
-    if(sheet.style.zoom){ try{ sheet.style.zoom='1'; }catch(e){} }
-    zoom=clamp(avail/Math.max(base,1));
-    apply();
-  }
-  function isIOS(){
-    return /iPad|iPhone|iPod/.test(navigator.userAgent)
-      || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
-  }
-  function clearForPrint(){
     sheet.style.zoom='1';
     sheet.style.transform='none';
-    sheet.style.transformOrigin='';
-    scroller.style.height='auto';
-    scroller.style.overflow='visible';
-    sheet.style.maxHeight='none';
-    sheet.style.minHeight='0';
-    sheet.style.height='auto';
-    sheet.style.overflow='visible';
-    sheet.style.display='block';
-    sheet.style.width='100%';
-    sheet.style.maxWidth='100%';
-    sheet.style.minWidth='0';
-    sheet.style.margin='0';
-    sheet.style.boxSizing='border-box';
-    document.body.style.zoom='1';
-  }
-  function iosAutoFitToOnePage(){
-    if(!isIOS()) return 1;
-    clearForPrint();
-    void document.body.offsetHeight;
-    var contentH=document.documentElement.scrollHeight||document.body.scrollHeight||0;
-    if(contentH>900){
-      var scale=Math.max(0.72, Math.min(1, 900/contentH));
-      document.body.style.zoom=String(scale);
-      return scale;
-    }
-    return 1;
-  }
-  function forceOpenEmptyCells(container){
-    if(!container) return;
-    container.querySelectorAll('table').forEach(function(tbl){
-      var h = tbl.querySelectorAll('tr').length > 25 ? 21 : 32;
-      tbl.querySelectorAll('td').forEach(function(td){
-        if (td.colSpan < 10 && !td.querySelector('img') && td.textContent.replace(/\u00a0/g, '').trim() === '') {
-          td.innerHTML = '<div style="display:block!important;height:' + h + 'px!important;min-height:' + h + 'px!important;line-height:' + h + 'px!important;">&nbsp;</div>';
-        }
-      });
-    });
+    var avail=(scroller.clientWidth||scroller.parentElement.clientWidth||794)-32;
+    var base=794;
+    zoom=clamp(Math.min(1, avail/Math.max(base,1)));
+    apply();
   }
   document.querySelectorAll('#zoomBar [data-z]').forEach(function(btn){
     btn.addEventListener('click', function(){
@@ -958,20 +932,14 @@ def _zoom_script() -> str:
       apply();
     });
   });
-  function waitImagesThen(fn){
-    var imgs=Array.prototype.slice.call(document.images||[]);
-    var pending=imgs.length; var done=false;
-    function finish(){ if(done) return; done=true; try{ fn(); }catch(e){} }
-    var timer=setTimeout(finish, 250);
-    if(!pending){ clearTimeout(timer); setTimeout(finish, 250); return; }
-    imgs.forEach(function(im){
-      if(im.complete){ pending-=1; if(pending<=0){ clearTimeout(timer); setTimeout(finish, 50); } return; }
-      var tick=function(){ pending-=1; if(pending<=0){ clearTimeout(timer); setTimeout(finish, 50); } };
-      im.addEventListener('load', tick); im.addEventListener('error', tick);
-    });
+  function bootFit(){ try{ fit(); }catch(e){} }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', bootFit);
+  else bootFit();
+  window.addEventListener('load', function(){ bootFit(); setTimeout(bootFit, 120); });
+  if(window.ResizeObserver){
+    try{ new ResizeObserver(function(){ bootFit(); }).observe(scroller); }catch(e){}
   }
-  fit();
-  setTimeout(fit, 200);
+  window.addEventListener('resize', function(){ bootFit(); });
 })();
 </script>
 """
@@ -1018,7 +986,8 @@ html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#e2e8f0}
 .zoom-bar{{display:none}}
 .z-btn{{background:#112924;color:#fff;border:1px solid #d4a853;border-radius:8px;padding:6px 10px;font-weight:800;cursor:pointer;font-size:12.5px}}
 .z-pct{{background:#fff;color:#000;border-radius:8px;padding:6px 10px;font-weight:900;min-width:58px;text-align:center}}
-.preview-scroll{{width:100%;max-width:100%;height:780px;max-height:780px;overflow-x:hidden;overflow-y:auto;margin:0 auto;box-sizing:border-box;padding:0}}
+.preview-scroll{{width:100%;max-width:100%;height:780px;max-height:780px;display:flex!important;justify-content:center!important;align-items:flex-start!important;overflow-x:hidden!important;overflow-y:auto!important;margin:0 auto;box-sizing:border-box;padding:16px!important}}
+#previewSizer{{margin:0 auto;position:relative;overflow:visible;transform-origin:top center!important}}
 table td,table th,.a4 td,.a4 th{{white-space:normal!important;word-break:normal!important;overflow-wrap:break-word!important;overflow:visible!important}}
 /* ورقة التكميل (حوادث/مخالفات/شهري): ترتيب من الأعلى دون فجوة تحت الترويسة */
 .a4,.a4.takmeel-sheet,#a4Sheet.takmeel-sheet{{
@@ -1372,7 +1341,8 @@ html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#e2e8f0}
 .zoom-bar{{display:none}}
 .z-btn{{background:#112924;color:#fff;border:1px solid #d4a853;border-radius:8px;padding:6px 10px;font-weight:800;cursor:pointer;font-size:12.5px}}
 .z-pct{{background:#fff;color:#000;border-radius:8px;padding:6px 10px;font-weight:900;min-width:58px;text-align:center}}
-.preview-scroll{{width:100%;max-width:100%;height:780px;max-height:780px;overflow-x:hidden;overflow-y:auto;margin:0 auto;box-sizing:border-box;padding:0}}
+.preview-scroll{{width:100%;max-width:100%;height:780px;max-height:780px;display:flex!important;justify-content:center!important;align-items:flex-start!important;overflow-x:hidden!important;overflow-y:auto!important;margin:0 auto;box-sizing:border-box;padding:16px!important}}
+#previewSizer{{margin:0 auto;position:relative;overflow:visible;transform-origin:top center!important}}
 table td,table th,.a4 td,.a4 th{{white-space:normal!important;word-break:normal!important;overflow-wrap:break-word!important;overflow:visible!important}}
 /* إطار الوقوعات: يتمدد مع المحتوى ولا يُغلق في منتصف الجداول */
 .a4,.a4.takmeel-waqoat,#a4Sheet.takmeel-waqoat{{

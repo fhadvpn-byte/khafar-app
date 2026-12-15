@@ -7757,8 +7757,10 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             max-width: 100% !important;
             overflow-x: hidden !important;
             overflow-y: auto !important;
-            display: block !important;
-            padding: 0 !important;
+            display: flex !important;
+            justify-content: center !important;
+            align-items: flex-start !important;
+            padding: 16px !important;
             margin: 0 !important;
             height: 780px !important;
             max-height: 780px !important;
@@ -7811,7 +7813,22 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         .a4-row {{ display: block !important; width: 100% !important; }}
         .a4-cell {{ display: block !important; width: 100% !important; }}
         .a4-row-mid {{ height: auto !important; flex: 0 0 auto !important; }}
+        #a4Sheet.no-photos .a4-row-mid,
+        .a4-sheet.a4-paper.no-photos .a4-row-mid {{
+          flex: 1 1 auto !important;
+          display: flex !important;
+          flex-direction: column !important;
+          min-height: 0 !important;
+        }}
         .legal-wrap-cell {{ vertical-align: top !important; padding: 0 !important; margin-top: 12px !important; }}
+        #a4Sheet.no-photos .legal-wrap-cell,
+        .a4-sheet.a4-paper.no-photos .legal-wrap-cell {{
+          flex: 1 1 auto !important;
+          display: flex !important;
+          flex-direction: column !important;
+          margin-top: 12px !important;
+          margin-bottom: 12px !important;
+        }}
         .a4-row-bot, .sig-bottom-cell, .sig-footer {{ margin-top: auto !important; }}
         .sig-bottom-cell {{ vertical-align: bottom !important; padding: 0 !important; }}
         .sig-footer {{ padding-top: 14px !important; }}
@@ -7834,10 +7851,12 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             max-width: 100% !important;
             overflow-x: hidden !important;
             overflow-y: auto !important;
-            display: block !important;
+            display: flex !important;
+            justify-content: center !important;
+            align-items: flex-start !important;
             height: min(780px, 72vh) !important;
             max-height: 72vh !important;
-            padding: 0 !important;
+            padding: 16px !important;
             box-sizing: border-box !important;
         }}
         .a4-page-frame {{
@@ -8111,7 +8130,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     table.sig-tbl td, table.sig-tbl th, .sig-cell {{
         min-height: 95px !important;
     }}
-    /* تمدد فخم ذكي: بدون صور مرفقة */
+    /* بدون صور: flex-start + تمدد صندوق الإقرار لملء الوسط بدون فجوة بيضاء */
     #a4Sheet.no-photos,
     .a4-sheet.a4-paper.no-photos,
     #a4Sheet:not(.has-photos):not(:has(img.att-img)):not(:has(.report-attachments img)),
@@ -8121,7 +8140,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         max-height: 281mm !important;
         display: flex !important;
         flex-direction: column !important;
-        justify-content: space-between !important;
+        justify-content: flex-start !important;
     }}
     #a4Sheet.no-photos .a4-row-bot,
     #a4Sheet.no-photos .sig-footer,
@@ -8132,14 +8151,14 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     #a4Sheet:not(.has-photos):not(:has(img.att-img)) .a4-row-bot,
     #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-footer,
     #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-bottom-cell {{
-        margin-top: 0 !important;
+        margin-top: auto !important;
         padding-top: 0 !important;
     }}
     #a4Sheet.no-photos .sig-footer,
     .a4-sheet.a4-paper.no-photos .sig-footer,
     #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-footer {{
         gap: 10px !important;
-        margin-top: 0 !important;
+        margin-top: auto !important;
         padding-top: 8px !important;
     }}
     #a4Sheet.no-photos table.data-tbl th,
@@ -8157,7 +8176,14 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     #a4Sheet.no-photos .legal-box,
     .a4-sheet.a4-paper.no-photos .legal-box,
     #a4Sheet:not(.has-photos):not(:has(img.att-img)) .legal-box {{
+        flex: 1 1 auto !important;
+        display: flex !important;
+        flex-direction: column !important;
+        justify-content: flex-start !important;
+        margin-top: 12px !important;
+        margin-bottom: 12px !important;
         padding: 20px 22px !important;
+        box-sizing: border-box !important;
     }}
     #a4Sheet.no-photos .legal-box .legal-body,
     #a4Sheet.no-photos .legal-box .legal-title,
@@ -9547,16 +9573,20 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
                 paper.style.margin = "0 auto";
                 paper.style.zoom = "";
                 paper.style.transform = "none";
+                paper.style.transformOrigin = "top center";
             }}
         }} catch (e) {{}}
-        const avail = Math.max(viewport.clientWidth || window.innerWidth || 794, 1);
+        const avail = Math.max((viewport.clientWidth || window.innerWidth || 794) - 32, 1);
         const natural = frame.offsetWidth || Math.round(210 * 96 / 25.4) || 794;
         const fitZoom = Math.max(0.15, Math.min(1, avail / Math.max(natural, 1)));
         frame.style.zoom = String(fitZoom);
+        viewport.style.display = "flex";
+        viewport.style.justifyContent = "center";
+        viewport.style.alignItems = "flex-start";
         viewport.style.overflowX = "hidden";
         viewport.style.overflowY = "auto";
-        viewport.style.height = "auto";
-        viewport.style.maxHeight = "1220px";
+        viewport.style.padding = "16px";
+        viewport.scrollTop = 0;
     }}
 
     function syncAllLivePads() {{
@@ -10140,9 +10170,13 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
       overflow-x: hidden !important;
       overflow-y: auto !important;
       direction: rtl !important;
-      padding-bottom: 6px !important;
+      display: flex !important;
+      justify-content: center !important;
+      align-items: flex-start !important;
+      padding: 16px !important;
       height: 780px !important;
       max-height: 780px !important;
+      box-sizing: border-box !important;
       -webkit-overflow-scrolling: touch !important;
     }}
     #khafarZoomSizer {{
@@ -10150,7 +10184,8 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
       position: relative !important;
       overflow: visible !important;
       height: auto !important;
-      max-height: 1220px !important;
+      max-height: none !important;
+      transform-origin: top center !important;
     }}
     #khafarZoomCanvas {{
       width: 794px !important;
@@ -10158,8 +10193,9 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
       max-width: 794px !important;
       position: absolute !important;
       top: 0 !important;
-      right: 0 !important;
-      transform-origin: top right !important;
+      left: 0 !important;
+      right: auto !important;
+      transform-origin: top center !important;
     }}
     #khafarZoomCanvas > #a4Sheet {{
       width: 794px !important;
@@ -10168,6 +10204,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
       zoom: 1 !important;
       transform: none !important;
       margin: 0 !important;
+      transform-origin: top center !important;
     }}
   }}
   @media print {{
@@ -11075,13 +11112,25 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
       curScale = Math.max(0.05, Math.min(2.0, Math.round(val * 100) / 100));
       sheetEl.style.setProperty('zoom', '1', 'important');
       sheetEl.style.setProperty('transform', 'none', 'important');
+      sheetEl.style.setProperty('transform-origin', 'top center', 'important');
 
       var natW = 794;
       var natH = Math.max(sheetEl.offsetHeight || 0, sheetEl.scrollHeight || 0, 1045);
 
+      canvasWrap.style.setProperty('top', '0', 'important');
+      canvasWrap.style.setProperty('left', '0', 'important');
+      canvasWrap.style.setProperty('right', 'auto', 'important');
+      canvasWrap.style.setProperty('transform-origin', 'top center', 'important');
       canvasWrap.style.setProperty('transform', 'scale(' + curScale + ')', 'important');
       sizer.style.setProperty('width', Math.ceil(natW * curScale) + 'px', 'important');
-      sizer.style.setProperty('height', Math.ceil(natH * curScale + 6) + 'px', 'important');
+      sizer.style.setProperty('height', Math.ceil(natH * curScale) + 'px', 'important');
+      sizer.style.setProperty('margin', '0 auto', 'important');
+      if (viewport) {{
+        viewport.style.display = 'flex';
+        viewport.style.justifyContent = 'center';
+        viewport.style.alignItems = 'flex-start';
+        viewport.scrollTop = 0;
+      }}
 
       var lbl = document.getElementById('zoomPctLabel');
       if (lbl) lbl.textContent = Math.round(curScale * 100) + '%';
@@ -11090,7 +11139,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     }};
 
     function fitStageToScreen() {{
-      var availW = (viewport.clientWidth || document.documentElement.clientWidth || window.innerWidth || 794) - 8;
+      var availW = (viewport.clientWidth || document.documentElement.clientWidth || window.innerWidth || 794) - 32;
       var ratio = Math.min(1.0, availW / 794);
       window.__applyPreviewScale(ratio);
     }}
@@ -11107,14 +11156,18 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
       }});
     }});
 
-    setTimeout(fitStageToScreen, 80);
+    function bootFit() {{ try {{ fitStageToScreen(); }} catch (eFit) {{}} }}
+    bootFit();
+    setTimeout(bootFit, 80);
+    window.addEventListener('load', function() {{ bootFit(); setTimeout(bootFit, 120); }});
+    if (window.ResizeObserver && viewport) {{
+      try {{ new ResizeObserver(function() {{ bootFit(); }}).observe(viewport); }} catch (eRo) {{}}
+    }}
 
     window.addEventListener('orientationchange', function() {{
       setTimeout(function() {{
-        if (Math.abs((window.innerWidth || 0) - lastWinW) > 40) {{
-          lastWinW = window.innerWidth || 0;
-          if (lastWinW < 820) fitStageToScreen();
-        }}
+        lastWinW = window.innerWidth || 0;
+        bootFit();
       }}, 220);
     }});
   }})();
