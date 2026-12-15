@@ -173,6 +173,22 @@ def _daily52_num_sum(values: dict) -> int:
     return sum(_i(values.get(key), 0) for key, _lab, kind in DAILY52_ITEMS if kind == "num")
 
 
+def _chunks(seq: list, n: int):
+    """يقسّم القائمة إلى صفوف متتالية للحفاظ على الترتيب على الجوال."""
+    n = max(1, int(n or 1))
+    for i in range(0, len(seq), n):
+        yield seq[i : i + n]
+
+
+def _autosum_total_callback(g_iso: str, total_key: str) -> None:
+    """يُنفَّذ عبر on_click قبل رسم الودجات — آمن لتحديث session_state."""
+    tmp: dict = {}
+    for k2, _l2, kind2 in DAILY52_ITEMS:
+        if kind2 == "num":
+            tmp[k2] = st.session_state.get(f"_sff_d52_{k2}_{g_iso}", 0)
+    st.session_state[total_key] = int(_daily52_num_sum(tmp))
+
+
 def parse_whatsapp_daily52(text: str) -> dict:
     raw = str(text or "")
     found: dict = {}
@@ -309,11 +325,15 @@ def build_daily52_a4(values: dict, dates: dict, logo_b64: str) -> str:
     hijri = dates.get("h_display") or ""
     greg = dates.get("g_display") or ""
     logo_html = _logo_html(logo_b64, 52)
-    sig_b64 = str(
-        st.session_state.get("sair_officer_sig_b64")
-        or st.session_state.get("duty_sig_b64")
-        or ""
-    ).strip()
+    sig_b64 = ""
+    try:
+        sig_b64 = str(
+            st.session_state.get("sair_officer_sig_b64")
+            or st.session_state.get("duty_sig_b64")
+            or ""
+        ).strip()
+    except Exception:
+        sig_b64 = ""
     if sig_b64 and not sig_b64.startswith("data:"):
         sig_html = f"<img class='d52-sig' src='data:image/png;base64,{sig_b64}' alt='توقيع' />"
     elif sig_b64.startswith("data:"):
@@ -321,7 +341,7 @@ def build_daily52_a4(values: dict, dates: dict, logo_b64: str) -> str:
     else:
         sig_html = "<div class='d52-sig-line'>التوقيع: ........................</div>"
 
-    body = f"""
+    sheet_inner = f"""
 <div class="d52-hdr">
   <div class="d52-logo">{logo_html}</div>
   <div class="d52-titles">
@@ -370,16 +390,23 @@ def build_daily52_a4(values: dict, dates: dict, logo_b64: str) -> str:
   </div>
 </div>
 """
+    # الورقة مباشرة في تدفق المستند (بدون لفّ viewport في HTML الثابت) حتى لا يُخفى المحتوى
+    # عند تحويل @media print → @media all داخل khafar_pdf. لفّ المعاينة يتم عبر studio_js على الشاشة فقط.
+    sheet = (
+        f'<div class="a4 a4-sheet sair-daily52 has-photos" id="a4Sheet">'
+        f"{sheet_inner}</div>"
+    )
     css = f"""
 {_FONT_IMPORT}
 *,*::before,*::after{{box-sizing:border-box;font-family:{_FONT_STACK}!important}}
 html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#111}}
 .kh-studio{{background:#DDE5DF;border:1px solid #C5D1C8;border-radius:14px;padding:18px;box-sizing:border-box}}
 {_kps.studio_css()}
-.a4.sair-daily52,#a4Sheet.sair-daily52{{
+.a4.sair-daily52,.a4-sheet.sair-daily52,#a4Sheet.sair-daily52{{
   width:100%!important;max-width:794px;margin:0 auto;background:#FFFFFF!important;color:#000!important;
   display:flex!important;flex-direction:column!important;justify-content:flex-start!important;
-  min-height:277mm!important;height:auto!important;max-height:none!important;overflow:visible!important;
+  position:relative!important;min-height:277mm!important;height:auto!important;max-height:none!important;
+  overflow:visible!important;visibility:visible!important;opacity:1!important;
   padding:8px 10px 10px 10px!important;direction:rtl;box-sizing:border-box!important;
   border:2px solid #065F46!important;outline:1px solid #A7F3D0!important;outline-offset:-5px!important;
   border-radius:0!important;box-shadow:0 10px 30px rgba(6,78,59,0.12);
@@ -390,7 +417,8 @@ html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#111}}
 .d52-titles{{text-align:center}}.d52-org{{font-size:11px;font-weight:700;line-height:1.35;color:#064E3B}}
 .d52-main{{font-size:14.5px;font-weight:900;color:#065F46;margin-top:3px;line-height:1.35}}
 .d52-sub{{font-size:12px;font-weight:700;margin-top:2px;color:#111}}
-.d52-tbl{{width:100%;border-collapse:collapse;table-layout:fixed;margin:0 0 8px 0;flex:0 0 auto}}
+.d52-tbl{{width:100%;border-collapse:collapse;table-layout:fixed;margin:0 0 8px 0;flex:0 0 auto;
+  display:table!important;visibility:visible!important}}
 .d52-tbl th{{background:#d9ead3;border:1.2px solid #000;font-size:11px;font-weight:800;padding:3.5px 5px;
   -webkit-print-color-adjust:exact;print-color-adjust:exact}}
 .d52-tbl td{{border:1.2px solid #000;padding:3.5px 6px;font-size:11.5px;font-weight:600;vertical-align:middle;
@@ -414,27 +442,32 @@ html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#111}}
 .d52-foot-val{{font-size:12.5px;font-weight:800}}
 .d52-sig{{max-height:42px;max-width:160px;object-fit:contain;display:block;margin:0 auto}}
 .d52-sig-line{{font-size:11.5px;font-weight:600;color:#374151;margin-top:8px}}
+/* لا تُخفِ #kh-preview-viewport هنا أبداً — إخفاؤه مع تحويل print→all يفرّغ ملف PDF */
 @media print{{
   @page{{size:A4 portrait;margin:5mm}}
   html,body{{margin:0!important;padding:0!important;background:#fff!important}}
-  .no-print,.kh-studio-bar,#kh-preview-viewport,.kh-preview-viewport{{display:none!important}}
-  #kh-preview-sizer,#kh-preview-paper{{display:block!important;position:static!important;transform:none!important;
-    width:100%!important;height:auto!important;overflow:visible!important;box-shadow:none!important}}
-  .a4.sair-daily52,#a4Sheet.sair-daily52{{
+  .no-print,.kh-studio-bar{{display:none!important}}
+  #kh-preview-viewport,.kh-preview-viewport,
+  #kh-preview-sizer,.kh-preview-sizer,
+  #kh-preview-paper,.kh-preview-paper{{
+    display:block!important;position:static!important;transform:none!important;
+    width:100%!important;height:auto!important;min-height:0!important;max-height:none!important;
+    overflow:visible!important;box-shadow:none!important;background:#fff!important;padding:0!important;margin:0!important}}
+  .a4.sair-daily52,.a4-sheet.sair-daily52,#a4Sheet.sair-daily52{{
     width:100%!important;min-height:277mm!important;height:auto!important;max-height:none!important;
-    margin:0!important;box-shadow:none!important}}
+    margin:0!important;box-shadow:none!important;visibility:visible!important;display:flex!important}}
 }}
 """
-    sheet = f'<div class="a4 sair-daily52 has-photos" id="a4Sheet">{body}</div>'
     return f"""<!DOCTYPE html>
-<html lang="ar" dir="rtl"><head><meta charset="UTF-8">
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=794">
 <meta name="format-detection" content="telephone=no">
 <title>التكميل اليومي للمخالفات المرورية — 52 بنداً</title>
 <style>{css}</style>
 </head><body>
 <div class="kh-studio">
-{_kps.wrap_preview_html(sheet, include_bar=True)}
+{_kps.studio_bar_html()}
+{sheet}
 </div>
 {_kps.studio_js()}
 </body></html>"""
@@ -519,24 +552,31 @@ def render_daily52_ui(def_off_name: str = "", def_hijri: str = "", logo_b64: str
         if not items:
             continue
         st.markdown(f"##### {group_title}")
-        ncols = 3 if len(items) <= 6 else 4
-        cols = st.columns(ncols)
-        for idx, (key, label, kind) in enumerate(items):
-            with cols[idx % ncols]:
-                sk = f"_sff_d52_{key}_{g_iso}"
-                if kind == "text":
-                    values[key] = st.text_input(label, key=sk)
-                elif kind == "total":
-                    values[key] = st.number_input(label, min_value=0, max_value=99999, step=1, key=sk)
-                    if st.button("➕ احتساب مجموع البنود تلقائياً", key=f"_sff_d52_sum_{g_iso}"):
-                        tmp = dict(values)
-                        for k2, _l2, kind2 in DAILY52_ITEMS:
-                            if kind2 == "num":
-                                tmp[k2] = st.session_state.get(f"_sff_d52_{k2}_{g_iso}", 0)
-                        st.session_state[sk] = int(_daily52_num_sum(tmp))
-                        st.rerun()
-                else:
-                    values[key] = st.number_input(label, min_value=0, max_value=99999, step=1, key=sk)
+        # صفوف متتالية (2 أو 3) حتى يقرأ الجوال 1 ثم 2 ثم 3 بدل ترتيب الأعمدة
+        ncols = 2 if len(items) <= 4 else 3
+        for row_items in _chunks(items, ncols):
+            cols = st.columns(ncols)
+            for offset, (key, label, kind) in enumerate(row_items):
+                with cols[offset]:
+                    sk = f"_sff_d52_{key}_{g_iso}"
+                    if kind == "text":
+                        values[key] = st.text_input(label, key=sk)
+                    elif kind == "total":
+                        # on_click يحدّث session_state قبل رسم number_input في الـ rerun التالي
+                        st.button(
+                            "➕ احتساب مجموع البنود تلقائياً",
+                            key=f"_sff_d52_sum_{g_iso}",
+                            use_container_width=True,
+                            on_click=_autosum_total_callback,
+                            args=(g_iso, sk),
+                        )
+                        values[key] = st.number_input(
+                            label, min_value=0, max_value=99999, step=1, key=sk
+                        )
+                    else:
+                        values[key] = st.number_input(
+                            label, min_value=0, max_value=99999, step=1, key=sk
+                        )
 
     save_traffic52(g_iso, values)
     wa_text = build_daily52_whatsapp(values, dates)
