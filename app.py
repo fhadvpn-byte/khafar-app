@@ -7589,7 +7589,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     *, *::before, *::after {{ box-sizing: border-box; font-family: "Cairo", "Tajawal", Tahoma, Arial, sans-serif !important; }}
     /* ورقة A4 معزولة داخل iframe: نص أسود عريض فوق خلفية بيضاء */
     html, body {{ color-scheme: light; direction: rtl; }}
-    body {{ margin: 0; padding: 14px; background: #0d1316; direction: rtl; text-align: right; color: #e2e8f0; }}
+    body {{ margin: 0; padding: 0; background: #DDE5DF; direction: rtl; text-align: right; color: #111827; }}
     .a4-sheet, .a4-paper,
     .a4-paper table, .a4-sheet table, .a4-paper thead, .a4-paper tbody, .a4-paper tr,
     .a4-sheet thead, .a4-sheet tbody, .a4-sheet tr,
@@ -7725,17 +7725,42 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         body {{ padding: 8px !important; overflow-x: auto; overflow-y: visible !important; height: auto !important; }}
         .toolbar {{ width: 100%; max-width: 100%; padding: 8px; box-sizing: border-box; }}
         .print-btn {{ width: 100% !important; max-width: none !important; font-size: 14px; padding: 12px 14px; }}
+        .kh-studio {{
+            background: #DDE5DF !important;
+            border: 1px solid #C5D1C8 !important;
+            border-radius: 14px !important;
+            padding: 18px !important;
+            box-sizing: border-box !important;
+        }}
+        .kh-studio-bar {{
+            display: flex !important;
+            justify-content: space-between !important;
+            align-items: center !important;
+            gap: 10px !important;
+            direction: rtl !important;
+            margin: 0 0 12px 0 !important;
+        }}
+        .kh-studio-badge {{
+            color: #064E3B !important;
+            font-weight: 800 !important;
+            font-size: 14px !important;
+        }}
+        .kh-studio-actions {{
+            display: flex !important;
+            gap: 6px !important;
+            flex-wrap: wrap !important;
+        }}
         .a4-preview-viewport {{
             direction: rtl !important;
             width: 100% !important;
             max-width: 100% !important;
-            overflow-x: auto !important;
+            overflow-x: hidden !important;
             overflow-y: auto !important;
             display: block !important;
-            padding: 0 2px !important;
+            padding: 0 !important;
             margin: 0 !important;
-            height: auto !important;
-            max-height: 1220px !important;
+            height: 780px !important;
+            max-height: 780px !important;
             box-sizing: border-box !important;
         }}
         .a4-page-frame {{
@@ -7754,7 +7779,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             overflow-y: auto !important;
             background: #ffffff !important;
             position: relative !important;
-            box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+            box-shadow: 0 10px 30px rgba(6, 78, 59, 0.12);
             transform-origin: top center !important;
         }}
         .a4-sheet, .a4-paper, #a4Sheet {{
@@ -7803,10 +7828,12 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             direction: rtl !important;
             width: 100% !important;
             max-width: 100% !important;
-            overflow-x: auto !important;
+            overflow-x: hidden !important;
             overflow-y: auto !important;
             display: block !important;
-            padding: 0 2px !important;
+            height: min(780px, 72vh) !important;
+            max-height: 72vh !important;
+            padding: 0 !important;
             box-sizing: border-box !important;
         }}
         .a4-page-frame {{
@@ -7877,7 +7904,9 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         direction: rtl !important;
         text-align: left !important;
         padding-right: 10px !important;
-        padding-left: 6px !important;
+        padding-left: 2px !important;
+        overflow: visible !important;
+        white-space: normal !important;
         margin: 0 !important;
         line-height: 1.32 !important;
         width: 38% !important; max-width: 38% !important;
@@ -8548,18 +8577,35 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             color: #000000 !important; text-decoration: none !important; pointer-events: none !important;
         }}
     }}
+    table td, table th, .a4-sheet td, .a4-sheet th {{
+        white-space: normal !important;
+        word-break: normal !important;
+        overflow-wrap: break-word !important;
+        overflow: visible !important;
+    }}
+    .hdr-left, .hdr-left p, .hdr-left p.hdr-nowrap {{
+        overflow: visible !important;
+        white-space: normal !important;
+        padding-left: 2px !important;
+    }}
+    .toolbar, #printOfficialBtn, .print-btn, #iosPrintHint, #khafarIosShareTray {{
+        display: none !important;
+    }}
 </style>
 </head>
 <body>
-    <div id="iosPrintHint" class="ios-print-hint no-print">
-        للطباعة أو حفظ PDF على الآيفون: افتح الرابط في متصفح Safari عبر أيقونة البوصلة بالأسفل
-    </div>
-    <div class="toolbar no-print">
-        <button class="print-btn" type="button" id="printOfficialBtn">🖨️ طباعة الوثيقة الرسمية / حفظ ومشاركة A4 PDF</button>
-    </div>
-
     {live_dock_html}
 
+    <div class="kh-studio">
+    <div class="kh-studio-bar no-print" id="zoomBar">
+        <span class="kh-studio-badge">📄 معاينة الوثيقة الرسمية (A4 — صفحة 1/1)</span>
+        <span class="kh-studio-actions">
+            <button type="button" class="khafar-z-btn khafar-z-fit" data-kz="fit">ملاءمة الورقة</button>
+            <button type="button" class="khafar-z-btn" data-kz="1">100%</button>
+            <button type="button" class="khafar-z-btn" data-kz="+">تكبير +</button>
+            <button type="button" class="khafar-z-btn" data-kz="-">تصغير -</button>
+        </span>
+    </div>
     <div class="a4-preview-viewport" id="a4PreviewViewport">
     <div id="a4PageFrame" class="a4-page-frame" data-a4-tier="{tier}">
     <div class="{sheet_cls}" id="a4Sheet" data-print-root="1" data-a4-tier="{tier}">
@@ -8613,6 +8659,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         </div>
     </div>
     </div>
+</div>
 </div>
 <script>
     const PEN_COLOR = '#0038A8';
@@ -9878,31 +9925,29 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     text-decoration: none;
   }}
   @media screen {{
-    #zoomBar, .zoom-bar {{
+    #zoomBar, .kh-studio-bar {{
       display: flex !important;
-      flex-wrap: nowrap !important;
-      justify-content: center !important;
+      flex-wrap: wrap !important;
+      justify-content: space-between !important;
       align-items: center !important;
-      gap: 5px !important;
-      width: fit-content !important;
-      max-width: 99% !important;
-      margin: 8px auto 10px auto !important;
-      padding: 5px 8px !important;
-      background: linear-gradient(135deg, #0d3b2e 0%, #07231b 100%) !important;
-      border: 1.5px solid #d4a853 !important;
-      border-radius: 999px !important;
-      box-shadow: 0 5px 14px rgba(0, 0, 0, 0.28) !important;
+      gap: 8px !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      margin: 0 0 12px 0 !important;
+      padding: 0 !important;
+      background: transparent !important;
+      border: none !important;
+      box-shadow: none !important;
       direction: rtl !important;
-      white-space: nowrap !important;
     }}
-    #zoomBar .khafar-z-btn {{
-      background: rgba(255, 255, 255, 0.10) !important;
-      color: #ffffff !important;
-      border: 1px solid rgba(212, 168, 83, 0.45) !important;
+    #zoomBar .khafar-z-btn, .kh-studio-actions .khafar-z-btn {{
+      background: #ffffff !important;
+      color: #064E3B !important;
+      border: 1px solid #C5D1C8 !important;
       border-radius: 999px !important;
-      padding: 4px 10px !important;
+      padding: 6px 12px !important;
       font-family: 'Cairo', Tahoma, sans-serif !important;
-      font-size: 12px !important;
+      font-size: 12.5px !important;
       font-weight: 800 !important;
       cursor: pointer !important;
       line-height: 1.3 !important;
@@ -9930,14 +9975,14 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
       text-align: center !important;
       cursor: pointer !important;
     }}
-    #khafarZoomViewport {{
+    #khafarZoomViewport, #a4PreviewViewport {{
       width: 100% !important;
-      overflow-x: auto !important;
+      overflow-x: hidden !important;
       overflow-y: auto !important;
       direction: rtl !important;
       padding-bottom: 6px !important;
-      height: auto !important;
-      max-height: 1220px !important;
+      height: 780px !important;
+      max-height: 780px !important;
       -webkit-overflow-scrolling: touch !important;
     }}
     #khafarZoomSizer {{
@@ -10811,35 +10856,20 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     var sheetEl = document.getElementById('a4Sheet');
     if (!sheetEl) return;
 
-    document.querySelectorAll('#zoomBar, .zoom-bar, #khafarPreviewZoomBar').forEach(function(b) {{ b.remove(); }});
-
-    var bar = document.createElement('div');
-    bar.id = 'zoomBar';
-    bar.className = 'zoom-bar no-print';
-    bar.innerHTML = ''
-      + '<button type="button" class="khafar-z-btn" data-kz="-"> تصغير</button>'
-      + '<span id="zoomPctLabel" data-kz="1" title="اضغط للعودة إلى 100%">100%</span>'
-      + '<button type="button" class="khafar-z-btn" data-kz="+"> تكبير</button>'
-      + '<button type="button" class="khafar-z-btn khafar-z-fit" data-kz="fit"> ملاءمة</button>';
-
-    var viewport = document.getElementById('khafarZoomViewport');
+    var bar = document.getElementById('zoomBar');
+    var viewport = document.getElementById('a4PreviewViewport');
     var sizer = document.getElementById('khafarZoomSizer');
     var canvasWrap = document.getElementById('khafarZoomCanvas');
 
-    if (!viewport) {{
-      viewport = document.createElement('div');
-      viewport.id = 'khafarZoomViewport';
+    if (viewport && !canvasWrap) {{
       sizer = document.createElement('div');
       sizer.id = 'khafarZoomSizer';
       canvasWrap = document.createElement('div');
       canvasWrap.id = 'khafarZoomCanvas';
-
-      var parent = sheetEl.parentNode;
-      parent.insertBefore(bar, sheetEl);
-      parent.insertBefore(viewport, sheetEl);
+      var frame = document.getElementById('a4PageFrame') || sheetEl.parentNode;
       canvasWrap.appendChild(sheetEl);
       sizer.appendChild(canvasWrap);
-      viewport.appendChild(sizer);
+      frame.appendChild(sizer);
     }}
 
     balanceSheetTypography(document, 1045, false, false);
@@ -10901,11 +10931,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
       }});
     }});
 
-    if ((window.innerWidth || 900) < 820) {{
-      setTimeout(fitStageToScreen, 80);
-    }} else {{
-      setTimeout(function() {{ window.__applyPreviewScale(1.0); }}, 80);
-    }}
+    setTimeout(fitStageToScreen, 80);
 
     window.addEventListener('orientationchange', function() {{
       setTimeout(function() {{
@@ -11250,7 +11276,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
 </body>
 </html>
 """
-    return inject_print_portal(doc)
+    return doc
 import khafar_med_age; khafar_med_age.bind_functions(globals())
 import khafar_bail; khafar_bail.bind_functions(globals())
 
@@ -13764,13 +13790,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     file_name=f"{ref_number or 'محضر_رسمي'}.pdf",
                     key_prefix="acc_live",
                 )
-                st.markdown("#### 📄 المعاينة الرسمية مقاس A4 (جاهزة للطباعة أو الحفظ كـ PDF)")
-                st.caption(
-                    "وقّع عبر اللوحات أعلاه — يُعتمد التوقيع تلقائياً عند رفع الإصبع ويُحفظ في الأرشيف فوراً. "
-                    "اضغط زر الطباعة أعلى ورقة A4 (متوافق مع Safari والآيفون)."
-                )
-                # سقف ثابت يمنع نزول مربع المعاينة بلا نهاية؛ الارتفاع الداخلي يُضبط مرة عند التحميل
-                preview_h = 1220
+                preview_h = 980
                 # تشغيل سكربت المعاينة/الطباعة داخل components.html فقط — دون st.markdown
                 components.html(a4_html, height=preview_h, scrolling=True)
 
@@ -13940,7 +13960,7 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                         st.session_state[confirm_key] = True
                         safe_rerun()
 
-                if st.checkbox("عرض ومعاينة ورقة الـ A4 الرسمية للطباعة", key=f"chk_prev_{r['id']}"):
+                if st.checkbox("عرض معاينة الوثيقة الرسمية (A4)", key=f"chk_prev_{r['id']}"):
                     _full_prev, arch_html = _prepare_archive_a4(r)
                     from khafar_pdf import render_pdf_action_bar
                     render_pdf_action_bar(
@@ -13948,7 +13968,7 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                         file_name=f"{_full_prev.get('doc_no') or r.get('doc_no') or 'محضر'}.pdf",
                         key_prefix=f"arch_{r['id']}",
                     )
-                    components.html(arch_html, height=1850, scrolling=True)
+                    components.html(arch_html, height=980, scrolling=True)
 
 
 # =====================================================================
