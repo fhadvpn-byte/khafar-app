@@ -839,7 +839,7 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
   @import url('https://fonts.googleapis.com/css2?family=Tajawal:wght@500;700;800&display=swap');
   *, *::before, *::after {{ box-sizing: border-box; }}
   html, body {{
-    margin: 0; padding: 0; background: #0d1316; color: #111111;
+    margin: 0; padding: 0; background: #DDE5DF; color: #111111;
     font-family: 'Tajawal', 'Arial', sans-serif !important; direction: rtl;
     -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
   }}
@@ -854,9 +854,39 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     background: linear-gradient(135deg, #d4a853, #a37a2c); color: #fff; border: none;
     padding: 10px 18px; border-radius: 8px; font-weight: 800; cursor: pointer; font-size: 14px;
   }}
+  .kh-studio {{
+    background: #DDE5DF; border: 1px solid #C5D1C8; border-radius: 14px;
+    padding: 18px; box-sizing: border-box;
+  }}
+  .kh-studio-bar {{
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    margin: 0 0 12px 0; direction: rtl;
+  }}
+  .kh-studio-badge {{ color: #064E3B; font-weight: 800; font-size: 14px; }}
+  .kh-studio-actions {{ display: flex; gap: 6px; flex-wrap: wrap; }}
+  .kh-studio-actions button {{
+    background: #fff; color: #064E3B; border: 1px solid #C5D1C8; border-radius: 999px;
+    padding: 6px 12px; font-weight: 800; cursor: pointer; font-size: 12.5px;
+  }}
+  .kh-studio-stage {{
+    height: 780px; max-height: 780px; overflow-x: hidden; overflow-y: auto;
+    display: flex; justify-content: center;
+  }}
   .a4-sheet {{
     width: 794px; max-width: 100%; margin: 0 auto 16px auto; padding: 10px 14px;
-    background: #fff; border: none !important; box-shadow: none !important; outline: none !important;
+    background: #fff; border: none !important;
+    box-shadow: 0 10px 30px rgba(6, 78, 59, 0.12) !important; outline: none !important;
+  }}
+  table td, table th, .a4-sheet td, .a4-sheet th {{
+    white-space: normal !important; word-break: normal !important;
+    overflow-wrap: break-word !important; overflow: visible !important;
+  }}
+  .top-header .hdr-left, .top-header .hdr-left * {{
+    overflow: visible !important; white-space: normal !important; padding-left: 2px !important;
+  }}
+  .toolbar, .print-btn, [data-khafar-print] {{ display: none !important; }}
+  @media (max-width: 820px) {{
+    .kh-studio-stage {{ height: min(780px, 72vh); max-height: 72vh; }}
   }}
   .top-header {{
     width: 100%; border-collapse: collapse; margin-bottom: 10px; table-layout: fixed;
@@ -1350,11 +1380,46 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
 <style>{report_css}</style>
 </head>
 <body>
-<div class="toolbar no-print" style="display:none">
-  <button class="print-btn" type="button" data-khafar-print="1" onclick="sairSafePrint(event)">🖨️ طباعة فورية (A4)</button>
+<div class="kh-studio">
+  <div class="kh-studio-bar no-print">
+    <span class="kh-studio-badge">📄 معاينة الوثيقة الرسمية (A4 — صفحة 1/1)</span>
+    <span class="kh-studio-actions">
+      <button type="button" data-sz="fit">ملاءمة الورقة</button>
+      <button type="button" data-sz="1">100%</button>
+      <button type="button" data-sz="+">تكبير +</button>
+      <button type="button" data-sz="-">تصغير -</button>
+    </span>
+  </div>
+  <div class="kh-studio-stage" id="sairPreviewStage">{portal_sheet_html}</div>
 </div>
-{portal_sheet_html}
-{safe_print_js}
+<script>
+(function(){{
+  var stage = document.getElementById("sairPreviewStage");
+  var sheet = stage && stage.querySelector(".a4-sheet");
+  if (!stage || !sheet) return;
+  var scale = 1;
+  function apply(next) {{
+    scale = Math.max(0.35, Math.min(2, next));
+    sheet.style.zoom = String(scale);
+    sheet.style.transform = "none";
+    sheet.style.margin = "0 auto";
+  }}
+  function fit() {{
+    var avail = (stage.clientWidth || 794) - 8;
+    apply(Math.min(1, avail / 794));
+  }}
+  document.querySelectorAll("[data-sz]").forEach(function(btn) {{
+    btn.addEventListener("click", function() {{
+      var act = btn.getAttribute("data-sz");
+      if (act === "fit") fit();
+      else if (act === "+") apply(scale + 0.1);
+      else if (act === "-") apply(scale - 0.05);
+      else apply(parseFloat(act) || 1);
+    }});
+  }});
+  fit();
+}})();
+</script>
 </body>
 </html>"""
 
@@ -2085,38 +2150,26 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
     data = collect_sair_data()
     a4_html = build_sair_a4_html(data=data, logo_b64=logo_hdr, logo_mime=logo_mime)
 
-    st.markdown("##### 5) الطباعة")
     st.markdown(
         '<div style="color:#065F46;font-size:14.5px;font-weight:700;margin:4px 2px 8px 2px;">'
         "✅ يُحفظ تلقائياً في الأرشيف الرسمي والسحابة"
         "</div>",
         unsafe_allow_html=True,
     )
-    try:
-        import sair_field_forms as _sff_print
-        _sff_print._render_instant_top_print_button(a4_html)
-    except Exception:
-        st.warning("تعذر تجهيز زر الطباعة على هذا الجهاز.")
     from khafar_pdf import render_pdf_action_bar
     render_pdf_action_bar(
         a4_html,
         file_name=f"SAIR-{str(data.get('case_no') or 'محضر').strip()}.pdf",
         key_prefix="sair_orig",
     )
-    st.markdown(
-        '<style>[class*="st-key-_sff_print_save_orig"]{position:absolute!important;width:0!important;height:0!important;'
-        "overflow:hidden!important;opacity:0!important;pointer-events:none!important;margin:0!important;padding:0!important;}</style>",
-        unsafe_allow_html=True,
-    )
-    if st.button("حفظ تلقائي عند الطباعة", key="_sff_print_save_orig"):
-        case_no = str(data.get("case_no") or "").strip()
-        fp = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
-        if case_no and a4_html.strip() and st.session_state.get("_sair_print_saved_fp") != fp:
-            ok = push_sair_to_archive(data, a4_html, shift=shift)
-            if ok:
-                st.session_state["_sair_print_saved_fp"] = fp
-            else:
-                st.error("تعذر الحفظ في الأرشيف — تأكد من ربط الجهاز.")
+    case_no = str(data.get("case_no") or "").strip()
+    fp = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
+    if case_no and a4_html.strip() and st.session_state.get("_sair_print_saved_fp") != fp:
+        ok = push_sair_to_archive(data, a4_html, shift=shift)
+        if ok:
+            st.session_state["_sair_print_saved_fp"] = fp
+        else:
+            st.error("تعذر الحفظ في الأرشيف — تأكد من ربط الجهاز.")
     a, b = st.columns(2)
     with a:
         st.button(
@@ -2136,8 +2189,7 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
             key="sair_dl_html",
         )
 
-    st.markdown("#### 📄 معاينة محضر إثبات مخالفة رصد آلي متنقل (ساهر)")
-    components.html(a4_html, height=1180, scrolling=True)
+    components.html(a4_html, height=900, scrolling=True)
 
 # === KHAFAR_SAIR_SUITE_HOOK ===
 try:

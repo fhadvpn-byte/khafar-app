@@ -896,16 +896,51 @@ def _build_a4_shell(
   html, body {
     margin: 0;
     padding: 0;
-    background: transparent;
+    background: #DDE5DF;
     font-family: 'Tajawal', 'Cairo', 'Arial', sans-serif;
     color: #111827;
     direction: rtl;
-    overflow: hidden;
+  }
+  .kh-studio {
+    background: #DDE5DF;
+    border: 1px solid #C5D1C8;
+    border-radius: 14px;
+    padding: 18px;
+    box-sizing: border-box;
+  }
+  .kh-studio-bar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 12px 0;
+    direction: rtl;
+  }
+  .kh-studio-badge { color: #064E3B; font-weight: 800; font-size: 14px; }
+  .kh-studio-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .kh-studio-actions button {
+    background: #fff; color: #064E3B; border: 1px solid #C5D1C8; border-radius: 999px;
+    padding: 6px 12px; font-weight: 800; cursor: pointer; font-size: 12.5px;
   }
   #a4-preview-viewport {
     width: 100%;
-    overflow: hidden;
-    padding: 2px 0 6px 0;
+    height: 780px;
+    max-height: 780px;
+    overflow-x: hidden;
+    overflow-y: auto;
+    padding: 0;
+    box-sizing: border-box;
+  }
+  table td, table th, .a4-outer-sheet td, .a4-outer-sheet th {
+    white-space: normal !important;
+    word-break: normal !important;
+    overflow-wrap: break-word !important;
+    overflow: visible !important;
+  }
+  .hdr-left, .hdr-left * {
+    overflow: visible !important;
+    white-space: normal !important;
+    padding-left: 2px !important;
   }
   .a4-outer-sheet {
     width: 794px;
@@ -918,7 +953,7 @@ def _build_a4_shell(
     outline: 1.2px solid #D4AF37;
     outline-offset: -6px;
     position: relative;
-    box-shadow: 0 4px 16px rgba(6, 78, 59, 0.12);
+    box-shadow: 0 10px 30px rgba(6, 78, 59, 0.12);
     transform-origin: top right;
     display: flex;
     flex-direction: column;
@@ -1143,6 +1178,16 @@ def _build_a4_shell(
 </style>
 </head>
 <body>
+<div class="kh-studio">
+<div class="kh-studio-bar no-print">
+  <span class="kh-studio-badge">📄 معاينة الوثيقة الرسمية (A4 — صفحة 1/1)</span>
+  <span class="kh-studio-actions">
+    <button type="button" data-sz="fit">ملاءمة الورقة</button>
+    <button type="button" data-sz="1">100%</button>
+    <button type="button" data-sz="+">تكبير +</button>
+    <button type="button" data-sz="-">تصغير -</button>
+  </span>
+</div>
 <div id="a4-preview-viewport">
   <div id="print-area" class="a4-outer-sheet kh-sair-a4-sheet __PHOTO_FIT_CLASS__">
     <div class="a4-top-zone">
@@ -1182,33 +1227,32 @@ def _build_a4_shell(
     </div>
   </div>
 </div>
+</div>
 <script>
 (function() {
-  function fitPreviewAndIframe() {
-    var vp = document.getElementById("a4-preview-viewport");
-    var sheet = document.getElementById("print-area");
+  var vp = document.getElementById("a4-preview-viewport");
+  var sheet = document.getElementById("print-area");
+  var scale = 1;
+  function apply(next) {
     if (!vp || !sheet) return;
-    var availW = vp.clientWidth || document.documentElement.clientWidth || 794;
-    var targetH = sheet.offsetHeight;
-    if (availW < 804) {
-      var sc = Math.max(0.36, (availW - 4) / 794);
-      sheet.style.margin = "0";
-      sheet.style.transformOrigin = "top right";
-      sheet.style.transform = "scale(" + sc.toFixed(4) + ")";
-      targetH = Math.ceil(sheet.offsetHeight * sc + 10);
-      vp.style.height = targetH + "px";
-    } else {
-      sheet.style.margin = "0 auto";
-      sheet.style.transform = "none";
-      targetH = sheet.offsetHeight + 14;
-      vp.style.height = targetH + "px";
-    }
-    try {
-      if (window.frameElement) {
-        window.frameElement.style.height = (targetH + 8) + "px";
-      }
-    } catch (e) {}
+    scale = Math.max(0.35, Math.min(2, next));
+    sheet.style.zoom = String(scale);
+    sheet.style.transform = "none";
+    sheet.style.margin = "0 auto";
   }
+  function fitPreviewAndIframe() {
+    var availW = (vp && vp.clientWidth) || document.documentElement.clientWidth || 794;
+    apply(Math.min(1, (availW - 4) / 794));
+  }
+  document.querySelectorAll("[data-sz]").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      var act = btn.getAttribute("data-sz");
+      if (act === "fit") fitPreviewAndIframe();
+      else if (act === "+") apply(scale + 0.1);
+      else if (act === "-") apply(scale - 0.05);
+      else apply(parseFloat(act) || 1);
+    });
+  });
   window.addEventListener("resize", fitPreviewAndIframe);
   setTimeout(fitPreviewAndIframe, 40);
   setTimeout(fitPreviewAndIframe, 260);
@@ -1717,8 +1761,7 @@ def _render_instant_top_print_button(a4_html: str) -> None:
 
 
 def _render_via_existing_print_portal(html_doc: str) -> None:
-    # scrolling=False + self-sizing script prevents ANY inner-iframe scroll trap on mobile!
-    components.html(html_doc, height=560, scrolling=False)
+    components.html(html_doc, height=900, scrolling=True)
 
 
 def _maybe_autosave_sair_doc(
@@ -1750,16 +1793,6 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
     prefix = ref_no.split("-")[0] if "-" in ref_no else "SAIR"
     pending_save = bool(st.session_state.pop(f"_sff_pending_autosave_{form_id}", False))
 
-    st.markdown(
-        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
-        'border-radius:14px;padding:10px 16px;margin:12px 0 8px 0;color:#FFFFFF;">'
-        '<div style="font-size:15.5px;font-weight:800;color:#FACC15;"> الطباعة الرسمية الفورية (صفحة A4 كاملة)</div>'
-        '<div style="font-size:12.5px;color:#FFFFFF;">اضغط زر الطباعة أدناه لطباعة الوثيقة أو حفظها PDF بملء صفحة A4 واحدة فورا أو فعل المعاينة المرئية عند الحاجة.</div>'
-        "</div>",
-        unsafe_allow_html=True,
-    )
-
-    _render_instant_top_print_button(a4_html)
     from khafar_pdf import render_pdf_action_bar
     render_pdf_action_bar(
         a4_html,
@@ -1772,13 +1805,7 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
         "</div>",
         unsafe_allow_html=True,
     )
-    st.markdown(
-        '<style>[class*="st-key-_sff_print_save_"]{position:absolute!important;width:0!important;height:0!important;'
-        "overflow:hidden!important;opacity:0!important;pointer-events:none!important;margin:0!important;padding:0!important;}</style>",
-        unsafe_allow_html=True,
-    )
-    print_hit = st.button("حفظ تلقائي عند الطباعة", key=f"_sff_print_save_{form_id}")
-    if pending_save or print_hit:
+    if pending_save or str(a4_html or "").strip():
         _maybe_autosave_sair_doc(doc_pack, a4_html, sig_blocks, seal_info, form_id)
 
     if st.button(" بدء محضر / رقم جديد", use_container_width=True, key=f"_sff_newdoc_{form_id}"):
@@ -1786,7 +1813,7 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
         st.rerun()
 
     show_prev = st.toggle(
-        " عرض معاينة الورقة الرسمية (A4) على الشاشة قبل الطباعة",
+        " عرض معاينة الوثيقة الرسمية (A4)",
         value=False,
         key=f"_sff_show_a4_prev_{form_id}",
     )

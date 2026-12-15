@@ -20,7 +20,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 _CACHE_KEY = "_khafar_pdf_cache"
-_CACHE_PREFIX = "pdf_v7_"
+_CACHE_PREFIX = "pdf_v8_"
 _CACHE_LIMIT = 15
 
 def _candidate_browsers() -> list[Path]:
@@ -469,6 +469,21 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
   button, .no-print, .print-btn, .print-toolbar, .print-actions, [onclick*="print"] {
     display: none !important;
   }
+  table td, table th, .a4-sheet td, .a4-sheet th,
+  .a4 td, .a4 th, .a4-outer-sheet td, .a4-outer-sheet th {
+    white-space: normal !important;
+    word-break: normal !important;
+    overflow-wrap: break-word !important;
+    overflow: visible !important;
+  }
+  .hdr-left, .hdr-left p, .hdr-left p.hdr-nowrap,
+  .top-header .hdr-left, .top-header .hdr-left * {
+    overflow: visible !important;
+    white-space: normal !important;
+    padding-left: 2px !important;
+    word-break: normal !important;
+    overflow-wrap: break-word !important;
+  }
 </style>
 <div id="khafar-eof-marker" style="margin:0;padding:2px 0 0 0;font-family:Arial,Helvetica,sans-serif;font-size:4pt;line-height:1;color:#FEFEFE;direction:ltr;">KHAFAREND</div>
 """
@@ -702,15 +717,38 @@ def _share_component(pdf_bytes: bytes, file_name: str) -> None:
     doc = """<!DOCTYPE html>
 <html dir="rtl" lang="ar"><head><meta charset="utf-8">
 <style>
-  html, body { margin:0; padding:0; background:transparent; font-family:Tajawal,Cairo,Arial,sans-serif; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    height: 46px;
+    overflow: hidden;
+    font-family: Tajawal, Cairo, Arial, sans-serif;
+  }
   button {
-    width:100%; min-height:52px; border-radius:12px; border:2.5px solid #FACC15; cursor:pointer;
-    font-family:inherit; font-size:15px; font-weight:900; color:#fff;
-    background:linear-gradient(135deg,#059669 0%,#0E7A5B 100%);
-    touch-action:manipulation;
+    display: block;
+    width: 100%;
+    height: 46px;
+    min-height: 46px;
+    max-height: 46px;
+    margin: 0;
+    padding: 0 12px;
+    box-sizing: border-box;
+    border-radius: 12px;
+    border: 2px solid #FACC15;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 900;
+    line-height: 1.2;
+    color: #fff;
+    background: linear-gradient(135deg, #059669 0%, #0E7A5B 100%);
+    touch-action: manipulation;
+    white-space: nowrap;
+    overflow: hidden;
   }
 </style></head><body>
-<button type="button" id="khPdfShare">📲 طباعة / مشاركة PDF رسمي (A4 ثابت)</button>
+<button type="button" id="khPdfShare">🖨 طباعة / مشاركة PDF رسمي (A4)</button>
 <script>
 var B64 = "__B64__";
 var NAME = __NAME__;
@@ -739,7 +777,7 @@ document.getElementById("khPdfShare").addEventListener("click", function (ev) {
 });
 </script></body></html>"""
     doc = doc.replace("__B64__", b64).replace("__NAME__", safe_name)
-    components.html(doc, height=64, scrolling=False)
+    components.html(doc, height=46, scrolling=False)
 
 
 def json_name(file_name: str) -> str:
@@ -755,20 +793,47 @@ def render_pdf_action_bar(
     key_prefix: str = "pdf",
     single_page: bool | None = None,
 ) -> None:
-    """شريط PDF الرسمي. زر طباعة المتصفح الحالي يبقى كما هو في الصفحة."""
+    """شريط PDF الرسمي. عند تعذر التوليد تبقى الحالة صامتة دون طباعة المتصفح."""
     name = str(file_name or "محضر_رسمي.pdf").strip() or "محضر_رسمي.pdf"
     if not name.lower().endswith(".pdf"):
         name += ".pdf"
     if find_pdf_browser() is None:
-        st.info("محرك PDF الرسمي غير متاح على هذا الخادم حالياً. زر طباعة المتصفح ما زال يعمل، وبعد إعادة التشغيل مع حزمة Chromium يظهر ملف PDF الثابت.")
         return
     try:
         pdf_bytes = get_or_build_pdf(html_content, single_page=single_page)
     except Exception:
         pdf_bytes = None
     if not pdf_bytes:
-        st.info("تعذر تجهيز ملف PDF هذه المرة. زر طباعة المتصفح ما زال متاحاً.")
         return
+    st.markdown(
+        f"""<style>
+div[class*="st-key-{key_prefix}_pdf_dl"] {{
+  margin: 0 !important;
+  padding: 0 !important;
+}}
+div[class*="st-key-{key_prefix}_pdf_dl"] button {{
+  height: 46px !important;
+  min-height: 46px !important;
+  max-height: 46px !important;
+  margin: 0 !important;
+  padding: 0 12px !important;
+  border-radius: 12px !important;
+  border: 2px solid #FACC15 !important;
+  background: linear-gradient(135deg, #064E3B 0%, #0B5D46 100%) !important;
+  color: #ffffff !important;
+  font-weight: 900 !important;
+  font-size: 14px !important;
+  line-height: 1.2 !important;
+  white-space: nowrap !important;
+  box-sizing: border-box !important;
+}}
+div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-{key_prefix}_pdf_dl"]) {{
+  align-items: center !important;
+  gap: 10px !important;
+}}
+</style>""",
+        unsafe_allow_html=True,
+    )
     left, right = st.columns(2)
     with left:
         _share_component(pdf_bytes, name)

@@ -865,14 +865,14 @@ _FONT_IMPORT = "@import url('https://fonts.googleapis.com/css2?family=Cairo:wght
 
 def _zoom_controls_html() -> str:
     return """
-<div class="zoom-bar no-print" id="zoomBar">
-  <button type="button" class="z-btn" data-z="-">➖ تصغير</button>
-  <button type="button" class="z-btn" data-z="+">➕ تكبير</button>
-  <span class="z-pct" id="zoomPct">100%</span>
-  <button type="button" class="z-btn" data-z="1">100%</button>
-  <button type="button" class="z-btn" data-z="1.3">130%</button>
-  <button type="button" class="z-btn" data-z="1.6">160%</button>
-  <button type="button" class="z-btn" data-z="fit">↔️ ملاءمة الشاشة</button>
+<div class="kh-studio-bar no-print" id="zoomBar">
+  <span class="kh-studio-badge">📄 معاينة الوثيقة الرسمية (A4 — صفحة 1/1)</span>
+  <span class="kh-studio-actions">
+    <button type="button" class="z-btn" data-z="fit">ملاءمة الورقة</button>
+    <button type="button" class="z-btn" data-z="1">100%</button>
+    <button type="button" class="z-btn" data-z="+">تكبير +</button>
+    <button type="button" class="z-btn" data-z="-">تصغير -</button>
+  </span>
 </div>
 """
 
@@ -887,7 +887,6 @@ def _zoom_script() -> str:
   var pctEl=document.getElementById('zoomPct');
   if(!sheet||!scroller) return;
   var zoom=1;
-  try{ var saved=parseFloat(localStorage.getItem(KEY)||''); if(saved>=0.55&&saved<=2.2) zoom=saved; }catch(e){}
   function clamp(v){ return Math.max(0.55, Math.min(2.2, Math.round(v*100)/100)); }
   function apply(){
     sheet.style.zoom=String(zoom);
@@ -972,35 +971,8 @@ def _zoom_script() -> str:
       im.addEventListener('load', tick); im.addEventListener('error', tick);
     });
   }
-  window.addEventListener('beforeprint', function(){
-    clearForPrint();
-    forceOpenEmptyCells(sheet);
-    try { iosAutoFitToOnePage(); } catch(e) {}
-  });
-  window.addEventListener('afterprint', function(){
-    document.body.style.zoom='1';
-    apply();
-  });
-  var printBtn=document.querySelector('.print-btn');
-  if(printBtn){
-    printBtn.addEventListener('click', function(ev){
-      ev.preventDefault();
-      ev.stopPropagation();
-      clearForPrint();
-      forceOpenEmptyCells(sheet);
-      waitImagesThen(function(){
-        try { iosAutoFitToOnePage(); } catch(e0) {}
-        if (typeof window.khafarPortalPrint === 'function') {
-          try { window.khafarPortalPrint(ev); } catch(eP) {}
-          return;
-        }
-        try { window.focus(); } catch(e) {}
-        try { window.print(); } catch(e2) {}
-      });
-    });
-  }
-  apply();
-  setTimeout(apply, 200);
+  fit();
+  setTimeout(fit, 200);
 })();
 </script>
 """
@@ -1039,14 +1011,19 @@ def _print_shell(title: str, body: str, logo_b64: str) -> str:
 <style>
 {_FONT_IMPORT}
 *,*::before,*::after{{box-sizing:border-box;font-family:{_FONT_STACK}!important}}
-html,body{{direction:rtl;margin:0;padding:10px;background:#0d1316;color:#e2e8f0}}
+html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#e2e8f0}}
 .toolbar{{max-width:100%;width:100%;margin:0 auto 8px;text-align:center;box-sizing:border-box}}
 .print-btn{{background:linear-gradient(135deg,#d4a853,#a37a2c);color:#fff;border:none;padding:8px 20px;border-radius:8px;font-weight:800;cursor:pointer;font-size:14px}}
-.zoom-bar{{max-width:100%;margin:0 auto 10px;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center}}
+.kh-studio{{background:#DDE5DF;border:1px solid #C5D1C8;border-radius:14px;padding:18px;box-sizing:border-box}}
+.kh-studio-bar{{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 12px 0;direction:rtl}}
+.kh-studio-badge{{color:#064E3B;font-weight:800;font-size:14px}}
+.kh-studio-actions{{display:flex;gap:6px;flex-wrap:wrap}}
+.zoom-bar{{display:none}}
 .z-btn{{background:#112924;color:#fff;border:1px solid #d4a853;border-radius:8px;padding:6px 10px;font-weight:800;cursor:pointer;font-size:12.5px}}
 .z-pct{{background:#fff;color:#000;border-radius:8px;padding:6px 10px;font-weight:900;min-width:58px;text-align:center}}
-.preview-scroll{{width:100%;max-width:100%;overflow:auto;margin:0 auto;box-sizing:border-box;padding:0 2px}}
-.a4{{width:100%;max-width:794px;margin:0 auto;background:#fff;color:#000000!important;border:2px solid #000000;padding:6mm 8mm;direction:rtl;box-sizing:border-box;overflow:visible}}
+.preview-scroll{{width:100%;max-width:100%;height:780px;max-height:780px;overflow-x:hidden;overflow-y:auto;margin:0 auto;box-sizing:border-box;padding:0}}
+table td,table th,.a4 td,.a4 th{{white-space:normal!important;word-break:normal!important;overflow-wrap:break-word!important;overflow:visible!important}}
+.a4{{width:100%;max-width:794px;margin:0 auto;background:#fff;color:#000000!important;border:2px solid #000000;padding:6mm 8mm;direction:rtl;box-sizing:border-box;overflow:visible;box-shadow:0 10px 30px rgba(6,78,59,0.12)}}
 .a4,.a4 *{{color:#000000!important;opacity:1!important}}
 .a4 .txt-red,.a4 .note-red{{color:#c00000!important}}
 table{{width:100%;max-width:100%;border-collapse:collapse;margin:4px 0;table-layout:fixed;box-sizing:border-box}}
@@ -1088,12 +1065,13 @@ td{{height:32px!important;min-height:32px!important;font-size:13px!important;fon
   .legal-letter-body,.legal-prose{{text-align:justify!important;text-align-last:right!important;line-height:1.75!important;word-spacing:normal!important;overflow-wrap:break-word!important;font-size:13.5px!important;font-weight:500!important}}
 }}
 </style></head><body>
-<div class="toolbar no-print"><button class="print-btn" type="button" data-khafar-print="1">🖨️ طباعة / حفظ PDF (1/1)</button></div>
+<div class="kh-studio">
 {_zoom_controls_html()}
 <div class="preview-scroll" id="previewScroll"><div class="a4" id="a4Sheet">{body}</div></div>
+</div>
 {_zoom_script()}
 </body></html>"""
-    return inject_print_portal(doc)
+    return doc
 
 
 def _waqoat_cell(v) -> str:
@@ -1364,14 +1342,19 @@ def build_daily_incidents_a4(payload: dict, logo_b64: str) -> str:
 <style>
 {_FONT_IMPORT}
 *,*::before,*::after{{box-sizing:border-box;font-family:{_FONT_STACK}!important}}
-html,body{{direction:rtl;margin:0;padding:10px;background:#0d1316;color:#e2e8f0}}
+html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#e2e8f0}}
 .toolbar{{max-width:100%;width:100%;margin:0 auto 8px;text-align:center;box-sizing:border-box}}
 .print-btn{{background:linear-gradient(135deg,#d4a853,#a37a2c);color:#fff;border:none;padding:8px 20px;border-radius:8px;font-weight:800;cursor:pointer;font-size:14px}}
-.zoom-bar{{max-width:100%;margin:0 auto 10px;display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center}}
+.kh-studio{{background:#DDE5DF;border:1px solid #C5D1C8;border-radius:14px;padding:18px;box-sizing:border-box}}
+.kh-studio-bar{{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 12px 0;direction:rtl}}
+.kh-studio-badge{{color:#064E3B;font-weight:800;font-size:14px}}
+.kh-studio-actions{{display:flex;gap:6px;flex-wrap:wrap}}
+.zoom-bar{{display:none}}
 .z-btn{{background:#112924;color:#fff;border:1px solid #d4a853;border-radius:8px;padding:6px 10px;font-weight:800;cursor:pointer;font-size:12.5px}}
 .z-pct{{background:#fff;color:#000;border-radius:8px;padding:6px 10px;font-weight:900;min-width:58px;text-align:center}}
-.preview-scroll{{width:100%;max-width:100%;overflow:auto;margin:0 auto;box-sizing:border-box;padding:0 2px}}
-.a4{{width:100%;max-width:794px;margin:0 auto;background:#fff;color:#000000!important;border:1px solid #000;padding:5mm 6mm;direction:rtl;box-sizing:border-box;overflow:visible}}
+.preview-scroll{{width:100%;max-width:100%;height:780px;max-height:780px;overflow-x:hidden;overflow-y:auto;margin:0 auto;box-sizing:border-box;padding:0}}
+table td,table th,.a4 td,.a4 th{{white-space:normal!important;word-break:normal!important;overflow-wrap:break-word!important;overflow:visible!important}}
+.a4{{width:100%;max-width:794px;margin:0 auto;background:#fff;color:#000000!important;border:1px solid #000;padding:5mm 6mm;direction:rtl;box-sizing:border-box;overflow:visible;box-shadow:0 10px 30px rgba(6,78,59,0.12)}}
 .a4,.a4 *{{color:#000000!important;opacity:1!important}}
 .a4 .txt-red{{color:#c00000!important}}
 table.waqoat-grid{{
@@ -1438,12 +1421,13 @@ td.sep-row,.sep-row{{
   .logo-img{{display:inline-block!important;visibility:visible!important}}
 }}
 </style></head><body>
-<div class="toolbar no-print"><button class="print-btn" type="button" data-khafar-print="1">🖨️ طباعة / حفظ PDF (1/1)</button></div>
+<div class="kh-studio">
 {_zoom_controls_html()}
 <div class="preview-scroll" id="previewScroll"><div class="a4" id="a4Sheet">{body}</div></div>
+</div>
 {_zoom_script()}
 </body></html>"""
-    return inject_print_portal(_force_open_empty_cells(html_doc, box_h=21))
+    return _force_open_empty_cells(html_doc, box_h=21)
 
 
 def build_accidents_a4(rows: list[dict], dates: dict, prepared_by: str, phone: str, logo_b64: str) -> str:
@@ -2028,7 +2012,7 @@ def render_daily_incidents(logo_b64: str, shift: dict) -> None:
     st.markdown("#### معاينة وطباعة A4")
     from khafar_pdf import render_pdf_action_bar
     render_pdf_action_bar(a4_daily, file_name=f"وقوعات_{g_date}.pdf", key_prefix="tak_daily")
-    components.html(a4_daily, height=1380, scrolling=True)
+    components.html(a4_daily, height=900, scrolling=True)
     render_archive_to_main_button(
         form_id="tak_daily_incidents",
         html_doc=a4_daily,
@@ -2177,7 +2161,7 @@ def render_accidents_daily(logo_b64: str, shift: dict) -> None:
     a4_acc = build_accidents_a4(rows, dates, prepared_by, phone, logo_b64)
     from khafar_pdf import render_pdf_action_bar
     render_pdf_action_bar(a4_acc, file_name=f"حوادث_{g_date}.pdf", key_prefix="tak_acc")
-    components.html(a4_acc, height=1000, scrolling=True)
+    components.html(a4_acc, height=900, scrolling=True)
     render_archive_to_main_button(
         form_id="tak_accidents_daily",
         html_doc=a4_acc,
@@ -2302,7 +2286,7 @@ def render_violations_daily(logo_b64: str, shift: dict) -> None:
     a4_viol = build_violations_a4(rows, dates, prepared_by, phone, logo_b64)
     from khafar_pdf import render_pdf_action_bar
     render_pdf_action_bar(a4_viol, file_name=f"مخالفات_{g_date}.pdf", key_prefix="tak_viol")
-    components.html(a4_viol, height=1000, scrolling=True)
+    components.html(a4_viol, height=900, scrolling=True)
     render_archive_to_main_button(
         form_id="tak_violations_daily",
         html_doc=a4_viol,
@@ -2491,7 +2475,7 @@ def render_injured_monthly(logo_b64: str, shift: dict) -> None:
 
     from khafar_pdf import render_pdf_action_bar
     render_pdf_action_bar(a4_mon, file_name=f"تكميل_{month_key}.pdf", key_prefix="tak_mon")
-    components.html(a4_mon, height=980, scrolling=True)
+    components.html(a4_mon, height=900, scrolling=True)
     render_archive_to_main_button(
         form_id="tak_injured_monthly",
         html_doc=a4_mon,
