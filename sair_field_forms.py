@@ -54,6 +54,7 @@ CAMPAIGN_PRESETS: dict[str, str] = {
 }
 
 SAIR_TOOLS: list[tuple[str, str]] = [
+    ("daily52", "🚦 التكميل اليومي للمخالفات المرورية — بيان الـ 52 بنداً (PDF + واتساب)"),
     ("takmeel_v", " تكميل المخالفات (واتساب + طباعة)"),
     ("orig_sair", "📸 محضر الرصد الآلي المتنقل (ساهر)"),
     ("wrong_v", " محضر مخالفة بالخطأ"),
@@ -2926,9 +2927,10 @@ def render_sair_suite(orig_fn, *args, **kwargs):
             "</div>",
             unsafe_allow_html=True,
         )
-        for row_start in (0, 4):
+        for row_start in range(0, len(SAIR_TOOLS), 4):
+            chunk = SAIR_TOOLS[row_start:row_start + 4]
             r_cols = st.columns(4)
-            for offset, (t_key, t_lbl) in enumerate(SAIR_TOOLS[row_start:row_start + 4]):
+            for offset, (t_key, t_lbl) in enumerate(chunk):
                 with r_cols[offset]:
                     if st.button(
                         t_lbl,
@@ -2956,6 +2958,9 @@ def render_sair_suite(orig_fn, *args, **kwargs):
             return orig_fn(*args, **kwargs)
         finally:
             st.session_state["_sair_suite_in_orig"] = False
+    elif cur_tool == "daily52":
+        from sair_daily52 import render_daily52_ui
+        render_daily52_ui(def_off_name=def_name, def_hijri=def_hijri)
     elif cur_tool == "takmeel_v":
         _render_violations_takmeel_ui(def_name, def_rank, def_hijri)
     elif cur_tool == "wrong_v":
