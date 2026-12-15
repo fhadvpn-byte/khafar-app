@@ -15,6 +15,7 @@ import streamlit.components.v1 as components
 from PIL import Image, ImageOps
 
 from khafar_print_portal import KHAFAR_PRINT_PORTAL_CSS
+import khafar_preview_studio as _kps
 
 
 def _js_embed(value: str) -> str:
@@ -858,31 +859,11 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     background: #DDE5DF; border: 1px solid #C5D1C8; border-radius: 14px;
     padding: 18px; box-sizing: border-box;
   }}
-  .kh-studio-bar {{
-    display: flex; justify-content: space-between; align-items: center; gap: 8px;
-    margin: 0 0 12px 0; direction: rtl;
-  }}
-  .kh-studio-badge {{ color: #064E3B; font-weight: 800; font-size: 14px; }}
-  .kh-studio-actions {{ display: flex; gap: 6px; flex-wrap: wrap; }}
-  .kh-studio-actions button {{
-    background: #fff; color: #064E3B; border: 1px solid #C5D1C8; border-radius: 999px;
-    padding: 6px 12px; font-weight: 800; cursor: pointer; font-size: 12.5px;
-  }}
-  .kh-studio-stage {{
-    height: 780px; max-height: 780px;
-    display: flex !important; justify-content: center !important; align-items: flex-start !important;
-    overflow-x: hidden !important; overflow-y: auto !important; padding: 16px !important;
-    box-sizing: border-box;
-  }}
-  #sairPreviewSizer {{
-    margin: 0 auto; position: relative; overflow: visible;
-    transform-origin: top center !important;
-  }}
+  {_kps.studio_css()}
   .a4-sheet {{
-    width: 794px; max-width: 794px; margin: 0 auto; padding: 10px 14px;
+    width: 794px; max-width: 794px; margin: 0; padding: 10px 14px;
     background: #fff; border: none !important;
     box-shadow: 0 10px 30px rgba(6, 78, 59, 0.12) !important; outline: none !important;
-    transform-origin: top center !important;
   }}
   table td, table th, .a4-sheet td, .a4-sheet th {{
     white-space: normal !important; word-break: normal !important;
@@ -893,7 +874,7 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
   }}
   .toolbar, .print-btn, [data-khafar-print] {{ display: none !important; }}
   @media (max-width: 820px) {{
-    .kh-studio-stage {{ height: min(780px, 72vh); max-height: 72vh; }}
+    #kh-preview-viewport, .kh-preview-viewport {{ max-height: 780px !important; }}
   }}
   .top-header {{
     width: 100%; border-collapse: collapse; margin-bottom: 10px; table-layout: fixed;
@@ -1388,69 +1369,9 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
 </head>
 <body>
 <div class="kh-studio">
-  <div class="kh-studio-bar no-print">
-    <span class="kh-studio-badge">📄 معاينة الوثيقة الرسمية (A4 — صفحة 1/1)</span>
-    <span class="kh-studio-actions">
-      <button type="button" data-sz="fit">ملاءمة الورقة</button>
-      <button type="button" data-sz="1">100%</button>
-      <button type="button" data-sz="+">تكبير +</button>
-      <button type="button" data-sz="-">تصغير -</button>
-    </span>
-  </div>
-  <div class="kh-studio-stage" id="sairPreviewStage">{portal_sheet_html}</div>
+{_kps.wrap_preview_html(portal_sheet_html, include_bar=True)}
 </div>
-<script>
-(function(){{
-  var stage = document.getElementById("sairPreviewStage");
-  var sheet = stage && stage.querySelector(".a4-sheet");
-  if (!stage || !sheet) return;
-  var sizer = document.getElementById("sairPreviewSizer");
-  if (!sizer) {{
-    sizer = document.createElement("div");
-    sizer.id = "sairPreviewSizer";
-    stage.insertBefore(sizer, sheet);
-    sizer.appendChild(sheet);
-  }}
-  var scale = 1;
-  function apply(next) {{
-    scale = Math.max(0.35, Math.min(2, Math.round(next * 100) / 100));
-    sheet.style.zoom = "1";
-    sheet.style.setProperty("transform-origin", "top center", "important");
-    sheet.style.setProperty("transform", "scale(" + scale + ")", "important");
-    sheet.style.setProperty("width", "794px", "important");
-    sheet.style.margin = "0 auto";
-    var paperH = Math.max(sheet.scrollHeight || 0, sheet.offsetHeight || 0, 1045);
-    sizer.style.width = Math.ceil(794 * scale) + "px";
-    sizer.style.height = Math.ceil(paperH * scale) + "px";
-    stage.style.display = "flex";
-    stage.style.justifyContent = "center";
-    stage.style.alignItems = "flex-start";
-    stage.scrollTop = 0;
-  }}
-  function fit() {{
-    sheet.style.transform = "none";
-    var avail = (stage.clientWidth || 794) - 32;
-    apply(Math.min(1, avail / 794));
-  }}
-  document.querySelectorAll("[data-sz]").forEach(function(btn) {{
-    btn.addEventListener("click", function() {{
-      var act = btn.getAttribute("data-sz");
-      if (act === "fit") fit();
-      else if (act === "+") apply(scale + 0.1);
-      else if (act === "-") apply(scale - 0.05);
-      else apply(parseFloat(act) || 1);
-    }});
-  }});
-  function bootFit() {{ try {{ fit(); }} catch (e) {{}} }}
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootFit);
-  else bootFit();
-  window.addEventListener("load", function() {{ bootFit(); setTimeout(bootFit, 120); }});
-  if (window.ResizeObserver) {{
-    try {{ new ResizeObserver(function() {{ bootFit(); }}).observe(stage); }} catch (e) {{}}
-  }}
-  window.addEventListener("resize", bootFit);
-}})();
-</script>
+{_kps.studio_js()}
 </body>
 </html>"""
 

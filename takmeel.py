@@ -14,6 +14,7 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 import khafar_box_fix
+import khafar_preview_studio as _kps
 
 TAKMEEL_DB = Path(__file__).resolve().parent / "takmeel_records.db"
 # يُحقن من app.py لربط لقطات التكميل بأرشيف records الموحّد
@@ -863,86 +864,11 @@ _FONT_IMPORT = "@import url('https://fonts.googleapis.com/css2?family=Cairo:wght
 
 
 def _zoom_controls_html() -> str:
-    return """
-<div class="kh-studio-bar no-print" id="zoomBar">
-  <span class="kh-studio-badge">📄 معاينة الوثيقة الرسمية (A4 — صفحة 1/1)</span>
-  <span class="kh-studio-actions">
-    <button type="button" class="z-btn" data-z="fit">ملاءمة الورقة</button>
-    <button type="button" class="z-btn" data-z="1">100%</button>
-    <button type="button" class="z-btn" data-z="+">تكبير +</button>
-    <button type="button" class="z-btn" data-z="-">تصغير -</button>
-  </span>
-</div>
-"""
+    return _kps.studio_bar_html()
 
 
 def _zoom_script() -> str:
-    return """
-<script>
-(function(){
-  var KEY='khafar_preview_zoom';
-  var sheet=document.getElementById('a4Sheet');
-  var scroller=document.getElementById('previewScroll');
-  var pctEl=document.getElementById('zoomPct');
-  if(!sheet||!scroller) return;
-  var sizer=document.getElementById('previewSizer');
-  if(!sizer){
-    sizer=document.createElement('div');
-    sizer.id='previewSizer';
-    sizer.style.cssText='margin:0 auto;position:relative;overflow:visible;width:100%;max-width:794px;';
-    scroller.insertBefore(sizer, sheet);
-    sizer.appendChild(sheet);
-  }
-  var zoom=1;
-  function clamp(v){ return Math.max(0.35, Math.min(2.2, Math.round(v*100)/100)); }
-  function apply(){
-    sheet.style.zoom='1';
-    sheet.style.setProperty('transform-origin','top center','important');
-    sheet.style.setProperty('transform','scale('+zoom+')','important');
-    sheet.style.setProperty('width','794px','important');
-    sheet.style.setProperty('max-width','794px','important');
-    sheet.style.setProperty('margin','0 auto','important');
-    var paperH=Math.max(sheet.scrollHeight||0, sheet.offsetHeight||0, 1045);
-    sizer.style.width=Math.ceil(794*zoom)+'px';
-    sizer.style.height=Math.ceil(paperH*zoom)+'px';
-    scroller.style.display='flex';
-    scroller.style.justifyContent='center';
-    scroller.style.alignItems='flex-start';
-    scroller.style.overflowX='hidden';
-    scroller.style.overflowY='auto';
-    scroller.scrollTop=0;
-    if(pctEl) pctEl.textContent=Math.round(zoom*100)+'%';
-    try{ localStorage.setItem(KEY, String(zoom)); }catch(e){}
-  }
-  function fit(){
-    sheet.style.zoom='1';
-    sheet.style.transform='none';
-    var avail=(scroller.clientWidth||scroller.parentElement.clientWidth||794)-32;
-    var base=794;
-    zoom=clamp(Math.min(1, avail/Math.max(base,1)));
-    apply();
-  }
-  document.querySelectorAll('#zoomBar [data-z]').forEach(function(btn){
-    btn.addEventListener('click', function(){
-      var v=btn.getAttribute('data-z');
-      if(v==='+') zoom=clamp(zoom+0.15);
-      else if(v==='-') zoom=clamp(zoom-0.15);
-      else if(v==='fit'){ fit(); return; }
-      else zoom=clamp(parseFloat(v)||1);
-      apply();
-    });
-  });
-  function bootFit(){ try{ fit(); }catch(e){} }
-  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', bootFit);
-  else bootFit();
-  window.addEventListener('load', function(){ bootFit(); setTimeout(bootFit, 120); });
-  if(window.ResizeObserver){
-    try{ new ResizeObserver(function(){ bootFit(); }).observe(scroller); }catch(e){}
-  }
-  window.addEventListener('resize', function(){ bootFit(); });
-})();
-</script>
-"""
+    return _kps.studio_js()
 
 
 def _logo_img(logo_b64: str, h: int = 48) -> str:
@@ -980,14 +906,8 @@ def _print_shell(title: str, body: str, logo_b64: str) -> str:
 *,*::before,*::after{{box-sizing:border-box;font-family:{_FONT_STACK}!important}}
 html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#e2e8f0}}
 .kh-studio{{background:#DDE5DF;border:1px solid #C5D1C8;border-radius:14px;padding:18px;box-sizing:border-box}}
-.kh-studio-bar{{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 12px 0;direction:rtl}}
-.kh-studio-badge{{color:#064E3B;font-weight:800;font-size:14px}}
-.kh-studio-actions{{display:flex;gap:6px;flex-wrap:wrap}}
+{_kps.studio_css()}
 .zoom-bar{{display:none}}
-.z-btn{{background:#112924;color:#fff;border:1px solid #d4a853;border-radius:8px;padding:6px 10px;font-weight:800;cursor:pointer;font-size:12.5px}}
-.z-pct{{background:#fff;color:#000;border-radius:8px;padding:6px 10px;font-weight:900;min-width:58px;text-align:center}}
-.preview-scroll{{width:100%;max-width:100%;height:780px;max-height:780px;display:flex!important;justify-content:center!important;align-items:flex-start!important;overflow-x:hidden!important;overflow-y:auto!important;margin:0 auto;box-sizing:border-box;padding:16px!important}}
-#previewSizer{{margin:0 auto;position:relative;overflow:visible;transform-origin:top center!important}}
 table td,table th,.a4 td,.a4 th{{white-space:normal!important;word-break:normal!important;overflow-wrap:break-word!important;overflow:visible!important}}
 /* ورقة التكميل (حوادث/مخالفات/شهري): ترتيب من الأعلى دون فجوة تحت الترويسة */
 .a4,.a4.takmeel-sheet,#a4Sheet.takmeel-sheet{{
@@ -1027,8 +947,8 @@ tbody td,td{{height:34px!important;max-height:34px!important;min-height:34px!imp
 @media print{{
   @page{{size:A4 portrait;margin:5mm}}
   html,body{{margin:0!important;padding:0!important;width:100%!important;height:auto!important;min-height:0!important;background:#fff!important;overflow:visible!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}}
-  .no-print,.zoom-bar,.kh-studio-bar{{display:none!important}}
-  .preview-scroll{{display:block!important;overflow:visible!important;height:auto!important;min-height:0!important;max-height:none!important;width:100%!important;margin:0!important;padding:0!important}}
+  .no-print,.zoom-bar,.kh-studio-bar,#kh-preview-viewport,.kh-preview-viewport{{display:none!important}}
+  #kh-preview-sizer,#kh-preview-paper{{display:block!important;position:static!important;transform:none!important;width:100%!important;height:auto!important;overflow:visible!important;box-shadow:none!important}}
   .a4,.a4.takmeel-sheet,#a4Sheet.takmeel-sheet{{
     display:flex!important;flex-direction:column!important;justify-content:flex-start!important;
     width:100%!important;max-width:100%!important;min-width:0!important;
@@ -1058,8 +978,7 @@ tbody td,td{{height:34px!important;max-height:34px!important;min-height:34px!imp
 }}
 </style></head><body>
 <div class="kh-studio">
-{_zoom_controls_html()}
-<div class="preview-scroll" id="previewScroll"><div class="a4 takmeel-sheet has-photos" id="a4Sheet">{body}</div></div>
+{_kps.wrap_preview_html(f'<div class="a4 takmeel-sheet has-photos" id="a4Sheet">{body}</div>', include_bar=True)}
 </div>
 {_zoom_script()}
 </body></html>"""
@@ -1336,14 +1255,8 @@ def build_daily_incidents_a4(payload: dict, logo_b64: str) -> str:
 *,*::before,*::after{{box-sizing:border-box;font-family:{_FONT_STACK}!important}}
 html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#e2e8f0}}
 .kh-studio{{background:#DDE5DF;border:1px solid #C5D1C8;border-radius:14px;padding:18px;box-sizing:border-box}}
-.kh-studio-bar{{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 12px 0;direction:rtl}}
-.kh-studio-badge{{color:#064E3B;font-weight:800;font-size:14px}}
-.kh-studio-actions{{display:flex;gap:6px;flex-wrap:wrap}}
+{_kps.studio_css()}
 .zoom-bar{{display:none}}
-.z-btn{{background:#112924;color:#fff;border:1px solid #d4a853;border-radius:8px;padding:6px 10px;font-weight:800;cursor:pointer;font-size:12.5px}}
-.z-pct{{background:#fff;color:#000;border-radius:8px;padding:6px 10px;font-weight:900;min-width:58px;text-align:center}}
-.preview-scroll{{width:100%;max-width:100%;height:780px;max-height:780px;display:flex!important;justify-content:center!important;align-items:flex-start!important;overflow-x:hidden!important;overflow-y:auto!important;margin:0 auto;box-sizing:border-box;padding:16px!important}}
-#previewSizer{{margin:0 auto;position:relative;overflow:visible;transform-origin:top center!important}}
 table td,table th,.a4 td,.a4 th{{white-space:normal!important;word-break:normal!important;overflow-wrap:break-word!important;overflow:visible!important}}
 /* إطار الوقوعات: يتمدد مع المحتوى ولا يُغلق في منتصف الجداول */
 .a4,.a4.takmeel-waqoat,#a4Sheet.takmeel-waqoat{{
@@ -1404,9 +1317,9 @@ td.sep-row,.sep-row{{
 @media print{{
   @page{{size:A4 portrait;margin:5mm}}
   html,body{{margin:0!important;padding:0!important;width:100%!important;height:auto!important;min-height:0!important;background:#fff!important;overflow:visible!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}}
-  .no-print,.zoom-bar,.kh-studio-bar{{display:none!important}}
+  .no-print,.zoom-bar,.kh-studio-bar,#kh-preview-viewport,.kh-preview-viewport{{display:none!important}}
   .kh-studio{{background:#fff!important;border:none!important;padding:0!important;border-radius:0!important}}
-  .preview-scroll{{display:block!important;overflow:visible!important;height:auto!important;min-height:0!important;max-height:none!important;width:100%!important;margin:0!important;padding:0!important}}
+  #kh-preview-sizer,#kh-preview-paper{{display:block!important;position:static!important;transform:none!important;width:100%!important;height:auto!important;overflow:visible!important;box-shadow:none!important}}
   .a4,.a4.takmeel-waqoat,#a4Sheet.takmeel-waqoat{{
     display:block!important;width:100%!important;max-width:100%!important;min-width:0!important;
     height:auto!important;min-height:277mm!important;max-height:none!important;overflow:visible!important;
@@ -1446,8 +1359,7 @@ td.sep-row,.sep-row{{
 }}
 </style></head><body>
 <div class="kh-studio">
-{_zoom_controls_html()}
-<div class="preview-scroll" id="previewScroll"><div class="a4 takmeel-waqoat has-photos" id="a4Sheet">{body}</div></div>
+{_kps.wrap_preview_html(f'<div class="a4 takmeel-waqoat has-photos" id="a4Sheet">{body}</div>', include_bar=True)}
 </div>
 {_zoom_script()}
 </body></html>"""

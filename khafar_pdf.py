@@ -505,6 +505,8 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
   }
   /* إخفاء إطار المعاينة على الشاشة داخل PDF وحدة الحوادث */
   .kh-studio, .kh-studio-bar, .a4-preview-viewport, #a4PreviewViewport,
+  #kh-preview-viewport, .kh-preview-viewport, #kh-preview-sizer, .kh-preview-sizer,
+  #kh-preview-paper, .kh-preview-paper,
   .a4-page-frame, #a4PageFrame, #khafarZoomViewport, #khafarZoomSizer, #khafarZoomCanvas {
     background: #FFFFFF !important;
     border: none !important;
@@ -515,6 +517,8 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
     height: auto !important;
     max-height: none !important;
     overflow: visible !important;
+    transform: none !important;
+    position: static !important;
   }
   /* وحدة الحوادث فقط: إطار مزدوج وارتفاع A4 كامل */
   #a4Sheet,
