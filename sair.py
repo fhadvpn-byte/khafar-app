@@ -1823,7 +1823,7 @@ def apply_sair_archive_recall(rec: dict) -> None:
     st.session_state.active_category_tab = "🛣️ السير"
     st.session_state.field_forms_gate = "السير"
     _sair_tool_keys = {
-        "takmeel_v", "orig_sair", "wrong_v", "seizure",
+        "daily52", "takmeel_v", "orig_sair", "wrong_v", "seizure",
         "checkpoint", "fleeing", "refusal", "hazard",
     }
     _rec_fid = str(rec.get("form_id") or "").strip()

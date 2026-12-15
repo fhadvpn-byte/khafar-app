@@ -11664,7 +11664,7 @@ if DEVICE_HASH and not _wipe_shift and not device_shift_exists(DEVICE_HASH):
         save_device_shift(DEVICE_HASH, _cookie_shift)
 consume_live_gps_query(DEVICE_HASH)
 
-# ربط نماذج التكميل (5) بأرشيف records الموحّد (UPSERT بنفس الرقم المرجعي)
+# ربط نماذج التكميل الأربعة بأرشيف records الموحّد (UPSERT بنفس الرقم المرجعي)
 def _takmeel_archive_bridge(rec: dict) -> bool:
     if not DEVICE_HASH:
         return False
@@ -11717,13 +11717,13 @@ CATEGORY_TAB_MAP = {
     _DECL_TAB_LABEL: "إقرار",
     "🚓 المحاضر النظامية (5)": "محضر",
     "🚑 الطبية والجنائية (3)": "إحالة طبية",
-    "📊 التكميل (5)": "تكميل",
+    "📊 التكميل (4)": "تكميل",
     "🛣️ السير": "السير",
 }
 CATEGORY_TAB_ALIASES = {
     "✍️ الإقرارات الميدانية (6)": _DECL_TAB_LABEL,
     "✍️ الإقرارات الميدانية (8)": _DECL_TAB_LABEL,
-    "📊 التكميل (4)": "📊 التكميل (5)",
+    "📊 التكميل (5)": "📊 التكميل (4)",
 }
 
 if "nav_tab" not in st.session_state:
