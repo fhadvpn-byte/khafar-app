@@ -1128,10 +1128,9 @@ def build_daily_incidents_a4(payload: dict, logo_b64: str) -> str:
     day_name = d.get("weekday_ar") or "...."
     g_date = d.get("g_display") or "YYYY/MM/DD"
     h_date = d.get("h_display") or "YYYY/MM/DD"
-    title = (
-        f"الوقوعات اليومية لقسم مرور محافظة العارضة ليوم ({day_name}) "
-        f"الموافق {g_date} م - {h_date} هـ"
-    )
+    title_main = "الوقوعات اليومية لقسم مرور محافظة العارضة"
+    title_sub = f"ليوم ({day_name}) الموافق {g_date} م — {h_date} هـ"
+    title = f"{title_main} {title_sub}"
     p = payload
     c = p.get("causes") or {}
     age_drv, age_drv_sum = _waqoat_age_vals(p.get("age_drv") or {})
@@ -1160,8 +1159,8 @@ def build_daily_incidents_a4(payload: dict, logo_b64: str) -> str:
     )
     prepared = html.escape(str(p.get("prepared_by") or ".........."))
     phone = html.escape(str(p.get("phone") or "................."))
-    logo_r = _logo_img(logo_b64, 40)
-    logo_l = _logo_img(logo_b64, 40)
+    logo_r = _logo_img(logo_b64, 36)
+    logo_l = _logo_img(logo_b64, 36)
 
     body = f"""
 <table class="waqoat-grid">
@@ -1177,14 +1176,15 @@ def build_daily_incidents_a4(payload: dict, logo_b64: str) -> str:
     <col style="width:9.5%">
     <col style="width:9.5%">
   </colgroup>
-  <tr>
-    <td colspan="10" style="height:48px;padding:4px 14px;background:#fff;">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;direction:rtl;">
-        <div style="flex:0 0 auto;">{logo_r}</div>
-        <div style="flex:1 1 auto;text-align:center;font-weight:800;font-size:14.5px;line-height:1.3;color:#000000;">
-          {html.escape(title)}
+  <tr class="waqoat-hdr-row">
+    <td colspan="10" class="waqoat-hdr-cell">
+      <div class="waqoat-hdr">
+        <div class="waqoat-hdr-logo">{logo_r}</div>
+        <div class="waqoat-hdr-text">
+          <div class="waqoat-hdr-main">{html.escape(title_main)}</div>
+          <div class="waqoat-hdr-sub">{html.escape(title_sub)}</div>
         </div>
-        <div style="flex:0 0 auto;">{logo_l}</div>
+        <div class="waqoat-hdr-logo">{logo_l}</div>
       </div>
     </td>
   </tr>
@@ -1328,10 +1328,10 @@ def build_daily_incidents_a4(payload: dict, logo_b64: str) -> str:
   </tr>
   {_waqoat_person_rows(p.get("dead") or [], 5)}
 </table>
-<div class="waqoat-note txt-red">ملاحظة / جهة التغطية ( المرور - امن الطرق - الشرطة - الدوريات او جهات أخرى )</div>
+<div class="waqoat-note txt-red">ملاحظة / جهة التغطية ( المرور - أمن الطرق - الشرطة - الدوريات أو جهات أخرى )</div>
 <div class="waqoat-foot">
-  <span>معد البيان/ {prepared}</span>
-  <span>رقم الجوال ( {phone} )</span>
+  <span class="waqoat-foot-right">معد البيان / {prepared}</span>
+  <span class="waqoat-foot-left">رقم الجوال ( {phone} )</span>
 </div>
 """
     html_doc = f"""<!DOCTYPE html>
@@ -1354,80 +1354,113 @@ html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#e2e8f0}
 .z-pct{{background:#fff;color:#000;border-radius:8px;padding:6px 10px;font-weight:900;min-width:58px;text-align:center}}
 .preview-scroll{{width:100%;max-width:100%;height:780px;max-height:780px;overflow-x:hidden;overflow-y:auto;margin:0 auto;box-sizing:border-box;padding:0}}
 table td,table th,.a4 td,.a4 th{{white-space:normal!important;word-break:normal!important;overflow-wrap:break-word!important;overflow:visible!important}}
-.a4{{width:100%;max-width:794px;margin:0 auto;background:#fff;color:#000000!important;border:1px solid #000;padding:5mm 6mm;direction:rtl;box-sizing:border-box;overflow:visible;box-shadow:0 10px 30px rgba(6,78,59,0.12)}}
+/* إطار الوقوعات: يتمدد مع المحتوى ولا يُغلق في منتصف الجداول */
+.a4,.a4.takmeel-waqoat,#a4Sheet.takmeel-waqoat{{
+  width:100%!important;max-width:794px;margin:0 auto;background:#FFFFFF!important;color:#000000!important;
+  height:auto!important;min-height:277mm!important;max-height:none!important;overflow:visible!important;
+  padding:7px 9px 9px 9px!important;direction:rtl;box-sizing:border-box!important;
+  border:2px solid #065F46!important;outline:1px solid #A7F3D0!important;outline-offset:-5px!important;
+  border-radius:0!important;box-shadow:0 10px 30px rgba(6,78,59,0.12);display:block!important;
+}}
 .a4,.a4 *{{color:#000000!important;opacity:1!important}}
 .a4 .txt-red{{color:#c00000!important}}
+.waqoat-hdr-cell{{height:auto!important;min-height:0!important;padding:3px 8px!important;background:#fff!important;border:1.2px solid #065F46!important}}
+.waqoat-hdr{{display:flex;align-items:center;justify-content:space-between;gap:8px;direction:rtl;width:100%}}
+.waqoat-hdr-logo{{flex:0 0 auto}}
+.waqoat-hdr-text{{flex:1 1 auto;text-align:center;color:#000!important}}
+.waqoat-hdr-main{{font-weight:900;font-size:14.5px;line-height:1.25;white-space:nowrap}}
+.waqoat-hdr-sub{{font-weight:700;font-size:12.5px;line-height:1.3;margin-top:2px;white-space:nowrap}}
 table.waqoat-grid{{
-  width:100%;max-width:100%;border-collapse:collapse;table-layout:fixed;direction:rtl;
-  border:1.4px solid #000000!important;font-family:{_FONT_STACK}!important;box-sizing:border-box;
+  width:100%!important;max-width:100%!important;border-collapse:collapse;table-layout:fixed;direction:rtl;
+  border:1.2px solid #065F46!important;font-family:{_FONT_STACK}!important;box-sizing:border-box;
+  margin:0 0 3px 0!important;
 }}
 table.waqoat-grid th,table.waqoat-grid td{{
-  border:1.4px solid #000000!important;padding:3px 4px!important;text-align:center;vertical-align:middle;
-  font-size:13px!important;line-height:1.35!important;color:#000000!important;font-weight:600!important;
-  overflow:visible!important;font-family:inherit!important;
+  border:1.2px solid #065F46!important;padding:2.5px 4px!important;text-align:center!important;vertical-align:middle!important;
+  font-size:12.5px!important;line-height:1.28!important;color:#000000!important;font-weight:600!important;
+  overflow:visible!important;font-family:inherit!important;height:auto!important;
 }}
-table.waqoat-grid th,.waqoat-grid .bg-green,.waqoat-grid .bg-blue,.waqoat-grid .bg-peach{{font-weight:700!important;font-size:12.5px!important}}
+table.waqoat-grid th,.waqoat-grid .bg-green,.waqoat-grid .bg-blue,.waqoat-grid .bg-peach{{font-weight:800!important;font-size:12px!important}}
 table.waqoat-grid tr.person-row td{{
-  padding:3px 4px!important;line-height:1.35!important;font-size:13px!important;font-weight:600!important;
+  padding:2.5px 4px!important;line-height:1.25!important;font-size:12.5px!important;font-weight:600!important;
+  height:18px!important;min-height:18px!important;vertical-align:middle!important;text-align:center!important;
 }}
-.bg-green{{background-color:#d9ead3!important;font-weight:700!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-.bg-blue{{background-color:#dce6f1!important;font-weight:700!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
-.bg-peach{{background-color:#fbe4d5!important;font-weight:700!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+.bg-green{{background-color:#d9ead3!important;font-weight:800!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+.bg-blue{{background-color:#dce6f1!important;font-weight:800!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+.bg-peach{{background-color:#fbe4d5!important;font-weight:800!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 .bg-white{{background-color:#ffffff!important;font-weight:700!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 .txt-red{{color:#c00000!important;font-weight:700}}
 td.sep-row,.sep-row{{
-  height:6px!important;min-height:6px!important;max-height:6px!important;
-  line-height:6px!important;padding:0!important;font-size:0!important;
-  background:#ffffff!important;border-left:1.4px solid #000;border-right:1.4px solid #000;
+  height:4px!important;min-height:4px!important;max-height:4px!important;
+  line-height:4px!important;padding:0!important;font-size:0!important;
+  background:#ffffff!important;border-left:1.2px solid #065F46;border-right:1.2px solid #065F46;
   overflow:hidden!important;
 }}
 .logo-img{{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}}
-.waqoat-note{{text-align:center;margin-top:4px;font-size:13.5px;font-weight:500}}
-.waqoat-foot{{display:flex;justify-content:space-between;margin-top:4px;font-size:13px;font-weight:600;direction:rtl;width:100%;max-width:100%;box-sizing:border-box}}
+.waqoat-note{{
+  text-align:center;margin:4px 0 3px 0;font-size:12.5px;font-weight:700;line-height:1.35;
+  padding:3px 6px;box-sizing:border-box;
+}}
+.waqoat-foot{{
+  display:flex;justify-content:space-between;align-items:center;gap:10px;direction:rtl;
+  margin:0;font-size:13px;font-weight:700;width:100%;max-width:100%;box-sizing:border-box;
+  padding:6px 12px;border:1.2px solid #065F46;border-radius:4px;background:#F0FDF4;
+}}
+.waqoat-foot-right,.waqoat-foot-left{{white-space:nowrap}}
 .legal-addr{{direction:rtl;text-align:center!important;text-align-last:center!important;line-height:1.35;word-spacing:normal;font-size:13.5px;font-weight:500}}
 .legal-salam{{direction:rtl;text-align:right!important;text-align-last:right!important;line-height:1.35;word-spacing:normal;font-size:13.5px;font-weight:500}}
 .legal-letter-body,.legal-prose{{direction:rtl;text-align:justify!important;text-justify:inter-word;text-align-last:right!important;line-height:1.75;word-spacing:normal;overflow-wrap:break-word;white-space:normal;font-size:13.5px!important;font-weight:500!important}}
 @media print{{
   @page{{size:A4 portrait;margin:5mm}}
   html,body{{margin:0!important;padding:0!important;width:100%!important;height:auto!important;min-height:0!important;background:#fff!important;overflow:visible!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}}
-  .toolbar,.no-print,.zoom-bar{{display:none!important}}
+  .toolbar,.no-print,.zoom-bar,.kh-studio-bar{{display:none!important}}
+  .kh-studio{{background:#fff!important;border:none!important;padding:0!important;border-radius:0!important}}
   .preview-scroll{{display:block!important;overflow:visible!important;height:auto!important;min-height:0!important;max-height:none!important;width:100%!important;margin:0!important;padding:0!important}}
-  .legal-addr{{text-align:center!important;text-align-last:center!important;word-spacing:normal!important;font-size:13.5px!important;font-weight:500!important}}
-  .legal-salam{{text-align:right!important;text-align-last:right!important;word-spacing:normal!important;font-size:13.5px!important;font-weight:500!important}}
-  .legal-letter-body,.legal-prose{{text-align:justify!important;text-align-last:right!important;line-height:1.75!important;word-spacing:normal!important;overflow-wrap:break-word!important;font-size:13.5px!important;font-weight:500!important}}
-  .a4{{display:block!important;width:100%!important;max-width:100%!important;min-width:0!important;height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;margin:0!important;border:none!important;padding:5mm 6mm!important;box-shadow:none!important;transform:none!important;box-sizing:border-box!important;page-break-inside:avoid!important;page-break-after:avoid!important;break-inside:avoid!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}}
-  table.waqoat-grid,.waqoat-foot{{page-break-inside:avoid!important;break-inside:avoid!important;border:1.4px solid #000000!important;width:100%!important;max-width:100%!important}}
-  table.waqoat-grid th,table.waqoat-grid td{{
-    font-size:13px!important;font-weight:600!important;padding:3px 4px!important;line-height:1.35!important;
-    border:1.4px solid #000000!important;overflow:visible!important;
+  .a4,.a4.takmeel-waqoat,#a4Sheet.takmeel-waqoat{{
+    display:block!important;width:100%!important;max-width:100%!important;min-width:0!important;
+    height:auto!important;min-height:277mm!important;max-height:none!important;overflow:visible!important;
+    margin:0!important;padding:7px 9px 9px 9px!important;box-shadow:none!important;transform:none!important;
+    box-sizing:border-box!important;page-break-inside:avoid!important;page-break-after:avoid!important;break-inside:avoid!important;
+    border:2px solid #065F46!important;outline:1px solid #A7F3D0!important;outline-offset:-5px!important;
+    background:#FFFFFF!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important;
   }}
-  table.waqoat-grid th{{font-size:12.5px!important;font-weight:700!important;background:#d9ead3!important}}
+  table.waqoat-grid,.waqoat-foot{{page-break-inside:avoid!important;break-inside:avoid!important;width:100%!important;max-width:100%!important}}
+  table.waqoat-grid{{border:1.2px solid #065F46!important;margin:0 0 3px 0!important}}
+  table.waqoat-grid th,table.waqoat-grid td{{
+    font-size:12.5px!important;font-weight:600!important;padding:2.5px 4px!important;line-height:1.28!important;
+    border:1.2px solid #065F46!important;overflow:visible!important;text-align:center!important;vertical-align:middle!important;
+  }}
+  table.waqoat-grid th{{font-size:12px!important;font-weight:800!important;background:#d9ead3!important}}
   table.waqoat-grid tr.bg-blue th,table.waqoat-grid th.bg-blue{{background:#dce6f1!important}}
   table.waqoat-grid tr.bg-peach th,table.waqoat-grid th.bg-peach{{background:#fbe4d5!important}}
   table.waqoat-grid tr.bg-white th,table.waqoat-grid th.bg-white{{background:#ffffff!important}}
   table.waqoat-grid th.txt-red{{color:#c00000!important}}
   table.waqoat-grid tr.person-row td{{
-    padding:3px 4px!important;line-height:1.35!important;font-size:13px!important;font-weight:600!important;
+    padding:2.5px 4px!important;line-height:1.25!important;font-size:12.5px!important;font-weight:600!important;
+    height:18px!important;min-height:18px!important;
   }}
   td.sep-row,.sep-row{{
-    height:6px!important;min-height:6px!important;max-height:6px!important;
-    line-height:6px!important;padding:0!important;font-size:0!important;
+    height:4px!important;min-height:4px!important;max-height:4px!important;
+    line-height:4px!important;padding:0!important;font-size:0!important;
   }}
   .bg-green{{background:#d9ead3!important}}
   .bg-blue{{background:#dce6f1!important}}
   .bg-peach{{background:#fbe4d5!important}}
   .txt-red,.waqoat-note{{color:#c00000!important}}
-  .waqoat-note{{font-size:13.5px!important;font-weight:500!important}}
+  .waqoat-note{{font-size:12.5px!important;font-weight:700!important}}
+  .waqoat-foot{{padding:6px 12px!important;border:1.2px solid #065F46!important;background:#F0FDF4!important}}
+  .waqoat-hdr-main{{white-space:nowrap!important}}
+  .waqoat-hdr-sub{{white-space:nowrap!important}}
   .logo-img{{display:inline-block!important;visibility:visible!important}}
 }}
 </style></head><body>
 <div class="kh-studio">
 {_zoom_controls_html()}
-<div class="preview-scroll" id="previewScroll"><div class="a4" id="a4Sheet">{body}</div></div>
+<div class="preview-scroll" id="previewScroll"><div class="a4 takmeel-waqoat has-photos" id="a4Sheet">{body}</div></div>
 </div>
 {_zoom_script()}
 </body></html>"""
-    return _force_open_empty_cells(html_doc, box_h=21)
+    return _force_open_empty_cells(html_doc, box_h=18)
 
 
 def build_accidents_a4(rows: list[dict], dates: dict, prepared_by: str, phone: str, logo_b64: str) -> str:
