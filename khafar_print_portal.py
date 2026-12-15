@@ -152,7 +152,7 @@ KHAFAR_PRINT_PORTAL_JS = r"""
     var root = pickPrintRoot();
     var clone = root.cloneNode(true);
     try {
-      clone.querySelectorAll(".no-print, .toolbar, .zoom-bar, #zoomBar, script").forEach(function(n){ n.remove(); });
+      clone.querySelectorAll(".no-print, .toolbar, .zoom-bar, #zoomBar, " + "scr" + "ipt").forEach(function(n){ n.remove(); });
     } catch (eC) {}
     // مزامنة مصادر الصور الحية
     try {
@@ -251,9 +251,9 @@ KHAFAR_PRINT_PORTAL_JS = r"""
     return "<!DOCTYPE html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\">"
       + "<meta name=\"viewport\" content=\"width=794\">"
       + styles
-      + "</head><body style=\"margin:0;background:#fff;color:#111;\">"
+      + "<" + "/head><body style=\"margin:0;background:#fff;color:#111;\">"
       + buildPortalInnerHtml()
-      + "</body></html>";
+      + "<" + "/body><" + "/html>";
   }
 
   function khafarPortalPrint(ev){
@@ -323,6 +323,8 @@ def print_portal_script_tag() -> str:
 
     css_json = json.dumps(KHAFAR_PRINT_PORTAL_CSS)
     js = KHAFAR_PRINT_PORTAL_JS.replace("__KHAFAR_PORTAL_CSS_JSON__", css_json)
+    # أي </script> داخل نص JS يغلق الوسم مبكراً فيُطبع الكود كنص
+    js = js.replace("</script>", "<\\/script>")
     return f"<script>\n{js}\n</script>"
 
 

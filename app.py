@@ -321,7 +321,7 @@ def build_attachment_section_html(att_items: list | None, *, show: bool = True) 
         return "", 0
     block = (
         '<div class="attachment-section report-attachments page-keep">'
-        '<div class="attachment-title">📎 المرفقات المصورة المعتمدة في التقرير</div>'
+        '<div class="attachment-title">● المرفقات المصورة المعتمدة في التقرير</div>'
         '<div class="attachments-box attachment-grid" '
         'style="width:100%;text-align:center;padding:4px 0;'
         'page-break-inside:avoid;break-inside:avoid;">'
@@ -7438,6 +7438,13 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
                 </table>
             """
         else:
+            officer_print_name = str(rec.get("officer_full") or "").strip()
+            if form_id_now == "decl_handover" and officer_print_name in {"", "-", "—", "غير محدد", "مستلم الخفر المناوب"}:
+                officer_print_name = ""
+            officer_name_html = (
+                f'<div class="sig-person">{html.escape(officer_print_name)}</div>'
+                if officer_print_name else ""
+            )
             sig_table_html = f"""
                 <table class="sig-tbl">
                     <thead>
@@ -7455,7 +7462,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
                                 {citizen_box_inner}
                             </td>
                             <td style="width:{col_width};">
-                                <div class="sig-person">{html.escape(str(rec['officer_full']))}</div>
+                                {officer_name_html}
                                 {officer_box_inner}
                             </td>
                             <td style="width:{col_width};">
