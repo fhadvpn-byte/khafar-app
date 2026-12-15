@@ -14,7 +14,6 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 import khafar_box_fix
-from khafar_print_portal import inject_print_portal
 
 TAKMEEL_DB = Path(__file__).resolve().parent / "takmeel_records.db"
 # يُحقن من app.py لربط لقطات التكميل بأرشيف records الموحّد
@@ -1012,8 +1011,6 @@ def _print_shell(title: str, body: str, logo_b64: str) -> str:
 {_FONT_IMPORT}
 *,*::before,*::after{{box-sizing:border-box;font-family:{_FONT_STACK}!important}}
 html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#e2e8f0}}
-.toolbar{{max-width:100%;width:100%;margin:0 auto 8px;text-align:center;box-sizing:border-box}}
-.print-btn{{background:linear-gradient(135deg,#d4a853,#a37a2c);color:#fff;border:none;padding:8px 20px;border-radius:8px;font-weight:800;cursor:pointer;font-size:14px}}
 .kh-studio{{background:#DDE5DF;border:1px solid #C5D1C8;border-radius:14px;padding:18px;box-sizing:border-box}}
 .kh-studio-bar{{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 12px 0;direction:rtl}}
 .kh-studio-badge{{color:#064E3B;font-weight:800;font-size:14px}}
@@ -1046,7 +1043,7 @@ td{{height:32px!important;min-height:32px!important;font-size:13px!important;fon
 @media print{{
   @page{{size:A4 portrait;margin:5mm}}
   html,body{{margin:0!important;padding:0!important;width:100%!important;height:auto!important;min-height:0!important;background:#fff!important;overflow:visible!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}}
-  .toolbar,.no-print,.zoom-bar{{display:none!important}}
+  .no-print,.zoom-bar,.kh-studio-bar{{display:none!important}}
   .preview-scroll{{display:block!important;overflow:visible!important;height:auto!important;min-height:0!important;max-height:none!important;width:100%!important;margin:0!important;padding:0!important}}
   .a4{{display:block!important;width:100%!important;max-width:100%!important;min-width:0!important;height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important;margin:0!important;border:none!important;padding:5mm 6mm!important;box-shadow:none!important;transform:none!important;box-sizing:border-box!important;page-break-inside:avoid!important;page-break-after:avoid!important;break-inside:avoid!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}}
   .a4-monthly{{padding:2.5mm 3.5mm!important}}
@@ -1343,8 +1340,6 @@ def build_daily_incidents_a4(payload: dict, logo_b64: str) -> str:
 {_FONT_IMPORT}
 *,*::before,*::after{{box-sizing:border-box;font-family:{_FONT_STACK}!important}}
 html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#e2e8f0}}
-.toolbar{{max-width:100%;width:100%;margin:0 auto 8px;text-align:center;box-sizing:border-box}}
-.print-btn{{background:linear-gradient(135deg,#d4a853,#a37a2c);color:#fff;border:none;padding:8px 20px;border-radius:8px;font-weight:800;cursor:pointer;font-size:14px}}
 .kh-studio{{background:#DDE5DF;border:1px solid #C5D1C8;border-radius:14px;padding:18px;box-sizing:border-box}}
 .kh-studio-bar{{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 0 12px 0;direction:rtl}}
 .kh-studio-badge{{color:#064E3B;font-weight:800;font-size:14px}}
@@ -1413,7 +1408,7 @@ td.sep-row,.sep-row{{
 @media print{{
   @page{{size:A4 portrait;margin:5mm}}
   html,body{{margin:0!important;padding:0!important;width:100%!important;height:auto!important;min-height:0!important;background:#fff!important;overflow:visible!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}}
-  .toolbar,.no-print,.zoom-bar,.kh-studio-bar{{display:none!important}}
+  .no-print,.zoom-bar,.kh-studio-bar{{display:none!important}}
   .kh-studio{{background:#fff!important;border:none!important;padding:0!important;border-radius:0!important}}
   .preview-scroll{{display:block!important;overflow:visible!important;height:auto!important;min-height:0!important;max-height:none!important;width:100%!important;margin:0!important;padding:0!important}}
   .a4,.a4.takmeel-waqoat,#a4Sheet.takmeel-waqoat{{
