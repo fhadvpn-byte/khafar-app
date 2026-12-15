@@ -6897,6 +6897,18 @@ def _settlement_elastic_css(level: str, n_parties: int, has_photos: bool) -> str
         sheet_pad_top, sheet_pad_side, sheet_pad_bot = "7mm", "8mm", "7mm"
     photo_h = "92px" if (has_photos and n >= 4) else ("100px" if has_photos else "118px")
     party_name_fs = "11px" if level != "c" else "10.5px"
+    # عرض أولي أوسع لـ 4–5 أطراف حتى تُفرد الجداول أفقياً قبل قص PDF (200×287mm)
+    wide_w = "285mm" if n == 4 else ("310mm" if n >= 5 else "")
+    wide_css = ""
+    if wide_w:
+        wide_css = f"""
+    #a4Sheet.settlement-elastic.settlement-parties-{n},
+    .a4-sheet.settlement-elastic.settlement-parties-{n} {{
+      width: {wide_w} !important;
+      max-width: none !important;
+      min-width: {wide_w} !important;
+    }}
+"""
     return f"""
     /* ===== إقرار الصلح والتنازل فقط: Smart Elastic Density ===== */
     #a4Sheet.settlement-elastic,
@@ -6904,6 +6916,7 @@ def _settlement_elastic_css(level: str, n_parties: int, has_photos: bool) -> str
       min-height: 280mm !important;
       height: auto !important;
       max-height: none !important;
+      max-width: none !important;
       overflow: visible !important;
       display: flex !important;
       flex-direction: column !important;
@@ -6917,9 +6930,18 @@ def _settlement_elastic_css(level: str, n_parties: int, has_photos: bool) -> str
     .a4-sheet.settlement-elastic.no-photos {{
       min-height: 280mm !important;
       max-height: none !important;
+      max-width: none !important;
       height: auto !important;
       overflow: visible !important;
     }}
+    #a4Sheet.settlement-elastic table.data-tbl,
+    #a4Sheet.settlement-elastic .a4-page-frame,
+    #a4Sheet.settlement-elastic .legal-box,
+    #a4Sheet.settlement-elastic .sig-footer {{
+      max-width: none !important;
+      width: 100% !important;
+    }}
+{wide_css}
     #a4Sheet.settlement-elastic .a4-top-cell {{
       padding: {sheet_pad_top} {sheet_pad_side} 0 {sheet_pad_side} !important;
     }}
@@ -7862,7 +7884,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         _n_parties = _count_parties(fields_map)
         _has_photos = image_count > 0
         _elastic = _settlement_elastic_level(_n_parties, _has_photos)
-        sheet_cls += f" settlement-elastic settlement-elastic-{_elastic}"
+        sheet_cls += f" settlement-elastic settlement-elastic-{_elastic} settlement-parties-{_n_parties}"
         settlement_elastic_css = _settlement_elastic_css(_elastic, _n_parties, _has_photos)
         if (
             settlement_sig_parts

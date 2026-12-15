@@ -25,7 +25,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 _CACHE_KEY = "_khafar_pdf_cache"
-_CACHE_PREFIX = "pdf_v12_"
+_CACHE_PREFIX = "pdf_v14_"
 _CACHE_LIMIT = 15
 
 def _candidate_browsers() -> list[Path]:
@@ -397,18 +397,18 @@ def _cache_put(digest: str, data: bytes) -> None:
 
 _W_A4 = 595.2756
 _H_A4 = 841.8898
+_MARGIN_PT = 14.173  # 5.0mm هامش متطابق يمين ويسار وأعلى وأسفل
 
 
 def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
+    import re
     h = html_content or ""
-    # 1. حذف جميع وسوم <script> وأي كود _khafarPortalPrint متسرب بسبب </script> غير مهرب
     h = re.sub(r'<script\b[^>]*>.*?</script\s*>', '', h, flags=re.IGNORECASE | re.DOTALL)
     while re.search(r'</script\s*>', h, flags=re.IGNORECASE):
         h = re.sub(r'(?:window\._khafar|function\s+bind|_khafarPortalPrint)[\s\S]*?</script\s*>', '', h, flags=re.IGNORECASE)
         h = re.sub(r'</script\s*>', '', h, count=1, flags=re.IGNORECASE)
     h = re.sub(r'window\._khafarPortalPrint[\s\S]*?(?=</body|</html|$)', '', h, flags=re.IGNORECASE)
 
-    # 2. إزالة وسوم الصور الفارغة نهائياً
     h = re.sub(
         r'<img\b[^>]*\bsrc=["\'](?:\s*|None|null|undefined|data:image/[^;"\']+;base64,\s*)["\'][^>]*>',
         '',
@@ -427,11 +427,10 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
         flags=re.IGNORECASE,
     )
 
-    # مهم جداً: بدون !important داخل @page حتى لا يسقطها محرك Edge/Chromium
-    css_and_marker = """
+    injected = """
 <style id="khafar-tall-a4-canvas">
   @page {
-    size: 210mm 1600mm;
+    size: 380mm 2000mm;
     margin: 0mm;
   }
   *, *::before, *::after {
@@ -443,279 +442,84 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
     width: 0 !important;
     height: 0 !important;
   }
-  div[style*="overflow"], div[style*="max-height"], div[style*="75vh"], div[style*="80vh"] {
-    height: auto !important;
-    max-height: none !important;
-    overflow: visible !important;
-  }
-  html, body {
+  html {
     margin: 0 !important;
     padding: 0 !important;
-    width: 210mm !important;
-    max-width: 210mm !important;
+    width: 380mm !important;
+    background: #FFFFFF !important;
+    direction: ltr !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 200mm;
+    max-width: none !important;
     min-height: 0 !important;
     height: auto !important;
-    max-height: none !important;
-    overflow: visible !important;
     background: #FFFFFF !important;
     direction: rtl !important;
     display: block !important;
     position: static !important;
     transform: none !important;
     zoom: 1 !important;
-    font-family: 'Cairo', 'Tajawal', 'Noto Sans Arabic', 'Amiri', 'Arial', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji', sans-serif;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
-  }
-  body {
-    padding: 6mm 6mm 0 6mm !important;
     box-sizing: border-box !important;
+    font-family: 'Cairo', 'Tajawal', 'Noto Sans Arabic', 'Amiri', 'Arial', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji', sans-serif;
   }
-  table {
-    margin-bottom: 4px !important;
-  }
-  body > .a4-sheet,
+  #a4Sheet,
+  .a4-sheet,
   body > .takmeel-sheet,
   body > .takmeel-page,
   body > .a4-page,
   body > .print-page,
   body > .report-page,
   body > .sheet,
-  body > .page,
-  body > .a4,
-  body > .a4-outer-sheet,
-  .a4-sheet,
-  .a4-outer-sheet,
-  .a4 {
+  body > .page {
     width: 100% !important;
-    max-width: 100% !important;
-    min-height: 276mm !important;
+    max-width: none !important;
     height: auto !important;
-    max-height: none !important;
-    margin: 0 auto !important;
+    margin: 0 !important;
     box-shadow: none !important;
     transform: none !important;
     zoom: 1 !important;
     box-sizing: border-box !important;
     page-break-after: avoid !important;
     break-after: avoid !important;
-    display: flex !important;
-    flex-direction: column !important;
-    justify-content: flex-start !important;
-  }
-  /* إخفاء إطار المعاينة على الشاشة داخل PDF وحدة الحوادث */
-  .kh-studio, .kh-studio-bar, .a4-preview-viewport, #a4PreviewViewport,
-  #kh-preview-viewport, .kh-preview-viewport, #kh-preview-sizer, .kh-preview-sizer,
-  #kh-preview-paper, .kh-preview-paper,
-  .a4-page-frame, #a4PageFrame, #khafarZoomViewport, #khafarZoomSizer, #khafarZoomCanvas {
-    background: #FFFFFF !important;
-    border: none !important;
-    outline: none !important;
-    box-shadow: none !important;
-    padding: 0 !important;
-    margin: 0 !important;
-    height: auto !important;
-    max-height: none !important;
-    overflow: visible !important;
-    transform: none !important;
-    position: static !important;
-  }
-  /* وحدة الحوادث فقط: إطار مزدوج وارتفاع A4 كامل */
-  #a4Sheet,
-  .a4-sheet.a4-paper,
-  .a4-sheet.a4-page.print-area {
-    min-height: 281mm !important;
-    height: auto !important;
-    max-height: none !important;
-    display: flex !important;
-    flex-direction: column !important;
-    justify-content: flex-start !important;
-    border: 2px solid #065F46 !important;
-    outline: 1px solid #A7F3D0 !important;
-    outline-offset: -5px !important;
-    border-radius: 0 !important;
-    background: #FFFFFF !important;
-    padding: 0 !important;
-  }
-  /* نماذج التكميل الإحصائية: دائماً من الأعلى بلا space-between */
-  #a4Sheet.takmeel-sheet,
-  #a4Sheet.takmeel-waqoat,
-  .a4.takmeel-sheet,
-  .a4.takmeel-waqoat {
-    justify-content: flex-start !important;
-  }
-  #a4Sheet.takmeel-sheet .hdr,
-  .a4.takmeel-sheet .hdr {
-    margin: 0 0 10px 0 !important;
-    flex: 0 0 auto !important;
-  }
-  #a4Sheet.takmeel-sheet .takmeel-fill-tbl,
-  #a4Sheet.takmeel-sheet .takmeel-main,
-  .a4.takmeel-sheet .takmeel-fill-tbl,
-  .a4.takmeel-sheet .takmeel-main {
-    margin-top: 0 !important;
-    flex: 1 1 auto !important;
-  }
-  #a4Sheet.no-photos .a4-row-mid,
-  #a4Sheet.no-photos .legal-wrap-cell,
-  .a4-sheet.a4-paper.no-photos .a4-row-mid,
-  .a4-sheet.a4-paper.no-photos .legal-wrap-cell {
-    flex: 1 1 auto !important;
-    display: flex !important;
-    flex-direction: column !important;
-  }
-  #a4Sheet .sig-footer,
-  .a4-sheet.a4-paper .sig-footer {
-    display: flex !important;
-    flex-direction: column !important;
-    gap: 10px !important;
-  }
-  #a4Sheet.has-photos .a4-row-bot,
-  #a4Sheet.has-photos .sig-footer,
-  #a4Sheet.has-photos .sig-bottom-cell,
-  .a4-sheet.a4-paper.has-photos .a4-row-bot,
-  .a4-sheet.a4-paper.has-photos .sig-footer,
-  .a4-sheet.a4-paper.has-photos .sig-bottom-cell {
-    margin-top: auto !important;
-    padding-top: 10px !important;
-  }
-  #a4Sheet.has-photos table.sig-tbl td,
-  #a4Sheet.has-photos .sig-cell,
-  .a4-sheet.a4-paper.has-photos table.sig-tbl td,
-  .a4-sheet.a4-paper.has-photos .sig-cell {
-    min-height: 95px !important;
-  }
-  #a4Sheet.has-photos img.att-img,
-  #a4Sheet.has-photos .report-attachments img,
-  .a4-sheet.a4-paper.has-photos img.att-img {
-    height: 118px !important;
-    max-height: 118px !important;
-    width: 150px !important;
-    object-fit: cover !important;
-    border-radius: 6px !important;
-  }
-  /* بدون صور: flex-start + تمدد صندوق النص — بلا space-between يكسر جداول التكميل */
-  #a4Sheet.no-photos,
-  .a4-sheet.a4-paper.no-photos,
-  #a4Sheet:not(.has-photos):not(:has(img.att-img)):not(:has(.report-attachments img)),
-  .a4-sheet.a4-paper:not(.has-photos):not(:has(img.att-img)):not(:has(.report-attachments img)) {
-    min-height: 281mm !important;
-    max-height: 281mm !important;
-    height: auto !important;
-    justify-content: flex-start !important;
-  }
-  #a4Sheet.no-photos .a4-row-bot,
-  #a4Sheet.no-photos .sig-footer,
-  #a4Sheet.no-photos .sig-bottom-cell,
-  .a4-sheet.a4-paper.no-photos .a4-row-bot,
-  .a4-sheet.a4-paper.no-photos .sig-footer,
-  .a4-sheet.a4-paper.no-photos .sig-bottom-cell,
-  #a4Sheet:not(.has-photos):not(:has(img.att-img)) .a4-row-bot,
-  #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-footer,
-  #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-bottom-cell {
-    margin-top: auto !important;
-    padding-top: 8px !important;
-  }
-  #a4Sheet.no-photos table.data-tbl th,
-  #a4Sheet.no-photos table.data-tbl td,
-  .a4-sheet.a4-paper.no-photos table.data-tbl th,
-  .a4-sheet.a4-paper.no-photos table.data-tbl td,
-  #a4Sheet:not(.has-photos):not(:has(img.att-img)) table.data-tbl th,
-  #a4Sheet:not(.has-photos):not(:has(img.att-img)) table.data-tbl td {
-    padding: 13px 12px !important;
-    font-size: 13.5px !important;
-    line-height: 1.55 !important;
-  }
-  #a4Sheet.no-photos .legal-box,
-  .a4-sheet.a4-paper.no-photos .legal-box,
-  #a4Sheet:not(.has-photos):not(:has(img.att-img)) .legal-box {
-    flex: 1 1 auto !important;
-    display: flex !important;
-    flex-direction: column !important;
-    justify-content: flex-start !important;
-    margin-top: 12px !important;
-    margin-bottom: 12px !important;
-    padding: 20px 22px !important;
-    box-sizing: border-box !important;
-  }
-  #a4Sheet.no-photos .legal-box .legal-body,
-  #a4Sheet.no-photos .legal-box .legal-title,
-  #a4Sheet.no-photos .legal-box .legal-letter-body,
-  .a4-sheet.a4-paper.no-photos .legal-box .legal-body,
-  #a4Sheet:not(.has-photos):not(:has(img.att-img)) .legal-box .legal-body {
-    font-size: 14px !important;
-    line-height: 2.05 !important;
-  }
-  #a4Sheet.no-photos table.sig-tbl td,
-  #a4Sheet.no-photos .sig-cell,
-  .a4-sheet.a4-paper.no-photos table.sig-tbl td,
-  .a4-sheet.a4-paper.no-photos .sig-cell,
-  #a4Sheet:not(.has-photos):not(:has(img.att-img)) table.sig-tbl td,
-  #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-cell {
-    height: 135px !important;
-    min-height: 135px !important;
-  }
-  #a4Sheet table.data-tbl td.lbl,
-  #a4Sheet table.data-tbl th,
-  .a4-sheet.a4-paper table.data-tbl td.lbl,
-  .a4-sheet.a4-paper table.data-tbl th {
-    background: #F0FDF4 !important;
-    color: #064E3B !important;
-    font-weight: 800 !important;
-    border: 1px solid #065F46 !important;
-  }
-  #a4Sheet table.data-tbl td,
-  #a4Sheet table.data-tbl th,
-  .a4-sheet.a4-paper table.data-tbl td,
-  .a4-sheet.a4-paper table.data-tbl th {
-    border: 1px solid #065F46 !important;
-  }
-  /* التذييل/التواقيع فقط — لا تطبّق على الجداول الإحصائية */
-  .a4-footer-zone,
-  .a4-outer-sheet .a4-footer-zone,
-  .a4 .sig-footer,
-  .a4 .foot,
-  .a4 .waqoat-foot,
-  .a4 .footer-meta {
-    margin-top: auto !important;
-  }
-  .a4 table,
-  .a4 .takmeel-fill-tbl,
-  .a4 .takmeel-main {
-    margin-top: 0 !important;
   }
   button, .no-print, .print-btn, .print-toolbar, .print-actions, [onclick*="print"] {
     display: none !important;
   }
-  table td, table th, .a4-sheet td, .a4-sheet th,
-  .a4 td, .a4 th, .a4-outer-sheet td, .a4-outer-sheet th {
-    white-space: normal !important;
-    word-break: normal !important;
-    overflow-wrap: break-word !important;
-    overflow: visible !important;
-  }
-  .hdr-left, .hdr-left p, .hdr-left p.hdr-nowrap,
-  .top-header .hdr-left, .top-header .hdr-left * {
-    overflow: visible !important;
-    white-space: normal !important;
-    padding-left: 2px !important;
-    word-break: normal !important;
-    overflow-wrap: break-word !important;
-  }
-  .hdr-left span, .hdr-left > div:first-child span,
-  .case-num-line, .case-num-line *,
-  .hdr-left [class*="ref"], .doc-ref, .ref-no {
-    white-space: nowrap !important;
-  }
 </style>
-<div id="khafar-eof-marker" style="margin:0;padding:2px 0 0 0;font-family:Arial,Helvetica,sans-serif;font-size:4pt;line-height:1;color:#FEFEFE;direction:ltr;">KHAFAREND</div>
+<script id="khafar-sync-aspect-expander">
+(function() {
+  var b = document.body;
+  if (!b) return;
+  var s = document.querySelector('#a4Sheet, .a4-sheet, .takmeel-sheet, .takmeel-page, .a4-page, .print-page, .report-page, .sheet, .page') || b.firstElementChild;
+  var p = s;
+  while (p && p !== document.documentElement) {
+    p.style.setProperty('max-width', 'none', 'important');
+    if (p !== b) p.style.setProperty('width', '100%', 'important');
+    p = p.parentElement;
+  }
+  var ratio = 200.0 / 287.0;
+  var w = 756;
+  b.style.setProperty('width', w + 'px', 'important');
+  for (var i = 0; i < 8; i++) {
+    var h = b.scrollHeight;
+    if (h <= (w / ratio) + 8) break;
+    w = Math.min(1420, Math.round(Math.sqrt(w * (h * ratio))));
+    b.style.setProperty('width', w + 'px', 'important');
+  }
+})();
+</script>
 """
     if re.search(r'</body\s*>', h, flags=re.IGNORECASE):
-        h = re.sub(r'</body\s*>', lambda _: css_and_marker + "\n</body>", h, count=1, flags=re.IGNORECASE)
+        h = re.sub(r'</body\s*>', lambda _: injected + "\n</body>", h, count=1, flags=re.IGNORECASE)
     elif re.search(r'</html\s*>', h, flags=re.IGNORECASE):
-        h = re.sub(r'</html\s*>', lambda _: css_and_marker + "\n</html>", h, count=1, flags=re.IGNORECASE)
+        h = re.sub(r'</html\s*>', lambda _: injected + "\n</html>", h, count=1, flags=re.IGNORECASE)
     else:
-        h = h + "\n" + css_and_marker
+        h = h + "\n" + injected
     return h
 
 
@@ -736,22 +540,28 @@ def _pt(x, y, m):
     return (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
 
 
-def _detect_page_used_height(page, reader) -> float:
+def _detect_content_bbox(page, reader):
+    from pypdf.generic import ContentStream
+    src_w = float(page.mediabox.width)
     src_h = float(page.mediabox.height)
-    min_y = src_h
-    marker_ys = []
+    min_x, max_x = src_w, 0.0
+    min_y, max_y = src_h, 0.0
+
+    def _rec(px, py):
+        nonlocal min_x, max_x, min_y, max_y
+        if 0.5 <= px <= src_w - 0.5 and 1.0 <= py <= src_h - 0.5:
+            if px < min_x: min_x = px
+            if px > max_x: max_x = px
+            if py < min_y: min_y = py
+            if py > max_y: max_y = py
 
     def _vis(text, cm, tm, fd, fs):
-        nonlocal min_y
         if not text or not text.strip():
             return
         try:
+            px = float(cm[0]) * float(tm[4]) + float(cm[2]) * float(tm[5]) + float(cm[4])
             py = float(cm[1]) * float(tm[4]) + float(cm[3]) * float(tm[5]) + float(cm[5])
-            if 2.0 < py < src_h - 4.0:
-                if "KHAFAREND" in text.replace(" ", ""):
-                    marker_ys.append(py)
-                elif py < min_y:
-                    min_y = py
+            _rec(px, py)
         except Exception:
             pass
 
@@ -760,8 +570,7 @@ def _detect_page_used_height(page, reader) -> float:
     except Exception:
         pass
 
-    def _scan_stream(obj, resources, base_ctm, depth=0):
-        nonlocal min_y
+    def _scan(obj, resources, base_ctm, depth=0):
         if depth > 6:
             return
         try:
@@ -774,7 +583,7 @@ def _detect_page_used_height(page, reader) -> float:
 
         ctm = base_ctm[:]
         stack = []
-        pending_ys = []
+        pts = []
 
         for operands, op in cs.operations:
             if op == b"q":
@@ -785,26 +594,28 @@ def _detect_page_used_height(page, reader) -> float:
             elif op == b"cm" and len(operands) == 6:
                 ctm = _mat_mul([float(v) for v in operands], ctm)
             elif op in (b"m", b"l") and len(operands) == 2:
-                _, py = _pt(float(operands[0]), float(operands[1]), ctm)
-                pending_ys.append(py)
+                pts.append(_pt(float(operands[0]), float(operands[1]), ctm))
             elif op == b"c" and len(operands) == 6:
-                _, py = _pt(float(operands[4]), float(operands[5]), ctm)
-                pending_ys.append(py)
+                pts.append(_pt(float(operands[4]), float(operands[5]), ctm))
             elif op == b"re" and len(operands) == 4:
                 rx, ry, rw, rh = [float(v) for v in operands]
-                _, py1 = _pt(rx, ry, ctm)
-                _, py2 = _pt(rx + rw, ry + rh, ctm)
-                if abs(py2 - py1) < src_h * 0.88:
-                    pending_ys.extend([py1, py2])
+                p1 = _pt(rx, ry, ctm)
+                p2 = _pt(rx + rw, ry + rh, ctm)
+                p3 = _pt(rx + rw, ry, ctm)
+                p4 = _pt(rx, ry + rh, ctm)
+                w_span = max(p1[0], p2[0], p3[0], p4[0]) - min(p1[0], p2[0], p3[0], p4[0])
+                h_span = max(p1[1], p2[1], p3[1], p4[1]) - min(p1[1], p2[1], p3[1], p4[1])
+                if h_span < src_h * 0.85 and w_span < src_w * 0.96:
+                    pts.extend([p1, p2, p3, p4])
             elif op == b"n":
-                pending_ys.clear()
+                pts.clear()
             elif op in (b"S", b"s", b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*"):
-                if pending_ys:
-                    if (max(pending_ys) - min(pending_ys)) < src_h * 0.88:
-                        for py in pending_ys:
-                            if 2.0 < py < src_h - 4.0 and py < min_y:
-                                min_y = py
-                    pending_ys.clear()
+                if pts:
+                    ys = [p[1] for p in pts]
+                    if (max(ys) - min(ys)) < src_h * 0.85:
+                        for px, py in pts:
+                            _rec(px, py)
+                    pts.clear()
             elif op == b"Do" and operands:
                 xname = operands[0]
                 xobj = None
@@ -821,31 +632,27 @@ def _detect_page_used_height(page, reader) -> float:
                     fres = xobj.get("/Resources")
                     if fres:
                         fres = fres.get_object()
-                    _scan_stream(xobj, fres or resources, _mat_mul(fmat, ctm), depth + 1)
+                    _scan(xobj, fres or resources, _mat_mul(fmat, ctm), depth + 1)
                 else:
-                    _, py0 = _pt(0.0, 0.0, ctm)
-                    _, py1 = _pt(1.0, 1.0, ctm)
-                    if abs(py1 - py0) < src_h * 0.88:
-                        for py in (py0, py1):
-                            if 2.0 < py < src_h - 4.0 and py < min_y:
-                                min_y = py
+                    p0 = _pt(0.0, 0.0, ctm)
+                    p1 = _pt(1.0, 1.0, ctm)
+                    if abs(p1[1] - p0[1]) < src_h * 0.85:
+                        _rec(*p0)
+                        _rec(*p1)
 
     res = page.get("/Resources")
     if res:
         res = res.get_object()
-    _scan_stream(page, res, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+    _scan(page, res, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
 
-    candidates = []
-    if marker_ys:
-        candidates.append(src_h - min(marker_ys) + 4.0)
-    if min_y < src_h - 5.0:
-        candidates.append(src_h - min_y + 16.0)
-    if not candidates:
-        return min(src_h, _H_A4)
-    return max(80.0, min(src_h, max(candidates)))
+    if min_x >= max_x or min_y >= max_y:
+        return (0.0, max(0.0, src_h - _H_A4), min(src_w, _W_A4), src_h)
+    return (min_x, min_y, max_x, max_y)
 
 
 def _enforce_single_a4_pdf(raw_pdf_bytes: bytes, single_page: bool = True) -> bytes:
+    import io
+    from pypdf import PdfReader, PdfWriter, Transformation
     if not single_page or not raw_pdf_bytes:
         return raw_pdf_bytes
     reader = PdfReader(io.BytesIO(raw_pdf_bytes))
@@ -854,51 +661,24 @@ def _enforce_single_a4_pdf(raw_pdf_bytes: bytes, single_page: bool = True) -> by
 
     writer = PdfWriter()
     out_page = writer.add_blank_page(width=_W_A4, height=_H_A4)
-    bottom_pad = 18.0
+    target_w = _W_A4 - 2.0 * _MARGIN_PT  # 200mm
+    target_h = _H_A4 - 2.0 * _MARGIN_PT  # 287mm
 
-    if len(reader.pages) == 1:
-        src = reader.pages[0]
-        src_w = float(src.mediabox.width)
-        src_h = float(src.mediabox.height)
-        used_h = _detect_page_used_height(src, reader)
+    src = reader.pages[0]
+    x0, y0, x1, y1 = _detect_content_bbox(src, reader)
+    bw = max(50.0, x1 - x0)
+    bh = max(50.0, y1 - y0)
 
-        if used_h <= _H_A4 - bottom_pad:
-            scale = min(1.0, _W_A4 / src_w)
-            tx = (_W_A4 - src_w * scale) / 2.0
-            ty = _H_A4 - (src_h * scale)
-        else:
-            avail_h = _H_A4 - bottom_pad
-            scale = min(avail_h / used_h, _W_A4 / src_w)
-            tx = (_W_A4 - src_w * scale) / 2.0
-            ty = _H_A4 - (src_h * scale)
+    scale = min(target_w / bw, target_h / bh)
+    cx_src = (x0 + x1) / 2.0
+    tx = (_W_A4 / 2.0) - (cx_src * scale)
+    ty = (_H_A4 - _MARGIN_PT) - (y1 * scale)
 
-        out_page.merge_transformed_page(
-            src,
-            Transformation().scale(sx=scale, sy=scale).translate(tx=tx, ty=ty),
-            over=True,
-        )
-    else:
-        slices = []
-        for idx, p in enumerate(reader.pages):
-            pw = float(p.mediabox.width)
-            ph = float(p.mediabox.height)
-            uh = _detect_page_used_height(p, reader) if idx == len(reader.pages) - 1 else ph
-            if uh > 40.0:
-                slices.append((p, pw, ph, uh))
-        total_h = sum(s[3] for s in slices)
-        max_w = max(s[1] for s in slices)
-        scale = min((_H_A4 - bottom_pad) / total_h, _W_A4 / max_w)
-        cursor_top = _H_A4
-        for p, pw, ph, uh in slices:
-            tx = (_W_A4 - pw * scale) / 2.0
-            ty = cursor_top - (ph * scale)
-            out_page.merge_transformed_page(
-                p,
-                Transformation().scale(sx=scale, sy=scale).translate(tx=tx, ty=ty),
-                over=True,
-            )
-            cursor_top -= uh * scale
-
+    out_page.merge_transformed_page(
+        src,
+        Transformation().scale(sx=scale, sy=scale).translate(tx=tx, ty=ty),
+        over=True,
+    )
     out_page.mediabox.lower_left = (0, 0)
     out_page.mediabox.upper_right = (_W_A4, _H_A4)
     out_page.cropbox.lower_left = (0, 0)
@@ -907,6 +687,7 @@ def _enforce_single_a4_pdf(raw_pdf_bytes: bytes, single_page: bool = True) -> by
     out_buf = io.BytesIO()
     writer.write(out_buf)
     return out_buf.getvalue()
+
 
 
 def html_to_pdf_bytes(html_content: str, *, single_page: bool | None = None) -> bytes | None:
