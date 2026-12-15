@@ -6859,10 +6859,253 @@ def _settlement_party_merged_cells(index: int, fields_map: dict) -> str:
     else:
         vehicle_line = f"{vehicle} — {role_line}"
     return (
-        f"<td class='lbl half'>{html.escape(f'بيانات الطرف {ordinal}')}</td>"
-        f"<td class='val half'>{html.escape(identity)}</td>"
-        f"<td class='lbl half'>{html.escape('المركبة والصفة')}</td>"
-        f"<td class='val half'>{html.escape(vehicle_line)}</td>"
+        f"<td class='lbl half settlement-lbl-id'>{html.escape(f'بيانات الطرف {ordinal}')}</td>"
+        f"<td class='val half settlement-val-id'>{html.escape(identity)}</td>"
+        f"<td class='lbl half settlement-lbl-veh'>{html.escape('المركبة والصفة')}</td>"
+        f"<td class='val half settlement-val-veh'>{html.escape(vehicle_line)}</td>"
+    )
+
+
+def _settlement_elastic_level(n_parties: int, has_photos: bool) -> str:
+    """مستويات التمدد الذكي لإقرار الصلح فقط: a فخم / b متوسط / c مدمج."""
+    n = max(2, min(5, int(n_parties or 2)))
+    if n == 2 and not has_photos:
+        return "a"
+    if (n == 3 and not has_photos) or (n == 2 and has_photos):
+        return "b"
+    return "c"
+
+
+def _settlement_elastic_css(level: str, n_parties: int, has_photos: bool) -> str:
+    """CSS محصور في #a4Sheet.settlement-elastic — لا يؤثر على بقية النماذج."""
+    n = max(2, min(5, int(n_parties or 2)))
+    if level == "a":
+        tbl_pad, tbl_fs, tbl_lh = "11px 12px", "13.5px", "1.55"
+        legal_flex, legal_pad, legal_fs, legal_lh = "1 1 auto", "18px 20px", "13.8px", "2.0"
+        pad_min, off_h = "55px", "115px"
+        sheet_pad_top, sheet_pad_side, sheet_pad_bot = "8mm", "9mm", "8mm"
+    elif level == "b":
+        tbl_pad, tbl_fs, tbl_lh = "7.5px 10px", "12.5px", "1.45"
+        legal_flex = "1 1 auto" if not has_photos else "0 0 auto"
+        legal_pad, legal_fs, legal_lh = "12px 16px", "12.8px", "1.75"
+        pad_min, off_h = "52px", "100px"
+        sheet_pad_top, sheet_pad_side, sheet_pad_bot = "7.5mm", "8.5mm", "7.5mm"
+    else:
+        tbl_pad, tbl_fs, tbl_lh = "5px 8px", "11.5px", "1.36"
+        legal_flex, legal_pad, legal_fs, legal_lh = "0 0 auto", "9px 14px", "11.6px", "1.52"
+        pad_min, off_h = "48px", "90px"
+        sheet_pad_top, sheet_pad_side, sheet_pad_bot = "7mm", "8mm", "7mm"
+    photo_h = "92px" if (has_photos and n >= 4) else ("100px" if has_photos else "118px")
+    party_name_fs = "11px" if level != "c" else "10.5px"
+    return f"""
+    /* ===== إقرار الصلح والتنازل فقط: Smart Elastic Density ===== */
+    #a4Sheet.settlement-elastic,
+    .a4-sheet.settlement-elastic {{
+      min-height: 280mm !important;
+      height: auto !important;
+      max-height: none !important;
+      overflow: visible !important;
+      display: flex !important;
+      flex-direction: column !important;
+      justify-content: flex-start !important;
+      box-sizing: border-box !important;
+      border: 2px solid #065F46 !important;
+      outline: 1px solid #A7F3D0 !important;
+      outline-offset: -5px !important;
+    }}
+    #a4Sheet.settlement-elastic.no-photos,
+    .a4-sheet.settlement-elastic.no-photos {{
+      min-height: 280mm !important;
+      max-height: none !important;
+      height: auto !important;
+      overflow: visible !important;
+    }}
+    #a4Sheet.settlement-elastic .a4-top-cell {{
+      padding: {sheet_pad_top} {sheet_pad_side} 0 {sheet_pad_side} !important;
+    }}
+    #a4Sheet.settlement-elastic .legal-wrap-cell {{
+      padding: 0 {sheet_pad_side} !important;
+      margin-top: 8px !important;
+      margin-bottom: 6px !important;
+      flex: {legal_flex} !important;
+    }}
+    #a4Sheet.settlement-elastic .sig-bottom-cell {{
+      padding: 0 {sheet_pad_side} {sheet_pad_bot} {sheet_pad_side} !important;
+      margin-top: auto !important;
+    }}
+    #a4Sheet.settlement-elastic .a4-row-bot,
+    #a4Sheet.settlement-elastic .sig-footer {{
+      margin-top: auto !important;
+      flex: 0 0 auto !important;
+      overflow: visible !important;
+    }}
+    #a4Sheet.settlement-elastic table.data-tbl.cols-4 td.lbl.half.settlement-lbl-id,
+    #a4Sheet.settlement-elastic table.data-tbl.cols-4 td.settlement-lbl-id {{
+      width: 13% !important; max-width: 13% !important;
+    }}
+    #a4Sheet.settlement-elastic table.data-tbl.cols-4 td.val.half.settlement-val-id,
+    #a4Sheet.settlement-elastic table.data-tbl.cols-4 td.settlement-val-id {{
+      width: 36% !important; max-width: 36% !important;
+    }}
+    #a4Sheet.settlement-elastic table.data-tbl.cols-4 td.lbl.half.settlement-lbl-veh,
+    #a4Sheet.settlement-elastic table.data-tbl.cols-4 td.settlement-lbl-veh {{
+      width: 12% !important; max-width: 12% !important;
+    }}
+    #a4Sheet.settlement-elastic table.data-tbl.cols-4 td.val.half.settlement-val-veh,
+    #a4Sheet.settlement-elastic table.data-tbl.cols-4 td.settlement-val-veh {{
+      width: 39% !important; max-width: 39% !important;
+    }}
+    #a4Sheet.settlement-elastic table.data-tbl th,
+    #a4Sheet.settlement-elastic table.data-tbl td,
+    #a4Sheet.settlement-elastic table.data-tbl td.lbl,
+    #a4Sheet.settlement-elastic table.data-tbl td.val {{
+      padding: {tbl_pad} !important;
+      font-size: {tbl_fs} !important;
+      line-height: {tbl_lh} !important;
+      vertical-align: middle !important;
+    }}
+    #a4Sheet.settlement-elastic .legal-box {{
+      flex: {legal_flex} !important;
+      display: flex !important;
+      flex-direction: column !important;
+      justify-content: flex-start !important;
+      padding: {legal_pad} !important;
+      margin-top: 6px !important;
+      margin-bottom: 6px !important;
+      box-sizing: border-box !important;
+    }}
+    #a4Sheet.settlement-elastic .legal-box .legal-body,
+    #a4Sheet.settlement-elastic .legal-box .legal-title,
+    #a4Sheet.settlement-elastic .legal-box .legal-letter-body {{
+      font-size: {legal_fs} !important;
+      line-height: {legal_lh} !important;
+      text-align: justify !important;
+      text-align-last: right !important;
+    }}
+    #a4Sheet.settlement-elastic .settlement-sig-block {{
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 6px !important;
+      width: 100% !important;
+      margin-top: auto !important;
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
+    }}
+    #a4Sheet.settlement-elastic .settlement-sig-parties,
+    #a4Sheet.settlement-elastic .settlement-sig-officials,
+    #a4Sheet.settlement-elastic .settlement-sig-row4 {{
+      display: grid !important;
+      gap: 6px !important;
+      width: 100% !important;
+      box-sizing: border-box !important;
+    }}
+    #a4Sheet.settlement-elastic .settlement-sig-parties {{
+      grid-template-columns: repeat({n}, minmax(0, 1fr)) !important;
+    }}
+    #a4Sheet.settlement-elastic .settlement-sig-officials {{
+      grid-template-columns: 1fr 1fr !important;
+    }}
+    #a4Sheet.settlement-elastic .settlement-sig-row4 {{
+      grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    }}
+    #a4Sheet.settlement-elastic .settlement-sig-card {{
+      border: 1px solid #065F46 !important;
+      background: #ffffff !important;
+      box-sizing: border-box !important;
+      padding: 4px 5px 5px 5px !important;
+      display: flex !important;
+      flex-direction: column !important;
+      min-width: 0 !important;
+      overflow: visible !important;
+    }}
+    #a4Sheet.settlement-elastic .settlement-sig-card .sig-head {{
+      font-size: 11px !important;
+      font-weight: 800 !important;
+      padding: 3px 5px !important;
+      margin: 0 0 3px 0 !important;
+      text-align: center !important;
+      background: #F0FDF4 !important;
+      border: 1px solid #065F46 !important;
+      color: #064E3B !important;
+    }}
+    #a4Sheet.settlement-elastic .settlement-sig-card .sig-person {{
+      font-size: {party_name_fs} !important;
+      font-weight: 700 !important;
+      line-height: 1.25 !important;
+      text-align: center !important;
+      margin: 0 0 1px 0 !important;
+      color: #000 !important;
+    }}
+    #a4Sheet.settlement-elastic .settlement-sig-card .sig-role {{
+      font-size: 10.2px !important;
+      font-weight: 600 !important;
+      line-height: 1.25 !important;
+      text-align: center !important;
+      margin: 0 0 3px 0 !important;
+      color: #111 !important;
+    }}
+    #a4Sheet.settlement-elastic .settlement-sig-pad {{
+      flex: 1 1 auto !important;
+      min-height: {pad_min} !important;
+      display: flex !important;
+      flex-direction: column !important;
+      align-items: center !important;
+      justify-content: flex-end !important;
+      background: #ffffff !important;
+      border: 1px dashed #C5D1C8 !important;
+      border-radius: 4px !important;
+      padding: 3px 4px 2px 4px !important;
+      box-sizing: border-box !important;
+    }}
+    #a4Sheet.settlement-elastic .settlement-sig-officials .settlement-sig-pad {{
+      min-height: {off_h} !important;
+    }}
+    #a4Sheet.settlement-elastic.settlement-elastic-a .settlement-sig-pad {{
+      min-height: 115px !important;
+    }}
+    #a4Sheet.settlement-elastic .settlement-sig-hint {{
+      font-size: 9.5px !important;
+      font-weight: 600 !important;
+      color: #6b7280 !important;
+      text-align: center !important;
+      margin-top: 2px !important;
+      line-height: 1.1 !important;
+    }}
+    #a4Sheet.settlement-elastic .settlement-sig-pad img.sig-slot-img {{
+      max-height: 42px !important;
+      margin: 2px auto 0 auto !important;
+    }}
+    #a4Sheet.settlement-elastic.has-photos img.att-img,
+    #a4Sheet.settlement-elastic.has-photos .report-attachments img {{
+      height: {photo_h} !important;
+      max-height: {photo_h} !important;
+      width: auto !important;
+      max-width: 140px !important;
+      object-fit: cover !important;
+    }}
+    #a4Sheet.settlement-elastic table.sig-tbl,
+    #a4Sheet.settlement-elastic .sig-multi {{
+      display: none !important;
+    }}
+    """
+
+
+def _settlement_sig_card_html(header: str, name: str, role: str, inner: str) -> str:
+    name_clean = str(name or "").strip()
+    role_clean = _distinct_role(name_clean, str(role or "").strip())
+    # لا تكرر عنوان الخانة داخل مربع التوقيع
+    if name_clean in {"", "-", "—", "غير محدد"} or name_clean == str(header or "").strip():
+        name_clean = ""
+    if role_clean in {"", "-", "—"} or role_clean == name_clean or role_clean == str(header or "").strip():
+        role_clean = ""
+    name_html = f'<div class="sig-person">{html.escape(name_clean)}</div>' if name_clean else ""
+    role_html = f'<div class="sig-role">{html.escape(role_clean)}</div>' if role_clean else ""
+    return (
+        '<div class="settlement-sig-card">'
+        f'<div class="sig-head">{html.escape(header)}</div>'
+        f"{name_html}{role_html}"
+        f'<div class="settlement-sig-pad">{inner}'
+        '<div class="settlement-sig-hint">التوقيع / البصمة</div></div></div>'
     )
 
 
@@ -7233,6 +7476,8 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     form_title_now = str(rec.get("form_title") or "") + " " + str((form_def or {}).get("title") or "")
     is_toxicology = form_id_now == "med_toxicology" or "تحليل سموم" in form_title_now
     import khafar_med_age; khafar_med_age.register_catalog(locals(), globals())
+    settlement_sig_parts = None
+    settlement_elastic_css = ""
 
     # --- Duty cell ---
     if duty_stamp_now:
@@ -7367,6 +7612,41 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
                 f"<table class='sig-tbl sig-multi sig-tbl-tox' data-tox-layout='2plus1'><tbody>"
                 + "".join(top_rows)
                 + "</tbody></table>"
+            )
+        elif form_id_now == "decl_settlement":
+            # شبكة تواقيع ذكية لإقرار الصلح فقط — صف أطراف + صف اعتماد المرور
+            # (يُعاد ضبط صف الطرفين+الاعتماد في صف واحد عند has_photos بعد حساب المرفقات)
+            officer_print_name = str(rec.get("officer_full") or "").strip()
+            if officer_print_name in {"", "-", "—", "غير محدد", "مستلم الخفر المناوب"}:
+                officer_print_name = ""
+            n_parties_sig = max(2, min(5, len(sig_slots)))
+            party_cards = "".join(
+                _settlement_sig_card_html(h, nm, role, inn)
+                for h, nm, role, inn in sig_slots[:n_parties_sig]
+            )
+            official_cards = (
+                _settlement_sig_card_html("مستلم الخفر المناوب", officer_print_name, "", officer_box_inner)
+                + _settlement_sig_card_html("وحدة الحوادث", duty_name_now, "", duty_box_inner)
+            )
+            _row4 = ""
+            if n_parties_sig == 2 and len(sig_slots) >= 2:
+                _row4 = (
+                    _settlement_sig_card_html(sig_slots[0][0], sig_slots[0][1], sig_slots[0][2], sig_slots[0][3])
+                    + _settlement_sig_card_html(sig_slots[1][0], sig_slots[1][1], sig_slots[1][2], sig_slots[1][3])
+                    + _settlement_sig_card_html("مستلم الخفر المناوب", officer_print_name, "", officer_box_inner)
+                    + _settlement_sig_card_html("وحدة الحوادث", duty_name_now, "", duty_box_inner)
+                )
+            settlement_sig_parts = {
+                "party_cards": party_cards,
+                "official_cards": official_cards,
+                "n": n_parties_sig,
+                "row4": _row4,
+            }
+            sig_table_html = (
+                f'<div class="settlement-sig-block" data-settlement-sigs="{n_parties_sig}">'
+                f'<div class="settlement-sig-parties">{party_cards}</div>'
+                f'<div class="settlement-sig-officials">{official_cards}</div>'
+                "</div>"
             )
         else:
             sig_slots.append(("مستلم الخفر المناوب", str(rec.get("officer_full") or ""), "", officer_box_inner))
@@ -7577,6 +7857,24 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     if tier == "dense":
         sheet_cls += " a4-dense-print"
     sheet_cls += " has-photos" if image_count > 0 else " no-photos"
+    # Smart Elastic Density — محصور في إقرار الصلح والتنازل فقط
+    if form_id_now == "decl_settlement":
+        _n_parties = _count_parties(fields_map)
+        _has_photos = image_count > 0
+        _elastic = _settlement_elastic_level(_n_parties, _has_photos)
+        sheet_cls += f" settlement-elastic settlement-elastic-{_elastic}"
+        settlement_elastic_css = _settlement_elastic_css(_elastic, _n_parties, _has_photos)
+        if (
+            settlement_sig_parts
+            and int(settlement_sig_parts.get("n") or 0) == 2
+            and _has_photos
+            and settlement_sig_parts.get("row4")
+        ):
+            sig_table_html = (
+                '<div class="settlement-sig-block" data-settlement-sigs="2-row4">'
+                f'<div class="settlement-sig-row4">{settlement_sig_parts["row4"]}</div>'
+                "</div>"
+            )
     gps_line_html = gps_header_line(str(rec.get("gps_coords") or ""))
 
     doc = f"""
@@ -7589,6 +7887,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
 <style>
     @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&family=Tajawal:wght@500;600;700;800;900&display=swap');
     *, *::before, *::after {{ box-sizing: border-box; font-family: "Cairo", "Tajawal", Tahoma, Arial, sans-serif !important; }}
+    __SETTLEMENT_ELASTIC_CSS__
     /* ورقة A4 معزولة داخل iframe: نص أسود عريض فوق خلفية بيضاء */
     html, body {{ color-scheme: light; direction: rtl; }}
     body {{ margin: 0; padding: 0; background: #DDE5DF; direction: rtl; text-align: right; color: #111827; }}
@@ -11308,6 +11607,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
 </body>
 </html>
 """
+    doc = doc.replace("__SETTLEMENT_ELASTIC_CSS__", settlement_elastic_css or "")
     return doc
 import khafar_med_age; khafar_med_age.bind_functions(globals())
 import khafar_bail; khafar_bail.bind_functions(globals())
