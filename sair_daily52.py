@@ -428,10 +428,17 @@ html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#111}}
 .d52-num{{text-align:center;font-weight:800}}
 .d52-num.d52-hit{{background:#ECFDF5!important;font-weight:900!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 .d52-empty{{background:#fafafa}}
-.d52-summary{{border:1.4px solid #065F46;background:#F0FDF4;border-radius:6px;padding:8px 10px;margin:0 0 8px 0;flex:0 0 auto}}
-.d52-total-badge{{display:inline-block;background:linear-gradient(135deg,#065F46,#0E7A5B);color:#fff!important;
-  font-weight:900;font-size:13px;padding:6px 12px;border-radius:999px;margin-bottom:8px;
+.d52-summary{{border:1.4px solid #065F46;background:#F0FDF4;border-radius:6px;padding:8px 10px;margin:0 0 8px 0;flex:0 0 auto;text-align:center}}
+.d52-total-badge{{display:inline-block;background:#065F46!important;background-image:none!important;color:#fff!important;
+  font-weight:900;font-size:13px;padding:7px 18px;border-radius:6px;margin:0 auto 8px auto;
+  border:none!important;outline:none!important;text-decoration:none!important;box-shadow:none!important;
   -webkit-print-color-adjust:exact;print-color-adjust:exact}}
+.d52-total-badge,.d52-total-badge span,.d52-total-badge strong,.d52-total-badge b,
+.d52-total-badge::before,.d52-total-badge::after,
+.d52-total-badge span::before,.d52-total-badge span::after,
+.d52-total-badge strong::before,.d52-total-badge strong::after{{
+  border:none!important;outline:none!important;text-decoration:none!important;box-shadow:none!important;
+  background-image:none!important}}
 .d52-detail-grid{{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}}
 .d52-detail{{background:#fff;border:1px solid #A7F3D0;border-radius:5px;padding:6px 8px;text-align:center}}
 .d52-detail span{{display:block;font-size:10.5px;font-weight:700;color:#065F46;margin-bottom:3px}}
