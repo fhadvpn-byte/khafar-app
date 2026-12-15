@@ -13,14 +13,19 @@ import sys
 import tempfile
 from pathlib import Path
 
-from pypdf import PdfReader, PdfWriter, Transformation
-from pypdf.generic import ContentStream
+try:
+    from pypdf import PdfReader, PdfWriter, Transformation
+    from pypdf.generic import ContentStream
+except ImportError:
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "pypdf", "-q"])
+    from pypdf import PdfReader, PdfWriter, Transformation
+    from pypdf.generic import ContentStream
 
 import streamlit as st
 import streamlit.components.v1 as components
 
 _CACHE_KEY = "_khafar_pdf_cache"
-_CACHE_PREFIX = "pdf_v8_"
+_CACHE_PREFIX = "pdf_v9_"
 _CACHE_LIMIT = 15
 
 def _candidate_browsers() -> list[Path]:
@@ -421,6 +426,20 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
     size: 210mm 1600mm;
     margin: 0mm;
   }
+  *, *::before, *::after {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  ::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+  }
+  div[style*="overflow"], div[style*="max-height"], div[style*="75vh"], div[style*="80vh"] {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
   html, body {
     margin: 0 !important;
     padding: 0 !important;
@@ -441,8 +460,11 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
     print-color-adjust: exact !important;
   }
   body {
-    padding: 7mm 7mm 0 7mm !important;
+    padding: 6mm 6mm 0 6mm !important;
     box-sizing: border-box !important;
+  }
+  table {
+    margin-bottom: 4px !important;
   }
   body > .a4-sheet,
   body > .takmeel-sheet,
@@ -452,10 +474,14 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
   body > .report-page,
   body > .sheet,
   body > .page,
-  .a4-sheet {
+  body > .a4,
+  body > .a4-outer-sheet,
+  .a4-sheet,
+  .a4-outer-sheet,
+  .a4 {
     width: 100% !important;
     max-width: 100% !important;
-    min-height: 0 !important;
+    min-height: 276mm !important;
     height: auto !important;
     max-height: none !important;
     margin: 0 auto !important;
@@ -465,6 +491,15 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
     box-sizing: border-box !important;
     page-break-after: avoid !important;
     break-after: avoid !important;
+    display: flex !important;
+    flex-direction: column !important;
+  }
+  .a4-footer-zone,
+  .sig-footer,
+  .a4-row-bot,
+  .sig-bottom-cell,
+  table.sig-tbl {
+    margin-top: auto !important;
   }
   button, .no-print, .print-btn, .print-toolbar, .print-actions, [onclick*="print"] {
     display: none !important;
@@ -483,6 +518,11 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
     padding-left: 2px !important;
     word-break: normal !important;
     overflow-wrap: break-word !important;
+  }
+  .hdr-left span, .hdr-left > div:first-child span,
+  .case-num-line, .case-num-line *,
+  .hdr-left [class*="ref"], .doc-ref, .ref-no {
+    white-space: nowrap !important;
   }
 </style>
 <div id="khafar-eof-marker" style="margin:0;padding:2px 0 0 0;font-family:Arial,Helvetica,sans-serif;font-size:4pt;line-height:1;color:#FEFEFE;direction:ltr;">KHAFAREND</div>
