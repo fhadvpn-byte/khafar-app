@@ -822,6 +822,8 @@ def _build_a4_shell(
     body_html: str,
     sig_blocks: list,
     seal_info: dict | None = None,
+    *,
+    adaptive_layout: bool = False,
 ) -> str:
     logo_uri = _discover_logo_data_uri()
     if logo_uri:
@@ -834,7 +836,21 @@ def _build_a4_shell(
         )
 
     sig_cols_html = ""
-    if len(sig_blocks) == 1:
+    if adaptive_layout and len(sig_blocks) == 1:
+        blk = sig_blocks[0]
+        role_lbl, person_line = blk[0], blk[1]
+        extra_line = blk[2] if len(blk) > 2 else ""
+        s_meta = blk[3] if len(blk) > 3 else None
+        sig_cols_html = (
+            '<td class="kh-approval-cell" colspan="2">'
+            '<div class="kh-approval-head">رجل المرور محرر المحضر / راصد الحالة</div>'
+            f'<div class="sig-role-txt">{html.escape(role_lbl)}</div>'
+            f'<div class="sig-person-txt">{html.escape(person_line)}</div>'
+            + (f'<div class="sig-extra-txt">{html.escape(extra_line)}</div>' if extra_line else "")
+            + _render_sig_cell_inner_html(s_meta)
+            + "</td>"
+        )
+    elif len(sig_blocks) == 1:
         blk = sig_blocks[0]
         role_lbl, person_line = blk[0], blk[1]
         extra_line = blk[2] if len(blk) > 2 else ""
@@ -854,8 +870,9 @@ def _build_a4_shell(
             role_lbl, person_line = blk[0], blk[1]
             extra_line = blk[2] if len(blk) > 2 else ""
             s_meta = blk[3] if len(blk) > 3 else None
+            cell_cls = ' class="kh-approval-cell"' if adaptive_layout else ""
             sig_cols_html += (
-                f'<td style="width:{col_w};text-align:center;vertical-align:top;padding:6px 8px;border:none;">'
+                f'<td{cell_cls} style="width:{col_w};text-align:center;vertical-align:top;padding:6px 8px;border:none;">'
                 f'<div class="sig-role-txt" style="font-weight:800;color:#064E3B;font-size:13px;margin-bottom:3px;">{html.escape(role_lbl)}</div>'
                 f'<div class="sig-person-txt" style="font-weight:700;color:#111827;font-size:12.5px;margin-bottom:3px;">{html.escape(person_line)}</div>'
                 + (f'<div class="sig-extra-txt" style="font-size:11px;color:#374151;margin-bottom:3px;">{html.escape(extra_line)}</div>' if extra_line else "")
@@ -941,6 +958,15 @@ def _build_a4_shell(
     overflow: visible !important;
     white-space: normal !important;
     padding-left: 2px !important;
+  }
+  .hdr-left .hdr-ref-line,
+  .hdr-left .hdr-ref-line span,
+  .a4-outer-sheet .hdr-ref-line,
+  .a4-outer-sheet .hdr-ref-line * {
+    white-space: nowrap !important;
+    word-break: keep-all !important;
+    overflow-wrap: normal !important;
+    overflow: visible !important;
   }
   .a4-outer-sheet {
     width: 794px;
@@ -1175,6 +1201,176 @@ def _build_a4_shell(
   .sig-tbl td {
     background: transparent !important;
   }
+  .hdr-ref-line {
+    white-space: nowrap !important;
+    overflow: visible !important;
+    word-break: keep-all !important;
+  }
+  .hdr-ref-line span {
+    white-space: nowrap !important;
+    display: inline !important;
+  }
+  /* ===== تمدد ذكي تكيّفي — للنماذج الميدانية الخمسة فقط ===== */
+  .a4-outer-sheet.kh-adaptive-field {
+    min-height: 280mm !important;
+    height: auto !important;
+    max-height: 280mm !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: flex-start !important;
+    box-sizing: border-box !important;
+    padding: 10mm 11mm !important;
+    transform-origin: top center !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .hdr-left {
+    white-space: normal !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .hdr-ref-line,
+  .a4-outer-sheet.kh-adaptive-field .hdr-ref-line * {
+    white-space: nowrap !important;
+    word-break: keep-all !important;
+    overflow-wrap: normal !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .a4-body-zone {
+    flex: 1 1 auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: flex-start !important;
+    gap: 14px !important;
+    padding: 2px 0 0 0 !important;
+    min-height: 0 !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .sec-title {
+    font-size: 14px !important;
+    padding: 7px 12px !important;
+    border-right: 4px solid #065F46 !important;
+    background: #F0FDF4 !important;
+    margin: 0 0 8px 0 !important;
+    border-radius: 5px !important;
+    flex: 0 0 auto !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .grid-tbl {
+    margin-bottom: 0 !important;
+    flex: 0 0 auto !important;
+    height: auto !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .grid-tbl td {
+    padding: 12px 14px !important;
+    font-size: 13.5px !important;
+    line-height: 1.55 !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .grid-tbl th {
+    padding: 10px 12px !important;
+    font-size: 13px !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .lbl-cell {
+    background: #F4F9F6 !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field.no-photos .note-box {
+    flex: 1 1 auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: flex-start !important;
+    padding: 16px 20px !important;
+    font-size: 14px !important;
+    line-height: 2.05 !important;
+    border: 1px solid #CBD5E1 !important;
+    border-right: 4px solid #065F46 !important;
+    border-radius: 6px !important;
+    background: #FCFDFC !important;
+    margin-bottom: 0 !important;
+    min-height: 72px !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field.has-photos .note-box,
+  .a4-outer-sheet.kh-adaptive-field.kh-photos-fit .note-box {
+    flex: 0 0 auto !important;
+    padding: 10px 14px !important;
+    font-size: 13px !important;
+    line-height: 1.7 !important;
+    margin-bottom: 0 !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field.has-photos,
+  .a4-outer-sheet.kh-adaptive-field.kh-photos-fit {
+    padding: 8mm 9mm !important;
+    max-height: 280mm !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field.has-photos .a4-body-zone,
+  .a4-outer-sheet.kh-adaptive-field.kh-photos-fit .a4-body-zone {
+    gap: 8px !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field.has-photos .grid-tbl td,
+  .a4-outer-sheet.kh-adaptive-field.kh-photos-fit .grid-tbl td {
+    padding: 7px 10px !important;
+    font-size: 12.8px !important;
+    line-height: 1.4 !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .a4-footer-zone {
+    margin-top: 16px !important;
+    padding-top: 12px !important;
+    border-top: 1.5px solid #065F46 !important;
+    flex: 0 0 auto !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .sig-tbl {
+    margin-top: 0 !important;
+    border-top: none !important;
+    padding-top: 0 !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .kh-approval-cell {
+    width: 100% !important;
+    text-align: center !important;
+    vertical-align: middle !important;
+    padding: 14px 16px !important;
+    border: 1.2px solid #065F46 !important;
+    border-radius: 8px !important;
+    background: #F0FDF4 !important;
+    min-height: 95px !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .kh-approval-head {
+    font-size: 12.5px !important;
+    font-weight: 800 !important;
+    color: #065F46 !important;
+    margin-bottom: 6px !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .sig-role-txt {
+    font-size: 14px !important;
+    font-weight: 800 !important;
+    color: #064E3B !important;
+    margin-bottom: 4px !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .sig-person-txt {
+    font-size: 13.5px !important;
+    font-weight: 700 !important;
+    color: #111827 !important;
+    margin-bottom: 4px !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .sig-extra-txt {
+    font-size: 12px !important;
+    color: #374151 !important;
+    margin-bottom: 6px !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .sig-img-wrap {
+    min-height: 70px !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .sig-img {
+    max-height: 70px !important;
+    max-width: 220px !important;
+  }
+  .a4-outer-sheet.kh-adaptive-field .sig-line-txt {
+    margin-top: 22px !important;
+    font-size: 13px !important;
+    font-weight: 700 !important;
+  }
+  @media print {
+    .a4-outer-sheet.kh-adaptive-field {
+      min-height: 277mm !important;
+      max-height: 280mm !important;
+      padding: 8mm 9mm !important;
+      justify-content: flex-start !important;
+    }
+    .a4-outer-sheet.kh-adaptive-field.no-photos .note-box {
+      flex: 1 1 auto !important;
+    }
+  }
 </style>
 </head>
 <body>
@@ -1206,7 +1402,7 @@ def _build_a4_shell(
             <div class="doc-sub">__DOC_SUBTITLE__</div>
           </td>
           <td class="hdr-left">
-            <div>الرقم المرجعي: <span>__REF_NO__</span></div>
+            <div class="hdr-ref-line">الرقم المرجعي: <span>__REF_NO__</span></div>
             <div>التاريخ: <span>__HIJRI_DATE__ هـ</span></div>
             <div>__META_LINE__</div>
           </td>
@@ -1262,14 +1458,21 @@ def _build_a4_shell(
 </html>'''
 
     photo_html = ""
-    photo_cls = ""
+    photo_cls_parts: list[str] = []
     try:
         import sair as _sair_photos
         photo_html = _sair_photos.field_photos_print_html() or ""
     except Exception:
         photo_html = ""
-    if photo_html:
-        photo_cls = "kh-photos-fit"
+    if adaptive_layout:
+        photo_cls_parts.append("kh-adaptive-field")
+        if photo_html:
+            photo_cls_parts.extend(["has-photos", "kh-photos-fit"])
+        else:
+            photo_cls_parts.append("no-photos")
+    elif photo_html:
+        photo_cls_parts.append("kh-photos-fit")
+    photo_cls = " ".join(photo_cls_parts)
 
     return (
         template
@@ -1949,6 +2152,7 @@ def build_wrong_violation_a4_html(d: dict, sig_blocks: list | None = None, seal_
         body_html=body,
         sig_blocks=sig_blocks,
         seal_info=seal_info,
+        adaptive_layout=True,
     )
 
 
@@ -2046,6 +2250,7 @@ def build_generic_sair_report_a4_html(
         body_html=body,
         sig_blocks=sigs,
         seal_info=seal_info,
+        adaptive_layout=True,
     )
 
 
