@@ -25,7 +25,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 _CACHE_KEY = "_khafar_pdf_cache"
-_CACHE_PREFIX = "pdf_v9_"
+_CACHE_PREFIX = "pdf_v11_"
 _CACHE_LIMIT = 15
 
 def _candidate_browsers() -> list[Path]:
@@ -493,12 +493,140 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
     break-after: avoid !important;
     display: flex !important;
     flex-direction: column !important;
+    justify-content: flex-start !important;
+  }
+  /* إخفاء إطار المعاينة على الشاشة داخل PDF وحدة الحوادث */
+  .kh-studio, .kh-studio-bar, .a4-preview-viewport, #a4PreviewViewport,
+  .a4-page-frame, #a4PageFrame, #khafarZoomViewport, #khafarZoomSizer, #khafarZoomCanvas {
+    background: #FFFFFF !important;
+    border: none !important;
+    outline: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
+  /* وحدة الحوادث فقط: إطار مزدوج وارتفاع A4 كامل */
+  #a4Sheet,
+  .a4-sheet.a4-paper,
+  .a4-sheet.a4-page.print-area {
+    min-height: 281mm !important;
+    height: auto !important;
+    max-height: none !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: flex-start !important;
+    border: 2px solid #065F46 !important;
+    outline: 1px solid #A7F3D0 !important;
+    outline-offset: -5px !important;
+    border-radius: 0 !important;
+    background: #FFFFFF !important;
+    padding: 0 !important;
+  }
+  #a4Sheet .sig-footer,
+  .a4-sheet.a4-paper .sig-footer {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 10px !important;
+  }
+  #a4Sheet.has-photos .a4-row-bot,
+  #a4Sheet.has-photos .sig-footer,
+  #a4Sheet.has-photos .sig-bottom-cell,
+  .a4-sheet.a4-paper.has-photos .a4-row-bot,
+  .a4-sheet.a4-paper.has-photos .sig-footer,
+  .a4-sheet.a4-paper.has-photos .sig-bottom-cell {
+    margin-top: auto !important;
+    padding-top: 10px !important;
+  }
+  #a4Sheet.has-photos table.sig-tbl td,
+  #a4Sheet.has-photos .sig-cell,
+  .a4-sheet.a4-paper.has-photos table.sig-tbl td,
+  .a4-sheet.a4-paper.has-photos .sig-cell {
+    min-height: 95px !important;
+  }
+  #a4Sheet.has-photos img.att-img,
+  #a4Sheet.has-photos .report-attachments img,
+  .a4-sheet.a4-paper.has-photos img.att-img {
+    height: 118px !important;
+    max-height: 118px !important;
+    width: 150px !important;
+    object-fit: cover !important;
+    border-radius: 6px !important;
+  }
+  /* بدون صور: توزيع فخم على كامل الورقة دون فجوة وسطى */
+  #a4Sheet.no-photos,
+  .a4-sheet.a4-paper.no-photos,
+  #a4Sheet:not(.has-photos):not(:has(img.att-img)):not(:has(.report-attachments img)),
+  .a4-sheet.a4-paper:not(.has-photos):not(:has(img.att-img)):not(:has(.report-attachments img)) {
+    min-height: 281mm !important;
+    max-height: 281mm !important;
+    height: auto !important;
+    justify-content: space-between !important;
+  }
+  #a4Sheet.no-photos .a4-row-bot,
+  #a4Sheet.no-photos .sig-footer,
+  #a4Sheet.no-photos .sig-bottom-cell,
+  .a4-sheet.a4-paper.no-photos .a4-row-bot,
+  .a4-sheet.a4-paper.no-photos .sig-footer,
+  .a4-sheet.a4-paper.no-photos .sig-bottom-cell,
+  #a4Sheet:not(.has-photos):not(:has(img.att-img)) .a4-row-bot,
+  #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-footer,
+  #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-bottom-cell {
+    margin-top: 0 !important;
+    padding-top: 8px !important;
+  }
+  #a4Sheet.no-photos table.data-tbl th,
+  #a4Sheet.no-photos table.data-tbl td,
+  .a4-sheet.a4-paper.no-photos table.data-tbl th,
+  .a4-sheet.a4-paper.no-photos table.data-tbl td,
+  #a4Sheet:not(.has-photos):not(:has(img.att-img)) table.data-tbl th,
+  #a4Sheet:not(.has-photos):not(:has(img.att-img)) table.data-tbl td {
+    padding: 13px 12px !important;
+    font-size: 13.5px !important;
+    line-height: 1.55 !important;
+  }
+  #a4Sheet.no-photos .legal-box,
+  .a4-sheet.a4-paper.no-photos .legal-box,
+  #a4Sheet:not(.has-photos):not(:has(img.att-img)) .legal-box {
+    padding: 20px 22px !important;
+  }
+  #a4Sheet.no-photos .legal-box .legal-body,
+  #a4Sheet.no-photos .legal-box .legal-title,
+  #a4Sheet.no-photos .legal-box .legal-letter-body,
+  .a4-sheet.a4-paper.no-photos .legal-box .legal-body,
+  #a4Sheet:not(.has-photos):not(:has(img.att-img)) .legal-box .legal-body {
+    font-size: 14px !important;
+    line-height: 2.05 !important;
+  }
+  #a4Sheet.no-photos table.sig-tbl td,
+  #a4Sheet.no-photos .sig-cell,
+  .a4-sheet.a4-paper.no-photos table.sig-tbl td,
+  .a4-sheet.a4-paper.no-photos .sig-cell,
+  #a4Sheet:not(.has-photos):not(:has(img.att-img)) table.sig-tbl td,
+  #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-cell {
+    height: 135px !important;
+    min-height: 135px !important;
+  }
+  #a4Sheet table.data-tbl td.lbl,
+  #a4Sheet table.data-tbl th,
+  .a4-sheet.a4-paper table.data-tbl td.lbl,
+  .a4-sheet.a4-paper table.data-tbl th {
+    background: #F0FDF4 !important;
+    color: #064E3B !important;
+    font-weight: 800 !important;
+    border: 1px solid #065F46 !important;
+  }
+  #a4Sheet table.data-tbl td,
+  #a4Sheet table.data-tbl th,
+  .a4-sheet.a4-paper table.data-tbl td,
+  .a4-sheet.a4-paper table.data-tbl th {
+    border: 1px solid #065F46 !important;
   }
   .a4-footer-zone,
-  .sig-footer,
-  .a4-row-bot,
-  .sig-bottom-cell,
-  table.sig-tbl {
+  .a4-outer-sheet .a4-footer-zone,
+  .a4 .sig-footer {
     margin-top: auto !important;
   }
   button, .no-print, .print-btn, .print-toolbar, .print-actions, [onclick*="print"] {

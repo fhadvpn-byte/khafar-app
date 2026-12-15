@@ -313,8 +313,8 @@ def build_attachment_section_html(att_items: list | None, *, show: bool = True) 
         parts.append(
             f'<img class="att-img" src="data:{mime};base64,{b64}" alt="" '
             'style="display:inline-block;vertical-align:middle;'
-            'width:130px;height:88px;margin:3px;'
-            'object-fit:cover;border:1px solid #cbd5e1;border-radius:4px;'
+            'width:150px;height:118px;margin:3px;'
+            'object-fit:cover;border:1px solid #cbd5e1;border-radius:6px;'
             'visibility:visible;opacity:1;" />'
         )
     if not parts:
@@ -7575,6 +7575,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     sheet_cls = f"a4-sheet a4-paper a4-page print-area a4-tier-{tier}"
     if tier == "dense":
         sheet_cls += " a4-dense-print"
+    sheet_cls += " has-photos" if image_count > 0 else " no-photos"
     gps_line_html = gps_header_line(str(rec.get("gps_coords") or ""))
 
     doc = f"""
@@ -7786,15 +7787,17 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             direction: rtl !important;
             width: 100% !important;
             height: auto !important;
-            min-height: 0 !important;
+            min-height: 281mm !important;
             max-height: none !important;
             box-sizing: border-box !important;
             margin: 0 auto !important;
             background: #ffffff !important;
             color: #000000 !important;
             padding: 0 !important;
-            border: 1.8px solid #0f3d2e !important;
-            border-radius: 4px !important;
+            border: 2px solid #065F46 !important;
+            outline: 1px solid #A7F3D0 !important;
+            outline-offset: -5px !important;
+            border-radius: 0 !important;
             overflow: visible !important;
             display: flex !important;
             flex-direction: column !important;
@@ -7809,8 +7812,9 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         .a4-cell {{ display: block !important; width: 100% !important; }}
         .a4-row-mid {{ height: auto !important; flex: 0 0 auto !important; }}
         .legal-wrap-cell {{ vertical-align: top !important; padding: 0 !important; margin-top: 12px !important; }}
-        .a4-row-bot, .sig-bottom-cell {{ margin-top: auto !important; }}
+        .a4-row-bot, .sig-bottom-cell, .sig-footer {{ margin-top: auto !important; }}
         .sig-bottom-cell {{ vertical-align: bottom !important; padding: 0 !important; }}
+        .sig-footer {{ padding-top: 14px !important; }}
         .a4-fit {{ display: contents !important; }}
         .a4-sheet, .a4-sheet p, .a4-sheet td, .a4-sheet th, .a4-sheet div, .a4-sheet span,
         .a4-paper, .a4-paper p, .a4-paper td, .a4-paper th, .a4-paper div, .a4-paper span {{
@@ -7942,7 +7946,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         color-adjust: exact !important;
     }}
     table.data-tbl th, table.data-tbl td {{
-        border: 1px solid #1e293b !important; padding: 5px 8px !important;
+        border: 1px solid #065F46 !important; padding: 8px 10px !important;
         font-size: 13px !important; line-height: 1.45 !important;
         vertical-align: middle !important;
         direction: rtl; text-align: right !important; color: #000000 !important; font-weight: 600 !important;
@@ -7952,8 +7956,8 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         font-family: "Cairo", "Tajawal", Tahoma, Arial, sans-serif !important;
     }}
     table.data-tbl td.lbl, table.data-tbl th {{
-        width: 20%; background: #f3f6f5 !important;
-        font-size: 13px !important; font-weight: 700 !important; color: #000000 !important;
+        width: 20%; background: #F0FDF4 !important;
+        font-size: 13px !important; font-weight: 800 !important; color: #064E3B !important;
         vertical-align: middle !important; text-align: right !important;
     }}
     table.data-tbl td.val {{
@@ -8091,12 +8095,109 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     }}
     .sig-person {{ color: #000000 !important; font-size: 12px !important; font-weight: 700 !important; }}
     .sig-role {{ color: #000000 !important; font-size: 12px !important; font-weight: 600 !important; }}
-    .sig-head {{ color: #000000 !important; font-size: 12px !important; font-weight: 700 !important; border: 1.4px solid #000000 !important; }}
-    .sig-cell {{ border: 1.4px solid #000000 !important; color: #000000 !important; }}
+    .sig-head {{
+        color: #064E3B !important; font-size: 12px !important; font-weight: 800 !important;
+        border: 1px solid #065F46 !important; background: #F0FDF4 !important;
+    }}
+    .sig-cell {{ border: 1px solid #065F46 !important; color: #000000 !important; }}
     .sig-footer {{
         display: flex; flex-direction: column; flex: 0 0 auto;
+        gap: 10px !important;
         page-break-inside: avoid; break-inside: avoid;
         width: 100% !important; max-width: 100% !important; box-sizing: border-box !important;
+        margin-top: auto !important;
+        padding-top: 14px !important;
+    }}
+    table.sig-tbl td, table.sig-tbl th, .sig-cell {{
+        min-height: 95px !important;
+    }}
+    /* تمدد فخم ذكي: بدون صور مرفقة */
+    #a4Sheet.no-photos,
+    .a4-sheet.a4-paper.no-photos,
+    #a4Sheet:not(.has-photos):not(:has(img.att-img)):not(:has(.report-attachments img)),
+    .a4-sheet.a4-paper:not(.has-photos):not(:has(img.att-img)):not(:has(.report-attachments img)) {{
+        min-height: 281mm !important;
+        height: auto !important;
+        max-height: 281mm !important;
+        display: flex !important;
+        flex-direction: column !important;
+        justify-content: space-between !important;
+    }}
+    #a4Sheet.no-photos .a4-row-bot,
+    #a4Sheet.no-photos .sig-footer,
+    #a4Sheet.no-photos .sig-bottom-cell,
+    .a4-sheet.a4-paper.no-photos .a4-row-bot,
+    .a4-sheet.a4-paper.no-photos .sig-footer,
+    .a4-sheet.a4-paper.no-photos .sig-bottom-cell,
+    #a4Sheet:not(.has-photos):not(:has(img.att-img)) .a4-row-bot,
+    #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-footer,
+    #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-bottom-cell {{
+        margin-top: 0 !important;
+        padding-top: 0 !important;
+    }}
+    #a4Sheet.no-photos .sig-footer,
+    .a4-sheet.a4-paper.no-photos .sig-footer,
+    #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-footer {{
+        gap: 10px !important;
+        margin-top: 0 !important;
+        padding-top: 8px !important;
+    }}
+    #a4Sheet.no-photos table.data-tbl th,
+    #a4Sheet.no-photos table.data-tbl td,
+    #a4Sheet.no-photos table.data-tbl td.lbl,
+    #a4Sheet.no-photos table.data-tbl td.val,
+    .a4-sheet.a4-paper.no-photos table.data-tbl th,
+    .a4-sheet.a4-paper.no-photos table.data-tbl td,
+    #a4Sheet:not(.has-photos):not(:has(img.att-img)) table.data-tbl th,
+    #a4Sheet:not(.has-photos):not(:has(img.att-img)) table.data-tbl td {{
+        padding: 13px 12px !important;
+        font-size: 13.5px !important;
+        line-height: 1.55 !important;
+    }}
+    #a4Sheet.no-photos .legal-box,
+    .a4-sheet.a4-paper.no-photos .legal-box,
+    #a4Sheet:not(.has-photos):not(:has(img.att-img)) .legal-box {{
+        padding: 20px 22px !important;
+    }}
+    #a4Sheet.no-photos .legal-box .legal-body,
+    #a4Sheet.no-photos .legal-box .legal-title,
+    #a4Sheet.no-photos .legal-box .legal-letter-body,
+    .a4-sheet.a4-paper.no-photos .legal-box .legal-body,
+    .a4-sheet.a4-paper.no-photos .legal-box .legal-title,
+    #a4Sheet:not(.has-photos):not(:has(img.att-img)) .legal-box .legal-body,
+    #a4Sheet:not(.has-photos):not(:has(img.att-img)) .legal-box .legal-title {{
+        font-size: 14px !important;
+        line-height: 2.05 !important;
+    }}
+    #a4Sheet.no-photos table.sig-tbl td,
+    #a4Sheet.no-photos table.sig-tbl th,
+    #a4Sheet.no-photos .sig-cell,
+    .a4-sheet.a4-paper.no-photos table.sig-tbl td,
+    .a4-sheet.a4-paper.no-photos .sig-cell,
+    #a4Sheet:not(.has-photos):not(:has(img.att-img)) table.sig-tbl td,
+    #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-cell {{
+        height: 135px !important;
+        min-height: 135px !important;
+    }}
+    /* مع صور مرفقة: مقاس مدمج + صور أوضح قليلاً */
+    #a4Sheet.has-photos img.att-img,
+    #a4Sheet.has-photos .report-attachments img,
+    #a4Sheet.has-photos .attachments-box img,
+    .a4-sheet.a4-paper.has-photos img.att-img,
+    .a4-sheet.a4-paper.has-photos .report-attachments img {{
+        height: 118px !important;
+        max-height: 118px !important;
+        width: 150px !important;
+        object-fit: cover !important;
+        border-radius: 6px !important;
+    }}
+    #a4Sheet.has-photos .a4-row-bot,
+    #a4Sheet.has-photos .sig-footer,
+    #a4Sheet.has-photos .sig-bottom-cell,
+    .a4-sheet.a4-paper.has-photos .a4-row-bot,
+    .a4-sheet.a4-paper.has-photos .sig-footer {{
+        margin-top: auto !important;
+        padding-top: 10px !important;
     }}
     .footer-qr {{
         margin-top: 8px !important;
@@ -8139,8 +8240,8 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     .attachments-box img,
     img.att-img {{
         display: inline-block !important; vertical-align: middle !important;
-        width: 130px !important; height: 88px !important; margin: 3px !important;
-        object-fit: cover !important; border: 1px solid #cbd5e1 !important; border-radius: 4px !important;
+        width: 150px !important; height: 118px !important; margin: 3px !important;
+        object-fit: cover !important; border: 1px solid #cbd5e1 !important; border-radius: 6px !important;
         background: #f8fafc !important; visibility: visible !important; opacity: 1 !important;
         page-break-inside: avoid !important; break-inside: avoid !important;
         -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
@@ -8189,18 +8290,20 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         background: #ffffff;
         margin: 0 auto;
     }}
-    .a4-sheet, .a4-paper, .a4-page, .print-area {{
+    .a4-sheet, .a4-paper, .a4-page, .print-area, #a4Sheet {{
         width: 100% !important;
         max-width: 100% !important;
-        height: 285mm !important;
-        min-height: 285mm !important;
-        max-height: 285mm !important;
+        height: auto !important;
+        min-height: 281mm !important;
+        max-height: none !important;
         box-sizing: border-box !important;
         display: flex !important;
         flex-direction: column !important;
         justify-content: flex-start !important;
-        border: 1.8px solid #0f3d2e !important;
-        border-radius: 4px !important;
+        border: 2px solid #065F46 !important;
+        outline: 1px solid #A7F3D0 !important;
+        outline-offset: -5px !important;
+        border-radius: 0 !important;
         background: #ffffff !important;
         margin: 0 auto !important;
         padding: 0 !important;
@@ -8231,7 +8334,11 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         padding: 0 3.5mm 3mm 3.5mm !important;
         margin-top: auto !important;
     }}
-    .sig-footer {{ width: 100% !important; margin-top: 0 !important; }}
+    .sig-footer {{
+        width: 100% !important;
+        margin-top: auto !important;
+        padding-top: 14px !important;
+    }}
 
     /* spacious — المسافات فقط؛ أحجام الخط موحّدة */
     .a4-tier-spacious .hdr-center, .a4-tier-spacious .hdr-center img, .a4-tier-spacious .hdr-logo {{
@@ -8448,15 +8555,17 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             break-inside: avoid !important;
             box-shadow: none !important;
         }}
-        .a4-sheet, .a4-paper, .a4-page, .print-area, .report-container {{
+        .a4-sheet, .a4-paper, .a4-page, .print-area, .report-container, #a4Sheet {{
             direction: rtl !important;
             transform: none !important;
-            display: block !important;
+            display: flex !important;
+            flex-direction: column !important;
+            justify-content: flex-start !important;
             width: 100% !important;
             max-width: 100% !important;
             min-width: 0 !important;
             height: auto !important;
-            min-height: 0 !important;
+            min-height: 281mm !important;
             max-height: none !important;
             margin: 0 !important;
             box-sizing: border-box !important;
@@ -8465,31 +8574,80 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             page-break-inside: avoid !important;
             break-inside: avoid !important;
             box-shadow: none !important;
-            border: 1.8px solid #0f3d2e !important;
-            border-radius: 4px !important;
+            border: 2px solid #065F46 !important;
+            outline: 1px solid #A7F3D0 !important;
+            outline-offset: -5px !important;
+            border-radius: 0 !important;
             overflow: visible !important;
             background: #ffffff !important;
-            padding: 3mm 4mm !important;
+            padding: 0 !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
             color-adjust: exact !important;
         }}
         .a4-row, .a4-cell {{
             display: block !important; width: 100% !important; height: auto !important;
-            flex: none !important; margin-top: 0 !important;
+            flex: 0 0 auto !important;
         }}
         .legal-wrap-cell {{
             vertical-align: top !important;
             margin-top: 12px !important;
-            padding: 0 !important;
+            padding: 0 3.5mm !important;
         }}
-        .a4-row-bot, .sig-bottom-cell {{
-            margin-top: 12px !important;
-            vertical-align: top !important;
+        .a4-row-bot, .sig-bottom-cell, .sig-footer {{
+            margin-top: auto !important;
+            vertical-align: bottom !important;
         }}
-        .sig-bottom-cell {{ vertical-align: top !important; }}
+        .sig-footer {{ padding-top: 14px !important; gap: 10px !important; }}
+        .sig-bottom-cell {{
+            vertical-align: bottom !important;
+            padding: 0 3.5mm 3mm 3.5mm !important;
+        }}
+        .a4-top-cell {{ padding: 3mm 3.5mm 0 3.5mm !important; }}
         table.sig-tbl, .sig-footer, .footer-qr, .signatures, .sig-grid, .attachment-section {{
             page-break-inside: avoid !important; break-inside: avoid !important;
+        }}
+        table.sig-tbl td, table.sig-tbl th, .sig-cell {{
+            min-height: 95px !important;
+        }}
+        #a4Sheet.no-photos,
+        .a4-sheet.a4-paper.no-photos {{
+            justify-content: space-between !important;
+            max-height: 281mm !important;
+        }}
+        #a4Sheet.no-photos .a4-row-bot,
+        #a4Sheet.no-photos .sig-footer,
+        #a4Sheet.no-photos .sig-bottom-cell,
+        .a4-sheet.a4-paper.no-photos .a4-row-bot,
+        .a4-sheet.a4-paper.no-photos .sig-footer {{
+            margin-top: 0 !important;
+            padding-top: 8px !important;
+        }}
+        #a4Sheet.no-photos table.data-tbl th,
+        #a4Sheet.no-photos table.data-tbl td {{
+            padding: 13px 12px !important;
+            font-size: 13.5px !important;
+            line-height: 1.55 !important;
+        }}
+        #a4Sheet.no-photos .legal-box {{
+            padding: 20px 22px !important;
+        }}
+        #a4Sheet.no-photos .legal-box .legal-body,
+        #a4Sheet.no-photos .legal-box .legal-title {{
+            font-size: 14px !important;
+            line-height: 2.05 !important;
+        }}
+        #a4Sheet.no-photos table.sig-tbl td,
+        #a4Sheet.no-photos .sig-cell {{
+            height: 135px !important;
+            min-height: 135px !important;
+        }}
+        #a4Sheet.has-photos img.att-img,
+        #a4Sheet.has-photos .report-attachments img {{
+            height: 118px !important;
+            width: 150px !important;
+            border-radius: 6px !important;
+            object-fit: cover !important;
         }}
         .a4-paper, .a4-paper *, .a4-sheet, .a4-sheet * {{
             color: #000000 !important; opacity: 1 !important;
@@ -8510,13 +8668,15 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         .a4-sheet table.data-tbl th, .a4-sheet table.data-tbl td,
         .a4-paper table.sig-tbl th, .a4-paper table.sig-tbl td,
         .a4-sheet table.sig-tbl th, .a4-sheet table.sig-tbl td {{
-            border: 1px solid #1e293b !important;
+            border: 1px solid #065F46 !important;
             white-space: normal !important;
             overflow-wrap: anywhere !important;
             word-break: break-word !important;
+            padding: 8px 10px !important;
         }}
-        .a4-paper table.data-tbl td.lbl, .a4-sheet table.data-tbl td.lbl {{
-            width: 20% !important; background: #f3f6f5 !important;
+        .a4-paper table.data-tbl td.lbl, .a4-sheet table.data-tbl td.lbl,
+        .a4-paper table.data-tbl th, .a4-sheet table.data-tbl th {{
+            width: 20% !important; background: #F0FDF4 !important; color: #064E3B !important; font-weight: 800 !important;
         }}
         .a4-paper table.data-tbl td.val, .a4-sheet table.data-tbl td.val {{
             width: 30% !important; background: #ffffff !important;
@@ -10043,26 +10203,42 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
       padding: 0 !important;
       box-sizing: border-box !important;
     }}
-    #a4Sheet {{
-      display: block !important;
+    #a4Sheet, .a4-sheet.a4-paper {{
+      display: flex !important;
+      flex-direction: column !important;
+      justify-content: flex-start !important;
       width: 100% !important;
       min-width: 0 !important;
       max-width: 100% !important;
       height: auto !important;
-      min-height: 0 !important;
+      min-height: 281mm !important;
       max-height: none !important;
       margin: 0 !important;
-      padding: 3mm 4mm !important;
+      padding: 0 !important;
       box-sizing: border-box !important;
       overflow: visible !important;
       box-shadow: none !important;
-      border: 1.8px solid #0f3d2e !important;
-      border-radius: 4px !important;
-      padding: 4mm 5.5mm !important;
+      border: 2px solid #065F46 !important;
+      outline: 1px solid #A7F3D0 !important;
+      outline-offset: -5px !important;
+      border-radius: 0 !important;
       background: #ffffff !important;
       page-break-after: avoid !important;
       page-break-inside: avoid !important;
       break-inside: avoid !important;
+    }}
+    #a4Sheet .a4-row-bot,
+    #a4Sheet .sig-footer,
+    .a4-sheet.a4-paper .a4-row-bot,
+    .a4-sheet.a4-paper .sig-footer {{
+      margin-top: auto !important;
+      padding-top: 14px !important;
+    }}
+    #a4Sheet table.sig-tbl td,
+    #a4Sheet .sig-cell,
+    .a4-sheet.a4-paper table.sig-tbl td,
+    .a4-sheet.a4-paper .sig-cell {{
+      min-height: 95px !important;
     }}
     .report-attachments, .attachments-box, .attachment-grid {{
       width: 100% !important; text-align: center !important; padding: 4px 0 !important;
