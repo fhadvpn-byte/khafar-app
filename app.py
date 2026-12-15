@@ -13670,6 +13670,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 elif ref_number:
                     st.caption(f"📁 السجل محفوظ في الأرشيف المحلي: {ref_number}")
 
+                from khafar_pdf import render_pdf_action_bar
+                render_pdf_action_bar(
+                    a4_html,
+                    file_name=f"{ref_number or 'محضر_رسمي'}.pdf",
+                    key_prefix="acc_live",
+                )
                 st.markdown("#### 📄 المعاينة الرسمية مقاس A4 (جاهزة للطباعة أو الحفظ كـ PDF)")
                 st.caption(
                     "وقّع عبر اللوحات أعلاه — يُعتمد التوقيع تلقائياً عند رفع الإصبع ويُحفظ في الأرشيف فوراً. "
@@ -13820,6 +13826,12 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
 
                 if st.checkbox("عرض ومعاينة ورقة الـ A4 الرسمية للطباعة", key=f"chk_prev_{r['id']}"):
                     _full_prev, arch_html = _prepare_archive_a4(r)
+                    from khafar_pdf import render_pdf_action_bar
+                    render_pdf_action_bar(
+                        arch_html,
+                        file_name=f"{_full_prev.get('doc_no') or r.get('doc_no') or 'محضر'}.pdf",
+                        key_prefix=f"arch_{r['id']}",
+                    )
                     components.html(arch_html, height=1850, scrolling=True)
 
 

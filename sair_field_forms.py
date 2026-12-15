@@ -1760,6 +1760,12 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
     )
 
     _render_instant_top_print_button(a4_html)
+    from khafar_pdf import render_pdf_action_bar
+    render_pdf_action_bar(
+        a4_html,
+        file_name=f"{ref_no}.pdf",
+        key_prefix=f"sff_{form_id}",
+    )
     st.markdown(
         '<div style="color:#065F46;font-size:14.5px;font-weight:700;margin:8px 2px 10px 2px;">'
         "✅ يُحفظ تلقائياً في الأرشيف الرسمي والسحابة"

@@ -2097,6 +2097,12 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
         _sff_print._render_instant_top_print_button(a4_html)
     except Exception:
         st.warning("تعذر تجهيز زر الطباعة على هذا الجهاز.")
+    from khafar_pdf import render_pdf_action_bar
+    render_pdf_action_bar(
+        a4_html,
+        file_name=f"SAIR-{str(data.get('case_no') or 'محضر').strip()}.pdf",
+        key_prefix="sair_orig",
+    )
     st.markdown(
         '<style>[class*="st-key-_sff_print_save_orig"]{position:absolute!important;width:0!important;height:0!important;'
         "overflow:hidden!important;opacity:0!important;pointer-events:none!important;margin:0!important;padding:0!important;}</style>",

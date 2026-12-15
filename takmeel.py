@@ -2026,6 +2026,8 @@ def render_daily_incidents(logo_b64: str, shift: dict) -> None:
             st.success("تم الحفظ التراكمي وترحيل المصابين إلى التكميل الشهري.")
 
     st.markdown("#### معاينة وطباعة A4")
+    from khafar_pdf import render_pdf_action_bar
+    render_pdf_action_bar(a4_daily, file_name=f"وقوعات_{g_date}.pdf", key_prefix="tak_daily")
     components.html(a4_daily, height=1380, scrolling=True)
     render_archive_to_main_button(
         form_id="tak_daily_incidents",
@@ -2173,6 +2175,8 @@ def render_accidents_daily(logo_b64: str, shift: dict) -> None:
         hijri_acc=hijri_manual,
     )
     a4_acc = build_accidents_a4(rows, dates, prepared_by, phone, logo_b64)
+    from khafar_pdf import render_pdf_action_bar
+    render_pdf_action_bar(a4_acc, file_name=f"حوادث_{g_date}.pdf", key_prefix="tak_acc")
     components.html(a4_acc, height=1000, scrolling=True)
     render_archive_to_main_button(
         form_id="tak_accidents_daily",
@@ -2296,6 +2300,8 @@ def render_violations_daily(logo_b64: str, shift: dict) -> None:
         hijri_viol=hijri_manual,
     )
     a4_viol = build_violations_a4(rows, dates, prepared_by, phone, logo_b64)
+    from khafar_pdf import render_pdf_action_bar
+    render_pdf_action_bar(a4_viol, file_name=f"مخالفات_{g_date}.pdf", key_prefix="tak_viol")
     components.html(a4_viol, height=1000, scrolling=True)
     render_archive_to_main_button(
         form_id="tak_violations_daily",
@@ -2483,6 +2489,8 @@ def render_injured_monthly(logo_b64: str, shift: dict) -> None:
         else:
             st.success("تم حفظ إجماليات الشهر.")
 
+    from khafar_pdf import render_pdf_action_bar
+    render_pdf_action_bar(a4_mon, file_name=f"تكميل_{month_key}.pdf", key_prefix="tak_mon")
     components.html(a4_mon, height=980, scrolling=True)
     render_archive_to_main_button(
         form_id="tak_injured_monthly",
