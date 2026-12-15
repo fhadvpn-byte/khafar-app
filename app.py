@@ -12,6 +12,7 @@ import hashlib
 import re
 import uuid
 import khafar_box_fix
+import khafar_preview_studio as _kps
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from PIL import Image, ImageDraw, ImageOps
@@ -7733,38 +7734,20 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             padding: 18px !important;
             box-sizing: border-box !important;
         }}
-        .kh-studio-bar {{
-            display: flex !important;
-            justify-content: space-between !important;
-            align-items: center !important;
-            gap: 10px !important;
-            direction: rtl !important;
-            margin: 0 0 12px 0 !important;
-        }}
-        .kh-studio-badge {{
-            color: #064E3B !important;
-            font-weight: 800 !important;
-            font-size: 14px !important;
-        }}
-        .kh-studio-actions {{
-            display: flex !important;
-            gap: 6px !important;
-            flex-wrap: wrap !important;
-        }}
-        .a4-preview-viewport {{
-            direction: rtl !important;
+        {_kps.studio_css()}
+        .a4-preview-viewport, #a4PreviewViewport, #kh-preview-viewport {{
+            direction: ltr !important;
+            text-align: center !important;
             width: 100% !important;
             max-width: 100% !important;
-            overflow-x: hidden !important;
-            overflow-y: auto !important;
-            display: flex !important;
-            justify-content: center !important;
-            align-items: flex-start !important;
-            padding: 16px !important;
+            overflow: auto !important;
+            padding: 12px !important;
             margin: 0 !important;
-            height: 780px !important;
+            height: 780px;
             max-height: 780px !important;
             box-sizing: border-box !important;
+            background: #DDE5DF !important;
+            display: block !important;
         }}
         .a4-page-frame {{
             direction: rtl !important;
@@ -7845,18 +7828,15 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         }}
     }}
     @media only screen and (max-width: 820px) {{
-        .a4-preview-viewport {{
-            direction: rtl !important;
+        .a4-preview-viewport, #a4PreviewViewport, #kh-preview-viewport {{
+            direction: ltr !important;
+            text-align: center !important;
             width: 100% !important;
             max-width: 100% !important;
-            overflow-x: hidden !important;
-            overflow-y: auto !important;
-            display: flex !important;
-            justify-content: center !important;
-            align-items: flex-start !important;
-            height: min(780px, 72vh) !important;
-            max-height: 72vh !important;
-            padding: 16px !important;
+            overflow: auto !important;
+            height: auto !important;
+            max-height: 780px !important;
+            padding: 10px !important;
             box-sizing: border-box !important;
         }}
         .a4-page-frame {{
@@ -8783,16 +8763,10 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     {live_dock_html}
 
     <div class="kh-studio">
-    <div class="kh-studio-bar no-print" id="zoomBar">
-        <span class="kh-studio-badge">📄 معاينة الوثيقة الرسمية (A4 — صفحة 1/1)</span>
-        <span class="kh-studio-actions">
-            <button type="button" class="khafar-z-btn khafar-z-fit" data-kz="fit">ملاءمة الورقة</button>
-            <button type="button" class="khafar-z-btn" data-kz="1">100%</button>
-            <button type="button" class="khafar-z-btn" data-kz="+">تكبير +</button>
-            <button type="button" class="khafar-z-btn" data-kz="-">تصغير -</button>
-        </span>
-    </div>
-    <div class="a4-preview-viewport" id="a4PreviewViewport">
+    {_kps.studio_bar_html(bar_id="zoomBar")}
+    <div class="a4-preview-viewport kh-preview-viewport" id="kh-preview-viewport" data-legacy-id="a4PreviewViewport">
+    <div id="kh-preview-sizer" class="kh-preview-sizer">
+    <div id="kh-preview-paper" class="kh-preview-paper">
     <div id="a4PageFrame" class="a4-page-frame" data-a4-tier="{tier}">
     <div class="{sheet_cls}" id="a4Sheet" data-print-root="1" data-a4-tier="{tier}">
         <div class="a4-row a4-row-top">
@@ -8843,6 +8817,8 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
                 </div>
             </div>
         </div>
+    </div>
+    </div>
     </div>
     </div>
 </div>
@@ -9546,47 +9522,9 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     try {{ window.syncIframeHeight = syncIframeHeight; }} catch (eW) {{}}
 
     function fitA4Preview() {{
+        // المعاينة تُدار حصراً عبر khafar_preview_studio — لا flex/center ولا zoom على الإطار
         if (window.matchMedia && window.matchMedia("print").matches) return;
-        const viewport = document.getElementById("a4PreviewViewport");
-        const frame = document.getElementById("a4PageFrame");
-        const paper = document.getElementById("a4Sheet");
-        if (!viewport || !frame) return;
-        // على الشاشة: سقف ثابت يمنع تمدد iframe بلا نهاية
-        try {{
-            frame.style.width = "210mm";
-            frame.style.height = "auto";
-            frame.style.minHeight = "0";
-            frame.style.maxHeight = "1220px";
-            frame.style.overflowX = "hidden";
-            frame.style.overflowY = "auto";
-            frame.style.margin = "0 auto 12px auto";
-            frame.style.direction = "rtl";
-            frame.style.transformOrigin = "top center";
-            frame.style.transform = "";
-            frame.style.zoom = "";
-            if (paper) {{
-                paper.style.width = "100%";
-                paper.style.height = "auto";
-                paper.style.minHeight = "0";
-                paper.style.maxHeight = "none";
-                paper.style.overflow = "visible";
-                paper.style.margin = "0 auto";
-                paper.style.zoom = "";
-                paper.style.transform = "none";
-                paper.style.transformOrigin = "top center";
-            }}
-        }} catch (e) {{}}
-        const avail = Math.max((viewport.clientWidth || window.innerWidth || 794) - 32, 1);
-        const natural = frame.offsetWidth || Math.round(210 * 96 / 25.4) || 794;
-        const fitZoom = Math.max(0.15, Math.min(1, avail / Math.max(natural, 1)));
-        frame.style.zoom = String(fitZoom);
-        viewport.style.display = "flex";
-        viewport.style.justifyContent = "center";
-        viewport.style.alignItems = "flex-start";
-        viewport.style.overflowX = "hidden";
-        viewport.style.overflowY = "auto";
-        viewport.style.padding = "16px";
-        viewport.scrollTop = 0;
+        try {{ if (typeof syncIframeHeight === "function") syncIframeHeight(); }} catch (eFit) {{}}
     }}
 
     function syncAllLivePads() {{
@@ -9598,7 +9536,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
 
     function prepareA4Print() {{
         syncAllLivePads();
-        const viewport = document.getElementById("a4PreviewViewport");
+        const viewport = document.getElementById("kh-preview-viewport") || document.getElementById("a4PreviewViewport");
         const frame = document.getElementById("a4PageFrame");
         const paper = document.getElementById("a4Sheet");
         const ios = /iPad|iPhone|iPod/.test(navigator.userAgent)
@@ -9610,6 +9548,12 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             viewport.style.maxHeight = "none";
             viewport.style.minWidth = "0";
         }}
+        try {{
+            var sizer = document.getElementById("kh-preview-sizer");
+            var wrap = document.getElementById("kh-preview-paper");
+            if (sizer) {{ sizer.style.width = "794px"; sizer.style.height = "auto"; sizer.style.overflow = "visible"; }}
+            if (wrap) {{ wrap.style.transform = "none"; wrap.style.position = "static"; }}
+        }} catch (ePrep) {{}}
         function releasePrintBox(el) {{
             if (!el) return;
             el.style.zoom = "";
@@ -9644,15 +9588,21 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     try {{ window.prepareA4Print = prepareA4Print; }} catch (e) {{}}
 
     function restoreA4Preview() {{
-        const viewport = document.getElementById("a4PreviewViewport");
+        const viewport = document.getElementById("kh-preview-viewport") || document.getElementById("a4PreviewViewport");
         const frame = document.getElementById("a4PageFrame");
         const paper = document.getElementById("a4Sheet");
         if (viewport) {{
-            viewport.style.height = "auto";
-            viewport.style.overflowX = "hidden";
-            viewport.style.overflowY = "auto";
-            viewport.style.maxHeight = "1220px";
+            viewport.style.overflow = "auto";
+            viewport.style.maxHeight = "780px";
         }}
+        try {{
+            var wrap = document.getElementById("kh-preview-paper");
+            if (wrap) {{
+                wrap.style.position = "absolute";
+                wrap.style.top = "0";
+                wrap.style.left = "0";
+            }}
+        }} catch (eRest) {{}}
         if (frame) {{
             frame.style.zoom = "";
             frame.style.removeProperty("transform");
@@ -9689,7 +9639,11 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
                 }});
             }} catch (e3) {{}}
         }}
-        try {{ fitA4Preview(); }} catch (eFit) {{}}
+        try {{
+            var fitBtn = document.querySelector('#zoomBar [data-kh-z="fit"], .kh-studio-bar [data-kh-z="fit"]');
+            if (fitBtn) fitBtn.click();
+            else fitA4Preview();
+        }} catch (eFit) {{}}
         try {{ syncIframeHeight(); }} catch (e4) {{}}
     }}
 
@@ -10117,94 +10071,33 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
   @media screen {{
     #zoomBar, .kh-studio-bar {{
       display: flex !important;
-      flex-wrap: wrap !important;
+      flex-wrap: nowrap !important;
       justify-content: space-between !important;
       align-items: center !important;
-      gap: 8px !important;
+      gap: 6px !important;
       width: 100% !important;
       max-width: 100% !important;
-      margin: 0 0 12px 0 !important;
+      margin: 0 0 10px 0 !important;
       padding: 0 !important;
       background: transparent !important;
       border: none !important;
       box-shadow: none !important;
       direction: rtl !important;
     }}
-    #zoomBar .khafar-z-btn, .kh-studio-actions .khafar-z-btn {{
-      background: #ffffff !important;
-      color: #064E3B !important;
-      border: 1px solid #C5D1C8 !important;
-      border-radius: 999px !important;
-      padding: 6px 12px !important;
-      font-family: 'Cairo', Tahoma, sans-serif !important;
-      font-size: 12.5px !important;
-      font-weight: 800 !important;
-      cursor: pointer !important;
-      line-height: 1.3 !important;
-      margin: 0 !important;
-      white-space: nowrap !important;
-    }}
-    #zoomBar .khafar-z-btn:active, #zoomBar .khafar-z-btn:hover {{
-      background: #15805c !important;
-      border-color: #fde68a !important;
-    }}
-    #zoomBar .khafar-z-fit {{
-      background: linear-gradient(135deg, #d4a853 0%, #b08532 100%) !important;
-      color: #0b1512 !important;
-      border: none !important;
-      font-weight: 900 !important;
-    }}
-    #zoomBar #zoomPctLabel {{
-      background: #ffffff !important;
-      color: #092c20 !important;
-      border-radius: 999px !important;
-      padding: 3px 10px !important;
-      font-size: 12px !important;
-      font-weight: 900 !important;
-      min-width: 48px !important;
-      text-align: center !important;
-      cursor: pointer !important;
-    }}
-    #khafarZoomViewport, #a4PreviewViewport {{
+    #khafarZoomViewport, #a4PreviewViewport, #kh-preview-viewport, .kh-preview-viewport, .a4-preview-viewport {{
       width: 100% !important;
-      overflow-x: hidden !important;
-      overflow-y: auto !important;
-      direction: rtl !important;
-      display: flex !important;
-      justify-content: center !important;
-      align-items: flex-start !important;
-      padding: 16px !important;
+      direction: ltr !important;
+      text-align: center !important;
+      overflow: auto !important;
+      padding: 12px !important;
       height: 780px !important;
       max-height: 780px !important;
       box-sizing: border-box !important;
+      background: #DDE5DF !important;
       -webkit-overflow-scrolling: touch !important;
-    }}
-    #khafarZoomSizer {{
-      margin: 0 auto !important;
-      position: relative !important;
-      overflow: visible !important;
-      height: auto !important;
-      max-height: none !important;
-      transform-origin: top center !important;
-    }}
-    #khafarZoomCanvas {{
-      width: 794px !important;
-      min-width: 794px !important;
-      max-width: 794px !important;
-      position: absolute !important;
-      top: 0 !important;
-      left: 0 !important;
-      right: auto !important;
-      transform-origin: top center !important;
-    }}
-    #khafarZoomCanvas > #a4Sheet {{
-      width: 794px !important;
-      min-width: 794px !important;
-      max-width: 794px !important;
-      zoom: 1 !important;
-      transform: none !important;
-      margin: 0 !important;
-      transform-origin: top center !important;
+      display: block !important;
+      justify-content: unset !important;
+      align-items: unset !important;
     }}
   }}
   @media print {{
@@ -11059,37 +10952,9 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
   balanceSheetTypography(document, 1045, false, false);
 
   // =========================================================
-  // 4) شريط التكبير والتصغير السلس (5% إلى 200%)
+  // 4) شريط التكبير — يُدار عبر khafar_preview_studio (انظر studio_js أدناه)
   // =========================================================
   (function() {{
-    window.addEventListener('resize', function(ev) {{
-      ev.stopImmediatePropagation();
-    }}, true);
-
-    var sheetEl = document.getElementById('a4Sheet');
-    if (!sheetEl) return;
-
-    var bar = document.getElementById('zoomBar');
-    var viewport = document.getElementById('a4PreviewViewport');
-    var sizer = document.getElementById('khafarZoomSizer');
-    var canvasWrap = document.getElementById('khafarZoomCanvas');
-
-    if (viewport && !canvasWrap) {{
-      sizer = document.createElement('div');
-      sizer.id = 'khafarZoomSizer';
-      canvasWrap = document.createElement('div');
-      canvasWrap.id = 'khafarZoomCanvas';
-      var frame = document.getElementById('a4PageFrame') || sheetEl.parentNode;
-      canvasWrap.appendChild(sheetEl);
-      sizer.appendChild(canvasWrap);
-      frame.appendChild(sizer);
-    }}
-
-    balanceSheetTypography(document, 1045, false, false);
-
-    var curScale = 1;
-    var lastWinW = window.innerWidth || 0;
-
     window.__syncKhafarFrameHeight = function() {{
       try {{
         if (typeof syncIframeHeight === 'function') {{
@@ -11107,69 +10972,6 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         }}
       }} catch (e) {{}}
     }};
-
-    window.__applyPreviewScale = function(val) {{
-      curScale = Math.max(0.05, Math.min(2.0, Math.round(val * 100) / 100));
-      sheetEl.style.setProperty('zoom', '1', 'important');
-      sheetEl.style.setProperty('transform', 'none', 'important');
-      sheetEl.style.setProperty('transform-origin', 'top center', 'important');
-
-      var natW = 794;
-      var natH = Math.max(sheetEl.offsetHeight || 0, sheetEl.scrollHeight || 0, 1045);
-
-      canvasWrap.style.setProperty('top', '0', 'important');
-      canvasWrap.style.setProperty('left', '0', 'important');
-      canvasWrap.style.setProperty('right', 'auto', 'important');
-      canvasWrap.style.setProperty('transform-origin', 'top center', 'important');
-      canvasWrap.style.setProperty('transform', 'scale(' + curScale + ')', 'important');
-      sizer.style.setProperty('width', Math.ceil(natW * curScale) + 'px', 'important');
-      sizer.style.setProperty('height', Math.ceil(natH * curScale) + 'px', 'important');
-      sizer.style.setProperty('margin', '0 auto', 'important');
-      if (viewport) {{
-        viewport.style.display = 'flex';
-        viewport.style.justifyContent = 'center';
-        viewport.style.alignItems = 'flex-start';
-        viewport.scrollTop = 0;
-      }}
-
-      var lbl = document.getElementById('zoomPctLabel');
-      if (lbl) lbl.textContent = Math.round(curScale * 100) + '%';
-
-      setTimeout(window.__syncKhafarFrameHeight, 40);
-    }};
-
-    function fitStageToScreen() {{
-      var availW = (viewport.clientWidth || document.documentElement.clientWidth || window.innerWidth || 794) - 32;
-      var ratio = Math.min(1.0, availW / 794);
-      window.__applyPreviewScale(ratio);
-    }}
-
-    bar.querySelectorAll('[data-kz]').forEach(function(btn) {{
-      btn.addEventListener('click', function(ev) {{
-        ev.preventDefault();
-        ev.stopPropagation();
-        var act = btn.getAttribute('data-kz');
-        if (act === '+') window.__applyPreviewScale(curScale + 0.10);
-        else if (act === '-') window.__applyPreviewScale(curScale - 0.05);
-        else if (act === 'fit') fitStageToScreen();
-        else window.__applyPreviewScale(parseFloat(act) || 1);
-      }});
-    }});
-
-    function bootFit() {{ try {{ fitStageToScreen(); }} catch (eFit) {{}} }}
-    bootFit();
-    setTimeout(bootFit, 80);
-    window.addEventListener('load', function() {{ bootFit(); setTimeout(bootFit, 120); }});
-    if (window.ResizeObserver && viewport) {{
-      try {{ new ResizeObserver(function() {{ bootFit(); }}).observe(viewport); }} catch (eRo) {{}}
-    }}
-
-    window.addEventListener('orientationchange', function() {{
-      setTimeout(function() {{
-        lastWinW = window.innerWidth || 0;
-        bootFit();
-      }}, 220);
-    }});
   }})();
 
   // =========================================================
@@ -11502,6 +11304,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
   }}
 }})();
 </script>
+{_kps.studio_js(bar_id="zoomBar")}
 </body>
 </html>
 """

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import streamlit as st
 import streamlit.components.v1 as components
+import khafar_preview_studio as _kps
 
 _APP_DIR = Path(__file__).resolve().parent
 _SIG_PAD_DIR = _APP_DIR / "sair_sig_pad"
@@ -925,29 +926,7 @@ def _build_a4_shell(
     padding: 18px;
     box-sizing: border-box;
   }
-  .kh-studio-bar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    margin: 0 0 12px 0;
-    direction: rtl;
-  }
-  .kh-studio-badge { color: #064E3B; font-weight: 800; font-size: 14px; }
-  .kh-studio-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-  .kh-studio-actions button {
-    background: #fff; color: #064E3B; border: 1px solid #C5D1C8; border-radius: 999px;
-    padding: 6px 12px; font-weight: 800; cursor: pointer; font-size: 12.5px;
-  }
-  #a4-preview-viewport {
-    width: 100%;
-    height: 780px;
-    max-height: 780px;
-    overflow-x: hidden;
-    overflow-y: auto;
-    padding: 0;
-    box-sizing: border-box;
-  }
+  __KH_PREVIEW_STUDIO_CSS__
   table td, table th, .a4-outer-sheet td, .a4-outer-sheet th {
     white-space: normal !important;
     word-break: normal !important;
@@ -1375,16 +1354,7 @@ def _build_a4_shell(
 </head>
 <body>
 <div class="kh-studio">
-<div class="kh-studio-bar no-print">
-  <span class="kh-studio-badge">📄 معاينة الوثيقة الرسمية (A4 — صفحة 1/1)</span>
-  <span class="kh-studio-actions">
-    <button type="button" data-sz="fit">ملاءمة الورقة</button>
-    <button type="button" data-sz="1">100%</button>
-    <button type="button" data-sz="+">تكبير +</button>
-    <button type="button" data-sz="-">تصغير -</button>
-  </span>
-</div>
-<div id="a4-preview-viewport">
+__KH_PREVIEW_WRAP_START__
   <div id="print-area" class="a4-outer-sheet kh-sair-a4-sheet __PHOTO_FIT_CLASS__">
     <div class="a4-top-zone">
       <table class="hdr-tbl">
@@ -1422,38 +1392,9 @@ def _build_a4_shell(
       __SEAL_HTML__
     </div>
   </div>
+__KH_PREVIEW_WRAP_END__
 </div>
-</div>
-<script>
-(function() {
-  var vp = document.getElementById("a4-preview-viewport");
-  var sheet = document.getElementById("print-area");
-  var scale = 1;
-  function apply(next) {
-    if (!vp || !sheet) return;
-    scale = Math.max(0.35, Math.min(2, next));
-    sheet.style.zoom = String(scale);
-    sheet.style.transform = "none";
-    sheet.style.margin = "0 auto";
-  }
-  function fitPreviewAndIframe() {
-    var availW = (vp && vp.clientWidth) || document.documentElement.clientWidth || 794;
-    apply(Math.min(1, (availW - 4) / 794));
-  }
-  document.querySelectorAll("[data-sz]").forEach(function(btn) {
-    btn.addEventListener("click", function() {
-      var act = btn.getAttribute("data-sz");
-      if (act === "fit") fitPreviewAndIframe();
-      else if (act === "+") apply(scale + 0.1);
-      else if (act === "-") apply(scale - 0.05);
-      else apply(parseFloat(act) || 1);
-    });
-  });
-  window.addEventListener("resize", fitPreviewAndIframe);
-  setTimeout(fitPreviewAndIframe, 40);
-  setTimeout(fitPreviewAndIframe, 260);
-})();
-</script>
+__KH_PREVIEW_STUDIO_JS__
 </body>
 </html>'''
 
@@ -1474,8 +1415,19 @@ def _build_a4_shell(
         photo_cls_parts.append("kh-photos-fit")
     photo_cls = " ".join(photo_cls_parts)
 
+    wrap_start = (
+        _kps.studio_bar_html()
+        + '<div id="kh-preview-viewport" class="kh-preview-viewport a4-preview-viewport">'
+        + '<div id="kh-preview-sizer" class="kh-preview-sizer">'
+        + '<div id="kh-preview-paper" class="kh-preview-paper">'
+    )
+    wrap_end = "</div></div></div>"
     return (
         template
+        .replace("__KH_PREVIEW_STUDIO_CSS__", _kps.studio_css())
+        .replace("__KH_PREVIEW_WRAP_START__", wrap_start)
+        .replace("__KH_PREVIEW_WRAP_END__", wrap_end)
+        .replace("__KH_PREVIEW_STUDIO_JS__", _kps.studio_js())
         .replace("__SHEET_CLASSES__", html.escape(_SHEET_CLASSES))
         .replace("__DOC_TITLE__", html.escape(doc_title))
         .replace("__DOC_SUBTITLE__", html.escape(doc_subtitle))
