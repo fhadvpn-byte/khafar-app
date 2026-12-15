@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import os
 import re
@@ -12,11 +13,14 @@ import sys
 import tempfile
 from pathlib import Path
 
+from pypdf import PdfReader, PdfWriter, Transformation
+from pypdf.generic import ContentStream
+
 import streamlit as st
 import streamlit.components.v1 as components
 
 _CACHE_KEY = "_khafar_pdf_cache"
-_CACHE_PREFIX = "pdf_v4_"
+_CACHE_PREFIX = "pdf_v7_"
 _CACHE_LIMIT = 15
 
 def _candidate_browsers() -> list[Path]:
@@ -378,13 +382,305 @@ def _cache_put(digest: str, data: bytes) -> None:
         items.pop(old, None)
 
 
+_W_A4 = 595.2756
+_H_A4 = 841.8898
+
+
+def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
+    h = html_content or ""
+    # 1. حذف جميع وسوم <script> وأي كود _khafarPortalPrint متسرب بسبب </script> غير مهرب
+    h = re.sub(r'<script\b[^>]*>.*?</script\s*>', '', h, flags=re.IGNORECASE | re.DOTALL)
+    while re.search(r'</script\s*>', h, flags=re.IGNORECASE):
+        h = re.sub(r'(?:window\._khafar|function\s+bind|_khafarPortalPrint)[\s\S]*?</script\s*>', '', h, flags=re.IGNORECASE)
+        h = re.sub(r'</script\s*>', '', h, count=1, flags=re.IGNORECASE)
+    h = re.sub(r'window\._khafarPortalPrint[\s\S]*?(?=</body|</html|$)', '', h, flags=re.IGNORECASE)
+
+    # 2. إزالة وسوم الصور الفارغة نهائياً
+    h = re.sub(
+        r'<img\b[^>]*\bsrc=["\'](?:\s*|None|null|undefined|data:image/[^;"\']+;base64,\s*)["\'][^>]*>',
+        '',
+        h,
+        flags=re.IGNORECASE,
+    )
+    if not single_page:
+        return h
+
+    h = re.sub(r'@page\s*\{[^}]*\}', '', h, flags=re.IGNORECASE | re.DOTALL)
+    h = re.sub(r'@media\s+print\b', '@media all', h, flags=re.IGNORECASE)
+    h = re.sub(
+        r'(?:page-break-after|break-after)\s*:\s*(?:always|page)\s*!?(?:important)?',
+        'break-after: auto',
+        h,
+        flags=re.IGNORECASE,
+    )
+
+    # مهم جداً: بدون !important داخل @page حتى لا يسقطها محرك Edge/Chromium
+    css_and_marker = """
+<style id="khafar-tall-a4-canvas">
+  @page {
+    size: 210mm 1600mm;
+    margin: 0mm;
+  }
+  html, body {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 210mm !important;
+    max-width: 210mm !important;
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #FFFFFF !important;
+    direction: rtl !important;
+    display: block !important;
+    position: static !important;
+    transform: none !important;
+    zoom: 1 !important;
+    font-family: 'Cairo', 'Tajawal', 'Noto Sans Arabic', 'Amiri', 'Arial', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji', sans-serif;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  body {
+    padding: 7mm 7mm 0 7mm !important;
+    box-sizing: border-box !important;
+  }
+  body > .a4-sheet,
+  body > .takmeel-sheet,
+  body > .takmeel-page,
+  body > .a4-page,
+  body > .print-page,
+  body > .report-page,
+  body > .sheet,
+  body > .page,
+  .a4-sheet {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    transform: none !important;
+    zoom: 1 !important;
+    box-sizing: border-box !important;
+    page-break-after: avoid !important;
+    break-after: avoid !important;
+  }
+  button, .no-print, .print-btn, .print-toolbar, .print-actions, [onclick*="print"] {
+    display: none !important;
+  }
+</style>
+<div id="khafar-eof-marker" style="margin:0;padding:2px 0 0 0;font-family:Arial,Helvetica,sans-serif;font-size:4pt;line-height:1;color:#FEFEFE;direction:ltr;">KHAFAREND</div>
+"""
+    if re.search(r'</body\s*>', h, flags=re.IGNORECASE):
+        h = re.sub(r'</body\s*>', lambda _: css_and_marker + "\n</body>", h, count=1, flags=re.IGNORECASE)
+    elif re.search(r'</html\s*>', h, flags=re.IGNORECASE):
+        h = re.sub(r'</html\s*>', lambda _: css_and_marker + "\n</html>", h, count=1, flags=re.IGNORECASE)
+    else:
+        h = h + "\n" + css_and_marker
+    return h
+
+
+def _mat_mul(m1, m2):
+    a1, b1, c1, d1, e1, f1 = m1
+    a2, b2, c2, d2, e2, f2 = m2
+    return [
+        a1 * a2 + b1 * c2,
+        a1 * b2 + b1 * d2,
+        c1 * a2 + d1 * c2,
+        c1 * b2 + d1 * d2,
+        e1 * a2 + f1 * c2 + e2,
+        e1 * b2 + f1 * d2 + f2,
+    ]
+
+
+def _pt(x, y, m):
+    return (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
+
+
+def _detect_page_used_height(page, reader) -> float:
+    src_h = float(page.mediabox.height)
+    min_y = src_h
+    marker_ys = []
+
+    def _vis(text, cm, tm, fd, fs):
+        nonlocal min_y
+        if not text or not text.strip():
+            return
+        try:
+            py = float(cm[1]) * float(tm[4]) + float(cm[3]) * float(tm[5]) + float(cm[5])
+            if 2.0 < py < src_h - 4.0:
+                if "KHAFAREND" in text.replace(" ", ""):
+                    marker_ys.append(py)
+                elif py < min_y:
+                    min_y = py
+        except Exception:
+            pass
+
+    try:
+        page.extract_text(visitor_text=_vis)
+    except Exception:
+        pass
+
+    def _scan_stream(obj, resources, base_ctm, depth=0):
+        nonlocal min_y
+        if depth > 6:
+            return
+        try:
+            contents = obj.get_contents() if hasattr(obj, "get_contents") else obj
+            if contents is None:
+                return
+            cs = ContentStream(contents, reader)
+        except Exception:
+            return
+
+        ctm = base_ctm[:]
+        stack = []
+        pending_ys = []
+
+        for operands, op in cs.operations:
+            if op == b"q":
+                stack.append(ctm[:])
+            elif op == b"Q":
+                if stack:
+                    ctm = stack.pop()
+            elif op == b"cm" and len(operands) == 6:
+                ctm = _mat_mul([float(v) for v in operands], ctm)
+            elif op in (b"m", b"l") and len(operands) == 2:
+                _, py = _pt(float(operands[0]), float(operands[1]), ctm)
+                pending_ys.append(py)
+            elif op == b"c" and len(operands) == 6:
+                _, py = _pt(float(operands[4]), float(operands[5]), ctm)
+                pending_ys.append(py)
+            elif op == b"re" and len(operands) == 4:
+                rx, ry, rw, rh = [float(v) for v in operands]
+                _, py1 = _pt(rx, ry, ctm)
+                _, py2 = _pt(rx + rw, ry + rh, ctm)
+                if abs(py2 - py1) < src_h * 0.88:
+                    pending_ys.extend([py1, py2])
+            elif op == b"n":
+                pending_ys.clear()
+            elif op in (b"S", b"s", b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*"):
+                if pending_ys:
+                    if (max(pending_ys) - min(pending_ys)) < src_h * 0.88:
+                        for py in pending_ys:
+                            if 2.0 < py < src_h - 4.0 and py < min_y:
+                                min_y = py
+                    pending_ys.clear()
+            elif op == b"Do" and operands:
+                xname = operands[0]
+                xobj = None
+                try:
+                    xobjs = resources.get("/XObject") if resources else None
+                    if xobjs:
+                        xobjs = xobjs.get_object()
+                        if xname in xobjs:
+                            xobj = xobjs[xname].get_object()
+                except Exception:
+                    xobj = None
+                if xobj is not None and xobj.get("/Subtype") == "/Form":
+                    fmat = [float(v) for v in xobj.get("/Matrix", [1, 0, 0, 1, 0, 0])]
+                    fres = xobj.get("/Resources")
+                    if fres:
+                        fres = fres.get_object()
+                    _scan_stream(xobj, fres or resources, _mat_mul(fmat, ctm), depth + 1)
+                else:
+                    _, py0 = _pt(0.0, 0.0, ctm)
+                    _, py1 = _pt(1.0, 1.0, ctm)
+                    if abs(py1 - py0) < src_h * 0.88:
+                        for py in (py0, py1):
+                            if 2.0 < py < src_h - 4.0 and py < min_y:
+                                min_y = py
+
+    res = page.get("/Resources")
+    if res:
+        res = res.get_object()
+    _scan_stream(page, res, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
+
+    candidates = []
+    if marker_ys:
+        candidates.append(src_h - min(marker_ys) + 4.0)
+    if min_y < src_h - 5.0:
+        candidates.append(src_h - min_y + 16.0)
+    if not candidates:
+        return min(src_h, _H_A4)
+    return max(80.0, min(src_h, max(candidates)))
+
+
+def _enforce_single_a4_pdf(raw_pdf_bytes: bytes, single_page: bool = True) -> bytes:
+    if not single_page or not raw_pdf_bytes:
+        return raw_pdf_bytes
+    reader = PdfReader(io.BytesIO(raw_pdf_bytes))
+    if not reader.pages:
+        return raw_pdf_bytes
+
+    writer = PdfWriter()
+    out_page = writer.add_blank_page(width=_W_A4, height=_H_A4)
+    bottom_pad = 18.0
+
+    if len(reader.pages) == 1:
+        src = reader.pages[0]
+        src_w = float(src.mediabox.width)
+        src_h = float(src.mediabox.height)
+        used_h = _detect_page_used_height(src, reader)
+
+        if used_h <= _H_A4 - bottom_pad:
+            scale = min(1.0, _W_A4 / src_w)
+            tx = (_W_A4 - src_w * scale) / 2.0
+            ty = _H_A4 - (src_h * scale)
+        else:
+            avail_h = _H_A4 - bottom_pad
+            scale = min(avail_h / used_h, _W_A4 / src_w)
+            tx = (_W_A4 - src_w * scale) / 2.0
+            ty = _H_A4 - (src_h * scale)
+
+        out_page.merge_transformed_page(
+            src,
+            Transformation().scale(sx=scale, sy=scale).translate(tx=tx, ty=ty),
+            over=True,
+        )
+    else:
+        slices = []
+        for idx, p in enumerate(reader.pages):
+            pw = float(p.mediabox.width)
+            ph = float(p.mediabox.height)
+            uh = _detect_page_used_height(p, reader) if idx == len(reader.pages) - 1 else ph
+            if uh > 40.0:
+                slices.append((p, pw, ph, uh))
+        total_h = sum(s[3] for s in slices)
+        max_w = max(s[1] for s in slices)
+        scale = min((_H_A4 - bottom_pad) / total_h, _W_A4 / max_w)
+        cursor_top = _H_A4
+        for p, pw, ph, uh in slices:
+            tx = (_W_A4 - pw * scale) / 2.0
+            ty = cursor_top - (ph * scale)
+            out_page.merge_transformed_page(
+                p,
+                Transformation().scale(sx=scale, sy=scale).translate(tx=tx, ty=ty),
+                over=True,
+            )
+            cursor_top -= uh * scale
+
+    out_page.mediabox.lower_left = (0, 0)
+    out_page.mediabox.upper_right = (_W_A4, _H_A4)
+    out_page.cropbox.lower_left = (0, 0)
+    out_page.cropbox.upper_right = (_W_A4, _H_A4)
+
+    out_buf = io.BytesIO()
+    writer.write(out_buf)
+    return out_buf.getvalue()
+
+
 def html_to_pdf_bytes(html_content: str, *, single_page: bool | None = None) -> bytes | None:
     browser = find_pdf_browser()
     if browser is None or not str(html_content or "").strip():
         return None
-    is_single = (len(re.findall(r'<\w+[^>]*class=["\'][^"\']*\ba4-sheet\b', html_content, flags=re.I)) <= 1) if single_page is None else bool(single_page)
-    prepared = _prepare_a4_html(html_content, single_page=is_single)
-    return _run_browser(browser, prepared)
+    is_single = True if single_page is None else bool(single_page)
+    prepared = _prepare_tall_html(html_content, single_page=is_single)
+    raw = _run_browser(browser, prepared)
+    if not raw:
+        return None
+    return _enforce_single_a4_pdf(raw, single_page=is_single)
 
 
 def get_or_build_pdf(html_content: str, *, single_page: bool | None = None) -> bytes | None:
