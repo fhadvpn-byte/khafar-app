@@ -339,8 +339,16 @@ def _track_med_sel(options, ret, kw):
     return ret
 
 import khafar_widget_hub as _kwh
+
+
+def _med_age_select_passthrough(options, index, kw):
+    """يمرّر القوائم غير الطبية كما هي دون إعادة فرض index=0."""
+    return options, index, kw, None
+
+
 _kwh.register_selectbox_hook(
     "30_med_age",
+    pre_fn=_med_age_select_passthrough,
     post_fn=lambda ret, opts, kw, _ctx: _track_med_sel(opts, ret, kw),
 )
 

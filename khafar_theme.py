@@ -269,18 +269,66 @@ _THEME_CSS = r'''
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-baseweb="input"], [data-baseweb="select"]) svg {
         fill: #064E3B !important;
         color: #0A211A !important;
+        pointer-events: none !important;
     }
 
-    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-baseweb="popover"] div, ul[role="listbox"], li[role="option"], li[role="option"] *) {
-        background-color: #F4F6F3 !important;
+    /* بوابة القوائم المنبثقة — استقبال النقر فوق أي عنصر خلفها */
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is(
+        div[data-baseweb="layer"],
+        div[data-baseweb="popover"],
+        div[data-baseweb="menu"],
+        ul[role="listbox"],
+        li[role="option"]
+    ),
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is(
+        div[data-baseweb="layer"] *,
+        div[data-baseweb="popover"] *,
+        div[data-baseweb="menu"] *,
+        ul[role="listbox"] *,
+        li[role="option"] *
+    ) {
+        pointer-events: auto !important;
+        z-index: 999999 !important;
+        cursor: pointer !important;
+    }
+
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is(
+        div[data-baseweb="layer"],
+        div[data-baseweb="popover"],
+        div[data-baseweb="menu"],
+        ul[role="listbox"]
+    ) {
+        background: #FFFFFF !important;
+        background-color: #FFFFFF !important;
+        color-scheme: light !important;
+        overflow: visible !important;
+    }
+
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is(
+        [data-baseweb="popover"] div,
+        ul[role="listbox"],
+        li[role="option"],
+        li[role="option"] *
+    ) {
+        background-color: #FFFFFF !important;
         color: #0A211A !important;
         -webkit-text-fill-color: #0A211A !important;
+        opacity: 1 !important;
+        font-weight: 700 !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is(li[role="option"]:hover, li[role="option"][aria-selected="true"], li[role="option"]:hover *, li[role="option"][aria-selected="true"] *) {
         background-color: #FEF9C3 !important;
         color: #0A211A !important;
         -webkit-text-fill-color: #0A211A !important;
+        opacity: 1 !important;
+        font-weight: 700 !important;
+    }
+
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stSelectbox"],
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stSelectbox"] [data-baseweb="select"] {
+        overflow: visible !important;
+        pointer-events: auto !important;
     }
 
     /* 5) ALL Buttons, Tabs, Expanders & Metrics = Official Emerald Green + Gold Frame + Pure White Text */
