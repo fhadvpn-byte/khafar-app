@@ -1468,7 +1468,8 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
 .stApp div[data-baseweb="select"] div,
 .stApp div[data-testid="stTextInput"] input,
 .stApp div[data-testid="stTextArea"] textarea,
-.stApp div[data-testid="stSelectbox"] div {
+.stApp div[data-testid="stSelectbox"] [data-baseweb="select"] div,
+.stApp div[data-testid="stSelectbox"] [data-baseweb="select"] span {
     color: #FFFFFF !important;
     -webkit-text-fill-color: #FFFFFF !important;
     caret-color: #FFFFFF !important;
@@ -1476,6 +1477,9 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
     font-size: 14.5px !important;
     font-weight: 700 !important;
     opacity: 1 !important;
+}
+.stApp [data-testid="stSelectbox"] [data-baseweb="select"] svg {
+    pointer-events: none !important;
 }
 .stApp div[data-baseweb="input"] input::placeholder,
 .stApp div[data-baseweb="textarea"] textarea::placeholder {
@@ -1780,6 +1784,53 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
     ) {
         color: #0A211A !important;
         -webkit-text-fill-color: #0A211A !important;
+    }
+
+    /* قوائم st.selectbox المنبثقة — الشاشة فقط */
+    div[data-baseweb="layer"],
+    div[data-baseweb="popover"],
+    div[data-baseweb="menu"],
+    ul[role="listbox"],
+    li[role="option"],
+    div[data-baseweb="layer"] *,
+    div[data-baseweb="popover"] *,
+    div[data-baseweb="menu"] *,
+    ul[role="listbox"] *,
+    li[role="option"] * {
+        pointer-events: auto !important;
+        z-index: 999999 !important;
+        cursor: pointer !important;
+    }
+    div[data-baseweb="layer"],
+    div[data-baseweb="popover"],
+    div[data-baseweb="menu"],
+    ul[role="listbox"] {
+        background: #FFFFFF !important;
+        background-color: #FFFFFF !important;
+        color-scheme: light !important;
+    }
+    div[data-baseweb="popover"] div,
+    ul[role="listbox"],
+    li[role="option"],
+    li[role="option"] * {
+        background-color: #FFFFFF !important;
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
+        opacity: 1 !important;
+        font-weight: 700 !important;
+    }
+    li[role="option"]:hover,
+    li[role="option"][aria-selected="true"],
+    li[role="option"]:hover *,
+    li[role="option"][aria-selected="true"] * {
+        background-color: #FEF9C3 !important;
+        color: #0A211A !important;
+        -webkit-text-fill-color: #0A211A !important;
+        opacity: 1 !important;
+        font-weight: 700 !important;
+    }
+    [data-testid="stSelectbox"] [data-baseweb="select"] svg {
+        pointer-events: none !important;
     }
 } /* end @media screen */
 </style>
@@ -3209,7 +3260,7 @@ def _handover_legal(values: dict) -> str:
             f"بصفتي وكيلاً شرعياً عن مالك المركبة ({_val(values, 'principal_name')} - هوية رقم: {_val(values, 'principal_id')}) "
             f"بموجب الوكالة الشرعية السارية رقم ({_val(values, 'wakala_no')}) وتاريخ ({_val(values, 'wakala_date')})، "
             f"بأنني استلمت المركبة ({_val(values, 'vehicle_desc')}) التي تحمل اللوحة رقم ({_val(values, 'plate_no')}) "
-            f"في موقع الحادث بحالتها الراهنة ({_val(values, 'vehicle_state')})"
+            f"في موقع الحادث بحالتها الراهنة ({_sel(values, 'vehicle_state')})"
             + closing
         )
     if _is_kin_receiver_role(values.get("receiver_role")):
@@ -3218,7 +3269,7 @@ def _handover_legal(values: dict) -> str:
             f"جوال رقم ({_val(values, 'party_phone')})، "
             f"بصفتي ({_sel(values, 'kin_relation')}) لقائد/مالك المركبة ({_val(values, 'owner_absent_name')} — {_val(values, 'handover_reason')})، "
             f"بأنني استلمت المركبة ({_val(values, 'vehicle_desc')}) التي تحمل اللوحة رقم ({_val(values, 'plate_no')}) "
-            f"في موقع الحادث بحالتها الراهنة ({_val(values, 'vehicle_state')}) وبكامل مقتنياتها الشخصية دون نقص؛ "
+            f"في موقع الحادث بحالتها الراهنة ({_sel(values, 'vehicle_state')}) وبكامل مقتنياتها الشخصية دون نقص؛ "
             f"وذلك لحفظها وصيانتها لتعذر حضور صاحبها، وأتحمل كامل المسؤولية الشرعية والنظامية تجاه مالكها أو ورثته أو أي مطالبات لاحقة، "
             f"مع التزامي بعدم التصرف بها أو قيادتها في حال وجود خلل يؤثر على السلامة العامة، "
             f"وبموجبه أخلي مسؤولية قسم مرور العارضة والفرقة المباشرة من سحب المركبة أو حجزها."
@@ -3226,7 +3277,7 @@ def _handover_legal(values: dict) -> str:
     return (
         f"أقر أنا الموقع والمبصم أدناه ({_val(values, 'party_name')})، حامل الهوية رقم ({_val(values, 'party_id')})، "
         f"بصفتي ({_sel(values, 'receiver_role')})، بأنني استلمت المركبة ({_val(values, 'vehicle_desc')}) التي تحمل اللوحة رقم ({_val(values, 'plate_no')}) "
-        f"في موقع الحادث مباشرةً بحالتها الراهنة ({_val(values, 'vehicle_state')})"
+        f"في موقع الحادث مباشرةً بحالتها الراهنة ({_sel(values, 'vehicle_state')})"
         + closing
     )
 
@@ -3351,7 +3402,11 @@ TRAFFIC_FORMS = {
                 "صالحة للسير دون عوائق ميكانيكية ظاهرة",
                 "سليمة ظاهرياً ولا يوجد ما يوجب حجزها",
                 "غير صالحة للسير وتُنقل بسطحة خاصة بمعرفة المستلم",
+                OTHER_OPTION,
             ], "sample": "أضرار سطحية لا تمنع السير الآمن"},
+            {"key": "vehicle_state_other", "label": "اكتب حالة المركبة يدوياً", "type": "text", "sample": "",
+             "visible_if": {"key": "vehicle_state", "contains_any": ["أخرى"]},
+             "a4_hidden": True},
         ],
         "legal_fn": _handover_legal,
     },
@@ -13120,9 +13175,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         st.session_state[wkey] = gps_seed
                 label_now = _field_display_label(fid, fld, _label_values_snapshot())
                 if fld["type"] == "select":
-                    opts = fld["options"]
-                    default_idx = opts.index(st.session_state[wkey]) if (wkey in st.session_state and st.session_state[wkey] in opts) else 0
-                    return st.selectbox(label_now, options=opts, index=default_idx, key=wkey, disabled=locked)
+                    opts = list(fld.get("options") or [])
+                    cur_sel = st.session_state.get(wkey)
+                    if (wkey not in st.session_state) or (opts and cur_sel not in opts):
+                        if opts:
+                            st.session_state[wkey] = opts[0]
+                    return st.selectbox(label_now, options=opts, key=wkey, disabled=locked)
                 if fld["type"] == "textarea":
                     val_ta = st.text_area(label_now, key=wkey, height=88, disabled=locked)
                     st.caption("💡 في الجوال: اضغط خارج مربع الإفادة بعد الكتابة لاعتماد النص في المعاينة")
@@ -13191,6 +13249,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         with role_cols[0]:
                             current_values["receiver_role_other"] = render_field(by_key["receiver_role_other"])
                 render_field_grid([by_key[key] for key in ("party_phone", "vehicle_desc", "plate_no", "vehicle_state")])
+                if "أخرى" in str(current_values.get("vehicle_state") or ""):
+                    current_values["vehicle_state_other"] = render_field(by_key["vehicle_state_other"])
             elif fid == "med_injury":
                 by_key = {fld["key"]: fld for fld in form_def["fields"]}
                 # رأس الخطاب: المستشفى ثم عدد المصابين
@@ -13396,6 +13456,21 @@ if st.session_state.nav_tab == "النماذج الميدانية":
   catch (e0) { doc = document; }
   if (!doc || doc.documentElement.getAttribute('data-khafar-ta-blur') === '1') return;
   try { doc.documentElement.setAttribute('data-khafar-ta-blur', '1'); } catch (e1) {}
+  function khafarIsSelectDropdownHit(el){
+    try {
+      if (!el || !el.closest) return false;
+      return !!(
+        el.closest('[data-baseweb="layer"]') ||
+        el.closest('[data-baseweb="popover"]') ||
+        el.closest('[data-baseweb="menu"]') ||
+        el.closest('ul[role="listbox"]') ||
+        el.closest('li[role="option"]') ||
+        el.closest('[role="combobox"]') ||
+        el.closest('[data-testid="stSelectbox"]') ||
+        el.closest('[data-testid="stMultiSelect"]')
+      );
+    } catch (eHit) { return false; }
+  }
   function khafarBlurActive(ev){
     try {
       var ae = doc.activeElement;
@@ -13405,6 +13480,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
       var t = ev && ev.target ? ev.target : null;
       if (!t) return;
       if (t === ae) return;
+      /* لا تُفقد تركيز combobox أثناء فتح القائمة — وإلا تُغلق وتهبط اللمسة على الحقل خلفها */
+      if (khafarIsSelectDropdownHit(t)) return;
+      try {
+        if (ae.getAttribute && ae.getAttribute('role') === 'combobox') return;
+        if (ae.closest && (ae.closest('[data-testid="stSelectbox"]') || ae.closest('[data-baseweb="select"]'))) return;
+      } catch (eSel) {}
       try { if (ae.contains && ae.contains(t)) return; } catch (e2) {}
       var nearFrame = false;
       try {
@@ -13415,9 +13496,23 @@ if st.session_state.nav_tab == "النماذج الميدانية":
       }
     } catch (e5) {}
   }
+  function khafarSilenceSelectKeyboard(){
+    try {
+      var nodes = doc.querySelectorAll('[data-testid="stSelectbox"] input, [data-baseweb="select"] input[role="combobox"], input[role="combobox"]');
+      for (var i = 0; i < nodes.length; i++) {
+        nodes[i].setAttribute('inputmode', 'none');
+        nodes[i].setAttribute('autocomplete', 'off');
+      }
+    } catch (eKb) {}
+  }
   try {
     doc.addEventListener('touchstart', khafarBlurActive, {capture:true, passive:true});
     doc.addEventListener('mousedown', khafarBlurActive, {capture:true});
+    khafarSilenceSelectKeyboard();
+    if (!doc.documentElement.getAttribute('data-khafar-sel-kb')) {
+      doc.documentElement.setAttribute('data-khafar-sel-kb', '1');
+      doc.addEventListener('focusin', function(){ khafarSilenceSelectKeyboard(); }, {capture:true, passive:true});
+    }
   } catch (e6) {}
 })();
 </script>
