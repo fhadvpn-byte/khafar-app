@@ -63,6 +63,7 @@ except Exception:
     pass
 from sig_pad_component import sig_pad
 from mobile_uploader import khafar_file_uploader
+from khafar_device_sync import device_sync
 import khafar_stats
 import khafar_cloud_vault
 
@@ -5121,8 +5122,10 @@ def read_device_uid() -> str:
     return uid if _UUID4_RE.match(uid) else ""
 
 
-def ensure_device_identity() -> tuple[str, str]:
-    """ يضمن وجود معرّف جهاز فوري: كوكي المتصفح أولاً، ثم ?duid=، ثم معرّف الجلسة الاحتياطي."""
+def ensure_device_identity(*, allow_new: bool = True) -> tuple[str, str]:
+    """ يضمن وجود معرّف جهاز: كوكي، ثم ?duid=، ثم ما استُرجع من المتصفح.
+    لا يُولَّد معرّف عشوائي جديد قبل اكتمال قراءة khafar_device_sync إلا إذا allow_new.
+    """
     cookie_uid = read_device_uid()
     if cookie_uid:
         st.session_state["device_uid"] = cookie_uid
@@ -5149,18 +5152,121 @@ def ensure_device_identity() -> tuple[str, str]:
         st.session_state["device_hash"] = hashed
         return q_uid, hashed
 
+    synced = str(st.session_state.get("_kh_device_sync_uid") or "").strip()
+    if synced and _UUID4_RE.match(synced):
+        st.session_state["device_uid"] = synced
+        st.session_state["device_uid_pending"] = synced
+        hashed = device_hash_for(synced)
+        st.session_state["device_hash"] = hashed
+        return synced, hashed
+
     pending = str(
         st.session_state.get("device_uid_pending")
         or st.session_state.get("device_uid")
         or ""
     ).strip()
-    if not pending or not _UUID4_RE.match(pending):
-        pending = str(uuid.uuid4())
-        st.session_state["device_uid_pending"] = pending
+    if pending and _UUID4_RE.match(pending):
+        st.session_state["device_uid"] = pending
+        hashed = device_hash_for(pending)
+        st.session_state["device_hash"] = hashed
+        return pending, hashed
+
+    if not allow_new:
+        st.session_state["device_uid"] = ""
+        st.session_state["device_hash"] = ""
+        return "", ""
+
+    pending = str(uuid.uuid4())
+    st.session_state["device_uid_pending"] = pending
     st.session_state["device_uid"] = pending
     hashed = device_hash_for(pending)
     st.session_state["device_hash"] = hashed
     return pending, hashed
+
+
+def _device_sync_payload(uid: str, shift_data: dict | None) -> dict:
+    cleaned = _clean_shift(shift_data or {})
+    return {
+        "duid": str(uid or ""),
+        "dept_name": cleaned.get("dept_name") or "قسم مرور العارضة",
+        "officer_rank": cleaned.get("officer_rank") or "",
+        "officer_name": cleaned.get("officer_name") or "",
+        "duty_rank": cleaned.get("duty_rank") or "",
+        "duty_name": cleaned.get("duty_name") or "",
+        "default_gps": cleaned.get("default_gps") or "",
+        DUTY_SIG_KEY: cleaned.get(DUTY_SIG_KEY) or "",
+    }
+
+
+def _bump_device_sync_nonce() -> None:
+    st.session_state["_kh_device_sync_nonce"] = int(st.session_state.get("_kh_device_sync_nonce") or 0) + 1
+
+
+def _adopt_device_sync_result(val) -> str:
+    """يسترجع duid والاسم والتوقيع من مخزن المتصفح إلى الجلسة وdevice_shifts."""
+    if not isinstance(val, dict) or not val.get("ready"):
+        return ""
+    uid = str(val.get("duid") or "").strip()
+    if not uid or not _UUID4_RE.match(uid):
+        return ""
+    st.session_state["device_uid"] = uid
+    st.session_state["device_uid_pending"] = uid
+    st.session_state["_kh_device_sync_uid"] = uid
+    hashed = device_hash_for(uid)
+    st.session_state["device_hash"] = hashed
+    incoming = {
+        "dept_name": val.get("dept_name") or "قسم مرور العارضة",
+        "officer_rank": val.get("officer_rank") or "مستلم الخفر المناوب",
+        "officer_name": val.get("officer_name") or "",
+        "duty_rank": val.get("duty_rank") or "وحدة الحوادث",
+        "duty_name": val.get("duty_name") or "",
+        "default_gps": val.get("default_gps") or "",
+        DUTY_SIG_KEY: str(val.get(DUTY_SIG_KEY) or "").strip(),
+    }
+    current = get_device_shift(hashed) if device_shift_exists(hashed) else _blank_shift()
+    merged = dict(current)
+    for key in ("officer_rank", "officer_name", "duty_rank", "duty_name", "default_gps"):
+        if str(incoming.get(key) or "").strip() and not str(merged.get(key) or "").strip():
+            merged[key] = incoming[key]
+        elif str(incoming.get(key) or "").strip() and key in ("officer_name", "duty_name"):
+            merged[key] = incoming[key]
+    sig = str(incoming.get(DUTY_SIG_KEY) or "").strip()
+    if sig:
+        merged[DUTY_SIG_KEY] = sig
+        st.session_state[DUTY_SIG_KEY] = sig
+    if hashed and (not device_shift_exists(hashed) or str(merged.get("officer_name") or "").strip() or sig):
+        save_device_shift(hashed, merged)
+    return uid
+
+
+def _persist_officer_device_profile(
+    *,
+    officer_name: str,
+    duty_name: str,
+    officer_rank: str,
+    duty_rank: str,
+    signature_b64: str = "",
+    gps: str = "",
+) -> str:
+    """يحفظ الاسم والمرافق والتوقيع معاً في device_shifts ويطلب كتابة مخزن المتصفح."""
+    _, hash_now = ensure_device_identity()
+    sig = str(signature_b64 or st.session_state.get(DUTY_SIG_KEY) or "").strip()
+    payload = {
+        "dept_name": "قسم مرور العارضة",
+        "officer_rank": officer_rank or "مستلم الخفر المناوب",
+        "officer_name": officer_name or "",
+        "duty_rank": duty_rank or "وحدة الحوادث",
+        "duty_name": duty_name or "",
+        "default_gps": gps or "",
+        DUTY_SIG_KEY: sig,
+    }
+    if hash_now:
+        save_device_shift(hash_now, payload)
+        if sig:
+            remember_personal_signature(sig)
+            persist_device_signature(hash_now, sig)
+    _bump_device_sync_nonce()
+    return hash_now
 
 
 def get_device_shift(device_hash: str) -> dict:
@@ -6262,9 +6368,10 @@ def render_device_bootstrap(
   var qUid = readQuery("duid");
   if (!isUuid(uid) && isUuid(qUid)) uid = qUid;
   if (!isUuid(uid) && isUuid(preferredUid)) uid = preferredUid;
-  if (!isUuid(uid)) uid = uuid4();
-  try {{ localStorage.setItem(uidKey, uid); }} catch (e) {{}}
-  writeCookie(uidKey, uid, 31536000);
+  if (isUuid(uid)) {{
+    try {{ localStorage.setItem(uidKey, uid); }} catch (e) {{}}
+    writeCookie(uidKey, uid, 31536000);
+  }}
   if (wipe) {{
     try {{ localStorage.removeItem(shiftKey); }} catch (e) {{}}
     try {{ localStorage.removeItem(dutySigKey); }} catch (e) {{}}
@@ -11692,13 +11799,39 @@ try:
     khafar_stats.log_session_visit()
 except Exception:
     pass
-_device_uid, DEVICE_HASH = ensure_device_identity()
+_device_uid, DEVICE_HASH = ensure_device_identity(allow_new=False)
 _cookie_uid_ready = bool(read_device_uid())
 _wipe_shift = bool(st.session_state.get("wipe_device_shift"))
+_sync_shift_seed = get_device_shift(DEVICE_HASH) if DEVICE_HASH else _blank_shift()
+_sync_val = device_sync(
+    payload=_device_sync_payload(_device_uid, _sync_shift_seed) if (DEVICE_HASH and not _wipe_shift) else {},
+    save_nonce=int(st.session_state.get("_kh_device_sync_nonce") or 0),
+    wipe=_wipe_shift,
+    key="khafar_device_sync",
+    default=None,
+)
+if not _device_uid:
+    if not (isinstance(_sync_val, dict) and _sync_val.get("ready")):
+        st.stop()
+    _restored_uid = "" if _wipe_shift else _adopt_device_sync_result(_sync_val)
+    if _restored_uid:
+        _device_uid, DEVICE_HASH = ensure_device_identity(allow_new=False)
+        _bump_device_sync_nonce()
+        safe_rerun()
+    _device_uid, DEVICE_HASH = ensure_device_identity(allow_new=True)
+    _bump_device_sync_nonce()
+elif isinstance(_sync_val, dict) and _sync_val.get("ready") and not _wipe_shift:
+    _sync_uid = str(_sync_val.get("duid") or "").strip()
+    if _sync_uid and _UUID4_RE.match(_sync_uid) and _sync_uid != _device_uid and not read_device_uid():
+        # الجهاز فتح بلا ?duid= وبلا كوكي — اعتمد المعرّف المحفوظ على الجهاز بدل معرّف معلّق
+        _adopt_device_sync_result(_sync_val)
+        _device_uid, DEVICE_HASH = ensure_device_identity(allow_new=False)
 if DEVICE_HASH and not _wipe_shift and not device_shift_exists(DEVICE_HASH):
     _cookie_shift = shift_from_cookie()
     if _cookie_shift:
         save_device_shift(DEVICE_HASH, _cookie_shift)
+    elif isinstance(_sync_val, dict) and _sync_val.get("ready"):
+        _adopt_device_sync_result(_sync_val)
 consume_live_gps_query(DEVICE_HASH)
 
 # ربط نماذج التكميل الأربعة بأرشيف records الموحّد (UPSERT بنفس الرقم المرجعي)
@@ -14468,45 +14601,45 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
             unsafe_allow_html=True,
         )
         st.markdown("##### بيانات المناوب المستلم")
-        with st.form("shift_update_form"):
-            s_oname = st.text_input("اسم ورتبة مستلم الخفر المناوب", value=shift["officer_name"])
-            s_dname = st.text_input("اسم المناوب المرافق (اختياري)", value=shift["duty_name"])
-            with st.expander("تخصيص مسميات خانات التوثيق (اختياري)", expanded=False):
-                s_dept = st.text_input("القسم", value=shift["dept_name"] or "قسم مرور العارضة", disabled=True)
-                s_orank = st.text_input(
-                    "خانة التوثيق الأولى",
-                    value=shift["officer_rank"] or "مستلم الخفر المناوب",
-                )
-                s_drank = st.text_input(
-                    "خانة المصادقة الثانية",
-                    value=shift["duty_rank"] or "وحدة الحوادث",
-                )
-            save_col, clear_col = st.columns(2)
-            with save_col:
-                save_shift = st.form_submit_button("💾 حفظ البيانات", type="primary", use_container_width=True)
-            with clear_col:
-                clear_shift = st.form_submit_button("🗑️ مسح", use_container_width=True)
-            if clear_shift:
-                clear_device_shift(DEVICE_HASH)
-                st.session_state[DUTY_SIG_KEY] = ""
-                st.session_state["wipe_device_shift"] = True
-                st.success("تم مسح اسم المناوبة وبيانات هذا الجهاز (بما فيها توقيع مستلم الخفر المناوب) من المتصفح.")
-                safe_rerun()
-            if save_shift:
-                _, hash_now = ensure_device_identity()
-                if not _cookie_uid_ready:
-                    st.caption("⏳ تتم مزامنة تعريف الجهاز مع المتصفح — الحفظ بالمعرّف الاحتياطي متاح الآن.")
-                save_device_shift(hash_now, {
-                    "dept_name": "قسم مرور العارضة",
-                    "officer_rank": s_orank or "مستلم الخفر المناوب",
-                    "officer_name": s_oname,
-                    "duty_rank": s_drank or "وحدة الحوادث",
-                    "duty_name": s_dname,
-                    "default_gps": shift.get("default_gps") or "",
-                    DUTY_SIG_KEY: st.session_state.get(DUTY_SIG_KEY) or shift.get(DUTY_SIG_KEY) or "",
-                })
-                st.success("تم حفظ البيانات على هذا الجهاز فقط.")
-                safe_rerun()
+        if "settings_officer_name" not in st.session_state:
+            st.session_state["settings_officer_name"] = shift.get("officer_name") or ""
+        if "settings_duty_name" not in st.session_state:
+            st.session_state["settings_duty_name"] = shift.get("duty_name") or ""
+        if "settings_officer_rank" not in st.session_state:
+            st.session_state["settings_officer_rank"] = shift.get("officer_rank") or "مستلم الخفر المناوب"
+        if "settings_duty_rank" not in st.session_state:
+            st.session_state["settings_duty_rank"] = shift.get("duty_rank") or "وحدة الحوادث"
+        s_oname = st.text_input("اسم ورتبة مستلم الخفر المناوب", key="settings_officer_name")
+        s_dname = st.text_input("اسم المناوب المرافق (اختياري)", key="settings_duty_name")
+        with st.expander("تخصيص مسميات خانات التوثيق (اختياري)", expanded=False):
+            st.text_input("القسم", value=shift["dept_name"] or "قسم مرور العارضة", disabled=True)
+            s_orank = st.text_input("خانة التوثيق الأولى", key="settings_officer_rank")
+            s_drank = st.text_input("خانة المصادقة الثانية", key="settings_duty_rank")
+        save_col, clear_col = st.columns(2)
+        with save_col:
+            save_shift = st.button("💾 حفظ البيانات", type="primary", use_container_width=True, key="shift_save_btn")
+        with clear_col:
+            clear_shift = st.button("🗑️ مسح", use_container_width=True, key="shift_clear_btn")
+        if clear_shift:
+            clear_device_shift(DEVICE_HASH)
+            st.session_state[DUTY_SIG_KEY] = ""
+            st.session_state["wipe_device_shift"] = True
+            _bump_device_sync_nonce()
+            st.success("تم مسح اسم المناوبة وبيانات هذا الجهاز (بما فيها توقيع مستلم الخفر المناوب) من المتصفح.")
+            safe_rerun()
+        if save_shift:
+            if not _cookie_uid_ready:
+                st.caption("⏳ تتم مزامنة تعريف الجهاز مع المتصفح — الحفظ بالمعرّف الاحتياطي متاح الآن.")
+            _persist_officer_device_profile(
+                officer_name=s_oname,
+                duty_name=s_dname,
+                officer_rank=s_orank or "مستلم الخفر المناوب",
+                duty_rank=s_drank or "وحدة الحوادث",
+                signature_b64=str(st.session_state.get(DUTY_SIG_KEY) or shift.get(DUTY_SIG_KEY) or ""),
+                gps=shift.get("default_gps") or "",
+            )
+            st.success("تم حفظ البيانات على هذا الجهاز فقط.")
+            safe_rerun()
 
         st.markdown("##### التوقيع الإلكتروني المعتمد")
         personal_sig = str(st.session_state.get(DUTY_SIG_KEY) or shift.get(DUTY_SIG_KEY) or "").strip()
@@ -14556,11 +14689,15 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                 if not payload:
                     st.warning("ارسم التوقيع على اللوحة أولاً ثم ارفع إصبعك، ثم اضغط حفظ.")
                 else:
-                    _, hash_now = ensure_device_identity()
-                    remember_personal_signature(payload)
-                    if hash_now:
-                        persist_device_signature(hash_now, payload)
-                    st.success("حُفظ توقيعك على هذا الجهاز فقط.")
+                    _persist_officer_device_profile(
+                        officer_name=str(st.session_state.get("settings_officer_name") or shift.get("officer_name") or ""),
+                        duty_name=str(st.session_state.get("settings_duty_name") or shift.get("duty_name") or ""),
+                        officer_rank=str(st.session_state.get("settings_officer_rank") or shift.get("officer_rank") or "مستلم الخفر المناوب"),
+                        duty_rank=str(st.session_state.get("settings_duty_rank") or shift.get("duty_rank") or "وحدة الحوادث"),
+                        signature_b64=payload,
+                        gps=shift.get("default_gps") or "",
+                    )
+                    st.success("حُفظ الاسم والتوقيع على هذا الجهاز فقط.")
                     safe_rerun()
 
     if _show_prog:

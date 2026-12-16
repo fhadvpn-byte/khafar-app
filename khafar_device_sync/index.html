@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>مزامنة الجهاز</title>
+  <style>
+    html, body { margin: 0; padding: 0; height: 0; overflow: hidden; background: transparent; }
+  </style>
+</head>
+<body>
+<script>
+(function () {
+  var BUNDLE_KEY = "khafar_device_bundle";
+  var UID_KEY = "khafar_device_uid";
+  var SHIFT_KEY = "khafar_shift";
+  var SIG_KEY = "khafar_duty_sig";
+  var IDB_NAME = "khafar_device_sync";
+  var IDB_STORE = "kv";
+  var COOKIE_MAX = 3500;
+  var lastNonce = null;
+  var booted = false;
+  var lastArgs = { payload: {}, save_nonce: 0, wipe: false };
+
+  function send(type, data) {
+    var msg = Object.assign({ isStreamlitMessage: true, type: type }, data || {});
+    try { window.parent.postMessage(msg, "*"); } catch (e) {}
+  }
+  function setReady() { send("streamlit:componentReady", { apiVersion: 1 }); }
+  function setHeight() { send("streamlit:setFrameHeight", { height: 0 }); }
+  function setValue(value) { send("streamlit:setComponentValue", { value: value, dataType: "json" }); }
+
+  function hostWin() {
+    try {
+      if (window.parent && window.parent.localStorage) return window.parent;
+    } catch (e) {}
+    return window;
+  }
+  function hostDoc() {
+    try {
+      if (window.parent && window.parent.document) return window.parent.document;
+    } catch (e) {}
+    return document;
+  }
+
+  function uuid4() {
+    try {
+      if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    } catch (e) {}
+    return "";
+  }
+  function isUuid(v) {
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(v || ""));
+  }
+  function emptyBundle() {
+    return {
+      ready: true,
+      empty: true,
+      duid: "",
+      dept_name: "",
+      officer_rank: "",
+      officer_name: "",
+      duty_rank: "",
+      duty_name: "",
+      default_gps: "",
+      duty_sig_b64: ""
+    };
+  }
+  function normalize(raw) {
+    var src = raw && typeof raw === "object" ? raw : {};
+    var out = emptyBundle();
+    out.empty = false;
+    out.duid = String(src.duid || src.uid || "").trim();
+    out.dept_name = String(src.dept_name || "قسم مرور العارضة");
+    out.officer_rank = String(src.officer_rank || "");
+    out.officer_name = String(src.officer_name || "");
+    out.duty_rank = String(src.duty_rank || "");
+    out.duty_name = String(src.duty_name || "");
+    out.default_gps = String(src.default_gps || "");
+    var sig = String(src.duty_sig_b64 || "");
+    if (sig.indexOf("data:") === 0 && sig.indexOf(",") !== -1) sig = sig.split(",").pop() || "";
+    out.duty_sig_b64 = sig;
+    if (!isUuid(out.duid) && !out.officer_name && !out.duty_name && !out.duty_sig_b64) {
+      out.empty = true;
+    }
+    return out;
+  }
+  function hasData(b) {
+    return !!(b && (isUuid(b.duid) || b.officer_name || b.duty_name || b.duty_sig_b64));
+  }
+
+  function readCookie(name) {
+    var parts = String(hostDoc().cookie || "").split("; ");
+    for (var i = 0; i < parts.length; i++) {
+      var pair = parts[i].split("=");
+      if (pair[0] === name) {
+        try { return decodeURIComponent(pair.slice(1).join("=") || ""); }
+        catch (e) { return pair.slice(1).join("=") || ""; }
+      }
+    }
+    return "";
+  }
+  function writeCookie(name, value) {
+    var line = name + "=" + encodeURIComponent(String(value || "")) + "; max-age=31536000; path=/; SameSite=Lax";
+    try { hostDoc().cookie = line; } catch (e) {}
+    try { document.cookie = line; } catch (e2) {}
+  }
+  function clearCookie(name) {
+    var line = name + "=; max-age=0; path=/; SameSite=Lax";
+    try { hostDoc().cookie = line; } catch (e) {}
+    try { document.cookie = line; } catch (e2) {}
+  }
+
+  function lsGet(key) {
+    try { return hostWin().localStorage.getItem(key) || ""; } catch (e) { return ""; }
+  }
+  function lsSet(key, val) {
+    try { hostWin().localStorage.setItem(key, val); } catch (e) {}
+    try { window.localStorage.setItem(key, val); } catch (e2) {}
+  }
+  function lsDel(key) {
+    try { hostWin().localStorage.removeItem(key); } catch (e) {}
+    try { window.localStorage.removeItem(key); } catch (e2) {}
+  }
+
+  function openDb() {
+    return new Promise(function (resolve) {
+      try {
+        var req = hostWin().indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = function () {
+          var db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+        };
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { resolve(null); };
+      } catch (e) { resolve(null); }
+    });
+  }
+  function idbGet() {
+    return openDb().then(function (db) {
+      if (!db) return null;
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction(IDB_STORE, "readonly");
+          var req = tx.objectStore(IDB_STORE).get(BUNDLE_KEY);
+          req.onsuccess = function () { resolve(req.result || null); };
+          req.onerror = function () { resolve(null); };
+        } catch (e) { resolve(null); }
+      });
+    });
+  }
+  function idbSet(obj) {
+    return openDb().then(function (db) {
+      if (!db) return;
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction(IDB_STORE, "readwrite");
+          tx.objectStore(IDB_STORE).put(obj, BUNDLE_KEY);
+          tx.oncomplete = function () { resolve(); };
+          tx.onerror = function () { resolve(); };
+        } catch (e) { resolve(); }
+      });
+    });
+  }
+  function idbDel() {
+    return openDb().then(function (db) {
+      if (!db) return;
+      return new Promise(function (resolve) {
+        try {
+          var tx = db.transaction(IDB_STORE, "readwrite");
+          tx.objectStore(IDB_STORE).delete(BUNDLE_KEY);
+          tx.oncomplete = function () { resolve(); };
+          tx.onerror = function () { resolve(); };
+        } catch (e) { resolve(); }
+      });
+    });
+  }
+
+  function parseJson(text) {
+    try {
+      var obj = JSON.parse(String(text || ""));
+      return obj && typeof obj === "object" ? obj : null;
+    } catch (e) { return null; }
+  }
+
+  function readLegacy() {
+    var out = emptyBundle();
+    out.empty = true;
+    var uid = lsGet(UID_KEY) || readCookie(UID_KEY);
+    if (isUuid(uid)) out.duid = uid;
+    var shift = parseJson(lsGet(SHIFT_KEY) || readCookie(SHIFT_KEY) || "");
+    if (shift) {
+      out.dept_name = String(shift.dept_name || out.dept_name);
+      out.officer_rank = String(shift.officer_rank || "");
+      out.officer_name = String(shift.officer_name || "");
+      out.duty_rank = String(shift.duty_rank || "");
+      out.duty_name = String(shift.duty_name || "");
+      out.default_gps = String(shift.default_gps || "");
+    }
+    out.duty_sig_b64 = String(lsGet(SIG_KEY) || "");
+    out.empty = !hasData(out);
+    out.ready = true;
+    return out;
+  }
+
+  function readAll() {
+    return idbGet().then(function (idbVal) {
+      var fromIdb = idbVal ? normalize(idbVal) : null;
+      var fromLs = parseJson(lsGet(BUNDLE_KEY));
+      var fromCookie = parseJson(readCookie(BUNDLE_KEY));
+      var chosen = null;
+      if (fromIdb && hasData(fromIdb)) chosen = fromIdb;
+      else if (fromLs && hasData(normalize(fromLs))) chosen = normalize(fromLs);
+      else if (fromCookie && hasData(normalize(fromCookie))) chosen = normalize(fromCookie);
+      else chosen = readLegacy();
+      chosen.ready = true;
+      return chosen;
+    });
+  }
+
+  function writeAll(bundle) {
+    var packed = normalize(bundle);
+    packed.ready = true;
+    packed.empty = !hasData(packed);
+    var json = JSON.stringify(packed);
+    lsSet(BUNDLE_KEY, json);
+    if (isUuid(packed.duid)) {
+      lsSet(UID_KEY, packed.duid);
+      writeCookie(UID_KEY, packed.duid);
+    }
+    var light = {
+      dept_name: packed.dept_name,
+      officer_rank: packed.officer_rank,
+      officer_name: packed.officer_name,
+      duty_rank: packed.duty_rank,
+      duty_name: packed.duty_name,
+      default_gps: packed.default_gps
+    };
+    lsSet(SHIFT_KEY, JSON.stringify(light));
+    writeCookie(SHIFT_KEY, JSON.stringify(light));
+    if (packed.duty_sig_b64) lsSet(SIG_KEY, packed.duty_sig_b64);
+    var cookieJson = json;
+    if (encodeURIComponent(cookieJson).length > COOKIE_MAX) {
+      var lightBundle = normalize(packed);
+      lightBundle.duty_sig_b64 = "";
+      cookieJson = JSON.stringify(lightBundle);
+    }
+    writeCookie(BUNDLE_KEY, cookieJson);
+    return idbSet(packed).then(function () { return packed; });
+  }
+
+  function wipeAll() {
+    lsDel(BUNDLE_KEY);
+    lsDel(SHIFT_KEY);
+    lsDel(SIG_KEY);
+    clearCookie(BUNDLE_KEY);
+    clearCookie(SHIFT_KEY);
+    return idbDel().then(function () { return emptyBundle(); });
+  }
+
+  function emitOnce(bundle, nonce) {
+    if (booted && lastNonce === nonce) return;
+    booted = true;
+    lastNonce = nonce;
+    setValue(bundle);
+  }
+
+  function applyArgs(args) {
+    lastArgs = {
+      payload: (args && args.payload) || {},
+      save_nonce: Number((args && args.save_nonce) || 0),
+      wipe: !!(args && args.wipe)
+    };
+    var nonce = lastArgs.save_nonce;
+    if (booted && lastNonce === nonce) return;
+
+    if (lastArgs.wipe) {
+      wipeAll().then(function (empty) { emitOnce(empty, nonce); });
+      return;
+    }
+
+    readAll().then(function (stored) {
+      var incoming = normalize(lastArgs.payload || {});
+      var merged = stored;
+      if (hasData(incoming) || isUuid(incoming.duid)) {
+        merged = normalize({
+          duid: isUuid(incoming.duid) ? incoming.duid : stored.duid,
+          dept_name: incoming.dept_name || stored.dept_name,
+          officer_rank: incoming.officer_rank || stored.officer_rank,
+          officer_name: incoming.officer_name || stored.officer_name,
+          duty_rank: incoming.duty_rank || stored.duty_rank,
+          duty_name: incoming.duty_name || stored.duty_name,
+          default_gps: incoming.default_gps || stored.default_gps,
+          duty_sig_b64: incoming.duty_sig_b64 || stored.duty_sig_b64
+        });
+        return writeAll(merged).then(function (saved) { emitOnce(saved, nonce); });
+      }
+      if (hasData(stored)) {
+        return writeAll(stored).then(function (saved) { emitOnce(saved, nonce); });
+      }
+      emitOnce(emptyBundle(), nonce);
+    });
+  }
+
+  window.addEventListener("message", function (ev) {
+    var data = ev.data || {};
+    if (!data || data.type !== "streamlit:render") return;
+    applyArgs(data.args || {});
+  });
+
+  setReady();
+  setHeight();
+})();
+</script>
+</body>
+</html>
