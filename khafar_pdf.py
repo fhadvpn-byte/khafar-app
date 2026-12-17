@@ -447,7 +447,7 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
         flags=re.IGNORECASE,
     )
 
-    injected = """
+    injected = r"""
 <style id="khafar-tall-a4-canvas">
   @page { size: 520mm 3200mm; margin: 0mm; }
   *, *::before, *::after { max-height: none !important; overflow: visible !important; }
@@ -488,7 +488,7 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
 </style>
 <script id="khafar-sync-aspect-expander">
 (function() {
-  function khafarBoostUnitHeadSig(onAsyncUpdate) {
+  function khafarSafeScaleUnitSig() {
     try {
       function normAr(s) {
         return String(s || '')
@@ -500,6 +500,7 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
       }
       var KW_UNIT1 = '\u0648\u062d\u062f\u0647 \u0627\u0644\u062d\u0648\u0627\u062f\u062b';
       var KW_UNIT2 = '\u0645\u062f\u064a\u0631 \u0627\u0644\u062d\u0648\u0627\u062f\u062b';
+      var KW_UNIT3 = '\u0631\u0626\u064a\u0633 \u0648\u062d\u062f\u0647 \u0627\u0644\u062d\u0648\u0627\u062f\u062b';
       var KW_BADGE1 = '\u0645\u0635\u0627\u062f\u0642';
       var KW_BADGE2 = '\u0645\u0639\u062a\u0645\u062f';
       var KW_DUTY = '\u0645\u0633\u062a\u0644\u0645 \u0627\u0644\u062e\u0641\u0631';
@@ -515,8 +516,33 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
         if (t.indexOf(KW_DUTY) !== -1 || t.indexOf(KW_PARTY) !== -1 || t.indexOf(KW_BAIL) !== -1 || t.indexOf(KW_RECV) !== -1) {
           return true;
         }
-        if (el.querySelectorAll('img, svg').length > 2) return true;
         return false;
+      }
+
+      function findVisibleSig(container) {
+        if (!container || !container.querySelectorAll) return null;
+        var els = container.querySelectorAll('svg, img');
+        for (var i = 0; i < els.length; i++) {
+          var el = els[i];
+          var cs = window.getComputedStyle(el);
+          if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) continue;
+          if (el.tagName.toLowerCase() === 'img') {
+            var s = String(el.getAttribute('src') || el.src || '').trim();
+            if (!s || s === 'None' || s === 'null' || s === 'undefined' || s.length < 24) continue;
+          }
+          var r = el.getBoundingClientRect();
+          if (r.width >= 6 && r.height >= 6) return el;
+        }
+        var bgEls = container.querySelectorAll('div, span');
+        for (var j = 0; j < bgEls.length; j++) {
+          var bel = bgEls[j];
+          var bcs = window.getComputedStyle(bel);
+          if (bcs.backgroundImage && bcs.backgroundImage.indexOf('url(') !== -1) {
+            var br = bel.getBoundingClientRect();
+            if (br.width >= 6 && br.height >= 6) return bel;
+          }
+        }
+        return null;
       }
 
       var allNodes = document.querySelectorAll('div, span, td, th, strong, b, p');
@@ -525,243 +551,87 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
         var nd = allNodes[i];
         if (nd.children && nd.children.length > 2) continue;
         var txt = normAr(nd.textContent);
-        if (!txt || txt.length > 130) continue;
-        if (txt.indexOf(KW_UNIT1) !== -1 || txt.indexOf(KW_UNIT2) !== -1 || (txt.indexOf(KW_BADGE1) !== -1 && txt.indexOf(KW_BADGE2) !== -1)) {
-          var cur = nd;
-          var candidate = null;
+        if (!txt || txt.length > 140) continue;
+        if (
+          txt.indexOf(KW_UNIT1) !== -1 ||
+          txt.indexOf(KW_UNIT2) !== -1 ||
+          txt.indexOf(KW_UNIT3) !== -1 ||
+          (txt.indexOf(KW_BADGE1) !== -1 && txt.indexOf(KW_BADGE2) !== -1)
+        ) {
+          var cur = nd.parentElement;
           while (cur && !isTooBroad(cur)) {
-            if (cur.querySelector && cur.querySelector('img, svg')) {
-              candidate = cur;
+            if (findVisibleSig(cur)) {
+              if (boxes.indexOf(cur) === -1) boxes.push(cur);
+              break;
             }
             cur = cur.parentElement;
-          }
-          if (candidate && boxes.indexOf(candidate) === -1) {
-            boxes.push(candidate);
           }
         }
       }
 
       boxes.forEach(function(box) {
-        var innerDivs = box.querySelectorAll('div');
-        for (var d = 0; d < innerDivs.length; d++) {
-          var dv = innerDivs[d];
-          if (dv.children.length === 0 && normAr(dv.textContent) === '') {
-            var cs = window.getComputedStyle(dv);
-            if (parseFloat(cs.height) > 10 || parseFloat(cs.minHeight) > 10) {
-              dv.style.setProperty('height', '2px', 'important');
-              dv.style.setProperty('min-height', '0', 'important');
-              dv.style.setProperty('flex', '0 0 auto', 'important');
-            }
+        var sigEl = findVisibleSig(box);
+        if (!sigEl) return;
+
+        if (!sigEl.hasAttribute('data-kh-orig-tf')) {
+          var initTf = window.getComputedStyle(sigEl).transform;
+          sigEl.setAttribute('data-kh-orig-tf', (initTf && initTf !== 'none') ? initTf : '');
+        }
+        var prevScale = parseFloat(sigEl.getAttribute('data-kh-scale') || '1') || 1;
+        var sigRect = sigEl.getBoundingClientRect();
+        var boxRect = box.getBoundingClientRect();
+        var baseH = sigRect.height / prevScale;
+        var baseW = sigRect.width / prevScale;
+        if (baseH < 4 || baseW < 4) return;
+
+        // ???? ???? ?????? ???? ??? ????? ??????? ???? ?? ????? ?? ????
+        var topLimitY = boxRect.top + Math.min(44, boxRect.height * 0.30);
+        var textEls = box.querySelectorAll('div, span, p, strong, b, td, th');
+        for (var k = 0; k < textEls.length; k++) {
+          var te = textEls[k];
+          if (te === sigEl || te.contains(sigEl) || sigEl.contains(te)) continue;
+          if (te.children && te.children.length > 2) continue;
+          var tt = normAr(te.textContent);
+          if (!tt) continue;
+          if (tt.indexOf(KW_BADGE1) !== -1 || tt.indexOf('\u0627\u0644\u062a\u0648\u0642\u064a\u0639') !== -1) continue;
+          var tr = te.getBoundingClientRect();
+          if (tr.height > 4 && tr.bottom <= sigRect.bottom - 6 && tr.bottom > topLimitY) {
+            topLimitY = tr.bottom;
           }
         }
 
-        var sigEl = box.querySelector('svg') || box.querySelector('img');
-        if (!sigEl) return;
+        // ?????? ??? ??? ???? ???? (????? ?????? ?????) ????? ?????? ???? ???????
+        var hasSeparateBadge = false;
+        for (var m = 0; m < textEls.length; m++) {
+          var be = textEls[m];
+          if (sigEl.contains(be)) continue;
+          var bt = normAr(be.textContent);
+          if (bt.indexOf(KW_BADGE1) !== -1 || bt.indexOf(KW_BADGE2) !== -1) {
+            hasSeparateBadge = true;
+            break;
+          }
+        }
+
+        var availH = Math.max(baseH * 1.35, sigRect.bottom - (topLimitY + 4));
+        var maxScaleH = availH / baseH;
+        var maxScaleW = (boxRect.width * 0.82) / baseW;
+        var desiredScale = hasSeparateBadge ? 1.85 : 1.55;
+        var finalScale = Math.min(desiredScale, maxScaleH, maxScaleW);
+        if (finalScale < 1.30) finalScale = 1.30;
+
+        var origTf = sigEl.getAttribute('data-kh-orig-tf') || '';
+        var composedTf = (origTf ? origTf + ' ' : '') + 'scale(' + finalScale.toFixed(2) + ')';
+
+        sigEl.setAttribute('data-kh-scale', finalScale.toFixed(2));
+        sigEl.style.setProperty('transform-origin', 'center bottom', 'important');
+        sigEl.style.setProperty('transform', composedTf, 'important');
 
         var p = sigEl.parentElement;
         while (p && p !== box) {
-          p.style.setProperty('height', 'auto', 'important');
-          p.style.setProperty('min-height', '0', 'important');
-          p.style.setProperty('max-height', 'none', 'important');
           p.style.setProperty('overflow', 'visible', 'important');
-          var pcs = window.getComputedStyle(p);
-          if (parseFloat(pcs.paddingTop) > 6) {
-            p.style.setProperty('padding-top', '2px', 'important');
-          }
           p = p.parentElement;
         }
-
-        var boxText = normAr(box.textContent);
-        var hasDomBadge = (boxText.indexOf(KW_BADGE1) !== -1 || boxText.indexOf(KW_BADGE2) !== -1);
-
-        if (sigEl.tagName.toLowerCase() === 'svg') {
-          var svgHasText = false;
-          var tNodes = sigEl.querySelectorAll('text');
-          for (var ti = 0; ti < tNodes.length; ti++) {
-            var tt = normAr(tNodes[ti].textContent);
-            if (tt.indexOf(KW_BADGE1) !== -1 || tt.indexOf(KW_BADGE2) !== -1) {
-              svgHasText = true;
-            }
-          }
-          if (!svgHasText && sigEl.getAttribute('data-kh-boosted') !== '1') {
-            var strokes = sigEl.querySelectorAll('path, polyline, line, polygon, circle, ellipse');
-            var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-            for (var si = 0; si < strokes.length; si++) {
-              try {
-                var sb = strokes[si].getBBox();
-                if (sb && sb.width > 0.5 && sb.height > 0.5) {
-                  if (sb.x < minX) minX = sb.x;
-                  if (sb.y < minY) minY = sb.y;
-                  if (sb.x + sb.width > maxX) maxX = sb.x + sb.width;
-                  if (sb.y + sb.height > maxY) maxY = sb.y + sb.height;
-                }
-              } catch (e) {}
-            }
-            var calcW = 155;
-            if (minX < maxX && minY < maxY) {
-              var bw = maxX - minX;
-              var bh = maxY - minY;
-              var pad = Math.max(3, Math.round(Math.max(bw, bh) * 0.05));
-              sigEl.setAttribute('viewBox', (minX - pad) + ' ' + (minY - pad) + ' ' + (bw + pad * 2) + ' ' + (bh + pad * 2));
-              calcW = Math.max(115, Math.min(235, Math.round(58 * ((bw + pad * 2) / Math.max(1, bh + pad * 2)))));
-            }
-            sigEl.setAttribute('data-kh-boosted', '1');
-            sigEl.removeAttribute('width');
-            sigEl.removeAttribute('height');
-            sigEl.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-            sigEl.style.setProperty('height', '58px', 'important');
-            sigEl.style.setProperty('max-height', '62px', 'important');
-            sigEl.style.setProperty('width', calcW + 'px', 'important');
-            sigEl.style.setProperty('max-width', '92%', 'important');
-            sigEl.style.setProperty('display', 'block', 'important');
-            sigEl.style.setProperty('margin', '2px auto 2px auto', 'important');
-          }
-          return;
-        }
-
-        var targetH = hasDomBadge ? 58 : 76;
-        sigEl.style.setProperty('height', targetH + 'px', 'important');
-        sigEl.style.setProperty('max-height', (targetH + 4) + 'px', 'important');
-        sigEl.style.setProperty('min-height', (targetH - 6) + 'px', 'important');
-        sigEl.style.setProperty('width', 'auto', 'important');
-        sigEl.style.setProperty('max-width', '92%', 'important');
-        sigEl.style.setProperty('object-fit', 'contain', 'important');
-        sigEl.style.setProperty('display', 'block', 'important');
-        sigEl.style.setProperty('margin', '2px auto 2px auto', 'important');
-        sigEl.style.setProperty('transform', 'none', 'important');
-
-        function cropAndBoostImg(img) {
-          if (!img || img.getAttribute('data-kh-boosted') === '1') return;
-          var src = String(img.getAttribute('src') || img.src || '');
-          if (src.indexOf('data:image/') !== 0) return;
-          if (!img.complete || !img.naturalWidth) {
-            img.addEventListener('load', function onImgReady() {
-              img.removeEventListener('load', onImgReady);
-              cropAndBoostImg(img);
-            });
-            return;
-          }
-          img.setAttribute('data-kh-boosted', '1');
-          try {
-            var nw = img.naturalWidth, nh = img.naturalHeight;
-            var sc = nw < 320 ? Math.min(4, Math.max(2, Math.ceil(480 / Math.max(1, nw)))) : 1;
-            var cw = Math.round(nw * sc), ch = Math.round(nh * sc);
-            var wc = document.createElement('canvas');
-            wc.width = cw;
-            wc.height = ch;
-            var wctx = wc.getContext('2d');
-            wctx.imageSmoothingEnabled = true;
-            wctx.imageSmoothingQuality = 'high';
-            wctx.drawImage(img, 0, 0, cw, ch);
-            var px = wctx.getImageData(0, 0, cw, ch).data;
-
-            function isInkAt(idx) {
-              var a = px[idx + 3];
-              if (a <= 22) return false;
-              var r = px[idx], g = px[idx + 1], b = px[idx + 2];
-              return !(r > 242 && g > 242 && b > 242);
-            }
-
-            var minX = cw, minY = ch, maxX = -1, maxY = -1;
-            for (var y = 0; y < ch; y++) {
-              var rowOff = y * cw * 4;
-              for (var x = 0; x < cw; x++) {
-                if (isInkAt(rowOff + x * 4)) {
-                  if (x < minX) minX = x;
-                  if (x > maxX) maxX = x;
-                  if (y < minY) minY = y;
-                  if (y > maxY) maxY = y;
-                }
-              }
-            }
-            if (maxX <= minX || maxY <= minY) return;
-
-            var outC = document.createElement('canvas');
-            var finalCssH = targetH;
-
-            if (!hasDomBadge) {
-              var spanH = maxY - minY + 1;
-              var scanStart = minY + Math.round(spanH * 0.36);
-              var scanEnd = minY + Math.round(spanH * 0.86);
-              var splitY = -1;
-              for (var sy = scanStart; sy <= scanEnd; sy++) {
-                var rOff = sy * cw * 4;
-                var cnt = 0;
-                for (var sx = minX; sx <= maxX; sx++) {
-                  if (isInkAt(rOff + sx * 4)) { cnt++; break; }
-                }
-                if (cnt === 0) {
-                  splitY = sy;
-                  break;
-                }
-              }
-              if (splitY > minY + 8 && splitY < maxY - 8) {
-                var sMinX = cw, sMinY = ch, sMaxX = -1, sMaxY = -1;
-                var bMinX = cw, bMinY = ch, bMaxX = -1, bMaxY = -1;
-                for (var yy = minY; yy <= maxY; yy++) {
-                  var ro = yy * cw * 4;
-                  for (var xx = minX; xx <= maxX; xx++) {
-                    if (isInkAt(ro + xx * 4)) {
-                      if (yy < splitY) {
-                        if (xx < sMinX) sMinX = xx;
-                        if (xx > sMaxX) sMaxX = xx;
-                        if (yy < sMinY) sMinY = yy;
-                        if (yy > sMaxY) sMaxY = yy;
-                      } else {
-                        if (xx < bMinX) bMinX = xx;
-                        if (xx > bMaxX) bMaxX = xx;
-                        if (yy < bMinY) bMinY = yy;
-                        if (yy > bMaxY) bMaxY = yy;
-                      }
-                    }
-                  }
-                }
-                if (sMaxX > sMinX && bMaxX > bMinX) {
-                  var sigScale = 2.05;
-                  var sW = sMaxX - sMinX + 1, sH = sMaxY - sMinY + 1;
-                  var bW = bMaxX - bMinX + 1, bH = bMaxY - bMinY + 1;
-                  var scaledSW = Math.round(sW * sigScale), scaledSH = Math.round(sH * sigScale);
-                  var gapPx = Math.max(4, Math.round(4 * sc));
-                  var padPx = Math.max(4, Math.round(4 * sc));
-                  var outW = Math.max(scaledSW, bW) + padPx * 2;
-                  var outH = scaledSH + gapPx + bH + padPx * 2;
-                  outC.width = outW;
-                  outC.height = outH;
-                  var octx = outC.getContext('2d');
-                  octx.imageSmoothingEnabled = true;
-                  octx.imageSmoothingQuality = 'high';
-                  octx.drawImage(wc, sMinX, sMinY, sW, sH, Math.round((outW - scaledSW) / 2), padPx, scaledSW, scaledSH);
-                  octx.drawImage(wc, bMinX, bMinY, bW, bH, Math.round((outW - bW) / 2), padPx + scaledSH + gapPx, bW, bH);
-                  finalCssH = 78;
-                }
-              }
-            }
-
-            if (!outC.width || !outC.height) {
-              var pad2 = Math.max(3, Math.round(Math.max(maxX - minX, maxY - minY) * 0.04));
-              var cx0 = Math.max(0, minX - pad2);
-              var cy0 = Math.max(0, minY - pad2);
-              var cw0 = Math.min(cw - cx0, (maxX - minX + 1) + pad2 * 2);
-              var ch0 = Math.min(ch - cy0, (maxY - minY + 1) + pad2 * 2);
-              outC.width = cw0;
-              outC.height = ch0;
-              var octx2 = outC.getContext('2d');
-              octx2.drawImage(wc, cx0, cy0, cw0, ch0, 0, 0, cw0, ch0);
-            }
-
-            img.addEventListener('load', function onCropped() {
-              img.removeEventListener('load', onCropped);
-              if (typeof onAsyncUpdate === 'function') onAsyncUpdate();
-            });
-            img.src = outC.toDataURL('image/png');
-            img.style.setProperty('height', finalCssH + 'px', 'important');
-            img.style.setProperty('max-height', (finalCssH + 4) + 'px', 'important');
-            img.style.setProperty('width', 'auto', 'important');
-            img.style.setProperty('max-width', '92%', 'important');
-          } catch (err) {}
-        }
-
-        cropAndBoostImg(sigEl);
+        box.style.setProperty('overflow', 'visible', 'important');
       });
     } catch (e) {}
   }
@@ -854,8 +724,8 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
   }
 
   function runAllFits() {
-    khafarBoostUnitHeadSig(khafarFitA4Aspect);
     khafarFitA4Aspect();
+    khafarSafeScaleUnitSig();
   }
 
   runAllFits();
@@ -865,8 +735,8 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(runAllFits);
   }
-  setTimeout(runAllFits, 200);
-  setTimeout(runAllFits, 650);
+  setTimeout(runAllFits, 220);
+  setTimeout(runAllFits, 700);
 })();
 </script>
 """
