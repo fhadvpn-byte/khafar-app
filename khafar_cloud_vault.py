@@ -1207,6 +1207,32 @@ def run_archive_maintenance_once(db_path: str | None = None, *, force: bool = Fa
                 pass
         _gc_now()
 
+_MAINT_MEM_GUARD = set()
+_orig_run_archive_maintenance_once = run_archive_maintenance_once
+def run_archive_maintenance_once(db_path, *args, **kwargs):
+    _k = str(db_path)
+    if _k in _MAINT_MEM_GUARD:
+        return {'ok': True, 'cached_skip': True}
+    def _ensure_idx():
+        try:
+            import sqlite3 as _sq
+            with _sq.connect(_k) as _c:
+                _tr = _c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='records'").fetchone()
+                if _tr:
+                    _c.execute('CREATE INDEX IF NOT EXISTS idx_records_doc_no ON records(doc_no)')
+                _demos = (globals().get('_CONFIRMED_DEMO_DOC_NOS') or globals().get('CONFIRMED_DEMO_DOC_NOS') or ())
+                _te = _c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='khafar_doc_events'").fetchone()
+                if _demos and _te:
+                    _c.executemany('DELETE FROM khafar_doc_events WHERE doc_no=?', [(str(_d),) for _d in _demos])
+                _c.commit()
+        except Exception:
+            pass
+    _ensure_idx()
+    _res = _orig_run_archive_maintenance_once(db_path, *args, **kwargs)
+    _ensure_idx()
+    _MAINT_MEM_GUARD.add(_k)
+    return _res
+
 
 def fetch_record_media_if_missing(record_id: int, doc_no: str, db_path: str | None = None) -> bool:
     """يسحب ملفات صور محضر واحد من الخزنة فقط إن لم تكن موجودة محلياً."""

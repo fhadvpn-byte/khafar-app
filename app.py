@@ -120,6 +120,30 @@ def get_traffic_logo_b64() -> str:
     except Exception:
         return ""
 
+_LOGO_OPT_CACHE = {}
+_orig_get_traffic_logo_b64 = get_traffic_logo_b64
+def get_traffic_logo_b64(*args, **kwargs):
+    _ck = (args, tuple(sorted(kwargs.items())))
+    if _ck in _LOGO_OPT_CACHE:
+        return _LOGO_OPT_CACHE[_ck]
+    _raw = _orig_get_traffic_logo_b64(*args, **kwargs)
+    if not _raw or len(_raw) < 30000:
+        _LOGO_OPT_CACHE[_ck] = _raw
+        return _raw
+    try:
+        import base64 as _b64, io as _io
+        from PIL import Image as _Img
+        _im = _Img.open(_io.BytesIO(_b64.b64decode(_raw)))
+        _rs = getattr(_Img, 'Resampling', _Img).LANCZOS
+        _im.thumbnail((180, 180), _rs)
+        _buf = _io.BytesIO()
+        _im.save(_buf, format='PNG', optimize=True)
+        _res = _b64.b64encode(_buf.getvalue()).decode('ascii')
+    except Exception:
+        _res = _raw
+    _LOGO_OPT_CACHE[_ck] = _res
+    return _res
+
 
 def format_entity(role_label: str, optional_name: str) -> str:
     r = (role_label or "").strip()
@@ -6014,8 +6038,6 @@ def _khafar_wrap_manual_archive(_orig_fn, _fn_name=""):
         except Exception:
             pass
 
-        if _site_id in _KHAFAR_USED_RETURN_SITES:
-            return _khafar_dry_run_call(_orig_fn, *args, **kwargs)
         return None
 
     return _wrapped
@@ -14510,9 +14532,7 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
             arch_html = build_official_a4_html(full, f_def, logo_b64_global, interactive_sig=False)
             arch_html = embed_signatures_in_html(arch_html, arch_sigs_only)
         elif (_is_takmeel_arch or _is_sair_arch) and saved_html:
-            arch_html = saved_html
-        elif saved_html and "slot_" in saved_html:
-            arch_html = embed_signatures_in_html(saved_html, arch_sigs_only)
+            arch_html = embed_signatures_in_html(saved_html, arch_sigs_only) if 'slot_' in saved_html else saved_html
         else:
             arch_html = build_official_a4_html(full, f_def, logo_b64_global, interactive_sig=False)
             arch_html = embed_signatures_in_html(arch_html, arch_sigs_only)
