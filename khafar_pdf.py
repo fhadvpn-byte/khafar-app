@@ -333,8 +333,8 @@ def _run_browser(browser, html_text, *_extra, **_kw):
             "--no-default-browser-check",
             "--no-pdf-header-footer",
             "--run-all-compositor-stages-before-draw",
-            "--virtual-time-budget=1200",
-            "--window-size=794,1123",
+            "--virtual-time-budget=1300",
+            "--window-size=1600,1200",
             f"--user-data-dir={persistent_profile}",
             f"--print-to-pdf={pdf_file}",
             html_file.resolve().as_uri(),
@@ -448,51 +448,186 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
 
     injected = """
 <style id="khafar-tall-a4-canvas">
-  @page { size: 380mm 2000mm; margin: 0mm; }
-  *, *::before, *::after { max-height: none !important; overflow: visible !important; }
+  @page {
+    size: 520mm 2400mm;
+    margin: 0mm;
+  }
+  *, *::before, *::after {
+    max-height: none !important;
+    overflow: visible !important;
+  }
   html {
-    margin: 0 !important; padding: 0 !important; width: 380mm !important;
-    background: #FFFFFF !important; direction: ltr !important;
-    -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 520mm !important;
+    background: #FFFFFF !important;
+    direction: ltr !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
   body {
-    margin: 0 !important; padding: 0 !important; width: 200mm !important;
-    max-width: none !important; min-height: 0 !important; height: auto !important;
-    background: #FFFFFF !important; direction: rtl !important; display: block !important;
-    position: static !important; transform: none !important; zoom: 1 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 794px !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    height: auto !important;
+    background: #FFFFFF !important;
+    direction: rtl !important;
+    display: block !important;
+    position: static !important;
+    transform: none !important;
+    zoom: 1 !important;
     box-sizing: border-box !important;
     font-family: 'Cairo', 'Tajawal', 'Noto Sans Arabic', 'Amiri', 'Arial', sans-serif;
   }
-  #a4PreviewViewport, .a4-preview-viewport, #a4PageFrame, .a4-page-frame {
-    width: 100% !important; max-width: none !important; height: auto !important;
-    min-height: 0 !important; margin: 0 !important; padding: 0 !important;
-    box-shadow: none !important; border: none !important; background: #FFFFFF !important;
+  #a4PreviewViewport, .a4-preview-viewport,
+  #a4PageFrame, .a4-page-frame {
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #FFFFFF !important;
+    transform: none !important;
+    zoom: 1 !important;
   }
-  #a4Sheet, .a4-sheet, .a4-paper, body > .takmeel-sheet, body > .takmeel-page,
-  body > .a4-page, body > .print-page, body > .report-page, body > .sheet, body > .page {
-    width: 100% !important; max-width: none !important; min-height: 285mm !important;
-    height: auto !important; margin: 0 !important; padding: 4mm 5mm !important;
-    display: flex !important; flex-direction: column !important; justify-content: space-between !important;
-    box-shadow: none !important; transform: none !important; zoom: 1 !important;
-    box-sizing: border-box !important; page-break-after: avoid !important; break-after: avoid !important;
+  #a4Sheet, .a4-sheet, .a4-paper,
+  .takmeel-sheet, .takmeel-page,
+  .a4-page, .print-page, .report-page, .sheet, .page {
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 4mm 5mm !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: space-between !important;
+    box-shadow: none !important;
+    transform: none !important;
+    zoom: 1 !important;
+    box-sizing: border-box !important;
+    page-break-after: avoid !important;
+    break-after: avoid !important;
   }
-  #a4Sheet > .a4-row, .a4-sheet > .a4-row { display: block !important; width: 100% !important; height: auto !important; }
-  #a4Sheet > .a4-row-mid, .a4-sheet > .a4-row-mid { flex: 1 1 auto !important; display: flex !important; flex-direction: column !important; justify-content: center !important; }
-  #a4Sheet .a4-cell, .a4-sheet .a4-cell { display: block !important; width: 100% !important; }
-  button, .no-print, .toolbar, .print-btn, .print-toolbar, .print-actions, [onclick*="print"] { display: none !important; }
+  #a4Sheet > tbody, table.a4-sheet > tbody {
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: space-between !important;
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    height: auto !important;
+  }
+  #a4Sheet > tbody > tr.a4-row, #a4Sheet > tr.a4-row,
+  .a4-sheet > tbody > tr.a4-row, .a4-sheet > tr.a4-row {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+  }
+  #a4Sheet > tbody > tr.a4-row-mid, #a4Sheet > tr.a4-row-mid,
+  .a4-sheet > tbody > tr.a4-row-mid, .a4-sheet > tr.a4-row-mid {
+    flex: 1 1 auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+  }
+  #a4Sheet > tbody > tr.a4-row > td.a4-cell, #a4Sheet > tr.a4-row > td.a4-cell,
+  .a4-sheet > tbody > tr.a4-row > td.a4-cell, .a4-sheet > tr.a4-row > td.a4-cell {
+    display: block !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+  button, .no-print, .toolbar, .print-btn, .print-toolbar, .print-actions, [onclick*="print"] {
+    display: none !important;
+  }
 </style>
 <script id="khafar-sync-aspect-expander">
 (function() {
-  var b = document.body;
-  if (!b) return;
-  var ratio = 200.0 / 287.0;
-  var w = 756;
-  b.style.setProperty('width', w + 'px', 'important');
-  for (var i = 0; i < 8; i++) {
-    var h = b.scrollHeight;
-    if (h <= (w / ratio) + 8) break;
-    w = Math.min(1420, Math.round(Math.sqrt(w * (h * ratio))));
-    b.style.setProperty('width', w + 'px', 'important');
+  function syncA4Aspect() {
+    var b = document.body;
+    var root = document.documentElement;
+    if (!b || !root) return;
+
+    var sheet = document.querySelector(
+      '#a4Sheet, .a4-sheet, .a4-paper, .takmeel-sheet, .takmeel-page, .a4-page, .print-page, .report-page, .sheet, .page'
+    );
+    if (!sheet) {
+      for (var k = 0; k < b.children.length; k++) {
+        var tn = b.children[k].tagName;
+        if (tn !== 'SCRIPT' && tn !== 'STYLE' && tn !== 'LINK') {
+          sheet = b.children[k];
+          break;
+        }
+      }
+    }
+    if (!sheet) sheet = b;
+
+    var cur = sheet;
+    while (cur && cur !== root) {
+      if (cur.style) {
+        if (cur !== b) {
+          cur.style.setProperty('width', '100%', 'important');
+        }
+        cur.style.setProperty('max-width', 'none', 'important');
+        cur.style.setProperty('height', 'auto', 'important');
+        cur.style.setProperty('max-height', 'none', 'important');
+        cur.style.setProperty('transform', 'none', 'important');
+        cur.style.setProperty('zoom', '1', 'important');
+        if (cur !== sheet) {
+          cur.style.setProperty('margin', '0', 'important');
+          cur.style.setProperty('padding', '0', 'important');
+        }
+      }
+      cur = cur.parentElement;
+    }
+
+    var ratio = 200.0 / 287.0;
+    var baseW = 794;
+    b.style.setProperty('width', baseW + 'px', 'important');
+    sheet.style.setProperty('min-height', '0px', 'important');
+
+    var rect = sheet.getBoundingClientRect();
+    var targetHAtBase = baseW / ratio;
+
+    if (rect.height > targetHAtBase + 12 && !root.hasAttribute('data-kh-compacted')) {
+      root.setAttribute('data-kh-compacted', '1');
+      var cs = document.createElement('style');
+      cs.textContent = [
+        '#a4Sheet, .a4-sheet { padding: 3mm 4.5mm !important; }',
+        '.sig-box, .signature-box, [class*="sig-card"], [class*="sig_box"] { min-height: 78px !important; padding-top: 4px !important; padding-bottom: 4px !important; }',
+        '[id^="slot_"] { max-height: 54px !important; object-fit: contain !important; }',
+        'table:not(#a4Sheet) td, table:not(#a4Sheet) th { padding-top: 4px !important; padding-bottom: 4px !important; }',
+        'p, .legal-text, .narrative-box, .body-text { margin-top: 5px !important; margin-bottom: 5px !important; line-height: 1.6 !important; }'
+      ].join('\n');
+      (document.head || b).appendChild(cs);
+      rect = sheet.getBoundingClientRect();
+    }
+
+    var w = baseW;
+    for (var i = 0; i < 14; i++) {
+      rect = sheet.getBoundingClientRect();
+      var h = Math.max(rect.height, sheet.scrollHeight);
+      if (h <= (w / ratio) + 6) break;
+      var nextW = Math.round(Math.sqrt(w * (h * ratio)));
+      if (nextW <= w + 3) nextW = w + 24;
+      w = Math.min(1880, nextW);
+      b.style.setProperty('width', w + 'px', 'important');
+    }
+
+    rect = sheet.getBoundingClientRect();
+    var finalW = rect.width > 100 ? rect.width : w;
+    var exactA4H = Math.round(finalW / ratio);
+    sheet.style.setProperty('min-height', exactA4H + 'px', 'important');
+  }
+
+  syncA4Aspect();
+  window.addEventListener('load', syncA4Aspect);
+  window.addEventListener('beforeprint', syncA4Aspect);
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(syncA4Aspect);
   }
 })();
 </script>
@@ -691,8 +826,7 @@ def get_or_build_pdf(html_content, *, single_page=None, **_kw):
         return None
     is_single = True if single_page is None else bool(single_page)
     prepared = _prepare_tall_html(html_content, single_page=is_single)
-    prefix = globals().get("_CACHE_PREFIX", "khafar_pdf_v2:")
-    digest = str(prefix) + hashlib.sha256(prepared.encode("utf-8")).hexdigest() + (":1" if is_single else ":0")
+    digest = "khafar_pdf_v4:" + hashlib.sha256(prepared.encode("utf-8")).hexdigest() + (":1" if is_single else ":0")
     cached = _cache_get(digest)
     if cached:
         return cached
