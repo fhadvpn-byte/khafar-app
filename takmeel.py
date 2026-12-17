@@ -1,21 +1,5 @@
 """قسم التكميل الإحصائي — قاعدة تراكمية + 4 نماذج رسمية لقسم مرور العارضة."""
 from __future__ import annotations
-# --- BEGIN_KHAFAR_PDF_HOT_RELOAD ---
-def _khafar_ensure_fresh_pdf_module():
-    try:
-        import importlib as _il, os as _os, sys as _sys
-        for _mname in ("khafar_pdf", "takmeel"):
-            _mod = _sys.modules.get(_mname)
-            _mfile = getattr(_mod, "__file__", None) if _mod is not None else None
-            if _mod is not None and _mfile and _os.path.isfile(_mfile):
-                _cur_mt = _os.path.getmtime(_mfile)
-                if getattr(_mod, "_KHAFAR_HOT_MTIME", None) != _cur_mt:
-                    _mod = _il.reload(_mod)
-                    setattr(_mod, "_KHAFAR_HOT_MTIME", _cur_mt)
-    except Exception:
-        pass
-_khafar_ensure_fresh_pdf_module()
-# --- END_KHAFAR_PDF_HOT_RELOAD ---
 
 import csv
 import hashlib
@@ -224,6 +208,32 @@ def push_takmeel_to_main_archive(
         return ok
     except Exception:
         return False
+
+# --- BEGIN_KHAFAR_TAKMEEL_SAVER_BRIDGE ---
+_orig_kh_register_archive_saver = register_archive_saver
+def register_archive_saver(saver_fn, *args, **kwargs):
+    _clean_fn = getattr(saver_fn, '_khafar_orig_fn', saver_fn)
+    return _orig_kh_register_archive_saver(_clean_fn, *args, **kwargs)
+_orig_kh_push_takmeel_to_main_archive = push_takmeel_to_main_archive
+def push_takmeel_to_main_archive(*args, **kwargs):
+    global _ARCHIVE_SAVER
+    _cur_saver = globals().get('_ARCHIVE_SAVER')
+    if not callable(_cur_saver):
+        import sys as _sys
+        for _mname in ('__main__', 'app'):
+            _mod = _sys.modules.get(_mname)
+            if _mod is not None:
+                for _cand_name in ('save_record_to_archive', 'upsert_record_to_archive', 'archive_record'):
+                    _cand_fn = getattr(_mod, _cand_name, None)
+                    if callable(_cand_fn):
+                        _ARCHIVE_SAVER = getattr(_cand_fn, '_khafar_orig_fn', _cand_fn)
+                        break
+            if callable(globals().get('_ARCHIVE_SAVER')):
+                break
+    elif hasattr(_cur_saver, '_khafar_orig_fn'):
+        _ARCHIVE_SAVER = getattr(_cur_saver, '_khafar_orig_fn')
+    return _orig_kh_push_takmeel_to_main_archive(*args, **kwargs)
+# --- END_KHAFAR_TAKMEEL_SAVER_BRIDGE ---
 
 
 def render_archive_to_main_button(
