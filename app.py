@@ -1,3 +1,19 @@
+# --- BEGIN_KHAFAR_PDF_HOT_RELOAD ---
+def _khafar_ensure_fresh_pdf_module():
+    try:
+        import importlib as _il, os as _os, sys as _sys
+        for _mname in ("khafar_pdf", "takmeel"):
+            _mod = _sys.modules.get(_mname)
+            _mfile = getattr(_mod, "__file__", None) if _mod is not None else None
+            if _mod is not None and _mfile and _os.path.isfile(_mfile):
+                _cur_mt = _os.path.getmtime(_mfile)
+                if getattr(_mod, "_KHAFAR_HOT_MTIME", None) != _cur_mt:
+                    _mod = _il.reload(_mod)
+                    setattr(_mod, "_KHAFAR_HOT_MTIME", _cur_mt)
+    except Exception:
+        pass
+_khafar_ensure_fresh_pdf_module()
+# --- END_KHAFAR_PDF_HOT_RELOAD ---
 import streamlit as st
 import streamlit.components.v1 as components
 import sqlite3
