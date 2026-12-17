@@ -308,18 +308,14 @@ def _prepare_a4_html(html_content: str, single_page: bool = True) -> str:
         h = h + "\n" + injected
     return h
 
-def _run_browser(browser, html_text, *_extra, **_kw):
-    import subprocess
-    import sys
-    import tempfile
-    from pathlib import Path
-    run_kwargs = {}
+def _run_browser(browser: Path, html_text: str) -> bytes | None:
+    run_kwargs: dict = {}
     if sys.platform == "win32":
         run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    persistent_profile = Path(tempfile.gettempdir()) / "khafar_pdf_browser_profile"
-    persistent_profile.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="khafar_pdf_") as tmp:
         root = Path(tmp)
+        profile = root / "profile"
+        profile.mkdir(parents=True, exist_ok=True)
         html_file = root / "report.html"
         pdf_file = root / "report.pdf"
         html_file.write_text(html_text, encoding="utf-8")
@@ -333,24 +329,22 @@ def _run_browser(browser, html_text, *_extra, **_kw):
             "--no-default-browser-check",
             "--no-pdf-header-footer",
             "--run-all-compositor-stages-before-draw",
-            "--virtual-time-budget=1300",
-            "--window-size=1600,1200",
-            f"--user-data-dir={persistent_profile}",
+            "--virtual-time-budget=3000",
+            "--window-size=794,1123",
+            f"--user-data-dir={profile}",
             f"--print-to-pdf={pdf_file}",
-            html_file.resolve().as_uri(),
+            Path(html_file).resolve().as_uri(),
         ]
         try:
-            subprocess.run(cmd, check=False, timeout=35, capture_output=True, **run_kwargs)
+            subprocess.run(
+                cmd,
+                check=False,
+                timeout=50,
+                capture_output=True,
+                **run_kwargs,
+            )
         except Exception:
             return None
-        if not pdf_file.is_file() or pdf_file.stat().st_size < 400:
-            profile_fallback = root / "profile"
-            profile_fallback.mkdir(parents=True, exist_ok=True)
-            cmd[-3] = f"--user-data-dir={profile_fallback}"
-            try:
-                subprocess.run(cmd, check=False, timeout=40, capture_output=True, **run_kwargs)
-            except Exception:
-                return None
         if not pdf_file.is_file() or pdf_file.stat().st_size < 400:
             return None
         return pdf_file.read_bytes()
@@ -420,24 +414,49 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
             return tok
         return ""
 
+    # Strip <script> blocks safely without touching HTML markup body
     h = re.sub(r"<script\b[^>]*>.*?</script\s*>", _stash_safe_dom_script, h, flags=re.IGNORECASE | re.DOTALL)
-    while re.search(r"</script\s*>", h, flags=re.IGNORECASE):
-        h = re.sub(r"(?:window\._khafar|function\s+bind|_khafarPortalPrint)[\s\S]*?</script\s*>", "", h, flags=re.IGNORECASE)
-        h = re.sub(r"</script\s*>", "", h, count=1, flags=re.IGNORECASE)
     for tok, full_tag in safe_scripts:
         h = h.replace(tok, full_tag)
 
-    h = re.sub(r"window\._khafarPortalPrint[\s\S]*?(?=</body|</html|$)", "", h, flags=re.IGNORECASE)
+    # Neutralize inline print onclick attributes safely (never wipe body content)
+    h = re.sub(
+        r'\bonclick\s*=\s*(?:"[^"]*(?:print|_khafarPortalPrint)[^"]*"|\x27[^\x27]*(?:print|_khafarPortalPrint)[^\x27]*\x27)',
+        "",
+        h,
+        flags=re.IGNORECASE,
+    )
     h = re.sub(
         r"<img\b[^>]*\bsrc=[\x22\x27](?:\s*|None|null|undefined|data:image/[^;\x22\x27]+;base64,\s*)[\x22\x27][^>]*>",
         "",
         h,
         flags=re.IGNORECASE,
     )
+
+    # Force <html> root tag to dir="ltr" so Chromium never shifts RTL reports to the far right of @page
+    def _fix_html_open_tag(m):
+        tag = m.group(0)
+        if re.search(r'\bdir\s*=\s*["\x27][^"\x27]*["\x27]', tag, flags=re.IGNORECASE):
+            return re.sub(r'\bdir\s*=\s*["\x27][^"\x27]*["\x27]', 'dir="ltr"', tag, flags=re.IGNORECASE)
+        return tag[:-1] + ' dir="ltr">'
+
+    if re.search(r"<html\b[^>]*>", h, flags=re.IGNORECASE):
+        h = re.sub(r"<html\b[^>]*>", _fix_html_open_tag, h, count=1, flags=re.IGNORECASE)
+
+    def _fix_body_open_tag(m):
+        tag = m.group(0)
+        if not re.search(r'\bdir\s*=', tag, flags=re.IGNORECASE):
+            return tag[:-1] + ' dir="rtl">'
+        return tag
+
+    if re.search(r"<body\b[^>]*>", h, flags=re.IGNORECASE):
+        h = re.sub(r"<body\b[^>]*>", _fix_body_open_tag, h, count=1, flags=re.IGNORECASE)
+
     if not single_page:
         return h
 
     h = re.sub(r"@page\s*\{[^}]*\}", "", h, flags=re.IGNORECASE | re.DOTALL)
+    h = re.sub(r"body\s*\*\s*\{[^}]*visibility\s*:\s*hidden[^}]*\}", "", h, flags=re.IGNORECASE)
     h = re.sub(r"@media\s+print\b", "@media all", h, flags=re.IGNORECASE)
     h = re.sub(r'\bmedia\s*=\s*["\']print["\']', 'media="all"', h, flags=re.IGNORECASE)
     h = re.sub(
@@ -447,20 +466,152 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
         flags=re.IGNORECASE,
     )
 
-    injected = r"""
+    is_a4_sheet = bool(
+        re.search(
+            r'(?:id\s*=\s*["\x27]a4Sheet["\x27]|class\s*=\s*["\x27][^"\x27]*\ba4-sheet\b)',
+            h,
+            flags=re.IGNORECASE,
+        )
+    )
+
+    if not is_a4_sheet:
+        # Dedicated clean path for Takmeel (daily report) & general tabular reports
+        injected_takmeel = r"""
+<style id="khafar-tall-takmeel-canvas">
+  @page { size: 420mm 2600mm; margin: 0mm; }
+  *, *::before, *::after { max-height: none !important; overflow: visible !important; }
+  :root, html, html[dir], html[lang] {
+    margin: 0 !important; padding: 0 !important;
+    width: 420mm !important; max-width: none !important;
+    background: #FFFFFF !important;
+    direction: ltr !important; text-align: left !important;
+    visibility: visible !important; opacity: 1 !important;
+    -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
+  }
+  html body {
+    margin: 0 !important; margin-left: 0 !important; margin-right: auto !important;
+    left: 0 !important; right: auto !important; top: 0 !important;
+    padding: 0 !important;
+    width: 794px !important; max-width: none !important;
+    min-height: 0 !important; height: auto !important;
+    background: #FFFFFF !important;
+    direction: rtl !important; text-align: right !important;
+    display: block !important; position: relative !important; float: none !important;
+    transform: none !important; zoom: 1 !important;
+    visibility: visible !important; opacity: 1 !important;
+    box-sizing: border-box !important;
+    font-family: 'Cairo', 'Tajawal', 'Noto Sans Arabic', 'Amiri', 'Arial', sans-serif;
+  }
+  body > .takmeel-sheet, body > .takmeel-page, body > .tk-sheet, body > .tk-page,
+  body > .a4-page, body > .print-page, body > .report-page, body > .sheet, body > .page,
+  .takmeel-sheet, .takmeel-page {
+    display: block !important;
+    width: 100% !important; max-width: none !important;
+    height: auto !important; min-height: 0 !important; max-height: none !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    transform: none !important; zoom: 1 !important;
+    visibility: visible !important; opacity: 1 !important;
+    box-sizing: border-box !important;
+    page-break-after: avoid !important; break-after: avoid !important;
+  }
+  button, .no-print, .toolbar, .print-btn, .print-toolbar, .print-actions, [onclick*="print"] {
+    display: none !important;
+  }
+</style>
+<script id="khafar-takmeel-fit">
+(function() {
+  function fitTakmeel() {
+    var docEl = document.documentElement;
+    var b = document.body;
+    if (!docEl || !b) return;
+    docEl.setAttribute('dir', 'ltr');
+    docEl.style.setProperty('direction', 'ltr', 'important');
+    b.setAttribute('dir', 'rtl');
+    b.style.setProperty('direction', 'rtl', 'important');
+    b.style.setProperty('margin', '0', 'important');
+    b.style.setProperty('left', '0px', 'important');
+    b.style.setProperty('right', 'auto', 'important');
+
+    // Unlock fixed max-width on outer report containers so tables fill width cleanly
+    var kids = b.children;
+    for (var i = 0; i < kids.length; i++) {
+      var k = kids[i];
+      var tag = (k.tagName || '').toUpperCase();
+      if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'LINK') continue;
+      if (window.getComputedStyle(k).display === 'none') continue;
+      k.style.setProperty('width', '100%', 'important');
+      k.style.setProperty('max-width', 'none', 'important');
+      k.style.setProperty('margin-left', '0', 'important');
+      k.style.setProperty('margin-right', '0', 'important');
+      k.style.setProperty('box-sizing', 'border-box', 'important');
+    }
+
+    var ratio = 203.3 / 290.3;
+    var baseW = 794;
+    var maxW = 1520;
+    b.style.setProperty('width', baseW + 'px', 'important');
+    var h0 = Math.max(b.getBoundingClientRect().height, b.scrollHeight);
+    var chosenW = baseW;
+    if (h0 > (baseW / ratio) + 6) {
+      var lo = baseW, hi = maxW;
+      for (var s = 0; s < 9; s++) {
+        var mid = Math.round((lo + hi) / 2);
+        b.style.setProperty('width', mid + 'px', 'important');
+        var hm = Math.max(b.getBoundingClientRect().height, b.scrollHeight);
+        if (hm > (mid / ratio)) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      chosenW = hi;
+    }
+    b.style.setProperty('width', chosenW + 'px', 'important');
+
+    // Pin body strictly to x=0 if browser shifted it horizontally
+    var rect = b.getBoundingClientRect();
+    if (rect.left > 2) {
+      b.style.setProperty('position', 'absolute', 'important');
+      b.style.setProperty('left', '0px', 'important');
+      b.style.setProperty('top', '0px', 'important');
+      b.style.setProperty('right', 'auto', 'important');
+    }
+  }
+  fitTakmeel();
+  document.addEventListener('DOMContentLoaded', fitTakmeel);
+  window.addEventListener('load', fitTakmeel);
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(fitTakmeel);
+  }
+  setTimeout(fitTakmeel, 180);
+  setTimeout(fitTakmeel, 600);
+})();
+</script>
+"""
+        if re.search(r"</body\s*>", h, flags=re.IGNORECASE):
+            return re.sub(r"</body\s*>", lambda _: injected_takmeel + "\n</body>", h, count=1, flags=re.IGNORECASE)
+        if re.search(r"</html\s*>", h, flags=re.IGNORECASE):
+            return re.sub(r"</html\s*>", lambda _: injected_takmeel + "\n</html>", h, count=1, flags=re.IGNORECASE)
+        return h + "\n" + injected_takmeel
+
+    # Official #a4Sheet forms path (Accidents & Sair)
+    injected_a4 = r"""
 <style id="khafar-tall-a4-canvas">
   @page { size: 520mm 3200mm; margin: 0mm; }
   *, *::before, *::after { max-height: none !important; overflow: visible !important; }
-  html, html.a4-print-desktop {
+  :root, html, html[dir], html[lang], html.a4-print-desktop {
     margin: 0 !important; padding: 0 !important; width: 520mm !important; max-width: none !important;
-    background: #FFFFFF !important; direction: ltr !important;
+    background: #FFFFFF !important; direction: ltr !important; text-align: left !important;
     -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
   }
   html body, html.a4-print-desktop body {
-    margin: 0 !important; padding: 0 !important; width: 794px !important;
+    margin: 0 !important; margin-left: 0 !important; margin-right: auto !important;
+    left: 0 !important; right: auto !important;
+    padding: 0 !important; width: 794px !important;
     max-width: none !important; min-height: 0 !important; height: auto !important;
     background: #FFFFFF !important; direction: rtl !important; display: block !important;
-    position: static !important; transform: none !important; zoom: 1 !important;
+    position: relative !important; transform: none !important; zoom: 1 !important;
     box-sizing: border-box !important;
     font-family: 'Cairo', 'Tajawal', 'Noto Sans Arabic', 'Amiri', 'Arial', sans-serif;
   }
@@ -471,10 +622,7 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
     box-shadow: none !important; border: none !important; background: #FFFFFF !important;
     transform: none !important; zoom: 1 !important;
   }
-  html body #a4Sheet, html body .a4-sheet, html body .a4-paper,
-  html body .takmeel-sheet, html body .takmeel-page,
-  html body .a4-page, html body .print-page, html body .report-page,
-  html body .sheet, html body .page {
+  html body #a4Sheet, html body .a4-sheet, html body .a4-paper {
     width: 100% !important; max-width: none !important;
     height: auto !important; margin: 0 !important; padding: 3.2mm 3.5mm !important;
     display: flex !important; flex-direction: column !important; justify-content: space-between !important;
@@ -533,15 +681,6 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
           var r = el.getBoundingClientRect();
           if (r.width >= 6 && r.height >= 6) return el;
         }
-        var bgEls = container.querySelectorAll('div, span');
-        for (var j = 0; j < bgEls.length; j++) {
-          var bel = bgEls[j];
-          var bcs = window.getComputedStyle(bel);
-          if (bcs.backgroundImage && bcs.backgroundImage.indexOf('url(') !== -1) {
-            var br = bel.getBoundingClientRect();
-            if (br.width >= 6 && br.height >= 6) return bel;
-          }
-        }
         return null;
       }
 
@@ -572,7 +711,6 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
       boxes.forEach(function(box) {
         var sigEl = findVisibleSig(box);
         if (!sigEl) return;
-
         if (!sigEl.hasAttribute('data-kh-orig-tf')) {
           var initTf = window.getComputedStyle(sigEl).transform;
           sigEl.setAttribute('data-kh-orig-tf', (initTf && initTf !== 'none') ? initTf : '');
@@ -584,31 +722,23 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
         var baseW = sigRect.width / prevScale;
         if (baseH < 4 || baseW < 4) return;
 
-        // ???? ???? ?????? ???? ??? ????? ??????? ???? ?? ????? ?? ????
         var topLimitY = boxRect.top + Math.min(44, boxRect.height * 0.30);
         var textEls = box.querySelectorAll('div, span, p, strong, b, td, th');
+        var hasSeparateBadge = false;
         for (var k = 0; k < textEls.length; k++) {
           var te = textEls[k];
           if (te === sigEl || te.contains(sigEl) || sigEl.contains(te)) continue;
-          if (te.children && te.children.length > 2) continue;
           var tt = normAr(te.textContent);
           if (!tt) continue;
-          if (tt.indexOf(KW_BADGE1) !== -1 || tt.indexOf('\u0627\u0644\u062a\u0648\u0642\u064a\u0639') !== -1) continue;
+          if (tt.indexOf(KW_BADGE1) !== -1 || tt.indexOf(KW_BADGE2) !== -1) {
+            hasSeparateBadge = true;
+            continue;
+          }
+          if (te.children && te.children.length > 2) continue;
+          if (tt.indexOf('\u0627\u0644\u062a\u0648\u0642\u064a\u0639') !== -1) continue;
           var tr = te.getBoundingClientRect();
           if (tr.height > 4 && tr.bottom <= sigRect.bottom - 6 && tr.bottom > topLimitY) {
             topLimitY = tr.bottom;
-          }
-        }
-
-        // ?????? ??? ??? ???? ???? (????? ?????? ?????) ????? ?????? ???? ???????
-        var hasSeparateBadge = false;
-        for (var m = 0; m < textEls.length; m++) {
-          var be = textEls[m];
-          if (sigEl.contains(be)) continue;
-          var bt = normAr(be.textContent);
-          if (bt.indexOf(KW_BADGE1) !== -1 || bt.indexOf(KW_BADGE2) !== -1) {
-            hasSeparateBadge = true;
-            break;
           }
         }
 
@@ -621,7 +751,6 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
 
         var origTf = sigEl.getAttribute('data-kh-orig-tf') || '';
         var composedTf = (origTf ? origTf + ' ' : '') + 'scale(' + finalScale.toFixed(2) + ')';
-
         sigEl.setAttribute('data-kh-scale', finalScale.toFixed(2));
         sigEl.style.setProperty('transform-origin', 'center bottom', 'important');
         sigEl.style.setProperty('transform', composedTf, 'important');
@@ -640,11 +769,12 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
     var docEl = document.documentElement;
     var b = document.body;
     if (!docEl || !b) return;
+    docEl.setAttribute('dir', 'ltr');
+    docEl.style.setProperty('direction', 'ltr', 'important');
     docEl.classList.add('a4-print-desktop');
 
-    var sheet = document.querySelector(
-      '#a4Sheet, .a4-sheet, .a4-paper, .takmeel-sheet, .takmeel-page, .a4-page, .print-page, .report-page, .sheet, .page'
-    ) || b.firstElementChild || b;
+    var sheet = document.querySelector('#a4Sheet, .a4-sheet, .a4-paper');
+    if (!sheet) return;
 
     var cur = sheet;
     while (cur && cur !== b && cur !== docEl) {
@@ -685,7 +815,6 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
     }
 
     var ratio = 203.3 / 290.3;
-
     function measureAtWidth(wPx) {
       b.style.setProperty('width', wPx + 'px', 'important');
       b.style.setProperty('max-width', 'none', 'important');
@@ -702,18 +831,11 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
     var maxW = 1780;
     var hBase = measureAtWidth(baseW);
     var chosenW = baseW;
-
     if (hBase > (baseW / ratio) + 3) {
-      var lo = baseW;
-      var hi = maxW;
+      var lo = baseW, hi = maxW;
       for (var step = 0; step < 10; step++) {
         var mid = Math.round((lo + hi) / 2);
-        var hMid = measureAtWidth(mid);
-        if (hMid > (mid / ratio)) {
-          lo = mid;
-        } else {
-          hi = mid;
-        }
+        if (measureAtWidth(mid) > (mid / ratio)) { lo = mid; } else { hi = mid; }
       }
       chosenW = hi;
     }
@@ -721,17 +843,23 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
     var finalH = measureAtWidth(chosenW);
     var targetA4H = Math.round(chosenW / ratio);
     sheet.style.setProperty('min-height', Math.max(finalH, targetA4H) + 'px', 'important');
+
+    var rect = b.getBoundingClientRect();
+    if (rect.left > 2) {
+      b.style.setProperty('position', 'absolute', 'important');
+      b.style.setProperty('left', '0px', 'important');
+      b.style.setProperty('top', '0px', 'important');
+      b.style.setProperty('right', 'auto', 'important');
+    }
   }
 
   function runAllFits() {
     khafarFitA4Aspect();
     khafarSafeScaleUnitSig();
   }
-
   runAllFits();
   document.addEventListener('DOMContentLoaded', runAllFits);
   window.addEventListener('load', runAllFits);
-  window.addEventListener('beforeprint', runAllFits);
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(runAllFits);
   }
@@ -741,12 +869,10 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
 </script>
 """
     if re.search(r"</body\s*>", h, flags=re.IGNORECASE):
-        h = re.sub(r"</body\s*>", lambda _: injected + "\n</body>", h, count=1, flags=re.IGNORECASE)
-    elif re.search(r"</html\s*>", h, flags=re.IGNORECASE):
-        h = re.sub(r"</html\s*>", lambda _: injected + "\n</html>", h, count=1, flags=re.IGNORECASE)
-    else:
-        h = h + "\n" + injected
-    return h
+        return re.sub(r"</body\s*>", lambda _: injected_a4 + "\n</body>", h, count=1, flags=re.IGNORECASE)
+    if re.search(r"</html\s*>", h, flags=re.IGNORECASE):
+        return re.sub(r"</html\s*>", lambda _: injected_a4 + "\n</html>", h, count=1, flags=re.IGNORECASE)
+    return h + "\n" + injected_a4
 
 
 def _mat_mul(m1, m2):
@@ -934,7 +1060,7 @@ def get_or_build_pdf(html_content, *, single_page=None, **_kw):
         return None
     is_single = True if single_page is None else bool(single_page)
     prepared = _prepare_tall_html(html_content, single_page=is_single)
-    digest = "khafar_pdf_v4:" + hashlib.sha256(prepared.encode("utf-8")).hexdigest() + (":1" if is_single else ":0")
+    digest = "khafar_pdf_v5:" + hashlib.sha256(prepared.encode("utf-8")).hexdigest() + (":1" if is_single else ":0")
     cached = _cache_get(digest)
     if cached:
         return cached
