@@ -6059,44 +6059,89 @@ def _khafar_wrap_manual_archive(_orig_fn, _fn_name=""):
     return _wrapped
 
 # --- BEGIN_KHAFAR_TAKMEEL_ARCHIVE_BYPASS ---
-def _khafar_is_takmeel_archive_call(args, kwargs):
+_KHAFAR_FORCE_DIRECT_SAVE = False
+
+def _khafar_unwrap_raw_fn(_fn):
+    _seen = set()
+    _cur = _fn
+    while callable(_cur) and id(_cur) not in _seen:
+        _seen.add(id(_cur))
+        if hasattr(_cur, '_khafar_orig_fn') and callable(getattr(_cur, '_khafar_orig_fn')):
+            _cur = getattr(_cur, '_khafar_orig_fn')
+            continue
+        if hasattr(_cur, '__wrapped__') and callable(getattr(_cur, '__wrapped__')):
+            _cur = getattr(_cur, '__wrapped__')
+            continue
+        _cn = getattr(_cur, '__name__', '')
+        if _cn in ('_wrapped', '_takmeel_safe_wrapped', 'wrapper') and getattr(_cur, '__closure__', None):
+            _inner = None
+            for _cell in _cur.__closure__:
+                try:
+                    _v = _cell.cell_contents
+                except Exception:
+                    continue
+                if callable(_v) and _v is not _cur and getattr(_v, '__name__', '') in ('save_record_to_archive', '_archive_sair_to_official_vault', '_wrapped', '_orig_fn'):
+                    _inner = _v
+                    break
+            if _inner is not None:
+                _cur = _inner
+                continue
+        break
+    return _cur
+
+def _khafar_is_takmeel_archive_call(args=(), kwargs=None):
+    if globals().get('_KHAFAR_FORCE_DIRECT_SAVE'):
+        return True
     try:
         import inspect as _insp
-        for _fi in _insp.stack()[1:15]:
+        for _fi in _insp.stack()[1:22]:
             _fnm = str(getattr(_fi, 'filename', '') or '').lower()
-            _func = str(getattr(_fi, 'function', '') or '').lower()
-            if 'takmeel' in _fnm or 'takmeel' in _func or _func in ('push_takmeel_to_main_archive', 'render_archive_to_main_button'):
+            _fnc = str(getattr(_fi, 'function', '') or '').lower()
+            if 'takmeel' in _fnm or 'takmeel' in _fnc:
                 return True
     except Exception:
         pass
     try:
-        _cand = args[0] if args else (kwargs.get('record') or kwargs.get('rec'))
+        _kw = kwargs or {}
+        _cand = args[0] if args else (_kw.get('record') or _kw.get('rec'))
         if isinstance(_cand, dict):
             _dno = str(_cand.get('doc_no') or _cand.get('id') or '').strip().upper()
-            _meta = ' '.join(str(_cand.get(_k) or '') for _k in ('category', 'portal', 'form_id', 'doc_type', 'type', 'title'))
-            if _dno.startswith('TK-') or _dno.startswith('TK_') or 'takmeel' in _meta.lower() or '\u062a\u0643\u0645\u064a\u0644' in _meta or '\u0627\u0644\u0648\u0642\u0648\u0639\u0627\u062a \u0627\u0644\u064a\u0648\u0645\u064a\u0629' in _meta:
+            _meta = ' '.join(str(_cand.get(_k) or '') for _k in ('category', 'portal', 'form_id', 'doc_type', 'type', 'title', 'form_title'))
+            if _dno.startswith('TAK-') or _dno.startswith('TAK_') or _dno.startswith('TK-') or 'takmeel' in _meta.lower() or '\u062a\u0643\u0645\u064a\u0644' in _meta or '\u0627\u0644\u0648\u0642\u0648\u0639\u0627\u062a' in _meta:
                 return True
     except Exception:
         pass
     return False
 
 if '_khafar_caller_is_manual_gate' in globals():
-    _orig_kh_caller_is_manual_gate = _khafar_caller_is_manual_gate
+    _orig_kh_caller_gate_v2 = _khafar_unwrap_raw_fn(_khafar_caller_is_manual_gate)
     def _khafar_caller_is_manual_gate(*args, **kwargs):
         if _khafar_is_takmeel_archive_call((), {}):
             return False
-        return _orig_kh_caller_is_manual_gate(*args, **kwargs)
+        return _orig_kh_caller_gate_v2(*args, **kwargs)
 
-_orig_kh_wrap_manual_archive = _khafar_wrap_manual_archive
-def _khafar_wrap_manual_archive(_orig_fn, *_w_args, **_w_kwargs):
-    _inner_wrapped = _orig_kh_wrap_manual_archive(_orig_fn, *_w_args, **_w_kwargs)
-    def _takmeel_safe_wrapped(*args, **kwargs):
+if '_khafar_wrap_manual_archive' in globals():
+    _orig_kh_wrap_gate_v2 = _khafar_wrap_manual_archive
+    def _khafar_wrap_manual_archive(_orig_fn, *_wa, **_wk):
+        _raw = _khafar_unwrap_raw_fn(_orig_fn)
+        _inner_w = _orig_kh_wrap_gate_v2(_raw, *_wa, **_wk)
+        def _takmeel_safe_wrapped(*args, **kwargs):
+            if _khafar_is_takmeel_archive_call(args, kwargs):
+                return _raw(*args, **kwargs)
+            return _inner_w(*args, **kwargs)
+        _takmeel_safe_wrapped._khafar_orig_fn = _raw
+        return _takmeel_safe_wrapped
+
+if 'save_record_to_archive' in globals():
+    _KHAFAR_RAW_SAVE_RECORD_TO_ARCHIVE = _khafar_unwrap_raw_fn(save_record_to_archive)
+    _prev_wrapped_save_rec = save_record_to_archive
+    def save_record_to_archive(*args, **kwargs):
         if _khafar_is_takmeel_archive_call(args, kwargs):
-            return _orig_fn(*args, **kwargs)
-        return _inner_wrapped(*args, **kwargs)
-    _takmeel_safe_wrapped._khafar_orig_fn = _orig_fn
-    return _takmeel_safe_wrapped
+            return _KHAFAR_RAW_SAVE_RECORD_TO_ARCHIVE(*args, **kwargs)
+        return _prev_wrapped_save_rec(*args, **kwargs)
+    save_record_to_archive._khafar_orig_fn = _KHAFAR_RAW_SAVE_RECORD_TO_ARCHIVE
 # --- END_KHAFAR_TAKMEEL_ARCHIVE_BYPASS ---
+
 
 import khafar_bail; khafar_bail.bind_functions(globals()); khafar_bail.ensure_bail_rendered(globals())
 import khafar_med_age; khafar_med_age.bind_functions(globals())
