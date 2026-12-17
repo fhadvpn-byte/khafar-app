@@ -595,6 +595,156 @@ def _looks_like_b64(value: str) -> bool:
     return all(ch.isalnum() or ch in "+/=\n\r" for ch in sample)
 
 
+_PHOTO_B64_MIN = 150 * 1024
+_HTML_PHOTO_MIN = 160 * 1024
+_SIGNATURE_SLOTS = {
+    "citizen_stamp_b64",
+    "officer_stamp_b64",
+    "duty_stamp_b64",
+    "signatures_json",
+}
+_HTML_IMG_RE = re.compile(
+    r"data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+",
+    re.IGNORECASE,
+)
+_DEMO_PURGE_PAIRS = (
+    ("KH-261118-001", "السبيعي"),
+    ("KH-261118-002", "الزهراني"),
+    ("KH-261118-003", "القحطاني"),
+    ("0000", "السبيعي"),
+    ("460986890", "ماجد بن سالم بن عوض القحطاني"),
+    ("460983104", "سلطان بن فهد بن ناصر الحربي"),
+    ("460982341", "السبيعي"),
+    ("460990101 - 1448/06/12 هـ", "السبيعي"),
+    ("KH-261130-123247", "السبيعي"),
+    ("KH-261206-154418", "السبيعي"),
+    ("KH-261201-135414", "الزهراني"),
+    ("KH-261204-234129", "السبيعي"),
+    ("KH-261215-171021", "السبيعي"),
+    ("KH-261215-171529", "السبيعي"),
+    ("KH-261215-174527", "السبيعي"),
+)
+_MAINT_META_KEY = "archive_maintenance_once_v1"
+
+
+def _image_has_transparency(img: Any) -> bool:
+    try:
+        if img.mode in ("RGBA", "LA"):
+            alpha = img.getchannel("A")
+            return int(alpha.getextrema()[0]) < 255
+        if img.mode == "P" and "transparency" in (img.info or {}):
+            converted = img.convert("RGBA")
+            alpha = converted.getchannel("A")
+            return int(alpha.getextrema()[0]) < 255
+    except Exception:
+        return False
+    return False
+
+
+def compress_photo_b64(value: str, *, min_chars: int = _PHOTO_B64_MIN) -> str:
+    """يصغّر صورة فوتوغرافية مرفقة. التواقيع الشفافة تُترك كما هي."""
+    text = str(value or "")
+    if len(text) <= int(min_chars or 0):
+        return text
+    prefix = ""
+    payload = text.strip()
+    if payload.startswith("data:") and "," in payload:
+        prefix, payload = payload.split(",", 1)
+    payload = "".join(payload.split())
+    try:
+        blob = base64.b64decode(payload, validate=False)
+    except Exception:
+        return text
+    if len(blob) < 32:
+        return text
+    try:
+        import io
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(blob))
+        img.load()
+    except Exception:
+        return text
+    if _image_has_transparency(img):
+        return text
+    try:
+        rgb = img.convert("RGB")
+        width, height = rgb.size
+        longest = max(int(width or 0), int(height or 0))
+        if longest > 1280:
+            scale = 1280.0 / float(longest)
+            rgb = rgb.resize(
+                (max(1, int(width * scale)), max(1, int(height * scale))),
+                Image.Resampling.LANCZOS,
+            )
+        buf = io.BytesIO()
+        rgb.save(buf, format="JPEG", quality=75, optimize=True)
+        encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        return text
+    if text.strip().startswith("data:"):
+        candidate = "data:image/jpeg;base64," + encoded
+    else:
+        candidate = encoded
+    if len(candidate) < len(text):
+        return candidate
+    return text
+
+
+def compress_photo_tree(value: Any, *, min_chars: int = _PHOTO_B64_MIN) -> Any:
+    if isinstance(value, str):
+        if value.startswith("data:image") or _looks_like_b64(value):
+            return compress_photo_b64(value, min_chars=min_chars)
+        return value
+    if isinstance(value, list):
+        return [compress_photo_tree(item, min_chars=min_chars) for item in value]
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            key_s = str(key)
+            if (
+                key_s.startswith("__sig_")
+                or key_s in _SIGNATURE_SLOTS
+                or key_s in ("__party_stamps", "__live_sig_pads")
+            ):
+                out[key] = item
+            else:
+                out[key] = compress_photo_tree(item, min_chars=min_chars)
+        return out
+    return value
+
+
+def compress_html_photos(html_doc: str, *, min_chars: int = _HTML_PHOTO_MIN) -> str:
+    text = str(html_doc or "")
+    if "base64," not in text:
+        return text
+
+    def _replace(match: re.Match) -> str:
+        chunk = match.group(0)
+        payload = chunk.split(",", 1)[-1]
+        if len(payload) <= int(min_chars or 0):
+            return chunk
+        return compress_photo_b64(chunk, min_chars=min_chars)
+
+    return _HTML_IMG_RE.sub(_replace, text)
+
+
+def compress_record_photos(rec: dict) -> dict:
+    """يضغط صور المرفقات والحقول قبل الحفظ، دون المساس بخانات التوقيع."""
+    if not isinstance(rec, dict):
+        return rec
+    attachment = str(rec.get("attachment_b64") or "")
+    if attachment:
+        rec["attachment_b64"] = compress_photo_b64(attachment)
+    fields = rec.get("fields")
+    if isinstance(fields, dict):
+        rec["fields"] = compress_photo_tree(fields)
+    html_doc = str(rec.get("archived_html") or "")
+    if html_doc:
+        rec["archived_html"] = compress_html_photos(html_doc)
+    return rec
+
+
 def _split_fields_json(raw: str) -> tuple[str, str]:
     """يفصل مفاتيح الصور عن الفهرس النصي دون حذفها."""
     if not raw or not str(raw).strip().startswith("{"):
@@ -795,23 +945,298 @@ def migrate_archive_media_once(db_path: str | None = None) -> dict:
         _gc_now()
 
 
+def _clone_key(row: Any) -> tuple[str, str, str, str]:
+    data = row if isinstance(row, dict) else {}
+    return (
+        str(data.get("doc_no") or "").strip(),
+        str(data.get("created_at") or "").strip(),
+        str(data.get("form_id") or "").strip(),
+        str(data.get("party_name") or "").strip(),
+    )
+
+
+def _dedup_exact_clone_rows(conn: sqlite3.Connection) -> list[int]:
+    """يحذف النسخ المتطابقة ويبقي الصف الأثقل وسائطًا ثم الأقدم id. لا يسجّل doc_no في deleted_ids."""
+    _ensure_archive_media(conn)
+    groups: dict[tuple[str, str, str, str], list[int]] = {}
+    for row in conn.execute(
+        "SELECT id, doc_no, created_at, form_id, party_name FROM records"
+    ):
+        key = _clone_key(
+            {
+                "doc_no": row[1],
+                "created_at": row[2],
+                "form_id": row[3],
+                "party_name": row[4],
+            }
+        )
+        if not key[0]:
+            continue
+        groups.setdefault(key, []).append(int(row[0] or 0))
+    removed: list[int] = []
+    for ids in groups.values():
+        live = [rid for rid in ids if rid > 0]
+        if len(live) < 2:
+            continue
+        ranked = sorted(live, key=lambda rid: (_media_weight(conn, rid), -rid), reverse=True)
+        for rid in ranked[1:]:
+            conn.execute("DELETE FROM archive_media WHERE record_id=?", (rid,))
+            conn.execute("DELETE FROM records WHERE id=?", (rid,))
+            removed.append(rid)
+    return removed
+
+
+def _drop_confirmed_clone(conn: sqlite3.Connection, clone_id: int, source_id: int) -> bool:
+    clone = conn.execute(
+        "SELECT id, doc_no, created_at, form_id, party_name FROM records WHERE id=?",
+        (int(clone_id),),
+    ).fetchone()
+    source = conn.execute(
+        "SELECT id, doc_no, created_at, form_id, party_name FROM records WHERE id=?",
+        (int(source_id),),
+    ).fetchone()
+    if not clone or not source:
+        return False
+    clone_row = {
+        "doc_no": clone[1],
+        "created_at": clone[2],
+        "form_id": clone[3],
+        "party_name": clone[4],
+    }
+    source_row = {
+        "doc_no": source[1],
+        "created_at": source[2],
+        "form_id": source[3],
+        "party_name": source[4],
+    }
+    if _clone_key(clone_row) != _clone_key(source_row) or not _clone_key(clone_row)[0]:
+        return False
+    conn.execute("DELETE FROM archive_media WHERE record_id=?", (int(clone_id),))
+    conn.execute("DELETE FROM records WHERE id=?", (int(clone_id),))
+    return True
+
+
+def _party_matches_demo(party_name: str, token: str) -> bool:
+    name = " ".join(str(party_name or "").split())
+    needle = " ".join(str(token or "").split())
+    return bool(needle) and needle in name
+
+
+def _purge_confirmed_demo_rows(conn: sqlite3.Connection) -> list[str]:
+    """يحذف السجلات التجريبية المطابقة للرقم والطرف معاً، ويسجّل doc_no في deleted_ids."""
+    _ensure_deleted_ids(conn)
+    _ensure_archive_media(conn)
+    purged: list[str] = []
+    for doc_no, token in _DEMO_PURGE_PAIRS:
+        rows = conn.execute(
+            "SELECT id, party_name, verify_hash FROM records WHERE doc_no=?",
+            (doc_no,),
+        ).fetchall()
+        for row in rows:
+            rid = int(row[0] or 0)
+            if not _party_matches_demo(str(row[1] or ""), token):
+                continue
+            note_deleted_record(
+                conn,
+                doc_no=doc_no,
+                record_id=rid,
+                verify_hash=str(row[2] or ""),
+            )
+            if rid:
+                conn.execute("DELETE FROM archive_media WHERE record_id=?", (rid,))
+            conn.execute("DELETE FROM archive_media WHERE doc_no=?", (doc_no,))
+            conn.execute("DELETE FROM records WHERE id=?", (rid,))
+            if doc_no not in purged:
+                purged.append(doc_no)
+    return purged
+
+
+def _compress_archive_media(conn: sqlite3.Connection) -> int:
+    _ensure_archive_media(conn)
+    changed = 0
+    rows = conn.execute(
+        "SELECT id, slot, payload FROM archive_media WHERE length(payload) > 40"
+    ).fetchall()
+    for media_id, slot, payload in rows:
+        slot_s = str(slot or "")
+        raw = str(payload or "")
+        if slot_s in _SIGNATURE_SLOTS:
+            continue
+        updated = raw
+        if slot_s == "archived_html":
+            updated = compress_html_photos(raw)
+        elif slot_s == "fields_heavy":
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                parsed = None
+            if parsed is not None:
+                updated = json.dumps(compress_photo_tree(parsed), ensure_ascii=False)
+        elif slot_s == "attachment_b64":
+            updated = compress_photo_b64(raw)
+        if updated != raw and len(updated) < len(raw):
+            conn.execute(
+                "UPDATE archive_media SET payload=?, updated_at=? WHERE id=?",
+                (updated, _now_label(), int(media_id)),
+            )
+            changed += 1
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(records)").fetchall()}
+    if "attachment_b64" in cols:
+        for rid, payload in conn.execute(
+            "SELECT id, attachment_b64 FROM records WHERE length(COALESCE(attachment_b64,'')) > ?",
+            (_PHOTO_B64_MIN,),
+        ):
+            updated = compress_photo_b64(str(payload or ""))
+            if updated != str(payload or ""):
+                conn.execute("UPDATE records SET attachment_b64=? WHERE id=?", (updated, int(rid)))
+                changed += 1
+    if "archived_html" in cols:
+        for rid, payload in conn.execute(
+            "SELECT id, archived_html FROM records WHERE length(COALESCE(archived_html,'')) > 80"
+        ):
+            updated = compress_html_photos(str(payload or ""))
+            if updated != str(payload or ""):
+                conn.execute("UPDATE records SET archived_html=? WHERE id=?", (updated, int(rid)))
+                changed += 1
+    if "fields_json" in cols:
+        for rid, payload in conn.execute("SELECT id, fields_json FROM records"):
+            raw = str(payload or "")
+            if len(raw) < 80:
+                continue
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                continue
+            updated_obj = compress_photo_tree(parsed)
+            updated = json.dumps(updated_obj, ensure_ascii=False)
+            if updated != raw and len(updated) < len(raw):
+                conn.execute("UPDATE records SET fields_json=? WHERE id=?", (updated, int(rid)))
+                changed += 1
+    return changed
+
+
+def _maint_flag_done(conn: sqlite3.Connection) -> bool:
+    if not _table_exists(conn, "khafar_stats_meta"):
+        return False
+    row = conn.execute(
+        "SELECT value FROM khafar_stats_meta WHERE key=? LIMIT 1",
+        (_MAINT_META_KEY,),
+    ).fetchone()
+    return bool(row and str(row[0] or "") == "1")
+
+
+def _set_maint_flag(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS khafar_stats_meta (key TEXT PRIMARY KEY, value TEXT)"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO khafar_stats_meta (key, value) VALUES (?, ?)",
+        (_MAINT_META_KEY, "1"),
+    )
+
+
+def run_archive_maintenance_once(db_path: str | None = None, *, force: bool = False) -> dict:
+    """تنظيف المكرر والتجريبي وضغط الصور مرة واحدة، مع إبقاء شواهد الحذف السابقة."""
+    path = str(db_path or get_unified_db_path())
+    out = {
+        "ok": False,
+        "skipped": False,
+        "before": 0,
+        "after": 0,
+        "deduped": [],
+        "purged": [],
+        "compressed": 0,
+        "vacuum": False,
+    }
+    conn = None
+    try:
+        conn = db_connect(path)
+        _ensure_core_tables(conn)
+        _ensure_archive_media(conn)
+        _ensure_deleted_ids(conn)
+        out["before"] = int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
+        already = _maint_flag_done(conn)
+        dropped = []
+        if _drop_confirmed_clone(conn, 17, 13):
+            dropped.append(17)
+        if _drop_confirmed_clone(conn, 20, 18):
+            dropped.append(20)
+        dropped.extend(_dedup_exact_clone_rows(conn))
+        out["deduped"] = sorted(set(dropped))
+        out["purged"] = _purge_confirmed_demo_rows(conn)
+        if force or not already:
+            out["compressed"] = _compress_archive_media(conn)
+            ids = [int(r[0]) for r in conn.execute("SELECT id FROM records").fetchall()]
+            for rid in ids:
+                spill_record_heavy(conn, rid)
+        conn.commit()
+        out["after"] = int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
+        conn.close()
+        conn = None
+        if force or not already:
+            checkpoint_wal(path)
+            vacuum_conn = sqlite3.connect(path, timeout=60.0, check_same_thread=False)
+            try:
+                vacuum_conn.execute("PRAGMA busy_timeout = 60000")
+                vacuum_conn.isolation_level = None
+                vacuum_conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                vacuum_conn.execute("VACUUM")
+                out["vacuum"] = True
+            finally:
+                vacuum_conn.close()
+            flag_conn = db_connect(path)
+            try:
+                _set_maint_flag(flag_conn)
+                flag_conn.commit()
+            finally:
+                flag_conn.close()
+        else:
+            out["skipped"] = True
+            if out["deduped"] or out["purged"]:
+                checkpoint_wal(path)
+        out["ok"] = True
+        return out
+    except Exception as exc:
+        out["error"] = str(exc)
+        return out
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        _gc_now()
+
+
 def fetch_record_media_if_missing(record_id: int, doc_no: str, db_path: str | None = None) -> bool:
     """يسحب ملفات صور محضر واحد من الخزنة فقط إن لم تكن موجودة محلياً."""
     global _SHARD_INDEX_CACHE
     rid = int(record_id or 0)
     doc = str(doc_no or "").strip()
-    if rid <= 0 or not doc:
+    if rid <= 0 and not doc:
+        return False
+    cfg = get_vault_config()
+    if not cfg.get("configured"):
         return False
     index = _SHARD_INDEX_CACHE if isinstance(_SHARD_INDEX_CACHE, dict) else None
-    if not index:
+    if index is None:
+        try:
+            index = _load_shard_index(cfg)
+        except Exception:
+            index = None
+    if not isinstance(index, dict):
         return False
     wanted = []
     for item in index.get("media") or []:
         if not isinstance(item, dict):
             continue
-        if str(item.get("doc_no") or "") == doc:
+        same_doc = bool(doc) and str(item.get("doc_no") or "") == doc
+        same_id = (not doc) and rid > 0 and int(item.get("record_id") or 0) == rid
+        if same_doc or same_id:
             wanted.append(item)
     if not wanted:
+        return False
+    if rid <= 0:
         return False
     path = str(db_path or get_unified_db_path())
     conn = None
@@ -1769,6 +2194,70 @@ def _create_blob(cfg: dict, raw: bytes) -> tuple[str | None, str]:
     return sha, ""
 
 
+def _git_blob_sha1(body: bytes) -> str:
+    raw = body if isinstance(body, (bytes, bytearray)) else bytes(body or b"")
+    return hashlib.sha1(f"blob {len(raw)}\0".encode("ascii") + raw).hexdigest()
+
+
+def _blob_sha_for_upload(cfg: dict, body: bytes, rel: str) -> tuple[str | None, str]:
+    """يعيد بصمة الشجرة إن طابقت المحتوى، وإلا ينشئ blob جديداً."""
+    digest = _git_blob_sha1(body)
+    cached = ""
+    try:
+        cached = str(_cached_shard_tree(cfg).get(str(rel or "")) or "")
+    except Exception:
+        cached = ""
+    if cached and cached == digest:
+        return digest, ""
+    return _create_blob(cfg, body)
+
+
+def _fetch_remote_archive_for_sync(cfg: dict) -> tuple[dict | None, bool]:
+    """يسحب فهرس الشهور النصي، ويضم الملف القديم مرة واحدة فقط قبل covers_legacy."""
+    index = None
+    try:
+        index = _load_shard_index(cfg)
+    except Exception:
+        index = None
+    covers = bool(isinstance(index, dict) and index.get("covers_legacy"))
+    shard_state = None
+    try:
+        shard_state, _shard_index = _fetch_monthly_text_shards(cfg)
+    except Exception:
+        shard_state = None
+    legacy = None
+    if not covers:
+        try:
+            legacy, _sha = _fetch_vault_file(cfg)
+        except Exception:
+            legacy = None
+    archives: list[dict] = []
+    if shard_state and isinstance(shard_state.get("archive"), list):
+        archives.append(shard_state)
+    if (not covers) and legacy and isinstance(legacy.get("archive"), list):
+        archives.append(legacy)
+    if not archives:
+        return None, covers
+    data = dict(archives[0])
+    merged_arch: list[dict] = []
+    for piece in archives:
+        merged_arch = _merge_record_lists(merged_arch, piece.get("archive") or [])
+        for key, val in piece.items():
+            if key == "archive":
+                continue
+            if val and not data.get(key):
+                data[key] = val
+    data["archive"] = merged_arch
+    deleted_acc: list = []
+    for piece in archives:
+        extra = piece.get("deleted_ids") if isinstance(piece, dict) else None
+        if isinstance(extra, list):
+            deleted_acc.extend(extra)
+    if deleted_acc:
+        data["deleted_ids"] = deleted_acc
+    return data, covers
+
+
 def _chunk_bytes(data: bytes, chunk_max: int = _CHUNK_MAX) -> list[bytes]:
     if not data:
         return [b""]
@@ -2169,41 +2658,18 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
             result["local_before"] = local_before
 
             data = None
-            shard_state = None
+            covers_legacy = False
             try:
-                shard_state, _shard_index = _fetch_monthly_text_shards(cfg)
-            except Exception:
-                shard_state = None
-            try:
-                legacy, _sha = _fetch_vault_file(cfg)
+                data, covers_legacy = _fetch_remote_archive_for_sync(cfg)
             except Exception as exc:
-                legacy, _sha = None, None
-                if shard_state is None:
-                    _FETCH_ERR = f"fetch_exc:{exc}"
-            archives: list[dict] = []
-            if shard_state and isinstance(shard_state.get("archive"), list):
-                archives.append(shard_state)
-            if legacy and isinstance(legacy.get("archive"), list):
-                archives.append(legacy)
-            if archives:
-                data = dict(archives[0])
-                merged_arch: list[dict] = []
-                for piece in archives:
-                    merged_arch = _merge_record_lists(merged_arch, piece.get("archive") or [])
-                    for key, val in piece.items():
-                        if key == "archive":
-                            continue
-                        if val and not data.get(key):
-                            data[key] = val
-                data["archive"] = merged_arch
-                deleted_acc: list = []
-                for piece in archives:
-                    extra = piece.get("deleted_ids") if isinstance(piece, dict) else None
-                    if isinstance(extra, list):
-                        deleted_acc.extend(extra)
-                if deleted_acc:
-                    data["deleted_ids"] = deleted_acc
-                result["mode"] = "union_all_months_and_legacy"
+                data, covers_legacy = None, False
+                _FETCH_ERR = f"fetch_exc:{exc}"
+            if data:
+                result["mode"] = (
+                    "monthly_text_shards"
+                    if covers_legacy
+                    else "union_all_months_and_legacy"
+                )
             if st is not None:
                 try:
                     st.session_state["_kh_vault_pull_once"] = True
@@ -2265,6 +2731,16 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
             except Exception:
                 result["local_after"] = local_before
             result["reason"] = "merged"
+            try:
+                result["maintenance"] = run_archive_maintenance_once(path)
+            except Exception as exc:
+                result["maintenance_error"] = str(exc)
+            if not covers_legacy:
+                try:
+                    trigger_vault_backup(immediate=False)
+                    result["migration_upload"] = "queued"
+                except Exception as exc:
+                    result["migration_upload"] = str(exc)
             try:
                 _last_backup_status = {
                     "ok": True,
@@ -2348,7 +2824,7 @@ def _atomic_git_commit_files(
 
     tree_entries: list[dict[str, Any]] = []
     for path, raw in files.items():
-        blob_sha, berr = _create_blob(cfg, raw)
+        blob_sha, berr = _blob_sha_for_upload(cfg, raw, path)
         if berr or not blob_sha:
             return False, berr or f"blob:{path}", None
         tree_entries.append(
@@ -2612,7 +3088,7 @@ def _stage_monthly_shards(cfg: dict, db_path: str, tree_entries: list[dict]) -> 
                 ensure_ascii=False,
                 separators=(",", ":"),
             ).encode("utf-8")
-            blob_sha, berr = _create_blob(cfg, body)
+            blob_sha, berr = _blob_sha_for_upload(cfg, body, rel)
             del body
             if berr or not blob_sha:
                 continue
@@ -2630,7 +3106,7 @@ def _stage_monthly_shards(cfg: dict, db_path: str, tree_entries: list[dict]) -> 
         for month, rows in by_month.items():
             rel = f"vault_shards/records_{month}.json"
             raw = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            blob_sha, berr = _create_blob(cfg, raw)
+            blob_sha, berr = _blob_sha_for_upload(cfg, raw, rel)
             del raw
             if berr or not blob_sha:
                 continue
@@ -2642,23 +3118,34 @@ def _stage_monthly_shards(cfg: dict, db_path: str, tree_entries: list[dict]) -> 
         except Exception:
             pass
         meta_raw = json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        meta_sha, merr = _create_blob(cfg, meta_raw)
+        meta_sha, merr = _blob_sha_for_upload(cfg, meta_raw, "vault_shards/meta.json")
         del meta_raw
         if meta_sha and not merr:
             tree_entries.append(
                 {"path": "vault_shards/meta.json", "mode": "100644", "type": "blob", "sha": meta_sha}
             )
+        deleted_raw = json.dumps(
+            meta.get("deleted_ids") or [],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        deleted_sha, derr = _blob_sha_for_upload(cfg, deleted_raw, _DELETED_FILE)
+        del deleted_raw
+        if deleted_sha and not derr:
+            tree_entries.append(
+                {"path": _DELETED_FILE, "mode": "100644", "type": "blob", "sha": deleted_sha}
+            )
         index = {
             "version": 1,
             "format": "khafar-monthly-shards",
-            "covers_legacy": False,
+            "covers_legacy": True,
             "months": sorted(by_month.keys()),
             "records_count": sum(len(v) for v in by_month.values()),
             "media": media_index,
             "uploaded_at": _now_label(),
         }
         index_raw = json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        index_sha, ierr = _create_blob(cfg, index_raw)
+        index_sha, ierr = _blob_sha_for_upload(cfg, index_raw, "vault_shards/index.json")
         del index_raw
         if index_sha and not ierr:
             tree_entries.append(
@@ -2684,11 +3171,10 @@ def _upload_vault_state(
     allow_delete: bool = False,
 ) -> tuple[bool, str]:
     """
-    Checkpoint → export vault JSON to tempfile → gzip → chunk ≤614400 → Git Data API.
-    Uses disk for raw/gzip payloads to avoid stacking Base64+bytes copies in RAM.
+    يرفع هيكل vault_shards فقط، ويعيد استخدام بصمات Git المطابقة، ويحذف أجزاء vault_chunks القديمة.
     """
-    global _LAST_REMOTE_SHA, _LAST_MANIFEST
-    del sha  # Contents-API blob sha no longer drives updates; Git Data API is atomic by commit.
+    global _LAST_REMOTE_SHA, _LAST_MANIFEST, _SHARD_TREE_CACHE
+    del sha
     dbp = str(db_path or get_unified_db_path())
     checkpoint_wal(dbp)
     try:
@@ -2696,8 +3182,7 @@ def _upload_vault_state(
     except Exception:
         pass
 
-    # Pre-merge with *latest* remote tip only (no commit-history walk).
-    rem_data, rem_sha = _fetch_vault_file(cfg)
+    rem_data, _covers = _fetch_remote_archive_for_sync(cfg)
     remote_docs: set[str] = set()
     if rem_data:
         for row in rem_data.get("archive") or []:
@@ -2706,8 +3191,6 @@ def _upload_vault_state(
                 if doc:
                     remote_docs.add(doc)
         state = _merge_state_with_remote(state or {}, rem_data, dbp)
-        if rem_sha:
-            _LAST_REMOTE_SHA = rem_sha
         rem_data = None
         _gc_now()
 
@@ -2720,239 +3203,128 @@ def _upload_vault_state(
             if doc:
                 local_docs.add(doc)
     missing_remote = remote_docs - local_docs
-    # allow_delete يتجاوز الحارس للأرقام المسجّلة في deleted_ids فقط. أي نقص آخر يُرفض.
     if allow_delete:
         missing_remote -= tombstone_doc_set(dbp)
     if missing_remote:
         return False, f"refuse_shrink:{len(missing_remote)}"
     arch_len = len((state or {}).get("archive") or [])
     now_lbl = _now_label()
-    payload_kind = "vault_json"
-
-    tmp_dir = tempfile.mkdtemp(prefix="khafar_vault_up_")
-    raw_path = os.path.join(tmp_dir, "state.json")
-    gz_path = os.path.join(tmp_dir, "state.json.gz")
     try:
-        with open(raw_path, "w", encoding="utf-8") as fh:
-            json.dump(state, fh, ensure_ascii=False, separators=(",", ":"))
-        try:
-            state.clear()
-        except Exception:
-            pass
-        state = {}
-        _gc_now()
+        state.clear()
+    except Exception:
+        pass
+    state = {}
+    _gc_now()
 
-        digest = _sha256_file(raw_path)
-        total_size = int(os.path.getsize(raw_path))
-        gzip_size = _gzip_file_to_path(raw_path, gz_path, compresslevel=9)
-        _unlink_quiet(raw_path)
-        _gc_now()
+    repo = cfg["repo"]
+    token = cfg["token"]
+    parent_sha, base_tree, err = _get_branch_head(cfg, "main")
+    if err and not parent_sha:
+        return False, err
 
-        # One disk pass: read ≤600KiB, upload blob, discard bytes before next chunk.
-        chunk_entries: list[dict[str, Any]] = []
-        with open(gz_path, "rb") as fh:
-            i = 0
-            while True:
-                part = fh.read(_CHUNK_MAX)
-                if not part:
-                    break
-                path = f"{_CHUNK_DIR}/part_{i:04d}.bin"
-                part_size = len(part)
-                blob_sha, berr = _create_blob(cfg, part)
-                del part
-                _gc_now()
-                if berr or not blob_sha:
-                    return False, berr or f"chunk blob:{path}"
-                chunk_entries.append(
-                    {"index": i, "path": path, "size": part_size, "sha": blob_sha}
-                )
-                i += 1
-
-        meta = {
-            "chunk_count": len(chunk_entries),
-            "total_size": total_size,
-            "gzip_size": gzip_size,
-            "sha256": digest,
-            "encoding": "gzip",
-            "compresslevel": 9,
-            "chunk_max": _CHUNK_MAX,
-        }
-
-        manifest = {
-            "version": 2,
-            "format": "khafar-vault-chunked-gzip",
-            "payload_kind": payload_kind,
-            "chunk_count": meta["chunk_count"],
-            "parts": meta["chunk_count"],
-            "total_size": meta["total_size"],
-            "gzip_size": meta["gzip_size"],
-            "compressed_size": meta["gzip_size"],
-            "original_size": meta["total_size"],
-            "sha256": meta["sha256"],
-            "records_count": arch_len,
-            "uploaded_at": now_lbl,
-            "encoding": "gzip",
-            "compresslevel": 9,
-            "chunk_max": _CHUNK_MAX,
-            "chunks": chunk_entries,
-            "part_names": [str(e["path"]) for e in chunk_entries],
-            "legacy_file": _VAULT_FILE,
-        }
-        man_bytes = json.dumps(manifest, ensure_ascii=False, separators=(",", ":"), indent=2).encode("utf-8")
-
-        repo = cfg["repo"]
-        token = cfg["token"]
-        parent_sha, base_tree, err = _get_branch_head(cfg, "main")
-        if err and not parent_sha:
-            return False, err
-
-        tree_entries: list[dict[str, Any]] = []
-        for ent in chunk_entries:
+    tree_entries: list[dict[str, Any]] = []
+    tree = _cached_shard_tree(cfg)
+    for path in list(tree.keys()):
+        if path.startswith(f"{_CHUNK_DIR}/") and path.endswith(".bin"):
             tree_entries.append(
                 {
-                    "path": ent["path"],
+                    "path": path,
                     "mode": "100644",
                     "type": "blob",
-                    "sha": ent["sha"],
+                    "sha": None,
                 }
             )
-        man_sha, merr = _create_blob(cfg, man_bytes)
-        del man_bytes
-        if merr or not man_sha:
-            return False, merr or "manifest blob"
-        tree_entries.append(
-            {
-                "path": _MANIFEST_FILE,
-                "mode": "100644",
-                "type": "blob",
-                "sha": man_sha,
-            }
-        )
 
-        # Drop obsolete higher-index chunk files left from a previous larger backup (latest tree only).
-        keep_paths = {str(e["path"]) for e in chunk_entries} | {_MANIFEST_FILE}
-        if base_tree:
-            try:
-                trc, trp = _github_api(
-                    "GET",
-                    f"https://api.github.com/repos/{repo}/git/trees/{base_tree}?recursive=1",
-                    token,
-                    timeout=_NET_TIMEOUT,
-                )
-                if trc == 200 and isinstance(trp, dict):
-                    for node in trp.get("tree") or []:
-                        if not isinstance(node, dict):
-                            continue
-                        if str(node.get("type") or "") != "blob":
-                            continue
-                        path = str(node.get("path") or "")
-                        if path.startswith(f"{_CHUNK_DIR}/") and path.endswith(".bin") and path not in keep_paths:
-                            tree_entries.append(
-                                {
-                                    "path": path,
-                                    "mode": "100644",
-                                    "type": "blob",
-                                    "sha": None,
-                                }
-                            )
-                    try:
-                        trp.pop("tree", None)
-                    except Exception:
-                        pass
-                del trp
-                _gc_now()
-            except Exception:
-                pass
+    try:
+        _stage_monthly_shards(cfg, dbp, tree_entries)
+    except Exception as exc:
+        return False, f"shards:{exc}"
+    if not any(str(ent.get("path") or "") == "vault_shards/index.json" for ent in tree_entries):
+        return False, "shards index missing"
 
-        try:
-            _stage_monthly_shards(cfg, dbp, tree_entries)
-        except Exception:
-            pass
-        tree_body: dict[str, Any] = {"tree": tree_entries}
-        if base_tree:
-            tree_body["base_tree"] = base_tree
-        tc, tree_payload = _github_api(
-            "POST",
-            f"https://api.github.com/repos/{repo}/git/trees",
-            token,
-            tree_body,
-            timeout=_NET_TIMEOUT,
-        )
-        if tc not in (200, 201) or not isinstance(tree_payload, dict):
-            msg = (tree_payload or {}).get("message") if isinstance(tree_payload, dict) else f"HTTP {tc}"
-            return False, f"tree {tc}: {msg}"
-        new_tree = str(tree_payload.get("sha") or "") or None
-        if not new_tree:
-            return False, "tree: empty sha"
+    tree_body: dict[str, Any] = {"tree": tree_entries}
+    if base_tree:
+        tree_body["base_tree"] = base_tree
+    tc, tree_payload = _github_api(
+        "POST",
+        f"https://api.github.com/repos/{repo}/git/trees",
+        token,
+        tree_body,
+        timeout=_NET_TIMEOUT,
+    )
+    if tc not in (200, 201) or not isinstance(tree_payload, dict):
+        msg = (tree_payload or {}).get("message") if isinstance(tree_payload, dict) else f"HTTP {tc}"
+        return False, f"tree {tc}: {msg}"
+    new_tree = str(tree_payload.get("sha") or "") or None
+    if not new_tree:
+        return False, "tree: empty sha"
 
-        commit_body: dict[str, Any] = {
-            "message": f"vault chunked sync {now_lbl} ({arch_len} docs, {meta['chunk_count']} parts)",
-            "tree": new_tree,
-        }
-        if parent_sha:
-            commit_body["parents"] = [parent_sha]
-        cc, commit_payload = _github_api(
-            "POST",
-            f"https://api.github.com/repos/{repo}/git/commits",
-            token,
-            commit_body,
-            timeout=_NET_TIMEOUT,
-        )
-        if cc not in (200, 201) or not isinstance(commit_payload, dict):
-            if _retry < 1 and (
-                cc in (409, 422) or "conflict" in str((commit_payload or {}).get("message") or "").lower()
-            ):
-                rem2, _ = _fetch_vault_file(cfg)
-                if rem2:
-                    state2 = _merge_state_with_remote({}, rem2, dbp)
-                    return _upload_vault_state(
-                        cfg, state2, None, db_path=dbp, _retry=_retry + 1, allow_delete=allow_delete
-                    )
-            msg = (commit_payload or {}).get("message") if isinstance(commit_payload, dict) else f"HTTP {cc}"
-            return False, f"commit {cc}: {msg}"
-        new_commit = str(commit_payload.get("sha") or "") or None
-        if not new_commit:
-            return False, "commit: empty sha"
-
-        rc, ref_payload = _github_api(
-            "PATCH",
-            f"https://api.github.com/repos/{repo}/git/refs/heads/main",
-            token,
-            {"sha": new_commit, "force": False},
-            timeout=_NET_TIMEOUT,
-        )
-        if rc == 422 and _retry < 1:
-            rem2, _ = _fetch_vault_file(cfg)
+    commit_body: dict[str, Any] = {
+        "message": f"vault shards sync {now_lbl} ({arch_len} docs)",
+        "tree": new_tree,
+    }
+    if parent_sha:
+        commit_body["parents"] = [parent_sha]
+    cc, commit_payload = _github_api(
+        "POST",
+        f"https://api.github.com/repos/{repo}/git/commits",
+        token,
+        commit_body,
+        timeout=_NET_TIMEOUT,
+    )
+    if cc not in (200, 201) or not isinstance(commit_payload, dict):
+        if _retry < 1 and (
+            cc in (409, 422) or "conflict" in str((commit_payload or {}).get("message") or "").lower()
+        ):
+            rem2, _covers2 = _fetch_remote_archive_for_sync(cfg)
             if rem2:
                 state2 = _merge_state_with_remote({}, rem2, dbp)
                 return _upload_vault_state(
                     cfg, state2, None, db_path=dbp, _retry=_retry + 1, allow_delete=allow_delete
                 )
-            msg = (ref_payload or {}).get("message") if isinstance(ref_payload, dict) else f"HTTP {rc}"
-            return False, f"ref {rc}: {msg}"
-        if rc == 404:
-            rc, ref_payload = _github_api(
-                "POST",
-                f"https://api.github.com/repos/{repo}/git/refs",
-                token,
-                {"ref": "refs/heads/main", "sha": new_commit},
-                timeout=_NET_TIMEOUT,
+        msg = (commit_payload or {}).get("message") if isinstance(commit_payload, dict) else f"HTTP {cc}"
+        return False, f"commit {cc}: {msg}"
+    new_commit = str(commit_payload.get("sha") or "") or None
+    if not new_commit:
+        return False, "commit: empty sha"
+
+    rc, ref_payload = _github_api(
+        "PATCH",
+        f"https://api.github.com/repos/{repo}/git/refs/heads/main",
+        token,
+        {"sha": new_commit, "force": False},
+        timeout=_NET_TIMEOUT,
+    )
+    if rc == 422 and _retry < 1:
+        rem2, _covers2 = _fetch_remote_archive_for_sync(cfg)
+        if rem2:
+            state2 = _merge_state_with_remote({}, rem2, dbp)
+            return _upload_vault_state(
+                cfg, state2, None, db_path=dbp, _retry=_retry + 1, allow_delete=allow_delete
             )
-        if rc not in (200, 201):
-            msg = (ref_payload or {}).get("message") if isinstance(ref_payload, dict) else f"HTTP {rc}"
-            return False, f"ref {rc}: {msg}"
+        msg = (ref_payload or {}).get("message") if isinstance(ref_payload, dict) else f"HTTP {rc}"
+        return False, f"ref {rc}: {msg}"
+    if rc == 404:
+        rc, ref_payload = _github_api(
+            "POST",
+            f"https://api.github.com/repos/{repo}/git/refs",
+            token,
+            {"ref": "refs/heads/main", "sha": new_commit},
+            timeout=_NET_TIMEOUT,
+        )
+    if rc not in (200, 201):
+        msg = (ref_payload or {}).get("message") if isinstance(ref_payload, dict) else f"HTTP {rc}"
+        return False, f"ref {rc}: {msg}"
 
-        _LAST_REMOTE_SHA = man_sha
-        _LAST_MANIFEST = dict(manifest)
-        return True, "\u062a\u0645 \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u0633\u062d\u0627\u0628\u064a"
-    finally:
-        try:
-            import shutil
-
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-        except Exception:
-            pass
-        _gc_now()
+    _LAST_REMOTE_SHA = new_commit
+    _LAST_MANIFEST = {
+        "format": "khafar-monthly-shards",
+        "covers_legacy": True,
+        "records_count": arch_len,
+        "uploaded_at": now_lbl,
+    }
+    _SHARD_TREE_CACHE = None
+    return True, "\u062a\u0645 \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u0633\u062d\u0627\u0628\u064a"
 
 
 def _run_backup(cfg: dict | None = None, *, force_upload: bool = False) -> dict:
@@ -3190,7 +3562,7 @@ def _push_one_record_shard(cfg: dict, snap: dict) -> None:
         kept.extend(media_index)
         index["months"] = sorted(months)
         index["media"] = kept
-        index["covers_legacy"] = False
+        index["covers_legacy"] = bool(index.get("covers_legacy"))
         index["uploaded_at"] = _now_label()
         files["vault_shards/index.json"] = json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     deleted_items = snap.get("deleted_items")
