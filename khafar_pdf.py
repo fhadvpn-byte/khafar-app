@@ -403,7 +403,7 @@ def _cache_put(digest: str, data: bytes) -> None:
 
 _W_A4 = 595.2756
 _H_A4 = 841.8898
-_MARGIN_PT = 14.173  # 5.0mm هامش متطابق يمين ويسار وأعلى وأسفل
+_MARGIN_PT = 9.5  # 5.0mm هامش متطابق يمين ويسار وأعلى وأسفل
 
 
 def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
@@ -439,6 +439,7 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
 
     h = re.sub(r"@page\s*\{[^}]*\}", "", h, flags=re.IGNORECASE | re.DOTALL)
     h = re.sub(r"@media\s+print\b", "@media all", h, flags=re.IGNORECASE)
+    h = re.sub(r'\bmedia\s*=\s*["\']print["\']', 'media="all"', h, flags=re.IGNORECASE)
     h = re.sub(
         r"(?:page-break-after|break-after)\s*:\s*(?:always|page)\s*!?(?:important)?",
         "break-after: auto",
@@ -448,187 +449,143 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
 
     injected = """
 <style id="khafar-tall-a4-canvas">
-  @page {
-    size: 520mm 2400mm;
-    margin: 0mm;
+  @page { size: 520mm 3200mm; margin: 0mm; }
+  *, *::before, *::after { max-height: none !important; overflow: visible !important; }
+  html, html.a4-print-desktop {
+    margin: 0 !important; padding: 0 !important; width: 520mm !important; max-width: none !important;
+    background: #FFFFFF !important; direction: ltr !important;
+    -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
   }
-  *, *::before, *::after {
-    max-height: none !important;
-    overflow: visible !important;
-  }
-  html {
-    margin: 0 !important;
-    padding: 0 !important;
-    width: 520mm !important;
-    background: #FFFFFF !important;
-    direction: ltr !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
-  }
-  body {
-    margin: 0 !important;
-    padding: 0 !important;
-    width: 794px !important;
-    max-width: none !important;
-    min-height: 0 !important;
-    height: auto !important;
-    background: #FFFFFF !important;
-    direction: rtl !important;
-    display: block !important;
-    position: static !important;
-    transform: none !important;
-    zoom: 1 !important;
+  html body, html.a4-print-desktop body {
+    margin: 0 !important; padding: 0 !important; width: 794px !important;
+    max-width: none !important; min-height: 0 !important; height: auto !important;
+    background: #FFFFFF !important; direction: rtl !important; display: block !important;
+    position: static !important; transform: none !important; zoom: 1 !important;
     box-sizing: border-box !important;
     font-family: 'Cairo', 'Tajawal', 'Noto Sans Arabic', 'Amiri', 'Arial', sans-serif;
   }
-  #a4PreviewViewport, .a4-preview-viewport,
-  #a4PageFrame, .a4-page-frame {
-    width: 100% !important;
-    max-width: none !important;
-    height: auto !important;
-    min-height: 0 !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    box-shadow: none !important;
-    border: none !important;
-    background: #FFFFFF !important;
-    transform: none !important;
-    zoom: 1 !important;
+  html body #a4PreviewViewport, html body .a4-preview-viewport,
+  html body #a4PageFrame, html body .a4-page-frame {
+    width: 100% !important; max-width: none !important; height: auto !important;
+    min-height: 0 !important; margin: 0 !important; padding: 0 !important;
+    box-shadow: none !important; border: none !important; background: #FFFFFF !important;
+    transform: none !important; zoom: 1 !important;
   }
-  #a4Sheet, .a4-sheet, .a4-paper,
-  .takmeel-sheet, .takmeel-page,
-  .a4-page, .print-page, .report-page, .sheet, .page {
-    width: 100% !important;
-    max-width: none !important;
-    height: auto !important;
-    margin: 0 !important;
-    padding: 4mm 5mm !important;
-    display: flex !important;
-    flex-direction: column !important;
-    justify-content: space-between !important;
-    box-shadow: none !important;
-    transform: none !important;
-    zoom: 1 !important;
-    box-sizing: border-box !important;
-    page-break-after: avoid !important;
-    break-after: avoid !important;
+  html body #a4Sheet, html body .a4-sheet, html body .a4-paper,
+  html body .takmeel-sheet, html body .takmeel-page,
+  html body .a4-page, html body .print-page, html body .report-page,
+  html body .sheet, html body .page {
+    width: 100% !important; max-width: none !important;
+    height: auto !important; margin: 0 !important; padding: 3.2mm 3.5mm !important;
+    display: flex !important; flex-direction: column !important; justify-content: space-between !important;
+    box-shadow: none !important; transform: none !important; zoom: 1 !important;
+    box-sizing: border-box !important; page-break-after: avoid !important; break-after: avoid !important;
   }
-  #a4Sheet > tbody, table.a4-sheet > tbody {
-    display: flex !important;
-    flex-direction: column !important;
-    justify-content: space-between !important;
-    flex: 1 1 auto !important;
-    width: 100% !important;
-    height: auto !important;
-  }
-  #a4Sheet > tbody > tr.a4-row, #a4Sheet > tr.a4-row,
-  .a4-sheet > tbody > tr.a4-row, .a4-sheet > tr.a4-row {
-    display: block !important;
-    width: 100% !important;
-    height: auto !important;
-  }
-  #a4Sheet > tbody > tr.a4-row-mid, #a4Sheet > tr.a4-row-mid,
-  .a4-sheet > tbody > tr.a4-row-mid, .a4-sheet > tr.a4-row-mid {
-    flex: 1 1 auto !important;
-    display: flex !important;
-    flex-direction: column !important;
-    justify-content: center !important;
-  }
-  #a4Sheet > tbody > tr.a4-row > td.a4-cell, #a4Sheet > tr.a4-row > td.a4-cell,
-  .a4-sheet > tbody > tr.a4-row > td.a4-cell, .a4-sheet > tr.a4-row > td.a4-cell {
-    display: block !important;
-    width: 100% !important;
-    box-sizing: border-box !important;
-  }
-  button, .no-print, .toolbar, .print-btn, .print-toolbar, .print-actions, [onclick*="print"] {
-    display: none !important;
-  }
+  html body #a4Sheet > .a4-row, html body .a4-sheet > .a4-row { display: block !important; width: 100% !important; height: auto !important; }
+  html body #a4Sheet > .a4-row-mid, html body .a4-sheet > .a4-row-mid { flex: 1 1 auto !important; display: flex !important; flex-direction: column !important; justify-content: center !important; }
+  html body #a4Sheet .a4-cell, html body .a4-sheet .a4-cell { display: block !important; width: 100% !important; }
+  button, .no-print, .toolbar, .print-btn, .print-toolbar, .print-actions, [onclick*="print"] { display: none !important; }
 </style>
 <script id="khafar-sync-aspect-expander">
 (function() {
-  function syncA4Aspect() {
+  function khafarFitA4Aspect() {
+    var docEl = document.documentElement;
     var b = document.body;
-    var root = document.documentElement;
-    if (!b || !root) return;
+    if (!docEl || !b) return;
+    docEl.classList.add('a4-print-desktop');
 
     var sheet = document.querySelector(
       '#a4Sheet, .a4-sheet, .a4-paper, .takmeel-sheet, .takmeel-page, .a4-page, .print-page, .report-page, .sheet, .page'
-    );
-    if (!sheet) {
-      for (var k = 0; k < b.children.length; k++) {
-        var tn = b.children[k].tagName;
-        if (tn !== 'SCRIPT' && tn !== 'STYLE' && tn !== 'LINK') {
-          sheet = b.children[k];
-          break;
-        }
-      }
-    }
-    if (!sheet) sheet = b;
+    ) || b.firstElementChild || b;
 
     var cur = sheet;
-    while (cur && cur !== root) {
-      if (cur.style) {
-        if (cur !== b) {
-          cur.style.setProperty('width', '100%', 'important');
-        }
-        cur.style.setProperty('max-width', 'none', 'important');
+    while (cur && cur !== b && cur !== docEl) {
+      cur.style.setProperty('width', '100%', 'important');
+      cur.style.setProperty('max-width', 'none', 'important');
+      cur.style.setProperty('min-width', '0', 'important');
+      cur.style.setProperty('box-sizing', 'border-box', 'important');
+      cur.style.setProperty('transform', 'none', 'important');
+      cur.style.setProperty('zoom', '1', 'important');
+      if (cur !== sheet) {
+        cur.style.setProperty('margin', '0', 'important');
+        cur.style.setProperty('padding', '0', 'important');
         cur.style.setProperty('height', 'auto', 'important');
+        cur.style.setProperty('min-height', '0', 'important');
         cur.style.setProperty('max-height', 'none', 'important');
-        cur.style.setProperty('transform', 'none', 'important');
-        cur.style.setProperty('zoom', '1', 'important');
-        if (cur !== sheet) {
-          cur.style.setProperty('margin', '0', 'important');
-          cur.style.setProperty('padding', '0', 'important');
-        }
+        cur.style.setProperty('border', 'none', 'important');
+        cur.style.setProperty('box-shadow', 'none', 'important');
       }
       cur = cur.parentElement;
     }
 
-    var ratio = 200.0 / 287.0;
+    // فحص أي حاوية داخلية مقفلة بعرض ثابت 200mm-210mm وفك قيدها
+    b.style.setProperty('width', '1200px', 'important');
+    b.style.setProperty('max-width', 'none', 'important');
+    var innerNodes = sheet.querySelectorAll('div, section, main, article, header, footer, table');
+    for (var i = 0; i < innerNodes.length; i++) {
+      var nd = innerNodes[i];
+      var cs = window.getComputedStyle(nd);
+      var mw = parseFloat(cs.maxWidth);
+      if (!isNaN(mw) && mw >= 620 && mw <= 950) {
+        nd.style.setProperty('max-width', 'none', 'important');
+      }
+      var pw = nd.parentElement ? nd.parentElement.getBoundingClientRect().width : 0;
+      var nw = nd.getBoundingClientRect().width;
+      if (pw > 1020 && nw >= 650 && nw <= 860) {
+        nd.style.setProperty('width', '100%', 'important');
+        nd.style.setProperty('max-width', 'none', 'important');
+      }
+    }
+
+    // نسبة ورقة A4 الصافية مع هامش خارجي موحد 3.35mm من الجهات الأربع
+    var ratio = 203.3 / 290.3;
+
+    function measureAtWidth(wPx) {
+      b.style.setProperty('width', wPx + 'px', 'important');
+      b.style.setProperty('max-width', 'none', 'important');
+      sheet.style.setProperty('width', '100%', 'important');
+      sheet.style.setProperty('max-width', 'none', 'important');
+      sheet.style.setProperty('height', 'auto', 'important');
+      sheet.style.setProperty('min-height', '0px', 'important');
+      sheet.style.setProperty('max-height', 'none', 'important');
+      sheet.style.setProperty('padding', '3.2mm 3.5mm', 'important');
+      return Math.max(sheet.getBoundingClientRect().height, sheet.scrollHeight);
+    }
+
     var baseW = 794;
-    b.style.setProperty('width', baseW + 'px', 'important');
-    sheet.style.setProperty('min-height', '0px', 'important');
+    var maxW = 1780;
+    var hBase = measureAtWidth(baseW);
+    var chosenW = baseW;
 
-    var rect = sheet.getBoundingClientRect();
-    var targetHAtBase = baseW / ratio;
-
-    if (rect.height > targetHAtBase + 12 && !root.hasAttribute('data-kh-compacted')) {
-      root.setAttribute('data-kh-compacted', '1');
-      var cs = document.createElement('style');
-      cs.textContent = [
-        '#a4Sheet, .a4-sheet { padding: 3mm 4.5mm !important; }',
-        '.sig-box, .signature-box, [class*="sig-card"], [class*="sig_box"] { min-height: 78px !important; padding-top: 4px !important; padding-bottom: 4px !important; }',
-        '[id^="slot_"] { max-height: 54px !important; object-fit: contain !important; }',
-        'table:not(#a4Sheet) td, table:not(#a4Sheet) th { padding-top: 4px !important; padding-bottom: 4px !important; }',
-        'p, .legal-text, .narrative-box, .body-text { margin-top: 5px !important; margin-bottom: 5px !important; line-height: 1.6 !important; }'
-      ].join('\n');
-      (document.head || b).appendChild(cs);
-      rect = sheet.getBoundingClientRect();
+    if (hBase > (baseW / ratio) + 3) {
+      var lo = baseW;
+      var hi = maxW;
+      for (var step = 0; step < 10; step++) {
+        var mid = Math.round((lo + hi) / 2);
+        var hMid = measureAtWidth(mid);
+        if (hMid > (mid / ratio)) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+      chosenW = hi;
     }
 
-    var w = baseW;
-    for (var i = 0; i < 14; i++) {
-      rect = sheet.getBoundingClientRect();
-      var h = Math.max(rect.height, sheet.scrollHeight);
-      if (h <= (w / ratio) + 6) break;
-      var nextW = Math.round(Math.sqrt(w * (h * ratio)));
-      if (nextW <= w + 3) nextW = w + 24;
-      w = Math.min(1880, nextW);
-      b.style.setProperty('width', w + 'px', 'important');
-    }
-
-    rect = sheet.getBoundingClientRect();
-    var finalW = rect.width > 100 ? rect.width : w;
-    var exactA4H = Math.round(finalW / ratio);
-    sheet.style.setProperty('min-height', exactA4H + 'px', 'important');
+    var finalH = measureAtWidth(chosenW);
+    var targetA4H = Math.round(chosenW / ratio);
+    sheet.style.setProperty('min-height', Math.max(finalH, targetA4H) + 'px', 'important');
   }
 
-  syncA4Aspect();
-  window.addEventListener('load', syncA4Aspect);
-  window.addEventListener('beforeprint', syncA4Aspect);
+  khafarFitA4Aspect();
+  document.addEventListener('DOMContentLoaded', khafarFitA4Aspect);
+  window.addEventListener('load', khafarFitA4Aspect);
+  window.addEventListener('beforeprint', khafarFitA4Aspect);
   if (document.fonts && document.fonts.ready) {
-    document.fonts.ready.then(syncA4Aspect);
+    document.fonts.ready.then(khafarFitA4Aspect);
   }
+  setTimeout(khafarFitA4Aspect, 350);
+  setTimeout(khafarFitA4Aspect, 850);
 })();
 </script>
 """
