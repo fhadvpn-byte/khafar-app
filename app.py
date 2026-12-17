@@ -5644,6 +5644,10 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
             fields_map[f"__sig_{pad_key}"] = pad_b64
     rec["fields"] = fields_map
     rec["signatures_json"] = json.dumps(signatures, ensure_ascii=False)
+    try:
+        rec = khafar_cloud_vault.compress_record_photos(rec)
+    except Exception:
+        pass
 
     # دمج <img> داخل HTML المحفوظ قبل التخزين
     form_def = TRAFFIC_FORMS.get(rec.get("form_id")) if "TRAFFIC_FORMS" in globals() else None
@@ -5672,7 +5676,15 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
     doc_no = str(rec.get("doc_no") or "").strip()
     conn = db_connect()
     existing_id = None
-    if doc_no:
+    lookup_doc = doc_no not in ("", "يحدد لاحقا")
+    if lookup_doc:
+        row = conn.execute(
+            "SELECT id FROM records WHERE doc_no=? ORDER BY id ASC LIMIT 1",
+            (doc_no,),
+        ).fetchone()
+        if row:
+            existing_id = row[0]
+    elif doc_no:
         row = conn.execute(
             "SELECT id FROM records WHERE device_hash=? AND doc_no=? ORDER BY id DESC LIMIT 1",
             (device_hash, doc_no),
@@ -5772,9 +5784,30 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
 # === KHAFAR_MANUAL_ARCHIVE_START ===
 _KHAFAR_ORIG_FUNCS = {}
 _KHAFAR_ALLOW_WRITE = False
-_KHAFAR_LINE_TO_SITE = {9849: 9849}
-_KHAFAR_USED_RETURN_SITES = {8910}
 _KHAFAR_READER_FN_NAMES = ['get_traffic_logo_b64']
+
+def _khafar_caller_is_manual_gate() -> bool:
+    """يتعرّف على مسار زر الحفظ من نص الاستدعاء، لا من رقم السطر."""
+    import linecache as _linecache
+    import sys as _sys
+    for _depth in range(1, 6):
+        try:
+            _frame = _sys._getframe(_depth)
+        except Exception:
+            break
+        _filename = str(getattr(_frame.f_code, "co_filename", "") or "")
+        _lineno = int(getattr(_frame, "f_lineno", 0) or 0)
+        if _lineno <= 0 or not _filename:
+            continue
+        _window = []
+        for _n in range(max(1, _lineno - 6), _lineno + 4):
+            _window.append(_linecache.getline(_filename, _n))
+        _blob = "".join(_window)
+        if "auto_save_to_archive(" in _blob and (
+            "_khafar_sig_update" in _blob or "_khafar_pending_archive_rec" in _blob
+        ):
+            return True
+    return False
 
 def _khafar_clear_archive_caches():
     import streamlit as _st
@@ -5895,13 +5928,7 @@ def _khafar_wrap_manual_archive(_orig_fn, _fn_name=""):
         if _KHAFAR_ALLOW_WRITE:
             return _orig_fn(*args, **kwargs)
 
-        try:
-            _caller_line = _sys._getframe(1).f_lineno
-        except Exception:
-            _caller_line = -1
-
-        _site_id = _KHAFAR_LINE_TO_SITE.get(_caller_line)
-        if _site_id is None:
+        if not _khafar_caller_is_manual_gate():
             return _orig_fn(*args, **kwargs)
 
         # تنفيذ الحفظ الفعلي: زر الأرشيف اليدوي أو تحديث تلقائي بعد توقيع أي طرف
@@ -6044,7 +6071,6 @@ def auto_save_to_archive(rec: dict, device_hash: str) -> bool:
         st.session_state[last_fp_key] = sig_fp
     return ok
 auto_save_to_archive = _khafar_wrap_manual_archive(auto_save_to_archive, 'auto_save_to_archive')
-auto_save_to_archive = _khafar_wrap_manual_archive(auto_save_to_archive, 'auto_save_to_archive')
 
 
 # أعمدة خفيفة لقائمة الأرشيف — الصور والتواقيع تُستدعى لاحقاً من archive_media.
@@ -6183,11 +6209,21 @@ def get_record_by_id(rec_id: int) -> dict | None:
 
 
 def count_records_db() -> int:
-    """عدّ سجلات الأرشيف دون سحب الصور أو HTML."""
+    """عدّ سجلات الأرشيف المعروضة، مع استبعاد شواهد الحذف."""
     conn = db_connect()
     try:
-        row = conn.execute("SELECT COUNT(*) FROM records").fetchone()
-        return int(row[0] if row else 0)
+        try:
+            deleted_index = khafar_cloud_vault._deleted_index_from_conn(conn)
+        except Exception:
+            deleted_index = {"docs": set(), "ids": set(), "vhs": set()}
+        rows = conn.execute("SELECT id, doc_no, verify_hash FROM records").fetchall()
+        total = 0
+        for row in rows:
+            item = {"id": row[0], "doc_no": row[1], "verify_hash": row[2]}
+            if khafar_cloud_vault._row_is_deleted(item, deleted_index):
+                continue
+            total += 1
+        return total
     finally:
         conn.close()
 
@@ -11788,6 +11824,10 @@ try:
 except Exception:
     pass
 try:
+    khafar_cloud_vault.run_archive_maintenance_once(DB_PATH)
+except Exception:
+    pass
+try:
     if not st.session_state.get("_kh_media_migrated_once"):
         khafar_cloud_vault.migrate_archive_media_once(DB_PATH)
         st.session_state["_kh_media_migrated_once"] = True
@@ -12836,7 +12876,18 @@ def _smart_merge_archived_html(meta: dict, html_doc: str, device_hash: str) -> s
             (doc_no,),
         ).fetchone()
         if row:
-            if len(str(row[1] or "").strip()) > 80:
+            html_len = len(str(row[1] or "").strip())
+            if html_len <= 80:
+                try:
+                    khafar_cloud_vault._ensure_archive_media(conn)
+                    media_row = conn.execute(
+                        "SELECT length(payload) FROM archive_media WHERE record_id=? AND slot='archived_html' LIMIT 1",
+                        (int(row[0]),),
+                    ).fetchone()
+                    html_len = max(html_len, int((media_row[0] if media_row else 0) or 0))
+                except Exception:
+                    pass
+            if html_len > 80:
                 return "skipped"
             conn.execute(
                 """
@@ -14377,6 +14428,21 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
         help="مفيد على الآيفون عند اختفاء كوكي الجهاز: يعرض كل وثائق القسم دون الاعتماد على device_hash فقط.",
     )
     records = search_records_db(search_q, DEVICE_HASH, all_devices=bool(show_all_dept))
+    _page_size = 20
+    _page_sig = f"{search_q}|{int(bool(show_all_dept))}"
+    if st.session_state.get("_arch_page_sig") != _page_sig:
+        st.session_state["_arch_page_sig"] = _page_sig
+        st.session_state["_arch_page"] = 1
+    _total_records = len(records)
+    _page_count = max(1, (_total_records + _page_size - 1) // _page_size)
+    _page_now = int(st.session_state.get("_arch_page") or 1)
+    if _page_now < 1:
+        _page_now = 1
+    if _page_now > _page_count:
+        _page_now = _page_count
+    st.session_state["_arch_page"] = _page_now
+    _page_start = (_page_now - 1) * _page_size
+    page_records = records[_page_start:_page_start + _page_size]
 
     def _prepare_archive_a4(rec_light: dict) -> tuple[dict, str]:
         """حمّل السجل الكامل وابنِ HTML فقط عند الطلب (معاينة/تنزيل/تعديل)."""
@@ -14455,7 +14521,21 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
     if not records:
         st.info("لا توجد سجلات محفوظة" + (" على السيرفر." if show_all_dept else " على هذا الجهاز."))
     else:
-        for r in records:
+        _shown_from = _page_start + 1
+        _shown_to = min(_page_start + len(page_records), _total_records)
+        st.caption(
+            f"الصفحة {_page_now} من {_page_count} — عرض {_shown_from}–{_shown_to} من {_total_records}"
+        )
+        _nav_prev, _nav_next = st.columns(2)
+        with _nav_prev:
+            if st.button("السابق", key="arch_page_prev", disabled=_page_now <= 1, width="stretch"):
+                st.session_state["_arch_page"] = _page_now - 1
+                safe_rerun()
+        with _nav_next:
+            if st.button("التالي", key="arch_page_next", disabled=_page_now >= _page_count, width="stretch"):
+                st.session_state["_arch_page"] = _page_now + 1
+                safe_rerun()
+        for r in page_records:
             rec_raw = r.get("id")
             rec_key = str(rec_raw if rec_raw is not None else r.get("doc_no") or "").strip()
             confirm_key = f"confirm_del_{rec_key}"

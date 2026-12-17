@@ -333,8 +333,6 @@ def _sync_clean_all_dbs(extra_db: str = '', archive_records: list | None = None,
     if db_changed or mem_changed:
         try: st.cache_data.clear()
         except Exception: pass
-        try: st.cache_resource.clear()
-        except Exception: pass
         if push_vault:
             try:
                 import khafar_cloud_vault as _vault
@@ -362,7 +360,7 @@ def _detect_device_type(ua_override: str = '') -> str:
 def log_session_visit() -> None:
     try:
         init_stats_db()
-        _sync_clean_all_dbs(extra_db=_STATS_DB, push_vault=True)
+        _sync_clean_all_dbs(extra_db=_STATS_DB, push_vault=False)
         if st.session_state.get('_khafar_visit_counted'):
             return
         ua = ''
