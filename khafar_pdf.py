@@ -308,14 +308,18 @@ def _prepare_a4_html(html_content: str, single_page: bool = True) -> str:
         h = h + "\n" + injected
     return h
 
-def _run_browser(browser: Path, html_text: str) -> bytes | None:
-    run_kwargs: dict = {}
+def _run_browser(browser, html_text, *_extra, **_kw):
+    import subprocess
+    import sys
+    import tempfile
+    from pathlib import Path
+    run_kwargs = {}
     if sys.platform == "win32":
         run_kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    persistent_profile = Path(tempfile.gettempdir()) / "khafar_pdf_browser_profile"
+    persistent_profile.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="khafar_pdf_") as tmp:
         root = Path(tmp)
-        profile = root / "profile"
-        profile.mkdir(parents=True, exist_ok=True)
         html_file = root / "report.html"
         pdf_file = root / "report.pdf"
         html_file.write_text(html_text, encoding="utf-8")
@@ -329,22 +333,24 @@ def _run_browser(browser: Path, html_text: str) -> bytes | None:
             "--no-default-browser-check",
             "--no-pdf-header-footer",
             "--run-all-compositor-stages-before-draw",
-            "--virtual-time-budget=3000",
+            "--virtual-time-budget=1200",
             "--window-size=794,1123",
-            f"--user-data-dir={profile}",
+            f"--user-data-dir={persistent_profile}",
             f"--print-to-pdf={pdf_file}",
-            Path(html_file).resolve().as_uri(),
+            html_file.resolve().as_uri(),
         ]
         try:
-            subprocess.run(
-                cmd,
-                check=False,
-                timeout=50,
-                capture_output=True,
-                **run_kwargs,
-            )
+            subprocess.run(cmd, check=False, timeout=35, capture_output=True, **run_kwargs)
         except Exception:
             return None
+        if not pdf_file.is_file() or pdf_file.stat().st_size < 400:
+            profile_fallback = root / "profile"
+            profile_fallback.mkdir(parents=True, exist_ok=True)
+            cmd[-3] = f"--user-data-dir={profile_fallback}"
+            try:
+                subprocess.run(cmd, check=False, timeout=40, capture_output=True, **run_kwargs)
+            except Exception:
+                return None
         if not pdf_file.is_file() or pdf_file.stat().st_size < 400:
             return None
         return pdf_file.read_bytes()
@@ -400,29 +406,42 @@ _H_A4 = 841.8898
 _MARGIN_PT = 14.173  # 5.0mm هامش متطابق يمين ويسار وأعلى وأسفل
 
 
-def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
+def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
     import re
     h = html_content or ""
-    h = re.sub(r'<script\b[^>]*>.*?</script\s*>', '', h, flags=re.IGNORECASE | re.DOTALL)
-    while re.search(r'</script\s*>', h, flags=re.IGNORECASE):
-        h = re.sub(r'(?:window\._khafar|function\s+bind|_khafarPortalPrint)[\s\S]*?</script\s*>', '', h, flags=re.IGNORECASE)
-        h = re.sub(r'</script\s*>', '', h, count=1, flags=re.IGNORECASE)
-    h = re.sub(r'window\._khafarPortalPrint[\s\S]*?(?=</body|</html|$)', '', h, flags=re.IGNORECASE)
+    safe_scripts = []
 
+    def _stash_safe_dom_script(m):
+        full_tag = m.group(0)
+        head = full_tag.split(">", 1)[0].lower()
+        if ("kh-med-age-dom-sync" in head or "kh-bail-sig-fix" in head) and ("window.print" not in full_tag) and ("doc_sig_nonce" not in full_tag.lower()):
+            tok = f"<!--__KH_SAFE_DOM_SCRIPT_{len(safe_scripts)}__-->"
+            safe_scripts.append((tok, full_tag))
+            return tok
+        return ""
+
+    h = re.sub(r"<script\b[^>]*>.*?</script\s*>", _stash_safe_dom_script, h, flags=re.IGNORECASE | re.DOTALL)
+    while re.search(r"</script\s*>", h, flags=re.IGNORECASE):
+        h = re.sub(r"(?:window\._khafar|function\s+bind|_khafarPortalPrint)[\s\S]*?</script\s*>", "", h, flags=re.IGNORECASE)
+        h = re.sub(r"</script\s*>", "", h, count=1, flags=re.IGNORECASE)
+    for tok, full_tag in safe_scripts:
+        h = h.replace(tok, full_tag)
+
+    h = re.sub(r"window\._khafarPortalPrint[\s\S]*?(?=</body|</html|$)", "", h, flags=re.IGNORECASE)
     h = re.sub(
-        r'<img\b[^>]*\bsrc=["\'](?:\s*|None|null|undefined|data:image/[^;"\']+;base64,\s*)["\'][^>]*>',
-        '',
+        r"<img\b[^>]*\bsrc=[\x22\x27](?:\s*|None|null|undefined|data:image/[^;\x22\x27]+;base64,\s*)[\x22\x27][^>]*>",
+        "",
         h,
         flags=re.IGNORECASE,
     )
     if not single_page:
         return h
 
-    h = re.sub(r'@page\s*\{[^}]*\}', '', h, flags=re.IGNORECASE | re.DOTALL)
-    h = re.sub(r'@media\s+print\b', '@media all', h, flags=re.IGNORECASE)
+    h = re.sub(r"@page\s*\{[^}]*\}", "", h, flags=re.IGNORECASE | re.DOTALL)
+    h = re.sub(r"@media\s+print\b", "@media all", h, flags=re.IGNORECASE)
     h = re.sub(
-        r'(?:page-break-after|break-after)\s*:\s*(?:always|page)\s*!?(?:important)?',
-        'break-after: auto',
+        r"(?:page-break-after|break-after)\s*:\s*(?:always|page)\s*!?(?:important)?",
+        "break-after: auto",
         h,
         flags=re.IGNORECASE,
     )
@@ -437,11 +456,6 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
     max-height: none !important;
     overflow: visible !important;
   }
-  ::-webkit-scrollbar {
-    display: none !important;
-    width: 0 !important;
-    height: 0 !important;
-  }
   html {
     margin: 0 !important;
     padding: 0 !important;
@@ -454,7 +468,7 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
   body {
     margin: 0 !important;
     padding: 0 !important;
-    width: 200mm;
+    width: 200mm !important;
     max-width: none !important;
     min-height: 0 !important;
     height: auto !important;
@@ -465,21 +479,33 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
     transform: none !important;
     zoom: 1 !important;
     box-sizing: border-box !important;
-    font-family: 'Cairo', 'Tajawal', 'Noto Sans Arabic', 'Amiri', 'Arial', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji', sans-serif;
+    font-family: 'Cairo', 'Tajawal', 'Noto Sans Arabic', 'Amiri', 'Arial', sans-serif;
   }
-  #a4Sheet,
-  .a4-sheet,
-  body > .takmeel-sheet,
-  body > .takmeel-page,
-  body > .a4-page,
-  body > .print-page,
-  body > .report-page,
-  body > .sheet,
-  body > .page {
+  #a4PreviewViewport, .a4-preview-viewport,
+  #a4PageFrame, .a4-page-frame {
     width: 100% !important;
     max-width: none !important;
     height: auto !important;
+    min-height: 0 !important;
     margin: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    background: #FFFFFF !important;
+  }
+  #a4Sheet, .a4-sheet, .a4-paper,
+  body > .takmeel-sheet, body > .takmeel-page,
+  body > .a4-page, body > .print-page,
+  body > .report-page, body > .sheet, body > .page {
+    width: 100% !important;
+    max-width: none !important;
+    min-height: 285mm !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 4mm 5mm !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: space-between !important;
     box-shadow: none !important;
     transform: none !important;
     zoom: 1 !important;
@@ -487,7 +513,22 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
     page-break-after: avoid !important;
     break-after: avoid !important;
   }
-  button, .no-print, .print-btn, .print-toolbar, .print-actions, [onclick*="print"] {
+  #a4Sheet > .a4-row, .a4-sheet > .a4-row {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+  }
+  #a4Sheet > .a4-row-mid, .a4-sheet > .a4-row-mid {
+    flex: 1 1 auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: center !important;
+  }
+  #a4Sheet .a4-cell, .a4-sheet .a4-cell {
+    display: block !important;
+    width: 100% !important;
+  }
+  button, .no-print, .toolbar, .print-btn, .print-toolbar, .print-actions, [onclick*="print"] {
     display: none !important;
   }
 </style>
@@ -495,13 +536,6 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
 (function() {
   var b = document.body;
   if (!b) return;
-  var s = document.querySelector('#a4Sheet, .a4-sheet, .takmeel-sheet, .takmeel-page, .a4-page, .print-page, .report-page, .sheet, .page') || b.firstElementChild;
-  var p = s;
-  while (p && p !== document.documentElement) {
-    p.style.setProperty('max-width', 'none', 'important');
-    if (p !== b) p.style.setProperty('width', '100%', 'important');
-    p = p.parentElement;
-  }
   var ratio = 200.0 / 287.0;
   var w = 756;
   b.style.setProperty('width', w + 'px', 'important');
@@ -514,10 +548,10 @@ def _prepare_tall_html(html_content: str, single_page: bool = True) -> str:
 })();
 </script>
 """
-    if re.search(r'</body\s*>', h, flags=re.IGNORECASE):
-        h = re.sub(r'</body\s*>', lambda _: injected + "\n</body>", h, count=1, flags=re.IGNORECASE)
-    elif re.search(r'</html\s*>', h, flags=re.IGNORECASE):
-        h = re.sub(r'</html\s*>', lambda _: injected + "\n</html>", h, count=1, flags=re.IGNORECASE)
+    if re.search(r"</body\s*>", h, flags=re.IGNORECASE):
+        h = re.sub(r"</body\s*>", lambda _: injected + "\n</body>", h, count=1, flags=re.IGNORECASE)
+    elif re.search(r"</html\s*>", h, flags=re.IGNORECASE):
+        h = re.sub(r"</html\s*>", lambda _: injected + "\n</html>", h, count=1, flags=re.IGNORECASE)
     else:
         h = h + "\n" + injected
     return h
@@ -690,26 +724,30 @@ def _enforce_single_a4_pdf(raw_pdf_bytes: bytes, single_page: bool = True) -> by
 
 
 
-def html_to_pdf_bytes(html_content: str, *, single_page: bool | None = None) -> bytes | None:
+def html_to_pdf_bytes(html_content, *, single_page=None, _prepared=None, **_kw):
     browser = find_pdf_browser()
     if browser is None or not str(html_content or "").strip():
         return None
     is_single = True if single_page is None else bool(single_page)
-    prepared = _prepare_tall_html(html_content, single_page=is_single)
+    prepared = _prepared if _prepared is not None else _prepare_tall_html(html_content, single_page=is_single)
     raw = _run_browser(browser, prepared)
     if not raw:
         return None
     return _enforce_single_a4_pdf(raw, single_page=is_single)
 
 
-def get_or_build_pdf(html_content: str, *, single_page: bool | None = None) -> bytes | None:
-    digest = _CACHE_PREFIX + hashlib.sha256(str(html_content or "").encode("utf-8")).hexdigest()
-    if single_page is not None:
-        digest += ":1" if single_page else ":0"
+def get_or_build_pdf(html_content, *, single_page=None, **_kw):
+    import hashlib
+    if not str(html_content or "").strip():
+        return None
+    is_single = True if single_page is None else bool(single_page)
+    prepared = _prepare_tall_html(html_content, single_page=is_single)
+    prefix = globals().get("_CACHE_PREFIX", "khafar_pdf_v2:")
+    digest = str(prefix) + hashlib.sha256(prepared.encode("utf-8")).hexdigest() + (":1" if is_single else ":0")
     cached = _cache_get(digest)
     if cached:
         return cached
-    data = html_to_pdf_bytes(html_content, single_page=single_page)
+    data = html_to_pdf_bytes(html_content, single_page=is_single, _prepared=prepared)
     if data:
         _cache_put(digest, data)
     return data
