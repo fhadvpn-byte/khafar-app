@@ -25,7 +25,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 _CACHE_KEY = "_khafar_pdf_cache"
-_CACHE_PREFIX = "khafar_pdf_v10:"
+_CACHE_PREFIX = "khafar_pdf_v11:"
 _CACHE_LIMIT = 15
 
 def _candidate_browsers() -> list[Path]:
@@ -410,7 +410,6 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
     if not h.strip():
         return h
 
-    # Unwrap iframe srcdoc or data:text/html;base64 preview wrappers if present
     if "<iframe" in h.lower() and "<table" not in re.sub(r"<iframe\b[^>]*>.*?</iframe>", "", h, flags=re.I | re.S):
         m_sd = re.search(r'\bsrcdoc\s*=\s*(?:"([^"]*)"|\x27([^\x27]*)\x27)', h, flags=re.I | re.S)
         if m_sd:
@@ -425,7 +424,6 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
                 except Exception:
                     pass
 
-    # Detect whether this comes from takmeel.py or is a Takmeel / tabular report
     from_takmeel_caller = False
     try:
         for _fr in _insp.stack()[1:10]:
@@ -452,9 +450,8 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
 
     if not is_official_field_form:
         # =====================================================================
-        # DEDICATED TAKMEEL & TABULAR REPORT ENGINE (Impossible-to-Blank A4)
+        # BALANCED A4 TAKMEEL ENGINE (Symmetric 4-Side Margins + Full Width)
         # =====================================================================
-        # 1. Neutralize print calls without deleting DOM/data scripts
         h = re.sub(r'\bwindow\.print\s*\([^)]*\)', 'void(0)', h, flags=re.I)
         h = re.sub(r'\bwindow\._khafarPortalPrint\s*\([^)]*\)', 'void(0)', h, flags=re.I)
         h = re.sub(
@@ -470,12 +467,11 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
             flags=re.I,
         )
 
-        # 2. DISABLE @media print blocks in Takmeel so Chromium renders the exact working @media screen styles!
+        # Disable @media print traps so Chromium renders exact visible screen tables
         h = re.sub(r"@page\s*\{[^}]*\}", "", h, flags=re.I | re.S)
         h = re.sub(r"@media\s+print\b", "@media speech and (max-width: 1px)", h, flags=re.I)
         h = re.sub(r'\bmedia\s*=\s*["\x27]print["\x27]', 'media="speech"', h, flags=re.I)
 
-        # 3. Ensure complete <html> and <body> tags + head guard blocking ResizeObserver preview shrinkers
         guard_tag = (
             '<meta charset="utf-8"><!--KHAFAR_TAKMEEL-->'
             '<script id="kh-tk-head-guard">'
@@ -529,7 +525,7 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
   }
   html body {
     margin: 0 !important;
-    padding: 4.5mm 5mm !important;
+    padding: 15px 16px !important;
     background: #FFFFFF !important;
     direction: rtl !important;
     display: block !important;
@@ -537,7 +533,8 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
     float: none !important;
     transform: none !important;
     zoom: 1 !important;
-    overflow: visible !important;
+    overflow-x: hidden !important;
+    overflow-y: visible !important;
     height: auto !important;
     min-height: 0 !important;
     max-height: none !important;
@@ -545,14 +542,47 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
     opacity: 1 !important;
     font-family: 'Cairo', 'Tajawal', 'Noto Sans Arabic', 'Amiri', 'Arial', sans-serif;
   }
-  /* Hide only actual buttons in CSS; NEVER hide .no-print in CSS in case it wraps the preview sheet! */
+  img {
+    object-fit: contain !important;
+  }
   button, input[type="button"], input[type="submit"], .print-btn {
     display: none !important;
   }
 </style>
 <script id="khafar-takmeel-a4-fit">
 (function() {
-  function fitTakmeelMaster() {
+  function isHorizontalFlexOrGridChild(el) {
+    var p = el ? el.parentElement : null;
+    if (!p) return false;
+    var pcs = window.getComputedStyle(p);
+    var d = (pcs.display || '').toLowerCase();
+    if (d.indexOf('grid') !== -1) {
+      var visSibsG = 0;
+      for (var i = 0; i < p.children.length; i++) {
+        if (window.getComputedStyle(p.children[i]).display !== 'none') visSibsG++;
+      }
+      return visSibsG > 1;
+    }
+    if (d.indexOf('flex') !== -1 && (pcs.flexDirection || '').toLowerCase().indexOf('column') === -1) {
+      var visSibsF = 0;
+      for (var j = 0; j < p.children.length; j++) {
+        if (window.getComputedStyle(p.children[j]).display !== 'none') visSibsF++;
+      }
+      return visSibsF > 1;
+    }
+    return false;
+  }
+
+  function hasVisibleBorder(el) {
+    var cs = window.getComputedStyle(el);
+    var bt = parseFloat(cs.borderTopWidth) || 0;
+    var bl = parseFloat(cs.borderLeftWidth) || 0;
+    var br = parseFloat(cs.borderRightWidth) || 0;
+    var bb = parseFloat(cs.borderBottomWidth) || 0;
+    return (bt >= 0.8 && bl >= 0.8 && br >= 0.8) || (bt >= 1.5 && bb >= 1.5);
+  }
+
+  function fitTakmeelBalanced() {
     var docEl = document.documentElement;
     var b = document.body;
     if (!docEl || !b) return;
@@ -561,8 +591,9 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
     docEl.style.setProperty('direction', 'ltr', 'important');
     b.setAttribute('dir', 'rtl');
     b.style.setProperty('direction', 'rtl', 'important');
+    b.style.setProperty('transform', 'none', 'important');
 
-    // 1. Smart toolbar hiding: ONLY hide .no-print / .toolbar if it does NOT contain any report table or sheet
+    // 1. Hide pure button toolbars, never hide containers wrapping tables
     var candHide = b.querySelectorAll('.no-print, .toolbar, .print-toolbar, .print-actions');
     for (var hIdx = 0; hIdx < candHide.length; hIdx++) {
       var hel = candHide[hIdx];
@@ -578,104 +609,170 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
       }
     }
 
-    // 2. Walk UP from every <table> and report container to <body> and force full visibility & unscaled flow
-    var anchors = b.querySelectorAll('table, #a4Sheet, .a4-sheet, #a4PageFrame, .a4-page-frame, #a4PreviewViewport, .a4-preview-viewport, .takmeel-sheet, .takmeel-page, .tk-sheet, .report-page, .sheet, .page');
-    for (var i = 0; i < anchors.length; i++) {
-      var cur = anchors[i];
+    // 2. Walk UP from EVERY <table> to <body> at ALL DOM depths and unlock width/max-width!
+    var allTables = b.querySelectorAll('table');
+    for (var tIdx = 0; tIdx < allTables.length; tIdx++) {
+      var tbl = allTables[tIdx];
+      var inTableCell = false;
+      var anc = tbl.parentElement;
+      while (anc && anc !== b) {
+        var atg = (anc.tagName || '').toUpperCase();
+        if (atg === 'TD' || atg === 'TH') { inTableCell = true; break; }
+        anc = anc.parentElement;
+      }
+      if (!inTableCell && !isHorizontalFlexOrGridChild(tbl)) {
+        tbl.style.setProperty('width', '100%', 'important');
+        tbl.style.setProperty('max-width', '100%', 'important');
+        tbl.style.setProperty('margin-left', 'auto', 'important');
+        tbl.style.setProperty('margin-right', 'auto', 'important');
+      }
+
+      var cur = tbl.parentElement;
       while (cur && cur !== b && cur !== docEl) {
-        var cs = window.getComputedStyle(cur);
-        var tag = (cur.tagName || '').toUpperCase();
-        if (cs.display === 'none') {
-          var disp = (tag === 'TABLE') ? 'table' : (tag === 'TR' ? 'table-row' : ((tag === 'TD' || tag === 'TH') ? 'table-cell' : 'block'));
+        var ctag = (cur.tagName || '').toUpperCase();
+        var ccs = window.getComputedStyle(cur);
+        if (ccs.display === 'none') {
+          var disp = (ctag === 'TABLE') ? 'table' : (ctag === 'TR' ? 'table-row' : ((ctag === 'TD' || ctag === 'TH') ? 'table-cell' : 'block'));
           cur.style.setProperty('display', disp, 'important');
         }
         cur.style.setProperty('visibility', 'visible', 'important');
         cur.style.setProperty('opacity', '1', 'important');
         cur.style.setProperty('transform', 'none', 'important');
         cur.style.setProperty('zoom', '1', 'important');
-        if (tag !== 'TABLE' && tag !== 'TR' && tag !== 'TD' && tag !== 'TH' && tag !== 'TBODY' && tag !== 'THEAD') {
+
+        if (ctag !== 'TABLE' && ctag !== 'TBODY' && ctag !== 'THEAD' && ctag !== 'TFOOT' && ctag !== 'TR' && ctag !== 'TD' && ctag !== 'TH') {
           cur.style.setProperty('max-height', 'none', 'important');
+          cur.style.setProperty('height', 'auto', 'important');
+          cur.style.setProperty('min-height', '0', 'important');
           cur.style.setProperty('overflow', 'visible', 'important');
+          cur.style.setProperty('box-shadow', 'none', 'important');
+          if (!isHorizontalFlexOrGridChild(cur)) {
+            cur.style.setProperty('width', '100%', 'important');
+            cur.style.setProperty('max-width', '100%', 'important');
+            cur.style.setProperty('min-width', '0', 'important');
+            cur.style.setProperty('margin-left', 'auto', 'important');
+            cur.style.setProperty('margin-right', 'auto', 'important');
+          }
         }
         cur = cur.parentElement;
       }
     }
 
-    // 3. Unlock outer wrappers so the report fills 100% width cleanly with zero grey backdrop or page-2 push
-    var wrappers = b.querySelectorAll('#a4PreviewViewport, .a4-preview-viewport, #a4PageFrame, .a4-page-frame, #a4Sheet, .a4-sheet, .takmeel-sheet, .takmeel-page, .tk-sheet, .report-page, .sheet, .page');
-    for (var wIdx = 0; wIdx < wrappers.length; wIdx++) {
-      var wel = wrappers[wIdx];
-      wel.style.setProperty('width', '100%', 'important');
-      wel.style.setProperty('max-width', 'none', 'important');
-      wel.style.setProperty('min-height', '0', 'important');
-      wel.style.setProperty('height', 'auto', 'important');
-      wel.style.setProperty('margin-left', '0', 'important');
-      wel.style.setProperty('margin-right', '0', 'important');
-      wel.style.setProperty('box-shadow', 'none', 'important');
-      wel.style.setProperty('transform', 'none', 'important');
-      wel.style.setProperty('break-inside', 'auto', 'important');
-      wel.style.setProperty('page-break-inside', 'auto', 'important');
-    }
-    var topKids = b.children;
-    for (var kIdx = 0; kIdx < topKids.length; kIdx++) {
-      var kel = topKids[kIdx];
-      var ktag = (kel.tagName || '').toUpperCase();
-      if (ktag === 'STYLE' || ktag === 'SCRIPT' || ktag === 'LINK') continue;
-      var kcs = window.getComputedStyle(kel);
-      if (kcs.display === 'none') continue;
-      kel.style.setProperty('width', '100%', 'important');
-      kel.style.setProperty('max-width', 'none', 'important');
-      kel.style.setProperty('min-height', '0', 'important');
-      kel.style.setProperty('height', 'auto', 'important');
-      kel.style.setProperty('margin', '0', 'important');
-      kel.style.setProperty('position', 'static', 'important');
-      kel.style.setProperty('box-shadow', 'none', 'important');
-      kel.style.setProperty('break-inside', 'auto', 'important');
-      kel.style.setProperty('page-break-inside', 'auto', 'important');
-      if (ktag !== 'TABLE') {
-        var bg = kcs.backgroundColor || '';
-        var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-        if (m) {
-          var r = parseInt(m[1], 10), g = parseInt(m[2], 10), bl = parseInt(m[3], 10);
-          if (r >= 220 && g >= 224 && bl >= 228 && !(r === 255 && g === 255 && bl === 255)) {
-            kel.style.setProperty('background', '#FFFFFF', 'important');
-            kel.style.setProperty('padding', '0', 'important');
-          }
-        }
+    // 3. Also unlock any fixed-width (210mm / 794px / max-width) block containers at ANY depth in body
+    b.style.setProperty('width', '1100px', 'important');
+    var allBlocks = b.querySelectorAll('div, section, main, article, header, footer');
+    for (var bIdx = 0; bIdx < allBlocks.length; bIdx++) {
+      var blk = allBlocks[bIdx];
+      var bcs = window.getComputedStyle(blk);
+      if (bcs.display === 'none' || isHorizontalFlexOrGridChild(blk)) continue;
+      var inCell = false;
+      var pChk = blk.parentElement;
+      while (pChk && pChk !== b) {
+        var ptg = (pChk.tagName || '').toUpperCase();
+        if (ptg === 'TD' || ptg === 'TH') { inCell = true; break; }
+        pChk = pChk.parentElement;
+      }
+      if (inCell) continue;
+
+      var mw = parseFloat(bcs.maxWidth);
+      var pw = blk.parentElement ? blk.parentElement.clientWidth : 0;
+      var bw = blk.getBoundingClientRect().width;
+      var inlineStyle = (blk.getAttribute('style') || '').toLowerCase();
+      var hasFixedUnit = /(?:width|max-width)\s*:\s*[0-9.]+\s*(?:mm|cm|in|pt|px)/.test(inlineStyle);
+
+      if ((!isNaN(mw) && mw >= 420) || (hasFixedUnit && bw >= 420) || (pw >= 750 && bw >= 480 && bw < pw - 24)) {
+        blk.style.setProperty('width', '100%', 'important');
+        blk.style.setProperty('max-width', '100%', 'important');
+        blk.style.setProperty('margin-left', 'auto', 'important');
+        blk.style.setProperty('margin-right', 'auto', 'important');
       }
     }
 
-    // 4. Compute exact A4 aspect-ratio page dimensions (html width == body width == @page width -> zero RTL shift)
+    // 4. Strip padding & grey backdrop from outer borderless preview wrappers ABOVE the actual bordered report frame
+    var rootWalker = b;
+    for (var depth = 0; depth < 5; depth++) {
+      var visKids = [];
+      for (var c = 0; c < rootWalker.children.length; c++) {
+        var ch = rootWalker.children[c];
+        var tg = (ch.tagName || '').toUpperCase();
+        if (tg === 'STYLE' || tg === 'SCRIPT' || tg === 'LINK') continue;
+        if (window.getComputedStyle(ch).display === 'none') continue;
+        visKids.push(ch);
+      }
+      if (visKids.length !== 1) break;
+      var single = visKids[0];
+      if ((single.tagName || '').toUpperCase() === 'TABLE' || hasVisibleBorder(single)) {
+        // Reached the actual bordered green report frame! Ensure it fills 100% cleanly without outer margins
+        single.style.setProperty('width', '100%', 'important');
+        single.style.setProperty('max-width', '100%', 'important');
+        single.style.setProperty('margin', '0 auto', 'important');
+        single.style.setProperty('box-shadow', 'none', 'important');
+        break;
+      }
+      // Borderless outer wrapper: strip its preview padding/margins/grey background
+      single.style.setProperty('width', '100%', 'important');
+      single.style.setProperty('max-width', '100%', 'important');
+      single.style.setProperty('padding', '0', 'important');
+      single.style.setProperty('margin', '0', 'important');
+      single.style.setProperty('background', '#FFFFFF', 'important');
+      single.style.setProperty('box-shadow', 'none', 'important');
+      rootWalker = single;
+    }
+
+    // 5. Measure exact visual bounding box (left, right, top, bottom) at any candidate width
+    var PAD_X = 16; // ~4.2mm symmetric left & right
+    var PAD_Y = 15; // ~4.0mm symmetric top & bottom
     var RATIO = 210.0 / 297.0;
-    function measureTrueHeight(wPx) {
+
+    function measureVisualBounds(wPx, padTopPx, padBotPx) {
+      var pt = (typeof padTopPx === 'number') ? padTopPx : PAD_Y;
+      var pb = (typeof padBotPx === 'number') ? padBotPx : PAD_Y;
       docEl.style.setProperty('width', wPx + 'px', 'important');
       b.style.setProperty('width', wPx + 'px', 'important');
-      var bTop = b.getBoundingClientRect().top;
-      var maxBot = 0;
-      var visNodes = b.querySelectorAll('table, tr, td, th, div, p, h1, h2, h3, h4, span, footer, section');
-      for (var n = 0; n < visNodes.length; n++) {
-        var vn = visNodes[n];
-        var vcs = window.getComputedStyle(vn);
-        if (vcs.display === 'none' || vcs.visibility === 'hidden') continue;
-        var vr = vn.getBoundingClientRect();
-        if (vr.height > 0 && vr.width > 0) {
-          var relBot = vr.bottom - bTop;
-          if (relBot > maxBot) maxBot = relBot;
+      b.style.setProperty('padding', pt + 'px ' + PAD_X + 'px ' + pb + 'px ' + PAD_X + 'px', 'important');
+      b.style.setProperty('transform', 'none', 'important');
+
+      var docRect = docEl.getBoundingClientRect();
+      var minL = wPx, maxR = 0, minT = 999999, maxB = 0;
+      var els = b.querySelectorAll('table, div, header, footer, section, h1, h2, h3, h4, p');
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        var cs = window.getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0) continue;
+        var r = el.getBoundingClientRect();
+        if (r.width < 4 || r.height < 4) continue;
+        var isTbl = (el.tagName || '').toUpperCase() === 'TABLE';
+        var hasBdr = hasVisibleBorder(el);
+        if (!isTbl && !hasBdr && el.children.length > 3) continue;
+        var l = r.left - docRect.left;
+        var rt = r.right - docRect.left;
+        var tp = r.top - docRect.top;
+        var bt = r.bottom - docRect.top;
+        if (l >= -5 && rt <= wPx + 50) {
+          if (l < minL) minL = l;
+          if (rt > maxR) maxR = rt;
         }
+        if (tp < minT) minT = tp;
+        if (bt > maxB) maxB = bt;
       }
-      return Math.ceil(Math.max(maxBot + 22, b.scrollHeight, b.offsetHeight));
+      if (maxR <= minL) { minL = PAD_X; maxR = wPx - PAD_X; }
+      if (maxB <= minT || minT > 100000) { minT = pt; maxB = Math.max(b.scrollHeight, b.offsetHeight) - pb; }
+      var contentH = Math.ceil(maxB - minT);
+      var reqH = contentH + PAD_Y * 2;
+      return { minL: minL, maxR: maxR, minT: minT, maxB: maxB, contentH: contentH, reqH: reqH };
     }
 
+    // 6. Binary-search exact width where expanded full-width tables match A4 aspect ratio (1/1 single page)
     var baseW = 794;
-    var maxW = 1520;
-    var h0 = measureTrueHeight(baseW);
+    var maxW = 1680;
+    var b0 = measureVisualBounds(baseW);
     var chosenW = baseW;
-    if (h0 > Math.round(baseW / RATIO)) {
+    if (b0.reqH > Math.round(baseW / RATIO)) {
       var lo = baseW, hi = maxW;
-      for (var step = 0; step < 9; step++) {
+      for (var step = 0; step < 10; step++) {
         var mid = Math.round((lo + hi) / 2);
-        var hm = measureTrueHeight(mid);
-        if (hm > Math.round(mid / RATIO)) {
+        var bm = measureVisualBounds(mid);
+        if (bm.reqH > Math.round(mid / RATIO)) {
           lo = mid;
         } else {
           hi = mid;
@@ -684,14 +781,30 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
       chosenW = hi;
     }
 
-    var finalH = measureTrueHeight(chosenW);
-    var pageH_px = Math.max(Math.ceil(chosenW / RATIO), finalH + 18);
+    var bf = measureVisualBounds(chosenW);
+    var pageH_px = Math.max(Math.ceil(chosenW / RATIO), bf.reqH);
     var pageW_px = Math.ceil(pageH_px * RATIO);
-    var recheckH = measureTrueHeight(pageW_px);
-    if (recheckH + 12 > pageH_px) {
-      pageH_px = recheckH + 20;
+    bf = measureVisualBounds(pageW_px);
+    if (bf.reqH > pageH_px) {
+      pageH_px = bf.reqH;
       pageW_px = Math.ceil(pageH_px * RATIO);
-      measureTrueHeight(pageW_px);
+      bf = measureVisualBounds(pageW_px);
+    }
+
+    // 7. Vertically balance top & bottom padding when report fills the page (>=72% of A4 height)
+    if (bf.contentH >= pageH_px * 0.72 && pageH_px > bf.contentH + PAD_Y * 2) {
+      var balancedTop = Math.max(PAD_Y, Math.floor((pageH_px - bf.contentH) / 2));
+      var balancedBot = Math.max(PAD_Y, pageH_px - bf.contentH - balancedTop);
+      bf = measureVisualBounds(pageW_px, balancedTop, balancedBot);
+    }
+
+    // 8. Pixel-exact horizontal centering guard (zero difference between left and right margins!)
+    var leftMarginPx = bf.minL;
+    var rightMarginPx = pageW_px - bf.maxR;
+    var diffX = rightMarginPx - leftMarginPx;
+    if (Math.abs(diffX) > 1.0) {
+      var shiftX = (diffX / 2.0).toFixed(2);
+      b.style.setProperty('transform', 'translateX(' + shiftX + 'px)', 'important');
     }
 
     var wMm = (pageW_px * 25.4 / 96.0).toFixed(2);
@@ -705,14 +818,14 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
     dynStyle.textContent = '@page { size: ' + wMm + 'mm ' + hMm + 'mm !important; margin: 0mm !important; }';
   }
 
-  fitTakmeelMaster();
-  document.addEventListener('DOMContentLoaded', fitTakmeelMaster);
-  window.addEventListener('load', fitTakmeelMaster);
+  fitTakmeelBalanced();
+  document.addEventListener('DOMContentLoaded', fitTakmeelBalanced);
+  window.addEventListener('load', fitTakmeelBalanced);
   if (document.fonts && document.fonts.ready) {
-    document.fonts.ready.then(fitTakmeelMaster);
+    document.fonts.ready.then(fitTakmeelBalanced);
   }
-  setTimeout(fitTakmeelMaster, 180);
-  setTimeout(fitTakmeelMaster, 550);
+  setTimeout(fitTakmeelBalanced, 160);
+  setTimeout(fitTakmeelBalanced, 520);
 })();
 </script>
 """
@@ -1208,7 +1321,6 @@ def html_to_pdf_bytes(html_content, *, single_page=None, _prepared=None, **_kw):
     if not raw:
         return None
 
-    # Takmeel & tabular reports use exact dynamic @page size + lossless uniform A4 scaling (never coordinate-cropped!)
     if "<!--KHAFAR_TAKMEEL-->" in prepared:
         if not is_single:
             return raw
@@ -1245,14 +1357,14 @@ def html_to_pdf_bytes(html_content, *, single_page=None, _prepared=None, **_kw):
                 canvas = PageObject.create_blank_page(width=A4_W_PT, height=A4_H_PT)
                 s = min(A4_W_PT / w0, A4_H_PT / h0)
                 dx = (A4_W_PT - (w0 * s)) / 2.0 - (lx * s)
-                dy = (A4_H_PT - (h0 * s)) - (ly * s)
+                dy = (A4_H_PT - (h0 * s)) / 2.0 - (ly * s)
                 canvas.merge_transformed_page(src_pg, Transformation().scale(sx=s, sy=s).translate(tx=dx, ty=dy))
             else:
                 max_w = max(max(1.0, float(p.mediabox.width)) for p in valid_pages)
                 tot_h = sum(max(1.0, float(p.mediabox.height)) for p in valid_pages)
                 canvas = PageObject.create_blank_page(width=A4_W_PT, height=A4_H_PT)
                 s = min(A4_W_PT / max_w, A4_H_PT / max(1.0, tot_h))
-                cur_top = A4_H_PT
+                cur_top = (A4_H_PT + (tot_h * s)) / 2.0
                 for p in valid_pages:
                     pw = max(1.0, float(p.mediabox.width))
                     ph = max(1.0, float(p.mediabox.height))
@@ -1282,7 +1394,7 @@ def get_or_build_pdf(html_content, *, single_page=None, **_kw):
         return None
     is_single = True if single_page is None else bool(single_page)
     prepared = _prepare_tall_html(html_content, single_page=is_single)
-    digest = "khafar_pdf_v10:" + hashlib.sha256(prepared.encode("utf-8")).hexdigest() + (":1" if is_single else ":0")
+    digest = "khafar_pdf_v11:" + hashlib.sha256(prepared.encode("utf-8")).hexdigest() + (":1" if is_single else ":0")
     cached = _cache_get(digest)
     if cached:
         return cached
