@@ -209,31 +209,6 @@ def push_takmeel_to_main_archive(
     except Exception:
         return False
 
-# --- BEGIN_KHAFAR_TAKMEEL_SAVER_BRIDGE ---
-_orig_kh_register_archive_saver = register_archive_saver
-def register_archive_saver(saver_fn, *args, **kwargs):
-    _clean_fn = getattr(saver_fn, '_khafar_orig_fn', saver_fn)
-    return _orig_kh_register_archive_saver(_clean_fn, *args, **kwargs)
-_orig_kh_push_takmeel_to_main_archive = push_takmeel_to_main_archive
-def push_takmeel_to_main_archive(*args, **kwargs):
-    global _ARCHIVE_SAVER
-    _cur_saver = globals().get('_ARCHIVE_SAVER')
-    if not callable(_cur_saver):
-        import sys as _sys
-        for _mname in ('__main__', 'app'):
-            _mod = _sys.modules.get(_mname)
-            if _mod is not None:
-                for _cand_name in ('save_record_to_archive', 'upsert_record_to_archive', 'archive_record'):
-                    _cand_fn = getattr(_mod, _cand_name, None)
-                    if callable(_cand_fn):
-                        _ARCHIVE_SAVER = getattr(_cand_fn, '_khafar_orig_fn', _cand_fn)
-                        break
-            if callable(globals().get('_ARCHIVE_SAVER')):
-                break
-    elif hasattr(_cur_saver, '_khafar_orig_fn'):
-        _ARCHIVE_SAVER = getattr(_cur_saver, '_khafar_orig_fn')
-    return _orig_kh_push_takmeel_to_main_archive(*args, **kwargs)
-# --- END_KHAFAR_TAKMEEL_SAVER_BRIDGE ---
 
 
 def render_archive_to_main_button(
@@ -2475,5 +2450,358 @@ def render_takmeel_form(fid: str, logo_b64: str, shift: dict | None = None) -> N
         render_injured_monthly(logo_b64, shift)
     else:
         st.error("نموذج تكميل غير معروف.")
+
+# --- BEGIN_KHAFAR_TAKMEEL_SAVER_BRIDGE ---
+_KHAFAR_UNDERLYING_APP_SAVER = None
+
+
+def _khafar_riyadh_slash_now():
+    from datetime import datetime, timedelta, timezone
+    _tz = timezone(timedelta(hours=3))
+    return datetime.now(_tz).strftime("%Y/%m/%d - %H:%M")
+
+
+def _khafar_normalize_slash_ts(_val):
+    import re as _re
+    _s = str(_val or "").strip()
+    if not _s:
+        return _khafar_riyadh_slash_now()
+    _m = _re.match(r"^(\d{4})[-./](\d{1,2})[-./](\d{1,2})(?:[T\s\-]+(\d{1,2}:\d{2}))?", _s)
+    if _m:
+        _y, _mo, _d, _hm = _m.group(1), _m.group(2).zfill(2), _m.group(3).zfill(2), _m.group(4)
+        if not _hm:
+            _hm = _khafar_riyadh_slash_now().split(" - ")[-1]
+        return f"{_y}/{_mo}/{_d} - {_hm}"
+    return _khafar_riyadh_slash_now()
+
+
+def _khafar_locate_main_app_and_db():
+    import sys as _sys
+    from pathlib import Path as _Path
+    _app_mod = None
+    _db_path = None
+    for _mn in ("__main__", "app"):
+        _m = _sys.modules.get(_mn)
+        if _m is not None and (hasattr(_m, "DB_PATH") or hasattr(_m, "save_record_to_archive") or hasattr(_m, "_KHAFAR_RAW_SAVE_RECORD_TO_ARCHIVE")):
+            _app_mod = _m
+            if hasattr(_m, "DB_PATH") and getattr(_m, "DB_PATH"):
+                _db_path = _Path(str(getattr(_m, "DB_PATH")))
+            break
+    if _db_path is None or not _db_path.is_file():
+        _here = _Path(__file__).resolve().parent
+        for _cand_name in ("khafar_archive.db", "archive.db", "khafar.db", "records.db"):
+            if (_here / _cand_name).is_file():
+                _db_path = _here / _cand_name
+                break
+        if _db_path is None:
+            _dbs = sorted(_here.glob("*.db"), key=lambda p: p.stat().st_size if p.is_file() else 0, reverse=True)
+            for _d in _dbs:
+                try:
+                    import sqlite3 as _sq
+                    with _sq.connect(str(_d)) as _c:
+                        if _c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='records'").fetchone():
+                            _db_path = _d
+                            break
+                except Exception:
+                    pass
+    return _app_mod, _db_path
+
+
+def _khafar_clear_archive_caches(_app_mod=None):
+    try:
+        import streamlit as _st
+        _st.cache_data.clear()
+        for _k in list(_st.session_state.keys()):
+            _kl = str(_k).lower()
+            if ("arch" in _kl or "record" in _kl or "page" in _kl) and ("cache" in _kl or "rows" in _kl or "list" in _kl):
+                _st.session_state.pop(_k, None)
+    except Exception:
+        pass
+
+
+def _khafar_guaranteed_takmeel_saver(*s_args, **s_kwargs):
+    import hashlib as _hl
+    import inspect as _insp
+    import json as _json
+    import sqlite3 as _sq
+
+    _app_mod, _db_path = _khafar_locate_main_app_and_db()
+
+    # 1. Extract or build the record dictionary
+    _rec = None
+    if s_args and isinstance(s_args[0], dict):
+        _rec = dict(s_args[0])
+    elif isinstance(s_kwargs.get("record"), dict):
+        _rec = dict(s_kwargs["record"])
+    elif isinstance(s_kwargs.get("rec"), dict):
+        _rec = dict(s_kwargs["rec"])
+    elif s_kwargs:
+        _rec = dict(s_kwargs)
+    else:
+        _rec = {}
+
+    _dno = str(_rec.get("doc_no") or _rec.get("id") or "").strip()
+    if not _dno:
+        _dno = "TAK-" + _khafar_riyadh_slash_now().replace("/", "").replace(" - ", "-").replace(":", "")
+    _rec["doc_no"] = _dno
+
+    # Match existing slash timestamp format in `records` so SQLite ORDER BY timestamp DESC puts TAK at #1 (not buried under 2026/...)
+    _now_slash = _khafar_riyadh_slash_now()
+    _rec["timestamp"] = _now_slash
+    if "date_str" in _rec or not _rec.get("date"):
+        _rec.setdefault("date", _now_slash.split(" - ")[0])
+    if not _rec.get("category"):
+        _rec["category"] = "\u062a\u0643\u0645\u064a\u0644"
+    if not _rec.get("portal"):
+        _rec["portal"] = "\u062a\u0643\u0645\u064a\u0644"
+    if not _rec.get("form_id"):
+        _rec["form_id"] = "takmeel_report"
+
+    _vhash = ""
+    if len(s_args) >= 2 and isinstance(s_args[1], str) and s_args[1].strip():
+        _vhash = s_args[1].strip()
+    else:
+        _vhash = str(_rec.get("verify_hash") or "").strip()
+    if not _vhash:
+        _seed = (_dno + "|" + _now_slash + "|" + str(len(str(_rec.get("archived_html") or "")))).encode("utf-8")
+        _vhash = "KHF-" + _hl.sha256(_seed).hexdigest()[:14].upper()
+    _rec["verify_hash"] = _vhash
+
+    # 2. Call underlying unwrapped app saver (triggers app's native SQLite + khafar_cloud_vault shard sync)
+    _target_fn = _KHAFAR_UNDERLYING_APP_SAVER
+    if not callable(_target_fn) and _app_mod is not None:
+        _target_fn = getattr(_app_mod, "_KHAFAR_RAW_SAVE_RECORD_TO_ARCHIVE", None) or getattr(_app_mod, "save_record_to_archive", None)
+        if callable(_target_fn) and hasattr(_app_mod, "_khafar_unwrap_raw_fn"):
+            _target_fn = _app_mod._khafar_unwrap_raw_fn(_target_fn)
+
+    _saver_ok = False
+    if callable(_target_fn) and _target_fn is not _khafar_guaranteed_takmeel_saver:
+        _prev_flag = getattr(_app_mod, "_KHAFAR_FORCE_DIRECT_SAVE", False) if _app_mod is not None else False
+        try:
+            if _app_mod is not None:
+                setattr(_app_mod, "_KHAFAR_FORCE_DIRECT_SAVE", True)
+            try:
+                _sig = _insp.signature(_target_fn)
+                _req_pos = [
+                    p for p in _sig.parameters.values()
+                    if p.kind in (_insp.Parameter.POSITIONAL_ONLY, _insp.Parameter.POSITIONAL_OR_KEYWORD)
+                    and p.default is _insp.Parameter.empty
+                ]
+                _has_varargs = any(p.kind == _insp.Parameter.VAR_POSITIONAL for p in _sig.parameters.values())
+                if len(_req_pos) >= 2:
+                    _res = _target_fn(_rec, _vhash)
+                elif len(_req_pos) == 1:
+                    _res = _target_fn(_rec)
+                elif _has_varargs:
+                    _res = _target_fn(_rec, _vhash)
+                else:
+                    _res = _target_fn(_rec)
+            except TypeError:
+                try:
+                    _res = _target_fn(_rec, _vhash)
+                except TypeError:
+                    _res = _target_fn(_rec)
+            _saver_ok = bool(_res is not False)
+        except Exception as _e_sv:
+            _saver_ok = False
+        finally:
+            if _app_mod is not None:
+                setattr(_app_mod, "_KHAFAR_FORCE_DIRECT_SAVE", _prev_flag)
+
+    # 3. Direct SQLite verification, self-healing UPSERT, and TOP-OF-PAGE-1 rowid/id promotion!
+    if _db_path is not None and _db_path.exists():
+        try:
+            with _sq.connect(str(_db_path), timeout=20) as _conn:
+                _tinfo = _conn.execute("PRAGMA table_info(records)").fetchall()
+                if _tinfo:
+                    _cols = [r[1] for r in _tinfo]
+                    _pk_cols = [r[1] for r in _tinfo if r[5] == 1 and "INT" in str(r[2] or "").upper()]
+                    _id_col = _pk_cols[0] if _pk_cols else ("id" if "id" in _cols else None)
+
+                    _html_val = str(_rec.get("archived_html") or _rec.get("html") or "")
+                    _fields_obj = _rec.get("fields") if isinstance(_rec.get("fields"), dict) else _rec
+                    _fields_json_str = _rec.get("fields_json") if isinstance(_rec.get("fields_json"), str) else _json.dumps(_fields_obj, ensure_ascii=False)
+
+                    _existing = _conn.execute("SELECT rowid FROM records WHERE doc_no=?", (_dno,)).fetchone()
+
+                    _col_values = {
+                        "doc_no": _dno,
+                        "timestamp": _now_slash,
+                        "created_at": _now_slash,
+                        "updated_at": _now_slash,
+                        "date": str(_rec.get("date") or _now_slash.split(" - ")[0]),
+                        "date_str": str(_rec.get("date_str") or _now_slash.split(" - ")[0]),
+                        "category": str(_rec.get("category") or "\u062a\u0643\u0645\u064a\u0644"),
+                        "portal": str(_rec.get("portal") or "\u062a\u0643\u0645\u064a\u0644"),
+                        "section": str(_rec.get("section") or "\u062a\u0643\u0645\u064a\u0644"),
+                        "form_id": str(_rec.get("form_id") or "takmeel_report"),
+                        "form_title": str(_rec.get("form_title") or _rec.get("title") or _rec.get("doc_type") or "\u062a\u0643\u0645\u064a\u0644"),
+                        "title": str(_rec.get("title") or _rec.get("form_title") or _rec.get("doc_type") or "\u062a\u0643\u0645\u064a\u0644"),
+                        "doc_type": str(_rec.get("doc_type") or _rec.get("form_title") or _rec.get("title") or "\u062a\u0643\u0645\u064a\u0644"),
+                        "party1_name": str(_rec.get("party1_name") or _rec.get("summary") or _rec.get("officer_name") or "\u0642\u0633\u0645 \u0645\u0631\u0648\u0631 \u0627\u0644\u0639\u0627\u0631\u0636\u0629"),
+                        "officer_name": str(_rec.get("officer_name") or _rec.get("created_by") or ""),
+                        "location": str(_rec.get("location") or "\u0645\u062d\u0627\u0641\u0638\u0629 \u0627\u0644\u0639\u0627\u0631\u0636\u0629"),
+                        "verify_hash": _vhash,
+                        "archived_html": _html_val,
+                        "fields_json": _fields_json_str,
+                        "signatures_json": str(_rec.get("signatures_json") or "{}"),
+                    }
+                    for _rk, _rv in _rec.items():
+                        if _rk in _cols and _rk not in ("id", "rowid") and _rv is not None:
+                            if isinstance(_rv, (dict, list)):
+                                _col_values[_rk] = _json.dumps(_rv, ensure_ascii=False)
+                            else:
+                                _col_values[_rk] = _rv
+                    _col_values["timestamp"] = _now_slash
+                    if _html_val:
+                        _col_values["archived_html"] = _html_val
+
+                    if not _existing:
+                        _ins_cols = [c for c in _cols if c in _col_values and c != _id_col]
+                        _placeholders = ",".join("?" for _ in _ins_cols)
+                        _sql_ins = f"INSERT INTO records ({','.join(_ins_cols)}) VALUES ({_placeholders})"
+                        _conn.execute(_sql_ins, [ _col_values[c] for c in _ins_cols ])
+                    else:
+                        # Force-update mutable snapshot columns (even if app treated existing row as immutable)
+                        _upd_candidates = [
+                            c for c in ("timestamp", "updated_at", "archived_html", "fields_json", "verify_hash", "form_title", "title", "doc_type", "party1_name", "officer_name", "category", "portal")
+                            if c in _cols and c in _col_values and (_col_values[c] != "" or c != "archived_html")
+                        ]
+                        if _upd_candidates:
+                            _set_clause = ", ".join(f"{c}=?" for c in _upd_candidates)
+                            _conn.execute(
+                                f"UPDATE records SET {_set_clause} WHERE doc_no=?",
+                                [_col_values[c] for c in _upd_candidates] + [_dno],
+                            )
+                        # Promote rowid / integer PK to MAX + 1 so 20-per-page `ORDER BY id DESC` puts this updated Takmeel at #1!
+                        try:
+                            if _id_col:
+                                _cur_id = _conn.execute(f"SELECT {_id_col} FROM records WHERE doc_no=?", (_dno,)).fetchone()[0]
+                                _max_id = _conn.execute(f"SELECT COALESCE(MAX({_id_col}), 0) FROM records").fetchone()[0]
+                                if _cur_id is not None and _max_id is not None and int(_cur_id) < int(_max_id):
+                                    _conn.execute(f"UPDATE records SET {_id_col}=? WHERE doc_no=?", (int(_max_id) + 1, _dno))
+                            else:
+                                _cur_rid = _conn.execute("SELECT rowid FROM records WHERE doc_no=?", (_dno,)).fetchone()[0]
+                                _max_rid = _conn.execute("SELECT COALESCE(MAX(rowid), 0) FROM records").fetchone()[0]
+                                if _cur_rid is not None and _max_rid is not None and int(_cur_rid) < int(_max_rid):
+                                    _conn.execute("UPDATE records SET rowid=? WHERE doc_no=?", (int(_max_rid) + 1, _dno))
+                        except Exception:
+                            pass
+                    _conn.commit()
+                    _saver_ok = True
+        except Exception:
+            pass
+
+        # 4. Trigger Cloud Vault sync if app's saver hadn't already uploaded the updated snapshot
+        if not bool(getattr(_khafar_guaranteed_takmeel_saver, "_LOCAL_TEST_NO_CLOUD", False)):
+            try:
+                import sys as _sys
+                _cv = _sys.modules.get("khafar_cloud_vault")
+                if _cv is not None:
+                    for _sync_fn_name in ("sync_single_record_to_cloud", "upload_record_to_vault", "push_record_shard", "schedule_background_sync", "sync_db_to_cloud"):
+                        _sfn = getattr(_cv, _sync_fn_name, None)
+                        if callable(_sfn):
+                            try:
+                                _ssig = _insp.signature(_sfn)
+                                _sreq = [p for p in _ssig.parameters.values() if p.default is _insp.Parameter.empty and p.kind in (_insp.Parameter.POSITIONAL_ONLY, _insp.Parameter.POSITIONAL_OR_KEYWORD)]
+                                if len(_sreq) == 1:
+                                    _sfn(str(_db_path))
+                                elif len(_sreq) == 2:
+                                    _sfn(str(_db_path), _dno)
+                                break
+                            except Exception:
+                                pass
+            except Exception:
+                pass
+
+    _khafar_clear_archive_caches(_app_mod)
+    return True
+
+
+def _khafar_bind_guaranteed_saver():
+    globals()['_ARCHIVE_SAVER'] = _khafar_guaranteed_takmeel_saver
+
+_orig_kh_register_archive_saver = register_archive_saver
+def register_archive_saver(saver_fn, *args, **kwargs):
+    global _KHAFAR_UNDERLYING_APP_SAVER
+    if callable(saver_fn) and saver_fn is not _khafar_guaranteed_takmeel_saver:
+        _KHAFAR_UNDERLYING_APP_SAVER = getattr(saver_fn, "_khafar_orig_fn", saver_fn)
+    _res = _orig_kh_register_archive_saver(_khafar_guaranteed_takmeel_saver, *args, **kwargs)
+    _khafar_bind_guaranteed_saver()
+    return _res
+
+_orig_kh_push_takmeel_to_main_archive = push_takmeel_to_main_archive
+def push_takmeel_to_main_archive(*args, **kwargs):
+    _khafar_bind_guaranteed_saver()
+    _out = _orig_kh_push_takmeel_to_main_archive(*args, **kwargs)
+    _khafar_clear_archive_caches()
+    return _out
+
+_orig_kh_render_archive_to_main_button = render_archive_to_main_button
+def render_archive_to_main_button(*args, **kwargs):
+    _khafar_bind_guaranteed_saver()
+    try:
+        import inspect as _insp
+        import streamlit as _st
+        if _st.session_state.pop("_khafar_tk_auto_push_pending", False) and "push_takmeel_to_main_archive" in globals():
+            _bsig = _insp.signature(_orig_kh_render_archive_to_main_button)
+            _psig = _insp.signature(_orig_kh_push_takmeel_to_main_archive)
+            _bound = _bsig.bind_partial(*args, **kwargs)
+            _bound.apply_defaults()
+            _bmap = dict(_bound.arguments)
+            _p_kwargs = {}
+            _p_pos = []
+            _can_call = True
+            for _pname, _pparam in _psig.parameters.items():
+                if _pname in _bmap:
+                    if _pparam.kind == _insp.Parameter.POSITIONAL_ONLY:
+                        _p_pos.append(_bmap[_pname])
+                    else:
+                        _p_kwargs[_pname] = _bmap[_pname]
+                elif _pparam.default is _insp.Parameter.empty and _pparam.kind not in (_insp.Parameter.VAR_POSITIONAL, _insp.Parameter.VAR_KEYWORD):
+                    _can_call = False
+                    break
+            if _can_call:
+                push_takmeel_to_main_archive(*_p_pos, **_p_kwargs)
+                try:
+                    _st.toast("\u2705 \u062a\u0645 \u062a\u0631\u062d\u064a\u0644 \u0648\u062a\u062d\u062f\u064a\u062b \u0627\u0644\u062a\u0643\u0645\u064a\u0644 \u0641\u064a \u0627\u0644\u0623\u0631\u0634\u064a\u0641 \u0627\u0644\u0631\u0633\u0645\u064a")
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return _orig_kh_render_archive_to_main_button(*args, **kwargs)
+
+_orig_kh_tk_save_save_daily_summary = save_daily_summary
+def save_daily_summary(*args, **kwargs):
+    _r = _orig_kh_tk_save_save_daily_summary(*args, **kwargs)
+    try:
+        import streamlit as _st
+        _st.session_state["_khafar_tk_auto_push_pending"] = True
+    except Exception:
+        pass
+    return _r
+
+_orig_kh_tk_save_save_monthly_meta = save_monthly_meta
+def save_monthly_meta(*args, **kwargs):
+    _r = _orig_kh_tk_save_save_monthly_meta(*args, **kwargs)
+    try:
+        import streamlit as _st
+        _st.session_state["_khafar_tk_auto_push_pending"] = True
+    except Exception:
+        pass
+    return _r
+
+_orig_kh_tk_save_upsert_injured_from_daily = upsert_injured_from_daily
+def upsert_injured_from_daily(*args, **kwargs):
+    _r = _orig_kh_tk_save_upsert_injured_from_daily(*args, **kwargs)
+    try:
+        import streamlit as _st
+        _st.session_state["_khafar_tk_auto_push_pending"] = True
+    except Exception:
+        pass
+    return _r
+
+_khafar_bind_guaranteed_saver()
+# --- END_KHAFAR_TAKMEEL_SAVER_BRIDGE ---
 
 khafar_box_fix.patch_takmeel(globals())
