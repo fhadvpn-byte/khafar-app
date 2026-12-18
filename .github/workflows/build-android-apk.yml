@@ -44,11 +44,23 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # حزمة tools القديمة أُزيلت من مستودع Google — لا تُطلب
+          packages: |
+            platform-tools
+            platforms;android-34
+            build-tools;34.0.0
 
       - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
+
+      - name: Export ANDROID_HOME for Gradle
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "sdk.dir=${ANDROID_HOME:-$ANDROID_SDK_ROOT}" > android-apk/local.properties
+          echo "local.properties -> $(cat android-apk/local.properties)"
 
       - name: Ensure release keystore exists
         working-directory: android-apk
@@ -101,10 +113,20 @@ jobs:
 
       - name: Commit APK (and new keystore) to main [skip ci]
         run: |
+          mkdir -p /tmp/khafar-apk-out
+          cp downloads/Maydan-Khafar-AlAridah.apk /tmp/khafar-apk-out/
+          if [ "${KEYSTORE_NEW}" = "1" ] && [ -f android-apk/keystore/khafar-release.jks ]; then
+            cp android-apk/keystore/khafar-release.jks /tmp/khafar-apk-out/
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git reset --hard origin/main
+          mkdir -p downloads android-apk/keystore
+          cp /tmp/khafar-apk-out/Maydan-Khafar-AlAridah.apk downloads/
           git add downloads/Maydan-Khafar-AlAridah.apk
-          if [ "${KEYSTORE_NEW}" = "1" ]; then
+          if [ -f /tmp/khafar-apk-out/khafar-release.jks ]; then
+            cp /tmp/khafar-apk-out/khafar-release.jks android-apk/keystore/
             git add android-apk/keystore/khafar-release.jks
           fi
           if git diff --cached --quiet; then
