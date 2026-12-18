@@ -304,9 +304,6 @@ def serialize_attachments(items: list) -> str:
 def resolve_record_attachments(rec: dict | None) -> list:
     """استخراج المرفقات من أي مصدر متاح في السجل (موحّد للنماذج التي تدعم المرفقات)."""
     rec = rec or {}
-    # إقرار الصلح والتنازل: بدون مرفقات مصورة نهائياً
-    if str(rec.get("form_id") or "") == "decl_settlement":
-        return []
     items = parse_attachments(rec.get("attachment_b64"))
     if items:
         return items
@@ -8234,15 +8231,9 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         )
 
     form_id_now = str(rec.get("form_id") or "")
-    # إقرار صلح وتنازل: بلا مرفقات مصورة في المعاينة/PDF
-    if form_id_now == "decl_settlement":
-        show_atts = False
-        att_items = []
-        attachment_block, image_count = "", 0
-    else:
-        show_atts = bool(rec.get("show_attachments_in_print", True))
-        att_items = resolve_record_attachments(rec)
-        attachment_block, image_count = build_attachment_section_html(att_items, show=show_atts)
+    show_atts = bool(rec.get("show_attachments_in_print", True))
+    att_items = resolve_record_attachments(rec)
+    attachment_block, image_count = build_attachment_section_html(att_items, show=show_atts)
 
     if is_letter:
         legal_box_title = "صيغة الخطاب الرسمي الموجه لحجز مرور محافظة أبو عريش:"
@@ -12658,16 +12649,13 @@ def consume_pending_archive_recall() -> None:
         for ak in (f"{fid}_person_age", "med_person_age", "person_age", "age"):
             st.session_state[f"{prefix}{ak}"] = age_val
 
-    # مرفقات الوثيقة (إن وُجدت) بدون التواقيع القديمة — مستثناة من إقرار الصلح والتنازل
-    if fid == "decl_settlement":
-        _clear_settlement_attachment_state()
-    else:
-        att_raw = rec.get("attachment_b64") or fields_map.get("attachment_b64") or ""
-        if att_raw:
-            st.session_state.attachment_b64 = att_raw
-            st.session_state.attachments = parse_attachments(att_raw)
-        if "show_attachments_in_print" in rec:
-            st.session_state.show_attachments_in_print = bool(rec.get("show_attachments_in_print"))
+    # مرفقات الوثيقة (إن وُجدت) بدون التواقيع القديمة
+    att_raw = rec.get("attachment_b64") or fields_map.get("attachment_b64") or ""
+    if att_raw:
+        st.session_state.attachment_b64 = att_raw
+        st.session_state.attachments = parse_attachments(att_raw)
+    if "show_attachments_in_print" in rec:
+        st.session_state.show_attachments_in_print = bool(rec.get("show_attachments_in_print"))
 
     recv_name = str(rec.get("receiver_name") or fields_map.get("receiver_name") or "").strip()
     recv_role = str(rec.get("receiver_role") or fields_map.get("receiver_role") or "").strip()
@@ -13998,108 +13986,104 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     }
                     open_form_from_catalog("decl_flee_waiver")
 
-            # إقرار صلح وتنازل: بدون رفع/معاينة/طباعة مرفقات مصورة
-            if fid == "decl_settlement":
-                _clear_settlement_attachment_state()
-            else:
-                att_label = (
-                    "📸 إرفاق صورة إشعار المخالفة (مطلوب لحوكمة الإلغاء بالهيئة المرورية)"
-                    if form_def["require_image"]
-                    else "📎 إرفاق صورة الهوية / التقرير الأولي أو مرفق داعم (اختياري)"
-                )
-                _att_mu_key = f"att_mu_{st.session_state.doc_no}"
-                uploaded_files = khafar_file_uploader(
-                    att_label,
-                    key=_att_mu_key,
-                    accept_multiple_files=True,
-                    allow_pdf=True,
-                    preserve_alpha=False,
-                    disabled=effective_locked,
-                    help=UPLOAD_HELP_CAPTION,
-                )
-                # ادمج المرفقات مرة واحدة فقط لكل بصمة مكوّن — يمنع إعادة الضغط وثقل الصفحة في كل rerun
-                _mu_token = str(st.session_state.get(f"_khafar_mu_token_{_att_mu_key}") or "")
-                _merged_key = f"_khafar_att_merged_token_{st.session_state.doc_no}"
-                if (
-                    uploaded_files
-                    and not effective_locked
-                    and _mu_token
-                    and st.session_state.get(_merged_key) != _mu_token
-                ):
-                    existing = list(st.session_state.get("attachments") or [])
-                    if not existing and st.session_state.get("attachment_b64"):
-                        existing = parse_attachments(st.session_state.attachment_b64)
-                    known = {attachment_fingerprint(a) for a in existing}
-                    added = 0
-                    for uf in uploaded_files:
-                        item, err = process_uploaded_attachment_with_status(uf, purpose="attachment")
-                        if not item:
-                            st.warning(err or "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF.")
-                            continue
-                        fp = attachment_fingerprint(item)
-                        if fp in known:
-                            continue
-                        existing.append(item)
-                        known.add(fp)
-                        added += 1
-                    st.session_state[_merged_key] = _mu_token
-                    if added:
-                        st.session_state.attachments = existing
-                        sync_attachments_to_session()
-                        st.success("✅ تم إرفاق المرفق بنجاح وجاهز للظهور في التقرير المطبوع")
-                        st.toast(f"تم حفظ {added} مرفق في الجلسة", icon="📎")
+            att_label = (
+                "📸 إرفاق صورة إشعار المخالفة (مطلوب لحوكمة الإلغاء بالهيئة المرورية)"
+                if form_def["require_image"]
+                else "📎 إرفاق صورة الهوية / التقرير الأولي أو مرفق داعم (اختياري)"
+            )
+            _att_mu_key = f"att_mu_{st.session_state.doc_no}"
+            uploaded_files = khafar_file_uploader(
+                att_label,
+                key=_att_mu_key,
+                accept_multiple_files=True,
+                allow_pdf=True,
+                preserve_alpha=False,
+                disabled=effective_locked,
+                help=UPLOAD_HELP_CAPTION,
+            )
+            # ادمج المرفقات مرة واحدة فقط لكل بصمة مكوّن — يمنع إعادة الضغط وثقل الصفحة في كل rerun
+            _mu_token = str(st.session_state.get(f"_khafar_mu_token_{_att_mu_key}") or "")
+            _merged_key = f"_khafar_att_merged_token_{st.session_state.doc_no}"
+            if (
+                uploaded_files
+                and not effective_locked
+                and _mu_token
+                and st.session_state.get(_merged_key) != _mu_token
+            ):
+                existing = list(st.session_state.get("attachments") or [])
+                if not existing and st.session_state.get("attachment_b64"):
+                    existing = parse_attachments(st.session_state.attachment_b64)
+                known = {attachment_fingerprint(a) for a in existing}
+                added = 0
+                for uf in uploaded_files:
+                    item, err = process_uploaded_attachment_with_status(uf, purpose="attachment")
+                    if not item:
+                        st.warning(err or "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF.")
+                        continue
+                    fp = attachment_fingerprint(item)
+                    if fp in known:
+                        continue
+                    existing.append(item)
+                    known.add(fp)
+                    added += 1
+                st.session_state[_merged_key] = _mu_token
+                if added:
+                    st.session_state.attachments = existing
+                    sync_attachments_to_session()
+                    st.success("✅ تم إرفاق المرفق بنجاح وجاهز للظهور في التقرير المطبوع")
+                    st.toast(f"تم حفظ {added} مرفق في الجلسة", icon="📎")
 
-                st.checkbox(
-                    "إظهار المرفق المصور في التقرير المطبوع",
-                    key="show_attachments_in_print",
-                    disabled=effective_locked,
-                    help="عند التفعيل تُدرج الصور المرفوعة داخل ورقة A4 ونسخة الطباعة/PDF.",
-                )
+            st.checkbox(
+                "إظهار المرفق المصور في التقرير المطبوع",
+                key="show_attachments_in_print",
+                disabled=effective_locked,
+                help="عند التفعيل تُدرج الصور المرفوعة داخل ورقة A4 ونسخة الطباعة/PDF.",
+            )
 
-                persisted_atts = list(st.session_state.get("attachments") or [])
-                if not persisted_atts and st.session_state.get("attachment_b64"):
-                    persisted_atts = parse_attachments(st.session_state.attachment_b64)
-                    st.session_state.attachments = persisted_atts
+            persisted_atts = list(st.session_state.get("attachments") or [])
+            if not persisted_atts and st.session_state.get("attachment_b64"):
+                persisted_atts = parse_attachments(st.session_state.attachment_b64)
+                st.session_state.attachments = persisted_atts
 
-                if persisted_atts:
-                    st.markdown("##### 🖼️ معاينة المرفقات المحفوظة في الجلسة")
-                    for idx, att in enumerate(persisted_atts):
-                        kind = (att.get("kind") or "image").lower()
-                        mime = att.get("mime") or ("application/pdf" if kind == "pdf" else "image/png")
-                        try:
-                            raw_bytes = base64.b64decode(att.get("b64") or "")
-                        except Exception:
-                            raw_bytes = b""
-                        c_prev, c_dl, c_del = st.columns([3, 1, 1])
-                        with c_prev:
-                            if kind == "pdf":
-                                st.info(f"📄 مستند PDF: **{att.get('name', 'مرفق.pdf')}**")
-                            elif raw_bytes:
-                                st.image(raw_bytes, caption=att.get("name") or f"مرفق {idx + 1}", use_container_width=True)
-                            else:
-                                st.warning(f"تعذّر عرض المرفق: {att.get('name') or idx + 1}")
-                        with c_dl:
-                            st.download_button(
-                                "⬇️ تحميل المرفق",
-                                data=raw_bytes,
-                                file_name=att.get("name") or f"attachment_{idx + 1}",
-                                mime=mime,
-                                key=f"dl_att_{st.session_state.doc_no}_{idx}_{attachment_fingerprint(att)[:8]}",
-                                use_container_width=True,
-                            )
-                        with c_del:
-                            if st.button(
-                                "🗑️ حذف المرفق",
-                                key=f"del_att_{st.session_state.doc_no}_{idx}_{attachment_fingerprint(att)[:8]}",
-                                disabled=effective_locked,
-                                use_container_width=True,
-                            ):
-                                new_list = [a for i, a in enumerate(st.session_state.attachments) if i != idx]
-                                st.session_state.attachments = new_list
-                                sync_attachments_to_session()
-                                st.rerun()
-                elif form_def["require_image"]:
-                    st.caption("⚠️ هذا النموذج يتطلب إرفاق صورة قبل اعتماد الوثيقة.")
+            if persisted_atts:
+                st.markdown("##### 🖼️ معاينة المرفقات المحفوظة في الجلسة")
+                for idx, att in enumerate(persisted_atts):
+                    kind = (att.get("kind") or "image").lower()
+                    mime = att.get("mime") or ("application/pdf" if kind == "pdf" else "image/png")
+                    try:
+                        raw_bytes = base64.b64decode(att.get("b64") or "")
+                    except Exception:
+                        raw_bytes = b""
+                    c_prev, c_dl, c_del = st.columns([3, 1, 1])
+                    with c_prev:
+                        if kind == "pdf":
+                            st.info(f"📄 مستند PDF: **{att.get('name', 'مرفق.pdf')}**")
+                        elif raw_bytes:
+                            st.image(raw_bytes, caption=att.get("name") or f"مرفق {idx + 1}", use_container_width=True)
+                        else:
+                            st.warning(f"تعذّر عرض المرفق: {att.get('name') or idx + 1}")
+                    with c_dl:
+                        st.download_button(
+                            "⬇️ تحميل المرفق",
+                            data=raw_bytes,
+                            file_name=att.get("name") or f"attachment_{idx + 1}",
+                            mime=mime,
+                            key=f"dl_att_{st.session_state.doc_no}_{idx}_{attachment_fingerprint(att)[:8]}",
+                            use_container_width=True,
+                        )
+                    with c_del:
+                        if st.button(
+                            "🗑️ حذف المرفق",
+                            key=f"del_att_{st.session_state.doc_no}_{idx}_{attachment_fingerprint(att)[:8]}",
+                            disabled=effective_locked,
+                            use_container_width=True,
+                        ):
+                            new_list = [a for i, a in enumerate(st.session_state.attachments) if i != idx]
+                            st.session_state.attachments = new_list
+                            sync_attachments_to_session()
+                            st.rerun()
+            elif form_def["require_image"]:
+                st.caption("⚠️ هذا النموذج يتطلب إرفاق صورة قبل اعتماد الوثيقة.")
 
             # إعادة تأمين textarea من الجلسة مباشرة قبل بناء النص القانوني والمعاينة
             for fld in form_def.get("fields") or []:
@@ -14261,13 +14245,9 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     else:
                         btn_lbl = "🧬 اعتماد التوثيق وقفل الحقول النصية"
                     if st.button(btn_lbl, type="primary", use_container_width=True):
-                        if fid == "decl_settlement":
-                            _clear_settlement_attachment_state()
-                        else:
-                            sync_attachments_to_session()
+                        sync_attachments_to_session()
                         if (
-                            fid != "decl_settlement"
-                            and form_def.get("require_image")
+                            form_def.get("require_image")
                             and not (st.session_state.get("attachments") or [])
                         ):
                             st.error("هذا النموذج يتطلب إرفاق صورة قبل اعتماد التوثيق.")
@@ -14578,16 +14558,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 verify_hash = "KHF-" + hashlib.sha256(raw_seal.encode("utf-8")).hexdigest()[:16].upper()
                 officer_full_final = (st.session_state.officer_full_override or "").strip() or unit_display
 
-                if fid == "decl_settlement":
-                    _clear_settlement_attachment_state()
-                    _atts_now: list = []
-                else:
+                sync_attachments_to_session()
+                _atts_now = list(st.session_state.get("attachments") or [])
+                if not _atts_now and st.session_state.get("attachment_b64"):
+                    _atts_now = parse_attachments(st.session_state.attachment_b64)
+                    st.session_state.attachments = _atts_now
                     sync_attachments_to_session()
-                    _atts_now = list(st.session_state.get("attachments") or [])
-                    if not _atts_now and st.session_state.get("attachment_b64"):
-                        _atts_now = parse_attachments(st.session_state.attachment_b64)
-                        st.session_state.attachments = _atts_now
-                        sync_attachments_to_session()
                 _consume_live_sig_bridge()
 
                 # التقاط التواقيع عبر sig_pad ثنائي الاتجاه قبل بناء A4 والحفظ
@@ -14685,15 +14661,9 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     "citizen_auth_mode": st.session_state.citizen_auth_mode,
                     "officer_stamp_b64": officer_b64,
                     "saved_officer_sig_b64": saved_officer_sig,
-                    "attachment_b64": (
-                        "" if fid == "decl_settlement"
-                        else (st.session_state.attachment_b64 or serialize_attachments(_atts_now))
-                    ),
-                    "attachments": [] if fid == "decl_settlement" else list(_atts_now),
-                    "show_attachments_in_print": (
-                        False if fid == "decl_settlement"
-                        else bool(st.session_state.get("show_attachments_in_print", True))
-                    ),
+                    "attachment_b64": st.session_state.attachment_b64 or serialize_attachments(_atts_now),
+                    "attachments": list(_atts_now),
+                    "show_attachments_in_print": bool(st.session_state.get("show_attachments_in_print", True)),
                     "officer_full": officer_full_final,
                     "duty_full": (mgr_cfg.get("display_name") if mgr_active else duty_display),
                     "dept_name": shift["dept_name"],
@@ -14877,23 +14847,13 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
         saved_html = str(full.get("archived_html") or "").strip()
         _arch_fid = str(full.get("form_id") or "")
         _arch_cat = str(full.get("category") or "")
-        _is_settlement_arch = _arch_fid == "decl_settlement"
         _is_takmeel_arch = _arch_cat == "تكميل" or _arch_fid.startswith("tak_")
         _is_sair_arch = (
             _arch_cat == "السير"
             or _arch_fid.startswith("sair_")
             or _arch_fid == SAIR_FORM_ID
         )
-        if _is_settlement_arch:
-            full = {
-                **full,
-                "attachment_b64": "",
-                "attachments": [],
-                "show_attachments_in_print": False,
-            }
-            arch_html = build_official_a4_html(full, f_def, logo_b64_global, interactive_sig=False)
-            arch_html = embed_signatures_in_html(arch_html, arch_sigs_only)
-        elif (_is_takmeel_arch or _is_sair_arch) and saved_html:
+        if (_is_takmeel_arch or _is_sair_arch) and saved_html:
             arch_html = embed_signatures_in_html(saved_html, arch_sigs_only) if 'slot_' in saved_html else saved_html
             if _is_sair_arch and '<table class="hdr-tbl">' in arch_html and "kh-legacy-hdr-patch" not in arch_html:
                 _sair_hdr_patch = (
