@@ -1,0 +1,63 @@
+plugins {
+    id "com.android.application"
+}
+
+// توقيع ثابت عبر keystore/khafar-release.jks
+
+def keystoreFile = file("${rootDir}/keystore/khafar-release.jks")
+def storePass = (findProperty("KHAFAR_STORE_PASSWORD") ?: "khafarMaydan2026").toString()
+def keyAliasName = (findProperty("KHAFAR_KEY_ALIAS") ?: "khafar").toString()
+def keyPass = (findProperty("KHAFAR_KEY_PASSWORD") ?: "khafarMaydan2026").toString()
+
+android {
+    namespace "sa.gov.traffic.alaridah.khafar"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "sa.gov.traffic.alaridah.khafar"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    signingConfigs {
+        release {
+            if (keystoreFile.exists()) {
+                storeFile keystoreFile
+                storePassword storePass
+                keyAlias keyAliasName
+                keyPassword keyPass
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (keystoreFile.exists()) {
+                signingConfig signingConfigs.release
+            }
+        }
+        debug {
+            if (keystoreFile.exists()) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    packaging {
+        resources {
+            excludes += ["/META-INF/{AL2.0,LGPL2.1}"]
+        }
+    }
+}
+
+dependencies {
+    // بدون مكتبات خارجية — Android SDK الأصيل فقط
+}
