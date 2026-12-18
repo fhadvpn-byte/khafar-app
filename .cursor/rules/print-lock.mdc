@@ -1,0 +1,18 @@
+---
+description: Hard lock protecting golden PDF engine and A4 print/Klisha templates
+globs:
+alwaysApply: true
+---
+
+# GOLDEN PDF & A4 PRINT LOCK (STRICTLY ENFORCED)
+
+The following files and functions are FROZEN GOLDEN PRINT TEMPLATES:
+1. `khafar_pdf.py` (entire file - 1/1 A4 PDF engine & margins)
+2. `khafar_preview_studio.py` (entire file)
+3. `_build_a4_shell` and `<table class="hdr-tbl">` Klisha rules in `sair_field_forms.py`
+4. `build_official_a4_html` and `#a4Sheet` print CSS in `app.py`
+5. `build_daily52_a4` in `sair_daily52.py` and `build_*_a4` in `takmeel.py`
+
+ABSOLUTE RULE:
+- NEVER edit, reformat, refactor, or wrap any of the above files or A4 print/Klisha HTML/CSS blocks.
+- Only modify them if the user explicitly writes the exact unlock phrase: `فك قفل الطباعة`.
