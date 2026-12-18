@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+
+
 import base64
 import datetime
 import hashlib
@@ -7,6 +9,7 @@ import html
 import inspect
 import io
 import json
+import re
 import sqlite3
 import sys
 import urllib.parse
@@ -913,32 +916,67 @@ def _build_a4_shell(
     text-size-adjust: 100% !important;
   }
   html, body {
-    margin: 0;
-    padding: 0;
-    background: #DDE5DF;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #FFFFFF !important;
     font-family: 'Tajawal', 'Cairo', 'Arial', sans-serif;
     color: #111827;
     direction: rtl;
   }
-  .kh-studio {
-    background: #DDE5DF;
-    border: 1px solid #C5D1C8;
-    border-radius: 14px;
-    padding: 18px;
-    box-sizing: border-box;
-  }
-  __KH_PREVIEW_STUDIO_CSS__
   table td, table th, .a4-outer-sheet td, .a4-outer-sheet th {
     white-space: normal !important;
     word-break: normal !important;
     overflow-wrap: break-word !important;
     overflow: visible !important;
   }
-  .hdr-left, .hdr-left * {
-    overflow: visible !important;
-    white-space: normal !important;
-    padding-left: 2px !important;
+  .a4-outer-sheet .hdr-tbl,
+  .hdr-tbl {
+    width: 100% !important;
+    max-width: 100% !important;
+    table-layout: fixed !important;
+    border-collapse: collapse !important;
+    border-bottom: 2.5px solid #064E3B;
+    margin-bottom: 10px;
+    padding-bottom: 6px;
   }
+  .a4-outer-sheet .hdr-tbl td.hdr-right,
+  .hdr-right {
+    width: 30% !important;
+    text-align: center !important;
+    font-size: 12.8px !important;
+    line-height: 1.5 !important;
+    font-weight: 800 !important;
+    color: #064E3B !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+  }
+  .a4-outer-sheet .hdr-tbl td.hdr-right div,
+  .hdr-right div {
+    text-align: center !important;
+    white-space: nowrap !important;
+    word-break: keep-all !important;
+    overflow-wrap: normal !important;
+    margin: 0 auto !important;
+  }
+  .a4-outer-sheet .hdr-tbl td.hdr-center,
+  .hdr-center {
+    width: 41% !important;
+    text-align: center !important;
+    padding: 2px 6px !important;
+  }
+  .a4-outer-sheet .hdr-tbl td.hdr-left,
+  .hdr-left {
+    width: 29% !important;
+    text-align: right !important;
+    font-size: 12.2px !important;
+    line-height: 1.55 !important;
+    font-weight: 700 !important;
+    padding: 2px 10px 2px 4px !important;
+    overflow: hidden !important;
+  }
+  .a4-outer-sheet .hdr-tbl td.hdr-left,
+  .a4-outer-sheet .hdr-tbl td.hdr-left div,
+  .a4-outer-sheet .hdr-tbl td.hdr-left span,
   .hdr-left .hdr-ref-line,
   .hdr-left .hdr-ref-line span,
   .a4-outer-sheet .hdr-ref-line,
@@ -946,7 +984,6 @@ def _build_a4_shell(
     white-space: nowrap !important;
     word-break: keep-all !important;
     overflow-wrap: normal !important;
-    overflow: visible !important;
   }
   .a4-outer-sheet {
     width: 794px;
@@ -1034,52 +1071,26 @@ def _build_a4_shell(
     page-break-inside: avoid !important;
     break-inside: avoid !important;
   }
-  .hdr-tbl {
-    width: 100%;
-    border-collapse: collapse;
-    border-bottom: 2.5px solid #064E3B;
-    margin-bottom: 10px;
-    padding-bottom: 6px;
-  }
   .hdr-tbl td {
     vertical-align: middle;
     padding: 2px 4px;
     border: none;
     background: transparent !important;
   }
-  .hdr-right {
-    width: 37%;
-    text-align: right;
-    font-size: 13.2px;
-    line-height: 1.52;
-    font-weight: 800;
-    color: #064E3B !important;
-  }
-  .hdr-center {
-    width: 28%;
-    text-align: center;
-  }
-  .hdr-left {
-    width: 35%;
-    text-align: right;
-    font-size: 12.6px;
-    line-height: 1.58;
-    font-weight: 700;
-    color: #111827 !important;
-    padding-right: 16px !important;
-  }
   .doc-badge {
     display: inline-block;
+    max-width: 100%;
     background: #064E3B !important;
     color: #FFFFFF !important;
     -webkit-text-fill-color: #FFFFFF !important;
     border: 1.5px solid #D4AF37;
     border-radius: 7px;
-    padding: 4px 14px;
-    font-size: 14.5px;
+    padding: 4px 10px;
+    font-size: 13.4px;
+    line-height: 1.35;
     font-weight: 800;
     margin-top: 2px;
-    white-space: nowrap;
+    white-space: normal !important;
   }
   .doc-sub {
     font-size: 11.8px;
@@ -1354,8 +1365,6 @@ def _build_a4_shell(
 </style>
 </head>
 <body>
-<div class="kh-studio">
-__KH_PREVIEW_WRAP_START__
   <div id="print-area" class="a4-outer-sheet kh-sair-a4-sheet __PHOTO_FIT_CLASS__">
     <div class="a4-top-zone">
       <table class="hdr-tbl">
@@ -1393,9 +1402,6 @@ __KH_PREVIEW_WRAP_START__
       __SEAL_HTML__
     </div>
   </div>
-__KH_PREVIEW_WRAP_END__
-</div>
-__KH_PREVIEW_STUDIO_JS__
 </body>
 </html>'''
 
@@ -1416,19 +1422,8 @@ __KH_PREVIEW_STUDIO_JS__
         photo_cls_parts.append("kh-photos-fit")
     photo_cls = " ".join(photo_cls_parts)
 
-    wrap_start = (
-        _kps.studio_bar_html()
-        + '<div id="kh-preview-viewport" class="kh-preview-viewport a4-preview-viewport">'
-        + '<div id="kh-preview-sizer" class="kh-preview-sizer">'
-        + '<div id="kh-preview-paper" class="kh-preview-paper">'
-    )
-    wrap_end = "</div></div></div>"
     return (
         template
-        .replace("__KH_PREVIEW_STUDIO_CSS__", _kps.studio_css())
-        .replace("__KH_PREVIEW_WRAP_START__", wrap_start)
-        .replace("__KH_PREVIEW_WRAP_END__", wrap_end)
-        .replace("__KH_PREVIEW_STUDIO_JS__", _kps.studio_js())
         .replace("__SHEET_CLASSES__", html.escape(_SHEET_CLASSES))
         .replace("__DOC_TITLE__", html.escape(doc_title))
         .replace("__DOC_SUBTITLE__", html.escape(doc_subtitle))
@@ -1607,16 +1602,34 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
             "duty_stamp_b64": formatted_stamp,
             "receiver_name": officer_full,
             "receiver_role": "رجل المرور راصد الحالة",
-            "device_hash": "SAIR-UNIT",
+            "device_hash": (
+                str(st.session_state.get("device_hash") or "").strip()
+                or str(getattr(sys.modules.get("__main__"), "DEVICE_HASH", "") or "").strip()
+                or "SAIR-UNIT"
+            ),
             "signatures_json": json.dumps(sigs_obj, ensure_ascii=False),
             "archived_html": a4_html,
         }
 
+        if hasattr(kcv, "revive_deleted_record"):
+            try:
+                kcv.revive_deleted_record(con, doc_no=doc_no, verify_hash=verify_hash)
+            except Exception:
+                pass
+
         write_cols = [c for c in table_cols if c != "id" and c in row_values]
-        existing = con.execute("SELECT id, created_at FROM records WHERE doc_no = ? LIMIT 1", (doc_no,)).fetchone()
-        if existing and str(existing[1] or "").strip():
-            now_str = str(existing[1]).strip()
-            row_values["created_at"] = now_str
+        form_id_key = str(row_values.get("form_id") or "").strip()
+        existing = None
+        if form_id_key:
+            existing = con.execute(
+                "SELECT id, created_at FROM records WHERE doc_no = ? AND COALESCE(form_id,'') = ? LIMIT 1",
+                (doc_no, form_id_key),
+            ).fetchone()
+        if existing is None:
+            existing = con.execute(
+                "SELECT id, created_at FROM records WHERE doc_no = ? AND COALESCE(form_id,'') = '' LIMIT 1",
+                (doc_no,),
+            ).fetchone()
         if existing:
             upd_cols = [c for c in write_cols if c != "doc_no"]
             set_clause = ", ".join(f'"{c}" = ?' for c in upd_cols)
@@ -1650,7 +1663,23 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
     _save_sair_log(form_type, form_title, doc_no, hijri_dt, wa_text, fields_payload)
 
     try:
+        _main_mod = sys.modules.get("__main__")
+        if _main_mod is not None and hasattr(_main_mod, "search_records_db"):
+            _main_mod.search_records_db.clear()
         st.cache_data.clear()
+    except Exception:
+        pass
+    try:
+        import khafar_stats as _ks
+        _ks.log_document_certified({
+            "doc_no": doc_no,
+            "form_id": f"sair_{form_type}",
+            "form_title": form_title,
+            "category": "السير",
+            "officer_full": officer_full,
+            "dept_name": "قسم مرور محافظة العارضة — وحدة السير",
+            "verify_hash": verify_hash,
+        })
     except Exception:
         pass
 
@@ -1916,8 +1945,103 @@ def _render_instant_top_print_button(a4_html: str) -> None:
     components.html(build_sair_print_component_html(a4_html), height=132, scrolling=False)
 
 
+def _extract_print_area_html(html_doc: str) -> str:
+    """يستخرج كتلة #print-area كاملة مع احترام التداخل."""
+    raw = str(html_doc or "")
+    m = re.search(r'<div\b[^>]*\bid=["\']print-area["\'][^>]*>', raw, flags=re.I)
+    if not m:
+        body = re.search(r"<body\b[^>]*>(.*?)</body\s*>", raw, flags=re.I | re.S)
+        return (body.group(1) if body else raw).strip()
+    start = m.start()
+    i = m.end()
+    depth = 1
+    while i < len(raw) and depth > 0:
+        nxt_open = re.search(r"<div\b", raw[i:], flags=re.I)
+        nxt_close = re.search(r"</div\s*>", raw[i:], flags=re.I)
+        if not nxt_close:
+            break
+        open_at = nxt_open.start() if nxt_open else None
+        close_at = nxt_close.start()
+        if open_at is not None and open_at < close_at:
+            depth += 1
+            i += open_at + len(nxt_open.group(0))
+        else:
+            depth -= 1
+            i += close_at + len(nxt_close.group(0))
+            if depth == 0:
+                return raw[start:i]
+    return raw[start:]
+
+
+def _wrap_sair_preview_shell(html_doc: str) -> str:
+    """يلفّ ورقة A4 النظيفة بصندوق المعاينة الأخضر للشاشة فقط — لا يدخل PDF/الأرشيف."""
+    raw = str(html_doc or "")
+    if not raw.strip():
+        return raw
+    sheet_html = _extract_print_area_html(raw)
+    preview_body = (
+        '<div class="kh-studio" style="background:#DDE5DF;border:1px solid #C5D1C8;'
+        'border-radius:14px;padding:18px;box-sizing:border-box;">'
+        + _kps.studio_bar_html()
+        + _kps.wrap_preview_html(sheet_html, include_bar=False)
+        + "</div>"
+        + _kps.studio_js()
+    )
+    if re.search(r"<body\b", raw, flags=re.I):
+        out = re.sub(
+            r"(<body\b[^>]*>)(.*?)(</body\s*>)",
+            lambda m: m.group(1) + preview_body + m.group(3),
+            raw,
+            count=1,
+            flags=re.I | re.S,
+        )
+        if "</head>" in out.lower():
+            out = re.sub(
+                r"</head\s*>",
+                "<style id=\"kh-sair-preview-studio\">" + _kps.studio_css() + "</style></head>",
+                out,
+                count=1,
+                flags=re.I,
+            )
+        return out
+    return (
+        "<!DOCTYPE html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\" />"
+        f"<style id=\"kh-sair-preview-studio\">{_kps.studio_css()}</style></head>"
+        f"<body>{preview_body}</body></html>"
+    )
+
+
 def _render_via_existing_print_portal(html_doc: str) -> None:
-    components.html(html_doc, height=920, scrolling=True)
+    components.html(_wrap_sair_preview_shell(html_doc), height=920, scrolling=True)
+
+
+def _sair_doc_has_real_data(doc_pack: dict, a4_html: str = "") -> bool:
+    """يمنع حفظ المسودات الفارغة قبل إدخال بيانات الحالة."""
+    pack = doc_pack if isinstance(doc_pack, dict) else {}
+    if str(a4_html or "").strip() and ("kh-fp-img" in a4_html or "field_photos" in a4_html):
+        return True
+    keys = (
+        "location",
+        "party_name",
+        "party_id",
+        "plate_no",
+        "wa_text",
+        "notes",
+        "details",
+        "desc",
+        "description",
+        "vehicle_desc",
+        "speed",
+        "owner_name",
+    )
+    for key in keys:
+        val = str(pack.get(key) or "").strip()
+        if not val:
+            continue
+        if key == "location" and val in ("محافظة العارضة", "العارضة"):
+            continue
+        return True
+    return False
 
 
 def _maybe_autosave_sair_doc(
@@ -1929,6 +2053,8 @@ def _maybe_autosave_sair_doc(
 ) -> None:
     ref_no = str(doc_pack.get("ref_no") or "").strip()
     if not ref_no or ref_no == "SAIR" or not str(a4_html or "").strip():
+        return
+    if not _sair_doc_has_real_data(doc_pack, a4_html):
         return
     fp = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
     fp_key = f"_sff_saved_fp_{form_id}"
@@ -1964,9 +2090,21 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
     if pending_save or str(a4_html or "").strip():
         _maybe_autosave_sair_doc(doc_pack, a4_html, sig_blocks, seal_info, form_id)
 
-    if st.button(" بدء محضر / رقم جديد", use_container_width=True, key=f"_sff_newdoc_{form_id}"):
-        _reset_sair_draft(form_id, prefix)
-        st.rerun()
+    _act_c1, _act_c2 = st.columns(2)
+    with _act_c1:
+        if st.button("💾 حفظ / تحديث في الأرشيف الرسمي", use_container_width=True, type="primary", key=f"_sff_forcesave_{form_id}"):
+            st.session_state.pop(f"_sff_saved_fp_{form_id}", None)
+            try:
+                _ok_s, _saved_no, _note = _archive_sair_to_official_vault(doc_pack, a4_html, sig_blocks, seal_info)
+                if _ok_s:
+                    st.session_state[f"_sff_saved_fp_{form_id}"] = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
+                    st.success(f"✅ تم الحفظ في الأرشيف الرسمي برقم ({_saved_no}).")
+            except Exception as _exc_s:
+                st.error(f"تعذر الحفظ في الأرشيف: {_exc_s}")
+    with _act_c2:
+        if st.button("🆕 بدء محضر / رقم جديد", use_container_width=True, key=f"_sff_newdoc_{form_id}"):
+            _reset_sair_draft(form_id, prefix)
+            st.rerun()
 
     show_prev = st.toggle(
         " عرض معاينة الوثيقة الرسمية (A4)",
@@ -2999,7 +3137,3 @@ def wrap_sair_entry(orig_fn):
 
     _wrapped._sair_suite_wrapped = True
     return _wrapped
-
-
-
-

@@ -526,6 +526,31 @@ def absorb_deleted_items(conn: sqlite3.Connection, items: Any) -> None:
         note_deleted_record(conn, doc_no=doc, record_id=rid, verify_hash=vh)
 
 
+
+
+def revive_deleted_record(
+    conn: sqlite3.Connection,
+    *,
+    doc_no: str = "",
+    verify_hash: str = "",
+) -> int:
+    """يرفع شاهد الحذف السابق عند إعادة حفظ أو اعتماد سجل بنفس الرقم المرجعي عن قصد."""
+    _ensure_deleted_ids(conn)
+    doc = str(doc_no or "").strip()
+    vh = str(verify_hash or "").strip()
+    removed = 0
+    if doc:
+        cur = conn.execute("DELETE FROM deleted_ids WHERE doc_no = ?", (doc,))
+        removed += int(cur.rowcount or 0)
+    if vh:
+        cur2 = conn.execute(
+            "DELETE FROM deleted_ids WHERE verify_hash = ? OR doc_no = ?",
+            (vh, f"vh:{vh}"),
+        )
+        removed += int(cur2.rowcount or 0)
+    return removed
+
+
 def tombstone_doc_set(db_path: str | None = None) -> set[str]:
     path = str(db_path or get_unified_db_path())
     conn = db_connect(path)
@@ -1842,7 +1867,20 @@ def _upsert_records_smart(conn: sqlite3.Connection, rows: list[dict]) -> int:
         vh = str(data.get("verify_hash") or "").strip()
         existing = None
         existing_cur = None
-        if doc:
+        fid_merge = str(data.get("form_id") or "").strip()
+        if doc and fid_merge:
+            existing_cur = conn.execute(
+                "SELECT * FROM records WHERE doc_no=? AND COALESCE(form_id,'')=? ORDER BY id DESC LIMIT 1",
+                (doc, fid_merge),
+            )
+            existing = existing_cur.fetchone()
+            if existing is None:
+                existing_cur = conn.execute(
+                    "SELECT * FROM records WHERE doc_no=? AND COALESCE(form_id,'')='' ORDER BY id DESC LIMIT 1",
+                    (doc,),
+                )
+                existing = existing_cur.fetchone()
+        elif doc:
             existing_cur = conn.execute(
                 "SELECT * FROM records WHERE doc_no=? ORDER BY id DESC LIMIT 1",
                 (doc,),

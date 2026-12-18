@@ -2698,7 +2698,12 @@ def _khafar_guaranteed_takmeel_saver(*s_args, **s_kwargs):
                 import sys as _sys
                 _cv = _sys.modules.get("khafar_cloud_vault")
                 if _cv is not None:
-                    for _sync_fn_name in ("sync_single_record_to_cloud", "upload_record_to_vault", "push_record_shard", "schedule_background_sync", "sync_db_to_cloud"):
+                    if hasattr(_cv, "schedule_record_cloud_push"):
+                        try:
+                            _cv.schedule_record_cloud_push(0, _dno, _now_slash, str(_db_path))
+                        except Exception:
+                            pass
+                    for _sync_fn_name in ():
                         _sfn = getattr(_cv, _sync_fn_name, None)
                         if callable(_sfn):
                             try:
@@ -2737,18 +2742,61 @@ def push_takmeel_to_main_archive(*args, **kwargs):
     _khafar_clear_archive_caches()
     return _out
 
+def _tak_period_has_saved_data(form_id: str, period_key: str, fields: dict | None) -> bool:
+    fmap = fields if isinstance(fields, dict) else {}
+    if form_id in ("tak_accidents_daily", "tak_violations_daily"):
+        return bool(fmap.get("rows"))
+    if form_id == "tak_injured_monthly":
+        if fmap.get("cases"):
+            return True
+        try:
+            meta_m = load_monthly_meta(str(period_key or ""))
+            return any(bool(v) for k, v in (meta_m or {}).items() if k not in ("month_key", "updated_at"))
+        except Exception:
+            return False
+    if form_id == "tak_daily_incidents":
+        try:
+            conn = _conn()
+            row = conn.execute("SELECT payload_json FROM daily_summary WHERE g_date=?", (str(period_key or ""),)).fetchone()
+            conn.close()
+            if not row or not row[0]:
+                return False
+            pj = json.loads(row[0])
+            return any(
+                (isinstance(v, (int, float)) and v > 0)
+                or (isinstance(v, dict) and any(isinstance(sv, (int, float)) and sv > 0 for sv in v.values()))
+                for k, v in (pj or {}).items()
+                if not str(k).startswith(("hijri_", "acc_", "viol_", "prepared_by", "phone"))
+            )
+        except Exception:
+            return False
+    return False
+
+
 _orig_kh_render_archive_to_main_button = render_archive_to_main_button
 def render_archive_to_main_button(*args, **kwargs):
     _khafar_bind_guaranteed_saver()
     try:
         import inspect as _insp
         import streamlit as _st
-        if _st.session_state.pop("_khafar_tk_auto_push_pending", False) and "push_takmeel_to_main_archive" in globals():
-            _bsig = _insp.signature(_orig_kh_render_archive_to_main_button)
+        _bsig = _insp.signature(_orig_kh_render_archive_to_main_button)
+        _bound = _bsig.bind_partial(*args, **kwargs)
+        _bound.apply_defaults()
+        _bmap = dict(_bound.arguments)
+        _fid_b = str(_bmap.get("form_id") or "")
+        _prd_b = str(_bmap.get("period_key") or "")
+        _htm_b = str(_bmap.get("html_doc") or "")
+        _fld_b = _bmap.get("fields") if isinstance(_bmap.get("fields"), dict) else {}
+        _fp_k = f"_kh_tak_autosync_fp_{_fid_b}_{_prd_b}"
+        _cur_fp = hashlib.sha256(_htm_b.encode("utf-8")).hexdigest()[:24] if _htm_b else ""
+        _explicit_pending = bool(_st.session_state.pop("_khafar_tk_auto_push_pending", False))
+        _auto_changed = bool(
+            _cur_fp
+            and _tak_period_has_saved_data(_fid_b, _prd_b, _fld_b)
+            and _st.session_state.get(_fp_k) != _cur_fp
+        )
+        if (_explicit_pending or _auto_changed) and "push_takmeel_to_main_archive" in globals():
             _psig = _insp.signature(_orig_kh_push_takmeel_to_main_archive)
-            _bound = _bsig.bind_partial(*args, **kwargs)
-            _bound.apply_defaults()
-            _bmap = dict(_bound.arguments)
             _p_kwargs = {}
             _p_pos = []
             _can_call = True
@@ -2762,11 +2810,13 @@ def render_archive_to_main_button(*args, **kwargs):
                     _can_call = False
                     break
             if _can_call:
-                push_takmeel_to_main_archive(*_p_pos, **_p_kwargs)
-                try:
-                    _st.toast("\u2705 \u062a\u0645 \u062a\u0631\u062d\u064a\u0644 \u0648\u062a\u062d\u062f\u064a\u062b \u0627\u0644\u062a\u0643\u0645\u064a\u0644 \u0641\u064a \u0627\u0644\u0623\u0631\u0634\u064a\u0641 \u0627\u0644\u0631\u0633\u0645\u064a")
-                except Exception:
-                    pass
+                if push_takmeel_to_main_archive(*_p_pos, **_p_kwargs):
+                    _st.session_state[_fp_k] = _cur_fp
+                    if _explicit_pending:
+                        try:
+                            _st.toast("\u2705 \u062a\u0645 \u062a\u0631\u062d\u064a\u0644 \u0648\u062a\u062d\u062f\u064a\u062b \u0627\u0644\u062a\u0643\u0645\u064a\u0644 \u0641\u064a \u0627\u0644\u0623\u0631\u0634\u064a\u0641 \u0627\u0644\u0631\u0633\u0645\u064a")
+                        except Exception:
+                            pass
     except Exception:
         pass
     return _orig_kh_render_archive_to_main_button(*args, **kwargs)
@@ -2800,6 +2850,27 @@ def upsert_injured_from_daily(*args, **kwargs):
     except Exception:
         pass
     return _r
+
+
+for _tk_mut_name in (
+    "add_accident", "update_accident", "delete_accident",
+    "add_violation", "update_violation", "delete_violation",
+    "add_injured_manual", "update_injured_case", "update_injured_status", "delete_injured",
+):
+    _tk_orig_mut = globals().get(_tk_mut_name)
+    if callable(_tk_orig_mut) and not getattr(_tk_orig_mut, "_kh_tk_auto_hooked", False):
+        def _make_tk_hook(_fn):
+            def _hooked(*a, **kw):
+                _res = _fn(*a, **kw)
+                try:
+                    import streamlit as _st
+                    _st.session_state["_khafar_tk_auto_push_pending"] = True
+                except Exception:
+                    pass
+                return _res
+            _hooked._kh_tk_auto_hooked = True
+            return _hooked
+        globals()[_tk_mut_name] = _make_tk_hook(_tk_orig_mut)
 
 _khafar_bind_guaranteed_saver()
 # --- END_KHAFAR_TAKMEEL_SAVER_BRIDGE ---

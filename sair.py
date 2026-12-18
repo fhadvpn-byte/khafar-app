@@ -1,6 +1,8 @@
 """قسم السير — محضر إثبات حالة (واجهة + قالب طباعة A4 مستقل)."""
 from __future__ import annotations
 
+
+
 import base64
 import hashlib
 import html
@@ -1451,7 +1453,7 @@ def _default_unit_name(shift: dict | None = None) -> str:
 def ensure_sair_session(shift: dict | None = None) -> None:
     """تهيئة لمرة واحدة فقط لكل مفتاح — لا تُعاد الكتابة فوق إدخال المستخدم في كل rerun."""
     defaults = {
-        "sair_case_no": "4800000054",
+        "sair_case_no": f"48{_now_ksa().strftime('%m%d%H%M')}",
         "sair_location": "",
         "sair_hijri": default_hijri_str(),
         "sair_time": default_time_24(),
@@ -1585,8 +1587,6 @@ def collect_sair_data() -> dict:
 
 
 def push_sair_to_archive(data: dict, html_doc: str, shift: dict | None = None) -> bool:
-    if not callable(_ARCHIVE_SAVER):
-        return False
     case_no = to_western_digits(data.get("case_no") or "").strip() or _now_ksa().strftime("%y%m%d%H%M%S")
     doc_no = f"SAIR-{case_no}"
     raw_seal = f"{doc_no}|{SAIR_FORM_ID}|{case_no}"
@@ -1637,10 +1637,25 @@ def push_sair_to_archive(data: dict, html_doc: str, shift: dict | None = None) -
         "signatures_json": json.dumps({"officer": data.get("signature") or ""}, ensure_ascii=False),
         "archived_html": str(html_doc or ""),
     }
+    if callable(_ARCHIVE_SAVER):
+        try:
+            if _ARCHIVE_SAVER(rec):
+                return True
+        except Exception:
+            pass
     try:
-        return bool(_ARCHIVE_SAVER(rec))
+        import sys as _sys
+        _main = _sys.modules.get("__main__")
+        if _main is not None and hasattr(_main, "save_record_to_db"):
+            _dh = (
+                str(st.session_state.get("device_hash") or "").strip()
+                or str(getattr(_main, "DEVICE_HASH", "") or "").strip()
+                or "SAIR-UNIT"
+            )
+            return bool(_main.save_record_to_db(rec, _dh))
     except Exception:
-        return False
+        pass
+    return False
 
 
 def clear_vehicle_fields_keep_officer(*, bump_case: bool = True) -> None:
@@ -2117,14 +2132,30 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
         key_prefix="sair_orig",
     )
     case_no = str(data.get("case_no") or "").strip()
+    _has_real_sair_data = bool(
+        str(data.get("location") or "").strip()
+        or str(data.get("plate") or "").strip()
+        or str(data.get("speed") or "").strip()
+        or str(data.get("owner_name") or "").strip()
+        or str(data.get("photo") or "").strip()
+        or (data.get("field_photos") or [])
+        or bool(st.session_state.get("sair_desc_manual_lock"))
+    )
     fp = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
-    if case_no and a4_html.strip() and st.session_state.get("_sair_print_saved_fp") != fp:
+    if case_no and a4_html.strip() and _has_real_sair_data and st.session_state.get("_sair_print_saved_fp") != fp:
         ok = push_sair_to_archive(data, a4_html, shift=shift)
         if ok:
             st.session_state["_sair_print_saved_fp"] = fp
         else:
             st.error("تعذر الحفظ في الأرشيف — تأكد من ربط الجهاز.")
-    a, b = st.columns(2)
+    a0, a, b = st.columns(3)
+    with a0:
+        if st.button("💾 حفظ / تحديث في الأرشيف الآن", key="sair_force_save_now", type="primary", use_container_width=True):
+            if push_sair_to_archive(data, a4_html, shift=shift):
+                st.session_state["_sair_print_saved_fp"] = fp
+                st.success(f"✅ تم حفظ المحضر (SAIR-{case_no}) في الأرشيف الرسمي.")
+            else:
+                st.error("تعذر الحفظ في الأرشيف.")
     with a:
         st.button(
             "🔄 حفظ وتفريغ بيانات المركبة لحالة تالية",

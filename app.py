@@ -5585,18 +5585,39 @@ def gps_header_line(coords: str) -> str:
     )
 
 
-def doc_exists_in_archive(doc_no: str, device_hash: str) -> bool:
-    """هل الرقم المرجعي محفوظ مسبقاً في أرشيف هذا الجهاز؟"""
+def doc_exists_in_archive(doc_no: str, device_hash: str = "", form_id: str = "") -> bool:
+    """هل الرقم المرجعي (ونوع النموذج إن حُدّد) محفوظ وحيّ في الأرشيف؟"""
     ref = str(doc_no or "").strip()
-    if not ref or not device_hash:
+    if not ref:
         return False
     conn = db_connect()
-    row = conn.execute(
-        "SELECT 1 FROM records WHERE device_hash=? AND doc_no=? LIMIT 1",
-        (device_hash, ref),
-    ).fetchone()
-    conn.close()
-    return bool(row)
+    try:
+        try:
+            del_idx = khafar_cloud_vault._deleted_index_from_conn(conn)
+        except Exception:
+            del_idx = {"docs": set(), "ids": set(), "vhs": set()}
+        fid = str(form_id or "").strip()
+        if fid:
+            rows = conn.execute(
+                "SELECT id, doc_no, verify_hash FROM records WHERE doc_no=? AND COALESCE(form_id,'')=?",
+                (ref, fid),
+            ).fetchall()
+        elif device_hash:
+            rows = conn.execute(
+                "SELECT id, doc_no, verify_hash FROM records WHERE device_hash=? AND doc_no=?",
+                (device_hash, ref),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, doc_no, verify_hash FROM records WHERE doc_no=?",
+                (ref,),
+            ).fetchall()
+        for r in rows:
+            if not khafar_cloud_vault._row_is_deleted({"id": r[0], "doc_no": r[1], "verify_hash": r[2]}, del_idx):
+                return True
+        return False
+    finally:
+        conn.close()
 
 
 def _archive_safe_text(value, fallback: str = "-") -> str:
@@ -5661,7 +5682,11 @@ def _prepare_archive_record(rec: dict) -> dict:
 
 def save_record_to_db(rec: dict, device_hash: str) -> bool:
     if not device_hash:
-        return False
+        device_hash = (
+            str(st.session_state.get("device_hash") or "").strip()
+            or ensure_device_identity(allow_new=True)[1]
+            or "KHAFAR-LOCAL"
+        )
     init_db()
     rec = _prepare_archive_record(rec)
     signatures = collect_signatures_map(rec)
@@ -5714,20 +5739,41 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
     rec["archived_html"] = archived_html
 
     doc_no = str(rec.get("doc_no") or "").strip()
+    fid_for_lookup = str(rec.get("form_id") or "").strip()
     conn = db_connect()
+    try:
+        if hasattr(khafar_cloud_vault, "revive_deleted_record"):
+            khafar_cloud_vault.revive_deleted_record(
+                conn,
+                doc_no=doc_no,
+                verify_hash=str(rec.get("verify_hash") or ""),
+            )
+    except Exception:
+        pass
     existing_id = None
     lookup_doc = doc_no not in ("", "يحدد لاحقا")
     if lookup_doc:
-        row = conn.execute(
-            "SELECT id FROM records WHERE doc_no=? ORDER BY id ASC LIMIT 1",
-            (doc_no,),
-        ).fetchone()
+        if fid_for_lookup:
+            row = conn.execute(
+                "SELECT id FROM records WHERE doc_no=? AND COALESCE(form_id,'')=? ORDER BY id DESC LIMIT 1",
+                (doc_no, fid_for_lookup),
+            ).fetchone()
+            if not row:
+                row = conn.execute(
+                    "SELECT id FROM records WHERE doc_no=? AND COALESCE(form_id,'')='' ORDER BY id DESC LIMIT 1",
+                    (doc_no,),
+                ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT id FROM records WHERE doc_no=? ORDER BY id DESC LIMIT 1",
+                (doc_no,),
+            ).fetchone()
         if row:
             existing_id = row[0]
     elif doc_no:
         row = conn.execute(
-            "SELECT id FROM records WHERE device_hash=? AND doc_no=? ORDER BY id DESC LIMIT 1",
-            (device_hash, doc_no),
+            "SELECT id FROM records WHERE device_hash=? AND doc_no=? AND COALESCE(form_id,'')=? ORDER BY id DESC LIMIT 1",
+            (device_hash, doc_no, fid_for_lookup),
         ).fetchone()
         if row:
             existing_id = row[0]
@@ -6407,25 +6453,42 @@ def delete_record_db(rec_id: int | str, device_hash: str = "", *, force: bool = 
         owner = str(row[4] or "")
         if not force and device_hash and owner and owner != device_hash:
             return False
-        khafar_cloud_vault.note_deleted_record(
-            conn, doc_no=doc_no, record_id=rid, verify_hash=verify_hash
-        )
-        ids = {rid}
-        if doc_no:
-            for extra in conn.execute("SELECT id FROM records WHERE doc_no=?", (doc_no,)):
-                try:
-                    ids.add(int(extra[0]))
-                except (TypeError, ValueError):
-                    continue
-        for one_id in ids:
-            if one_id:
-                conn.execute("DELETE FROM archive_media WHERE record_id=?", (one_id,))
-        if doc_no:
-            conn.execute("DELETE FROM archive_media WHERE doc_no=?", (doc_no,))
-        if doc_no:
-            cur = conn.execute("DELETE FROM records WHERE doc_no=? OR id=?", (doc_no, rid))
-        else:
+        sibling_other_forms = 0
+        if doc_no and rid:
+            sibling_other_forms = int(
+                (conn.execute(
+                    "SELECT COUNT(*) FROM records WHERE doc_no=? AND id!=?",
+                    (doc_no, rid),
+                ).fetchone() or [0])[0] or 0
+            )
+        if sibling_other_forms > 0:
+            # توجد نماذج أخرى لنفس رقم الحادث — احذف هذا النموذج فقط دون إسقاط بقية نماذج الحادث
+            khafar_cloud_vault.note_deleted_record(
+                conn, doc_no="", record_id=rid, verify_hash=verify_hash
+            )
+            if rid:
+                conn.execute("DELETE FROM archive_media WHERE record_id=?", (rid,))
             cur = conn.execute("DELETE FROM records WHERE id=?", (rid,))
+        else:
+            khafar_cloud_vault.note_deleted_record(
+                conn, doc_no=doc_no, record_id=rid, verify_hash=verify_hash
+            )
+            ids = {rid}
+            if doc_no:
+                for extra in conn.execute("SELECT id FROM records WHERE doc_no=?", (doc_no,)):
+                    try:
+                        ids.add(int(extra[0]))
+                    except (TypeError, ValueError):
+                        continue
+            for one_id in ids:
+                if one_id:
+                    conn.execute("DELETE FROM archive_media WHERE record_id=?", (one_id,))
+            if doc_no:
+                conn.execute("DELETE FROM archive_media WHERE doc_no=?", (doc_no,))
+            if doc_no:
+                cur = conn.execute("DELETE FROM records WHERE doc_no=? OR id=?", (doc_no, rid))
+            else:
+                cur = conn.execute("DELETE FROM records WHERE id=?", (rid,))
         removed = int(cur.rowcount or 0)
         if removed < 1:
             conn.rollback()
@@ -12019,9 +12082,13 @@ consume_live_gps_query(DEVICE_HASH)
 
 # ربط نماذج التكميل الأربعة بأرشيف records الموحّد (UPSERT بنفس الرقم المرجعي)
 def _takmeel_archive_bridge(rec: dict) -> bool:
-    if not DEVICE_HASH:
-        return False
-    return bool(save_record_to_db(rec, DEVICE_HASH))
+    _dh = (
+        DEVICE_HASH
+        or str(st.session_state.get("device_hash") or "").strip()
+        or ensure_device_identity(allow_new=True)[1]
+        or "KHAFAR-LOCAL"
+    )
+    return bool(save_record_to_db(rec, _dh))
 
 
 register_archive_saver(_takmeel_archive_bridge)
@@ -14366,7 +14433,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 party_name_final = _archive_safe_text(party_name_final, "غير محدد")
                 party_id_final = _archive_safe_text(party_id_final)
                 plate_final = _archive_safe_text(plate_final)
-                raw_seal = f"{st.session_state.doc_no}|{party_id_final}|{st.session_state.doc_time}"
+                raw_seal = f"{st.session_state.doc_no}|{fid}|{party_id_final}|{st.session_state.doc_time}"
                 verify_hash = "KHF-" + hashlib.sha256(raw_seal.encode("utf-8")).hexdigest()[:16].upper()
                 officer_full_final = (st.session_state.officer_full_override or "").strip() or unit_display
 
@@ -14517,31 +14584,64 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 ready_record["signatures_json"] = json.dumps(_sigs_for_html, ensure_ascii=False)
                 st.write("")
 
-                _, hash_now = ensure_device_identity()
+                _, _ens_hash = ensure_device_identity(allow_new=True)
+                hash_now = DEVICE_HASH or _ens_hash or "KHAFAR-LOCAL"
                 ref_number = str(ready_record.get("doc_no") or "").strip()
                 st.session_state["_khafar_pending_archive_rec"] = ready_record
 
-                # تحديث فوري لنفس KH عند إضافة/تعديل أي توقيع مواطن (تجاوز بوابة المسودة)
+                # حفظ وتحديث مضمون فور اعتماد الوثيقة وإصدار QR (بما فيها المحاضر والإحالات بلا توقيع مرسوم)
                 _sig_dirty = bool(st.session_state.pop("_khafar_sig_dirty", False))
-                _party_signed = any(
-                    k not in ("officer", "duty") and v
-                    for k, v in (_sigs_for_html or {}).items()
+                _manual_req = bool(st.session_state.pop("_khafar_save_requested", False))
+                _rec_fp_payload = json.dumps(
+                    [
+                        ref_number,
+                        fid,
+                        ready_record.get("legal_text") or "",
+                        ready_record.get("signatures_json") or "",
+                        ready_record.get("attachment_b64") or "",
+                        ready_record.get("officer_full") or "",
+                        ready_record.get("duty_full") or "",
+                        ready_record.get("receiver_name") or "",
+                        ready_record.get("receiver_role") or "",
+                        ready_record.get("citizen_auth_mode") or "",
+                        ready_record.get("officer_auth_mode") or "",
+                        ready_record.get("duty_auth_mode") or "",
+                    ],
+                    ensure_ascii=False,
                 )
-                if hash_now and ref_number and (_sig_dirty or _party_signed or _sigs_for_html):
+                _approved_fp = hashlib.sha256(_rec_fp_payload.encode("utf-8")).hexdigest()[:24]
+                _fp_sess_key = f"_kh_approved_saved_fp_{fid}_{ref_number}"
+                _needs_db_save = bool(
+                    ref_number
+                    and (
+                        _sig_dirty
+                        or _manual_req
+                        or st.session_state.get(_fp_sess_key) != _approved_fp
+                        or not doc_exists_in_archive(ref_number, hash_now, fid)
+                    )
+                )
+                _just_saved_ok = False
+                if _needs_db_save:
                     try:
-                        # save_record_to_db غير ملفوف — UPSERT مباشر شامل HTML + signatures_json
-                        save_record_to_db(ready_record, hash_now)
-                        if _sig_dirty:
-                            st.caption(f"✅ تم تحديث تواقيع المواطنين في الأرشيف ({ref_number}).")
+                        _just_saved_ok = bool(save_record_to_db(ready_record, hash_now))
+                        if _just_saved_ok:
+                            st.session_state[_fp_sess_key] = _approved_fp
+                            if _sig_dirty:
+                                st.caption(f"✅ تم تحديث تواقيع الوثيقة في الأرشيف ({ref_number}).")
                     except Exception as _sig_save_exc:
-                        st.warning(f"تعذّر تحديث تواقيع الأرشيف: {_sig_save_exc}")
+                        st.error(f"تعذّر حفظ الوثيقة في الأرشيف: {_sig_save_exc}")
 
-                # مسار زر الحفظ اليدوي في الأرشيف (يحدّث أيضاً عند الضغط)
-                st.session_state["_khafar_sig_update"] = bool(_sig_dirty or _party_signed)
-                if auto_save_to_archive(ready_record, hash_now):
-                    st.success(f"تم حفظ/تحديث الوثيقة في الأرشيف المحلي ({ref_number}).")
-                elif ref_number:
-                    st.caption(f"📁 السجل محفوظ في الأرشيف المحلي: {ref_number}")
+                if _just_saved_ok or (ref_number and doc_exists_in_archive(ref_number, hash_now, fid)):
+                    st.success(f"✅ الوثيقة معتمدة ومحفوظة في الأرشيف الرسمي والسحابة ({ref_number}).")
+                if st.button(
+                    "🔄 تحديث / تأكيد حفظ الوثيقة في الأرشيف الرسمي",
+                    key=f"_khafar_force_resave_{fid}_{ref_number}",
+                    use_container_width=True,
+                ):
+                    if save_record_to_db(ready_record, hash_now):
+                        st.session_state[_fp_sess_key] = _approved_fp
+                        st.toast(f"✅ تم تحديث الوثيقة ({ref_number}) في الأرشيف الرسمي!")
+                        safe_rerun()
 
                 from khafar_pdf import render_pdf_action_bar
                 render_pdf_action_bar(
@@ -14654,6 +14754,19 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
             arch_html = embed_signatures_in_html(arch_html, arch_sigs_only)
         elif (_is_takmeel_arch or _is_sair_arch) and saved_html:
             arch_html = embed_signatures_in_html(saved_html, arch_sigs_only) if 'slot_' in saved_html else saved_html
+            if _is_sair_arch and '<table class="hdr-tbl">' in arch_html and "kh-legacy-hdr-patch" not in arch_html:
+                _sair_hdr_patch = (
+                    '<style id="kh-legacy-hdr-patch">'
+                    '.a4-outer-sheet .hdr-tbl,.hdr-tbl{width:100%!important;max-width:100%!important;table-layout:fixed!important;border-collapse:collapse!important}'
+                    '.a4-outer-sheet .hdr-tbl td.hdr-right,.hdr-right{width:31%!important;text-align:center!important;font-size:12.8px!important;line-height:1.5!important;white-space:nowrap!important;overflow:hidden!important}'
+                    '.a4-outer-sheet .hdr-tbl td.hdr-right div,.hdr-right div{text-align:center!important;white-space:nowrap!important;word-break:keep-all!important;overflow-wrap:normal!important}'
+                    '.a4-outer-sheet .hdr-tbl td.hdr-center,.hdr-center{width:40%!important;text-align:center!important;padding:2px 6px!important}'
+                    '.a4-outer-sheet .hdr-tbl td.hdr-left,.hdr-left{width:29%!important;text-align:right!important;font-size:12.2px!important;padding:2px 10px 2px 4px!important;overflow:hidden!important}'
+                    '.a4-outer-sheet .hdr-tbl td.hdr-left div{white-space:nowrap!important;word-break:keep-all!important}'
+                    '.a4-outer-sheet .doc-badge,.doc-badge{font-size:13.2px!important;padding:4px 11px!important;max-width:100%!important;white-space:normal!important;line-height:1.35!important}'
+                    '</style>'
+                )
+                arch_html = arch_html.replace("</head>", _sair_hdr_patch + "</head>", 1) if "</head>" in arch_html else (_sair_hdr_patch + arch_html)
         else:
             arch_html = build_official_a4_html(full, f_def, logo_b64_global, interactive_sig=False)
             arch_html = embed_signatures_in_html(arch_html, arch_sigs_only)
