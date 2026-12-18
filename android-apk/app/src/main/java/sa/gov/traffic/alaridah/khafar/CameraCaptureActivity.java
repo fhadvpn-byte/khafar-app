@@ -3,6 +3,7 @@ package sa.gov.traffic.alaridah.khafar;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Matrix;
@@ -19,6 +20,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.util.Size;
+import android.view.OrientationEventListener;
 import android.view.Surface;
 import android.view.TextureView;
 import android.widget.Button;
@@ -32,12 +34,18 @@ import java.util.Comparator;
 
 /**
  * كاميرا خلفية مدمجة داخل التطبيق — بدون ACTION_IMAGE_CAPTURE الخارجي.
+ * الشاشة تبقى طولية ثابتة، واتجاه الصورة يُحسب من حساس الميل.
  */
 public class CameraCaptureActivity extends Activity {
     public static final String EXTRA_PHOTO_PATH = "photo_path";
 
+    private static final int MODE_AUTO = 0;
+    private static final int MODE_LOCK_LANDSCAPE = 1;
+    private static final int MODE_LOCK_PORTRAIT = 2;
+
     private TextureView textureView;
     private Button btnShutter;
+    private Button btnOrientMode;
     private CameraDevice cameraDevice;
     private CameraCaptureSession captureSession;
     private CaptureRequest.Builder previewBuilder;
@@ -45,6 +53,11 @@ public class CameraCaptureActivity extends Activity {
     private HandlerThread cameraThread;
     private Handler cameraHandler;
     private boolean capturing;
+
+    private OrientationEventListener orientationListener;
+    private int sensorRotationDeg = 0;
+    private int orientMode = MODE_AUTO;
+    private int lastUiRotationDeg = 0;
 
     private final TextureView.SurfaceTextureListener surfaceListener = new TextureView.SurfaceTextureListener() {
         @Override
@@ -95,15 +108,21 @@ public class CameraCaptureActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // قفل طولي ثابت يمنع الشاشة السوداء عند تدوير الجهاز
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         setContentView(R.layout.activity_camera);
         textureView = findViewById(R.id.cameraPreview);
         btnShutter = findViewById(R.id.btnShutter);
+        btnOrientMode = findViewById(R.id.btnOrientMode);
         Button btnCancel = findViewById(R.id.btnCancelCapture);
         btnCancel.setOnClickListener(v -> {
             setResult(RESULT_CANCELED);
             finish();
         });
         btnShutter.setOnClickListener(v -> captureStill());
+        btnOrientMode.setOnClickListener(v -> cycleOrientMode());
+        setupOrientationListener();
+        refreshOrientUi(false);
         if (Build.VERSION.SDK_INT >= 23
                 && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             Toast.makeText(this, "يلزم إذن الكاميرا", Toast.LENGTH_SHORT).show();
@@ -116,6 +135,9 @@ public class CameraCaptureActivity extends Activity {
     protected void onResume() {
         super.onResume();
         startCameraThread();
+        if (orientationListener != null && orientationListener.canDetectOrientation()) {
+            orientationListener.enable();
+        }
         if (textureView.isAvailable()) {
             openBackCamera();
         } else {
@@ -125,9 +147,126 @@ public class CameraCaptureActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (orientationListener != null) {
+            orientationListener.disable();
+        }
         closeCamera();
         stopCameraThread();
         super.onPause();
+    }
+
+    private void setupOrientationListener() {
+        orientationListener = new OrientationEventListener(this) {
+            @Override
+            public void onOrientationChanged(int orientation) {
+                if (orientation == OrientationEventListener.ORIENTATION_UNKNOWN) {
+                    return;
+                }
+                int mapped = rotationFromTilt(orientation);
+                if (mapped == sensorRotationDeg) {
+                    return;
+                }
+                sensorRotationDeg = mapped;
+                if (orientMode == MODE_AUTO) {
+                    runOnUiThread(() -> refreshOrientUi(true));
+                }
+            }
+        };
+    }
+
+    /**
+     * زاوية الميل الحقيقية من الحساس (حتى مع قفل تدوير النظام):
+     * 45..135 → +90 ، 135..225 → 180 ، 225..315 → 270 (−90) ، وإلا 0 طولي.
+     */
+    private static int rotationFromTilt(int orientation) {
+        if (orientation >= 45 && orientation <= 135) {
+            return 90;
+        }
+        if (orientation >= 225 && orientation <= 315) {
+            return 270;
+        }
+        if (orientation >= 135 && orientation <= 225) {
+            return 180;
+        }
+        return 0;
+    }
+
+    private void cycleOrientMode() {
+        if (orientMode == MODE_AUTO) {
+            orientMode = MODE_LOCK_LANDSCAPE;
+        } else if (orientMode == MODE_LOCK_LANDSCAPE) {
+            orientMode = MODE_LOCK_PORTRAIT;
+        } else {
+            orientMode = MODE_AUTO;
+        }
+        refreshOrientUi(true);
+    }
+
+    private int captureRotationDeg() {
+        if (orientMode == MODE_LOCK_PORTRAIT) {
+            return 0;
+        }
+        if (orientMode == MODE_LOCK_LANDSCAPE) {
+            if (sensorRotationDeg == 90 || sensorRotationDeg == 270) {
+                return sensorRotationDeg;
+            }
+            // مسكة العرض المعتادة عند تثبيت الوضع يدوياً والمستند على الطاولة
+            return 270;
+        }
+        return sensorRotationDeg;
+    }
+
+    private boolean isLandscapeRotation(int rotationDeg) {
+        return rotationDeg == 90 || rotationDeg == 270;
+    }
+
+    private void refreshOrientUi(boolean animate) {
+        int rotation = captureRotationDeg();
+        boolean landscape = isLandscapeRotation(rotation);
+        String label = landscape ? "↔️ التصوير بالعرض" : "↕️ التصوير بالطول";
+        if (orientMode == MODE_AUTO) {
+            label = label + "  •  تلقائي";
+        } else {
+            label = label + "  •  مثبت";
+        }
+        if (btnOrientMode != null) {
+            btnOrientMode.setText(label);
+        }
+        if (btnShutter == null) {
+            return;
+        }
+        float target = rotation;
+        if (rotation == 270) {
+            target = -90f;
+        }
+        if (!animate) {
+            btnShutter.setRotation(target);
+            lastUiRotationDeg = rotation;
+            return;
+        }
+        if (rotation == lastUiRotationDeg) {
+            return;
+        }
+        lastUiRotationDeg = rotation;
+        btnShutter.animate().cancel();
+        btnShutter.animate()
+                .rotation(target)
+                .setDuration(220)
+                .start();
+    }
+
+    private Bitmap applyCaptureRotation(Bitmap src, int rotationDeg) {
+        if (src == null || rotationDeg == 0) {
+            return src;
+        }
+        Matrix matrix = new Matrix();
+        matrix.postRotate(rotationDeg);
+        Bitmap rotated = Bitmap.createBitmap(
+                src, 0, 0, src.getWidth(), src.getHeight(), matrix, true);
+        if (rotated != src) {
+            src.recycle();
+        }
+        return rotated;
     }
 
     private void startCameraThread() {
@@ -273,6 +412,7 @@ public class CameraCaptureActivity extends Activity {
                 Toast.makeText(this, "تعذر التقاط الصورة", Toast.LENGTH_SHORT).show();
                 return;
             }
+            bmp = applyCaptureRotation(bmp, captureRotationDeg());
             File dir = new File(getCacheDir(), "shared_pdfs");
             if (!dir.exists()) {
                 //noinspection ResultOfMethodCallIgnored
