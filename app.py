@@ -15406,6 +15406,28 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                             st.error(f"تعذّرت الاستعادة: {exc}")
 
     if _settings_show_admin:
+        st.markdown("#### 📲 تطبيق الأندرويد الرسمي (APK)")
+        _apk_path = os.path.join(_APP_DIR, "downloads", "Maydan-Khafar-AlAridah.apk")
+        if os.path.isfile(_apk_path) and os.path.getsize(_apk_path) > 1024:
+            try:
+                with open(_apk_path, "rb") as _apk_f:
+                    _apk_bytes = _apk_f.read()
+                st.download_button(
+                    "📥 تحميل تطبيق ميدان الخفر للأندرويد (APK)",
+                    data=_apk_bytes,
+                    file_name="Maydan-Khafar-AlAridah.apk",
+                    mime="application/vnd.android.package-archive",
+                    use_container_width=True,
+                    key="settings_download_android_apk",
+                )
+                st.caption("ثبّت الحزمة على الجوال وافتح المنظومة مباشرة مع دعم SecuGen OTG والطباعة.")
+            except Exception as _apk_exc:
+                st.warning(f"تعذر قراءة ملف الـ APK: {_apk_exc}")
+        else:
+            st.info(
+                "ملف الـ APK يُبنى تلقائياً على GitHub Actions وسيظهر زر التحميل المباشر هنا خلال دقيقتين بعد اكتمال البناء."
+            )
+
         st.caption("وضع المحاكاة الصوري معزول حتى توصيل القارئ الفعلي عبر Type-C.")
         _scanner_opts = list(khafar_secugen.SCANNER_OPTIONS)
         _cur_scanner = str(st.session_state.get("scanner_model") or khafar_secugen.DEFAULT_SCANNER_MODEL)
