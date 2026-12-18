@@ -1,0 +1,147 @@
+# -*- coding: utf-8 -*-
+"""مكوّن التقاط بصمة SecuGen HU20 عبر USB OTG على أندرويد — خفيف وبدون polling خلفية."""
+
+from __future__ import annotations
+
+import base64
+import os
+from typing import Callable, Optional
+
+import streamlit as st
+import streamlit.components.v1 as components
+
+_SECUGEN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "secugen_fp_pad")
+_fp_pad = components.declare_component("secugen_fp_pad", path=_SECUGEN_DIR)
+
+SECUGEN_PROTO = "SecuGen Hamster Pro 20 (Type-C OTG)"
+SIM_PROTO = "وضع المحاكاة متصل (معزول العتاد)"
+SCANNER_META_KEY = "scanner_model"
+DEFAULT_SCANNER_MODEL = SIM_PROTO
+SCANNER_OPTIONS = (
+    SIM_PROTO,
+    SECUGEN_PROTO,
+    "Mantra MFS110 (RD Local Service 11100)",
+    "ZKTeco Live20R (USB Host)",
+)
+
+
+def is_secugen_protocol(model: Optional[str] = None) -> bool:
+    val = (model if model is not None else st.session_state.get("scanner_model", DEFAULT_SCANNER_MODEL))
+    return str(val or "").strip() == SECUGEN_PROTO
+
+
+def load_scanner_model(db_connect: Callable):
+    """حمّل اختيار بروتوكول القارئ من khafar_stats_meta إلى session_state."""
+    if st.session_state.get("_scanner_model_loaded"):
+        current = str(st.session_state.get("scanner_model") or "").strip()
+        return current if current in SCANNER_OPTIONS else DEFAULT_SCANNER_MODEL
+    try:
+        conn = db_connect()
+        try:
+            row = conn.execute(
+                "SELECT value FROM khafar_stats_meta WHERE key=? LIMIT 1",
+                (SCANNER_META_KEY,),
+            ).fetchone()
+        finally:
+            conn.close()
+        if row:
+            val = str((row["value"] if hasattr(row, "keys") else row[0]) or "").strip()
+            if val in SCANNER_OPTIONS:
+                st.session_state.scanner_model = val
+                st.session_state["_scanner_model_loaded"] = True
+                return val
+    except Exception:
+        pass
+    if str(st.session_state.get("scanner_model") or "").strip() not in SCANNER_OPTIONS:
+        st.session_state.scanner_model = DEFAULT_SCANNER_MODEL
+    st.session_state["_scanner_model_loaded"] = True
+    return str(st.session_state.scanner_model)
+
+
+def save_scanner_model(db_connect: Callable, model: str) -> str:
+    """احفظ اختيار بروتوكول القارئ في session + khafar_stats_meta."""
+    val = str(model or "").strip()
+    if val not in SCANNER_OPTIONS:
+        val = DEFAULT_SCANNER_MODEL
+    st.session_state.scanner_model = val
+    st.session_state["_scanner_model_loaded"] = True
+    try:
+        conn = db_connect()
+        try:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS khafar_stats_meta ("
+                "key TEXT PRIMARY KEY, value TEXT, updated_at TEXT DEFAULT CURRENT_TIMESTAMP)"
+            )
+            conn.execute(
+                "INSERT INTO khafar_stats_meta(key, value, updated_at) VALUES(?,?,CURRENT_TIMESTAMP) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP",
+                (SCANNER_META_KEY, val),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return val
+
+
+def _strip_data_url(value) -> str:
+    raw = str(value or "").strip()
+    if not raw or raw in ("__CLEARED__", "None", "null"):
+        return ""
+    if raw.startswith("data:image/") and "," in raw:
+        return raw.split(",", 1)[1].strip()
+    # قد يصل Base64 خام
+    if raw.startswith("iVBOR") or raw.startswith("Qk"):
+        return raw
+    return ""
+
+
+def render_secugen_capture(
+    *,
+    key: str,
+    label: str = "بصمة SecuGen OTG",
+    height: int = 260,
+    disabled: bool = False,
+    initial_b64: str = "",
+) -> str:
+    """
+    اعرض مكوّن الالتقاط الحقيقي.
+    يُرجع Base64 خام (بدون data: prefix) عند نجاح الالتقاط، أو "" عند المسح/الانتظار.
+    يحدّث أيضاً st.session_state[key] بالقيمة الخام.
+    """
+    state_key = str(key or "secugen_fp")
+    prev = str(st.session_state.get(state_key) or initial_b64 or "").strip()
+    initial_fp = ""
+    if prev:
+        if prev.startswith("data:image/"):
+            initial_fp = prev
+        else:
+            initial_fp = f"data:image/png;base64,{prev}"
+
+    result = _fp_pad(
+        label=label,
+        disabled=bool(disabled),
+        initial_fp=initial_fp,
+        key=f"_sgpad_{state_key}",
+        default=None,
+        height=height,
+    )
+
+    if result is None:
+        return _strip_data_url(prev)
+
+    if result == "__CLEARED__":
+        st.session_state[state_key] = ""
+        return ""
+
+    b64 = _strip_data_url(result)
+    if b64:
+        st.session_state[state_key] = b64
+        # معاينة سريعة خفيفة
+        try:
+            st.image(base64.b64decode(b64), caption=label, width=90)
+        except Exception:
+            pass
+        return b64
+    return _strip_data_url(prev)

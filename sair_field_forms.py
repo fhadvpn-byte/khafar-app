@@ -18,6 +18,7 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 import khafar_preview_studio as _kps
+import khafar_secugen
 
 _APP_DIR = Path(__file__).resolve().parent
 _SIG_PAD_DIR = _APP_DIR / "sair_sig_pad"
@@ -620,21 +621,49 @@ def render_accidents_style_signatures_section(
 
             elif mode == _AUTH_FP:
                 fp_saved = st.session_state.get(fp_meta_key)
-                st.info(" ضع الإصبع على مستشعر البصمة المتصل بمنفذ الشحن (USB Type-C) أو اضغط زر المسح لاعتماد البصمة الرقمية.")
-                fb1, fb2 = st.columns([2, 1])
-                if not is_locked and fb1.button(" مسح واعتماد البصمة الرقمية الآن", use_container_width=True, key=f"_sff_fpgo_{slot_id}"):
-                    seed = f"{ref_no}|{role_title}|{person_line}|{_ksa_now().isoformat()}"
-                    fp_uri, fp_code = _generate_fingerprint_svg_uri(seed)
-                    fp_saved = {"uri": fp_uri, "code": fp_code, "ts": _ksa_now().strftime("%H:%M:%S")}
-                    st.session_state[fp_meta_key] = fp_saved
-                    st.rerun()
-                if isinstance(fp_saved, dict) and fp_saved.get("uri"):
-                    if not is_locked and fb2.button(" مسح البصمة", use_container_width=True, key=f"_sff_fpclr_{slot_id}"):
+                if khafar_secugen.is_secugen_protocol():
+                    st.info("قارئ SecuGen نشط — التقاط عند الطلب عبر OTG بدون سحب بطارية بالخلفية.")
+                    _sg_state_key = f"_sff_sg_raw_{slot_id}"
+                    if isinstance(fp_saved, dict) and fp_saved.get("uri") and not st.session_state.get(_sg_state_key):
+                        _prev_uri = str(fp_saved.get("uri") or "")
+                        if _prev_uri.startswith("data:image/") and "," in _prev_uri:
+                            st.session_state[_sg_state_key] = _prev_uri.split(",", 1)[1]
+                        elif _prev_uri:
+                            st.session_state[_sg_state_key] = _prev_uri
+                    _sg_b64 = khafar_secugen.render_secugen_capture(
+                        key=_sg_state_key,
+                        label=f"بصمة {role_title} (SecuGen OTG)",
+                        height=270,
+                        disabled=is_locked,
+                    )
+                    if _sg_b64 and not is_locked:
+                        fp_uri = f"data:image/png;base64,{_sg_b64}"
+                        fp_code = hashlib.sha1(f"{ref_no}|{slot_id}|{_sg_b64[:48]}".encode("utf-8")).hexdigest()[:8].upper()
+                        fp_saved = {"uri": fp_uri, "code": fp_code, "ts": _ksa_now().strftime("%H:%M:%S")}
+                        st.session_state[fp_meta_key] = fp_saved
+                    elif not _sg_b64 and isinstance(fp_saved, dict) and not is_locked:
                         st.session_state.pop(fp_meta_key, None)
+                        fp_saved = None
+                    if isinstance(fp_saved, dict) and fp_saved.get("uri"):
+                        st.success(f" تم توثيق البصمة بنجاح  الرمز: ({fp_saved['code']}) الساعة {fp_saved['ts']}")
+                        sig_meta = {"mode": "fp", "data_uri": fp_saved["uri"], "badge": f"بصمة موثقة ({fp_saved['code']})"}
+                        any_signed = True
+                else:
+                    st.info(" ضع الإصبع على مستشعر البصمة المتصل بمنفذ الشحن (USB Type-C) أو اضغط زر المسح لاعتماد البصمة الرقمية.")
+                    fb1, fb2 = st.columns([2, 1])
+                    if not is_locked and fb1.button(" مسح واعتماد البصمة الرقمية الآن", use_container_width=True, key=f"_sff_fpgo_{slot_id}"):
+                        seed = f"{ref_no}|{role_title}|{person_line}|{_ksa_now().isoformat()}"
+                        fp_uri, fp_code = _generate_fingerprint_svg_uri(seed)
+                        fp_saved = {"uri": fp_uri, "code": fp_code, "ts": _ksa_now().strftime("%H:%M:%S")}
+                        st.session_state[fp_meta_key] = fp_saved
                         st.rerun()
-                    st.success(f" تم توثيق البصمة بنجاح  الرمز: ({fp_saved['code']}) الساعة {fp_saved['ts']}")
-                    sig_meta = {"mode": "fp", "data_uri": fp_saved["uri"], "badge": f"بصمة موثقة ({fp_saved['code']})"}
-                    any_signed = True
+                    if isinstance(fp_saved, dict) and fp_saved.get("uri"):
+                        if not is_locked and fb2.button(" مسح البصمة", use_container_width=True, key=f"_sff_fpclr_{slot_id}"):
+                            st.session_state.pop(fp_meta_key, None)
+                            st.rerun()
+                        st.success(f" تم توثيق البصمة بنجاح  الرمز: ({fp_saved['code']}) الساعة {fp_saved['ts']}")
+                        sig_meta = {"mode": "fp", "data_uri": fp_saved["uri"], "badge": f"بصمة موثقة ({fp_saved['code']})"}
+                        any_signed = True
 
             elif mode == _AUTH_UPLOAD:
                 saved_for_role = _load_reusable_signature(role_save_tag)
