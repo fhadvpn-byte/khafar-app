@@ -6,14 +6,19 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
+import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CancellationSignal;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.print.PageRange;
@@ -38,16 +43,16 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.Toast;
-import android.net.http.SslError;
-import android.content.ContentValues;
-import android.content.ContentResolver;
-import android.os.CancellationSignal;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -109,6 +114,13 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (request == null || request.getUrl() == null) return false;
+                String u = request.getUrl().toString();
+                if (isPdfMediaUrl(u)) {
+                    String ua = view.getSettings() != null ? view.getSettings().getUserAgentString() : "";
+                    downloadHttpPdfInApp(u, ua, null);
+                    return true;
+                }
                 return false;
             }
 
@@ -162,7 +174,8 @@ public class MainActivity extends Activity {
             @Override
             public void onDownloadStart(String url, String userAgent, String contentDisposition,
                                         String mimetype, long contentLength) {
-                if (url != null && url.startsWith("blob:")) {
+                if (url == null) return;
+                if (url.startsWith("blob:")) {
                     String name = guessFileName(contentDisposition, "Maydan-Khafar.pdf");
                     String js =
                             "(function(){"
@@ -178,14 +191,20 @@ public class MainActivity extends Activity {
                     webView.evaluateJavascript(js, null);
                     return;
                 }
-                try {
-                    Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-                    startActivity(i);
-                } catch (Exception e) {
-                    Toast.makeText(MainActivity.this, "تعذر فتح رابط التنزيل", Toast.LENGTH_SHORT).show();
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    // لا تفتح Chrome أبداً — حمّل داخل التطبيق بكوكيز الجلسة
+                    downloadHttpPdfInApp(url, userAgent, contentDisposition);
+                    return;
                 }
+                Toast.makeText(MainActivity.this, "تعذر تنزيل الملف داخل التطبيق", Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    private static boolean isPdfMediaUrl(String u) {
+        if (u == null) return false;
+        String low = u.toLowerCase(Locale.US);
+        return low.contains("/~/+/media/") || low.endsWith(".pdf") || low.contains(".pdf?");
     }
 
     private static String jsonStr(String s) {
@@ -194,42 +213,151 @@ public class MainActivity extends Activity {
     }
 
     private void injectPdfBridge() {
+        // ربط عميق لإطارات Streamlit المتداخلة (window -> /~/+/ -> srcdoc) بما فيها #khPdfShare و B64/NAME
         String js =
                 "(function(){"
-                        + "if(window.__khafarBridgeInstalled)return;window.__khafarBridgeInstalled=true;"
-                        + "function wire(win){"
+                        + "function sendB64(b64,name,mode){"
+                        + "try{if(!b64)return;var topw=window.top||window;"
+                        + "if(topw.KhafarAndroid){topw.KhafarAndroid.onPdfBase64(String(b64),String(name||'report.pdf'),String(mode||'chooser'));}"
+                        + "}catch(e){}}"
+                        + "function blobToB64(blob,name,mode){"
+                        + "try{var fr=new FileReader();fr.onloadend=function(){"
+                        + "var d=String(fr.result||'');var i=d.indexOf(',');sendB64(i>=0?d.substring(i+1):d,name,mode);"
+                        + "};fr.readAsDataURL(blob);}catch(e){}}"
+                        + "function hookFrameTree(win){"
                         + "try{"
-                        + "if(!win||win.__khafarWired)return;win.__khafarWired=true;"
-                        + "function onShare(ev){"
+                        + "if(!win||!win.document)return;"
+                        + "if(!win.__khApkHooked){"
+                        + "win.__khApkHooked=true;"
                         + "try{"
-                        + "var b64=win.B64||(win.window&&win.window.B64)||'';"
-                        + "var name=win.NAME||(win.window&&win.window.NAME)||'report.pdf';"
-                        + "if(b64&&window.top&&window.top.KhafarAndroid){"
-                        + "if(ev){ev.preventDefault();ev.stopPropagation();}"
-                        + "window.top.KhafarAndroid.onPdfBase64(b64,name,'chooser');"
-                        + "return false;}"
+                        + "var _open=win.open;"
+                        + "win.open=function(u,t,f){"
+                        + "try{u=String(u||'');"
+                        + "if(u.indexOf('blob:')===0){"
+                        + "if(win.B64){sendB64(win.B64,win.NAME||'report.pdf','chooser');return null;}"
+                        + "fetch(u).then(function(r){return r.blob();}).then(function(b){blobToB64(b,win.NAME||'report.pdf','chooser');});"
+                        + "return null;}"
+                        + "}catch(e){}"
+                        + "return _open?_open.apply(win,arguments):null;"
+                        + "};"
+                        + "}catch(e){}"
+                        + "try{"
+                        + "if(win.navigator){"
+                        + "try{win.navigator.canShare=function(){return true;};}catch(e){}"
+                        + "win.navigator.share=function(data){"
+                        + "return new Promise(function(resolve,reject){"
+                        + "try{"
+                        + "if(win.B64){sendB64(win.B64,win.NAME||'report.pdf','chooser');resolve();return;}"
+                        + "var f=(data&&data.files&&data.files[0])||null;"
+                        + "if(f){blobToB64(f,(f.name||win.NAME||'report.pdf'),'chooser');resolve();return;}"
+                        + "reject(new Error('no share data'));"
+                        + "}catch(e){reject(e);}"
+                        + "});};"
+                        + "}"
+                        + "}catch(e){}"
+                        + "try{"
+                        + "win.print=function(){"
+                        + "if(win.B64){sendB64(win.B64,win.NAME||'report.pdf','chooser');return;}"
+                        + "try{var topw=window.top||window;if(topw.KhafarAndroid){topw.KhafarAndroid.printCurrentPage(win.NAME||'ميدان الخفر');}}catch(e){}"
+                        + "};"
                         + "}catch(e){}"
                         + "}"
-                        + "function bind(){"
-                        + "var btn=win.document&&win.document.getElementById('khPdfShare');"
-                        + "if(btn&&!btn.__khafarBound){btn.__khafarBound=true;btn.addEventListener('click',onShare,true);}"
+                        + "function bindBtn(){"
+                        + "try{"
+                        + "var btn=win.document.getElementById('khPdfShare');"
+                        + "if(btn&&!btn.__khApkBound){"
+                        + "btn.__khApkBound=true;"
+                        + "btn.addEventListener('click',function(ev){"
+                        + "try{ev.preventDefault();ev.stopImmediatePropagation();}catch(e){}"
+                        + "sendB64(win.B64||'',win.NAME||'report.pdf','chooser');"
+                        + "return false;"
+                        + "},true);"
                         + "}"
-                        + "bind();"
-                        + "try{var mo=new MutationObserver(bind);if(win.document&&win.document.body){"
-                        + "mo.observe(win.document.body,{childList:true,subtree:true});}}catch(e){}"
                         + "}catch(e){}"
                         + "}"
-                        + "wire(window);"
-                        + "try{var ifr=document.querySelectorAll('iframe');for(var i=0;i<ifr.length;i++){"
-                        + "try{wire(ifr[i].contentWindow);}catch(e){}"
-                        + "ifr[i].addEventListener('load',function(ev){try{wire(ev.target.contentWindow);}catch(e){}});}}"
-                        + "catch(e){}"
-                        + "try{var rootMo=new MutationObserver(function(){"
-                        + "var ifr2=document.querySelectorAll('iframe');for(var j=0;j<ifr2.length;j++){"
-                        + "try{wire(ifr2[j].contentWindow);}catch(e){}}});"
-                        + "if(document.body)rootMo.observe(document.body,{childList:true,subtree:true});}catch(e){}"
+                        + "bindBtn();"
+                        + "try{"
+                        + "if(!win.__khApkMo&&win.document&&win.document.documentElement){"
+                        + "win.__khApkMo=new MutationObserver(function(){bindBtn();try{for(var i=0;i<win.frames.length;i++){try{hookFrameTree(win.frames[i]);}catch(e){}}}catch(e){}});"
+                        + "win.__khApkMo.observe(win.document.documentElement,{childList:true,subtree:true});"
+                        + "}"
+                        + "}catch(e){}"
+                        + "try{for(var i=0;i<win.frames.length;i++){try{hookFrameTree(win.frames[i]);}catch(e){}}}catch(e){}"
+                        + "}catch(e){}"
+                        + "}"
+                        + "hookFrameTree(window);"
+                        + "if(!window.__khApkScanTimer){"
+                        + "window.__khApkScanTimer=setInterval(function(){"
+                        + "try{if(document.visibilityState!=='visible')return;hookFrameTree(window);}catch(e){}"
+                        + "},400);"
+                        + "}"
                         + "})();";
         webView.evaluateJavascript(js, null);
+    }
+
+    private void downloadHttpPdfInApp(String url, String userAgent, String contentDisposition) {
+        final String ua = (userAgent == null || userAgent.trim().isEmpty())
+                ? (webView != null ? webView.getSettings().getUserAgentString() : "MaydanKhafar")
+                : userAgent;
+        final String fallbackName = guessFileName(contentDisposition, guessNameFromUrl(url));
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL u = new URL(url);
+                conn = (HttpURLConnection) u.openConnection();
+                conn.setInstanceFollowRedirects(true);
+                conn.setConnectTimeout(20000);
+                conn.setReadTimeout(45000);
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("User-Agent", ua);
+                String cookie = CookieManager.getInstance().getCookie(url);
+                if (cookie != null && !cookie.isEmpty()) {
+                    conn.setRequestProperty("Cookie", cookie);
+                }
+                conn.setRequestProperty("Accept", "application/pdf,*/*");
+                int code = conn.getResponseCode();
+                if (code >= 400) {
+                    throw new IOException("HTTP " + code);
+                }
+                String cd = conn.getHeaderField("Content-Disposition");
+                String name = guessFileName(cd, fallbackName);
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                try (InputStream in = conn.getInputStream()) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) >= 0) {
+                        bos.write(buf, 0, n);
+                    }
+                }
+                byte[] bytes = bos.toByteArray();
+                if (bytes.length < 20) {
+                    throw new IOException("empty pdf");
+                }
+                File cachePdf = writePdfBytes(bytes, name);
+                Uri downloadsUri = saveBytesToPublicDownloads(bytes, cachePdf.getName());
+                runOnUiThread(() -> {
+                    Toast.makeText(MainActivity.this, "✅ تم حفظ ملف PDF في التنزيلات", Toast.LENGTH_LONG).show();
+                    showPdfChooser(cachePdf, cachePdf.getName(), downloadsUri);
+                });
+            } catch (Exception e) {
+                runOnUiThread(() ->
+                        Toast.makeText(MainActivity.this, "تعذر تنزيل PDF داخل التطبيق", Toast.LENGTH_SHORT).show()
+                );
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }, "khafar-pdf-dl").start();
+    }
+
+    private static String guessNameFromUrl(String url) {
+        try {
+            String path = Uri.parse(url).getLastPathSegment();
+            if (path != null && path.toLowerCase(Locale.US).contains(".pdf")) {
+                return path;
+            }
+        } catch (Exception ignored) {
+        }
+        return "Maydan-Khafar.pdf";
     }
 
     private void loadApp() {
@@ -311,7 +439,6 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        // يتم فتح المنتقي مسبقاً؛ إن رُفضت الكاميرا يبقى اختيار الملفات متاحاً.
     }
 
     @Override
@@ -361,6 +488,7 @@ public class MainActivity extends Activity {
         if (webView != null) {
             webView.onResume();
             webView.resumeTimers();
+            injectPdfBridge();
         }
     }
 
@@ -375,14 +503,22 @@ public class MainActivity extends Activity {
 
     private static String guessFileName(String contentDisposition, String fallback) {
         if (contentDisposition != null) {
-            String marker = "filename=";
-            int i = contentDisposition.toLowerCase(Locale.US).indexOf(marker);
+            String lower = contentDisposition.toLowerCase(Locale.US);
+            int i = lower.indexOf("filename*=");
             if (i >= 0) {
-                String name = contentDisposition.substring(i + marker.length()).replace("\"", "").trim();
-                if (!name.isEmpty()) return name;
+                String part = contentDisposition.substring(i + 10).trim();
+                int q = part.indexOf("''");
+                if (q >= 0) part = part.substring(q + 2);
+                part = part.replace("\"", "").trim();
+                if (!part.isEmpty()) return part.split(";")[0].trim();
+            }
+            i = lower.indexOf("filename=");
+            if (i >= 0) {
+                String name = contentDisposition.substring(i + 9).replace("\"", "").trim();
+                if (!name.isEmpty()) return name.split(";")[0].trim();
             }
         }
-        return fallback;
+        return fallback != null ? fallback : "Maydan-Khafar.pdf";
     }
 
     private File writePdfBytes(byte[] bytes, String fileName) throws IOException {
@@ -399,62 +535,54 @@ public class MainActivity extends Activity {
         return out;
     }
 
+    private Uri saveBytesToPublicDownloads(byte[] bytes, String displayName) throws IOException {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Downloads.DISPLAY_NAME, displayName);
+            values.put(MediaStore.Downloads.MIME_TYPE, "application/pdf");
+            values.put(MediaStore.Downloads.IS_PENDING, 1);
+            ContentResolver resolver = getContentResolver();
+            Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) throw new IOException("insert failed");
+            try (OutputStream os = resolver.openOutputStream(uri)) {
+                if (os == null) throw new IOException("no stream");
+                os.write(bytes);
+            }
+            values.clear();
+            values.put(MediaStore.Downloads.IS_PENDING, 0);
+            resolver.update(uri, values, null, null);
+            return uri;
+        }
+        File destDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+        if (!destDir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            destDir.mkdirs();
+        }
+        File dest = new File(destDir, displayName);
+        try (FileOutputStream out = new FileOutputStream(dest)) {
+            out.write(bytes);
+        }
+        DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+        if (dm != null) {
+            dm.addCompletedDownload(displayName, "ميدان الخفر", true, "application/pdf",
+                    dest.getAbsolutePath(), dest.length(), true);
+        }
+        return Uri.fromFile(dest);
+    }
+
     private void saveToDownloads(File pdfFile, String displayName) {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.Downloads.DISPLAY_NAME, displayName);
-                values.put(MediaStore.Downloads.MIME_TYPE, "application/pdf");
-                values.put(MediaStore.Downloads.IS_PENDING, 1);
-                ContentResolver resolver = getContentResolver();
-                Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                if (uri == null) throw new IOException("insert failed");
-                try (OutputStream os = resolver.openOutputStream(uri);
-                     FileInputStream in = new FileInputStream(pdfFile)) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = in.read(buf)) >= 0) {
-                        os.write(buf, 0, n);
-                    }
-                }
-                values.clear();
-                values.put(MediaStore.Downloads.IS_PENDING, 0);
-                resolver.update(uri, values, null, null);
-                Toast.makeText(this, "تم حفظ ملف PDF في التنزيلات", Toast.LENGTH_LONG).show();
-                try {
-                    Intent open = new Intent(Intent.ACTION_VIEW);
-                    open.setDataAndType(uri, "application/pdf");
-                    open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    startActivity(Intent.createChooser(open, "فتح ملف PDF"));
-                } catch (Exception ignored) {
-                }
-            } else {
-                File destDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-                if (!destDir.exists()) {
-                    //noinspection ResultOfMethodCallIgnored
-                    destDir.mkdirs();
-                }
-                File dest = new File(destDir, displayName);
-                try (FileInputStream in = new FileInputStream(pdfFile);
-                     FileOutputStream out = new FileOutputStream(dest)) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = in.read(buf)) >= 0) {
-                        out.write(buf, 0, n);
-                    }
-                }
-                DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
-                if (dm != null) {
-                    dm.addCompletedDownload(displayName, "ميدان الخفر", true, "application/pdf",
-                            dest.getAbsolutePath(), dest.length(), true);
-                }
-                Toast.makeText(this, "تم حفظ ملف PDF في التنزيلات", Toast.LENGTH_LONG).show();
-                Uri uri = PdfFileProvider.uriFor(this, pdfFile.getName());
-                Intent open = new Intent(Intent.ACTION_VIEW);
-                open.setDataAndType(uri, "application/pdf");
-                open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(Intent.createChooser(open, "فتح ملف PDF"));
+            byte[] bytes;
+            try (FileInputStream in = new FileInputStream(pdfFile);
+                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) >= 0) bos.write(buf, 0, n);
+                bytes = bos.toByteArray();
             }
+            Uri uri = saveBytesToPublicDownloads(bytes, displayName);
+            Toast.makeText(this, "✅ تم حفظ ملف PDF في التنزيلات", Toast.LENGTH_LONG).show();
+            openPdfUri(uri != null ? uri : PdfFileProvider.uriFor(this, pdfFile.getName()));
         } catch (Exception e) {
             Toast.makeText(this, "تعذر الحفظ في التنزيلات", Toast.LENGTH_SHORT).show();
         }
@@ -466,10 +594,27 @@ public class MainActivity extends Activity {
             Intent share = new Intent(Intent.ACTION_SEND);
             share.setType("application/pdf");
             share.putExtra(Intent.EXTRA_STREAM, uri);
+            share.setClipData(ClipData.newRawUri("", uri));
             share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(share, "مشاركة PDF عبر واتساب والتطبيقات"));
+            Intent chooser = Intent.createChooser(share, "مشاركة PDF عبر واتساب والتطبيقات");
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            chooser.setClipData(ClipData.newRawUri("", uri));
+            startActivity(chooser);
         } catch (Exception e) {
             Toast.makeText(this, "تعذرت المشاركة", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openPdfUri(Uri uri) {
+        try {
+            Intent open = new Intent(Intent.ACTION_VIEW);
+            open.setDataAndType(uri, "application/pdf");
+            open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(open, "فتح وعرض الملف");
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(chooser);
+        } catch (Exception e) {
+            Toast.makeText(this, "تعذر فتح ملف PDF", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -531,10 +676,14 @@ public class MainActivity extends Activity {
     }
 
     private void showPdfChooser(File pdfFile, String displayName) {
+        showPdfChooser(pdfFile, displayName, null);
+    }
+
+    private void showPdfChooser(File pdfFile, String displayName, Uri downloadsUri) {
         String[] items = new String[]{
                 "🖨️ طباعة فورية (A4)",
-                "📤 مشاركة PDF عبر واتساب والتطبيقات",
-                "📥 حفظ في التنزيلات وفتح الملف"
+                "📤 مشاركة عبر واتساب والتطبيقات",
+                "📄 فتح وعرض الملف"
         };
         new AlertDialog.Builder(this)
                 .setTitle("ملف PDF جاهز")
@@ -544,7 +693,8 @@ public class MainActivity extends Activity {
                     } else if (which == 1) {
                         sharePdf(pdfFile);
                     } else {
-                        saveToDownloads(pdfFile, displayName);
+                        Uri uri = downloadsUri != null ? downloadsUri : PdfFileProvider.uriFor(this, pdfFile.getName());
+                        openPdfUri(uri);
                     }
                 })
                 .setNegativeButton("إغلاق", null)
@@ -570,7 +720,13 @@ public class MainActivity extends Activity {
                     File pdf = writePdfBytes(bytes, name);
                     String mode = actionMode == null ? "chooser" : actionMode.trim();
                     if ("download".equalsIgnoreCase(mode)) {
-                        saveToDownloads(pdf, pdf.getName());
+                        Uri dl = null;
+                        try {
+                            dl = saveBytesToPublicDownloads(bytes, pdf.getName());
+                        } catch (Exception ignored) {
+                        }
+                        Toast.makeText(MainActivity.this, "✅ تم حفظ ملف PDF في التنزيلات", Toast.LENGTH_LONG).show();
+                        showPdfChooser(pdf, pdf.getName(), dl);
                     } else {
                         showPdfChooser(pdf, pdf.getName());
                     }
