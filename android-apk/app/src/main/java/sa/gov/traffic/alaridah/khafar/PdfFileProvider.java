@@ -8,7 +8,6 @@ import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
-import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.webkit.MimeTypeMap;
 
@@ -110,7 +109,7 @@ public class PdfFileProvider extends ContentProvider {
     @Override
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
         try {
-            // مثل FileProvider: اسمح بـ query حتى قبل إنشاء الملف (كاميرا HONOR تسأل أولاً)
+            // مثل FileProvider: نفس أعمدة projection المطلوبة، وnull لأي عمود إضافي مثل _data
             File file = resolvePath(uri);
             if (projection == null) {
                 projection = new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
@@ -120,17 +119,10 @@ public class PdfFileProvider extends ContentProvider {
             for (int i = 0; i < projection.length; i++) {
                 String col = projection[i];
                 cols[i] = col;
-                if (OpenableColumns.DISPLAY_NAME.equals(col)
-                        || MediaStore.MediaColumns.DISPLAY_NAME.equals(col)) {
+                if (OpenableColumns.DISPLAY_NAME.equals(col)) {
                     vals[i] = file.getName();
-                } else if (OpenableColumns.SIZE.equals(col)
-                        || MediaStore.MediaColumns.SIZE.equals(col)) {
+                } else if (OpenableColumns.SIZE.equals(col)) {
                     vals[i] = file.exists() ? file.length() : 0L;
-                } else if ("_data".equals(col) || MediaStore.MediaColumns.DATA.equals(col)) {
-                    // عمود مطلوب من HONOR — نرجعه باسم العمود وقيمة null الآمنة (مثل FileProvider)
-                    vals[i] = null;
-                } else if (MediaStore.MediaColumns.MIME_TYPE.equals(col)) {
-                    vals[i] = getType(uri);
                 } else {
                     vals[i] = null;
                 }
