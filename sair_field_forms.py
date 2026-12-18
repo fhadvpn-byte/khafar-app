@@ -2166,36 +2166,63 @@ def build_takmeel_a4_html(
     seal_info: dict | None = None,
 ) -> str:
     total = sum(max(0, int(c)) for _n, _l, c in items_with_counts)
+    n_items = len(items_with_counts)
+    if n_items <= 13:
+        td_py, td_fs, intro_lh, intro_m, close_m, box_mt, box_py = (
+            "9.0px", "13.6px", "1.80", "8px 0 13px 0", "15px 0 11px 0", "9px", "10.5px"
+        )
+    elif n_items == 14:
+        td_py, td_fs, intro_lh, intro_m, close_m, box_mt, box_py = (
+            "8.0px", "13.4px", "1.74", "6px 0 11px 0", "12px 0 9px 0", "8px", "9.5px"
+        )
+    elif n_items == 15:
+        td_py, td_fs, intro_lh, intro_m, close_m, box_mt, box_py = (
+            "7.0px", "13.2px", "1.68", "5px 0 9px 0", "10px 0 8px 0", "6px", "8.5px"
+        )
+    else:
+        td_py, td_fs, intro_lh, intro_m, close_m, box_mt, box_py = (
+            "5.8px", "13.0px", "1.64", "4px 0 8px 0", "8px 0 6px 0", "5px", "7.5px"
+        )
+
     rows_html = ""
-    for ar_num, lbl, cnt in items_with_counts:
+    for idx_r, (ar_num, lbl, cnt) in enumerate(items_with_counts, start=1):
         c_int = max(0, int(cnt))
+        disp_num = str(ar_num).strip() or str(idx_r)
         cnt_style = "font-weight:900;color:#064E3B!important;background:#ECFDF5!important;" if c_int > 0 else "color:#374151;"
+        cell_pad = f"padding:{td_py} 8px;font-size:{td_fs};line-height:1.35;"
         rows_html += (
             "<tr>"
-            f'<td style="width:7%;text-align:center;font-weight:800;">{html.escape(ar_num)}</td>'
-            f'<td style="width:76%;">{html.escape(lbl)}</td>'
-            f'<td style="width:17%;text-align:center;{cnt_style}">{c_int}</td>'
+            f'<td style="width:7%;text-align:center;font-weight:800;{cell_pad}">{html.escape(disp_num)}</td>'
+            f'<td style="width:76%;{cell_pad}">{html.escape(lbl)}</td>'
+            f'<td style="width:17%;text-align:center;{cell_pad}{cnt_style}">{c_int}</td>'
             "</tr>"
         )
     rows_html += (
         '<tr class="total-row">'
-        '<td colspan="2" style="background:#064E3B!important;color:#FFFFFF!important;-webkit-text-fill-color:#FFFFFF!important;font-weight:900;text-align:center;">'
+        f'<td colspan="2" style="background:#064E3B!important;color:#FFFFFF!important;-webkit-text-fill-color:#FFFFFF!important;'
+        f'font-weight:900;text-align:center;padding:{td_py} 8px;font-size:{td_fs};">'
         "مجموع المخالفات المضبوطة"
         "</td>"
-        f'<td style="background:#FEF9C3!important;color:#064E3B!important;-webkit-text-fill-color:#064E3B!important;font-weight:900;text-align:center;border:1.5px solid #064E3B;white-space:nowrap;">{total} مخالفة</td>'
+        f'<td style="background:#FEF9C3!important;color:#064E3B!important;-webkit-text-fill-color:#064E3B!important;'
+        f'font-weight:900;text-align:center;border:1.5px solid #064E3B;white-space:nowrap;padding:{td_py} 8px;font-size:{td_fs};">'
+        f"{total} مخالفة</td>"
         "</tr>"
     )
 
     body = (
-        '<div class="intro-block">'
+        f'<div class="intro-block" style="margin:{intro_m};line-height:{intro_lh};">'
         f'<div class="intro-rec">{html.escape(recipient)} &nbsp;&nbsp; حفظه الله</div>'
         "<div>السلام عليكم ورحمة الله وبركاته،،،</div>"
         f"<div>{html.escape(intro_line)}، بالموقع: (<b>{html.escape(location)}</b>) بتاريخ (<b>{html.escape(_clean_hijri_str(hijri_date))} هـ</b>)، وفق البيان الآتي:</div>"
         "</div>"
-        '<table class="grid-tbl">'
-        '<thead><tr><th style="width:7%;text-align:center;">م</th><th>نوع المخالفة المرورية</th><th style="width:17%;text-align:center;">العدد المضبوط</th></tr></thead>'
+        '<table class="grid-tbl tkv-fill-tbl">'
+        f'<thead><tr>'
+        f'<th style="width:7%;text-align:center;padding:{td_py} 8px;font-size:{td_fs};">م</th>'
+        f'<th style="padding:{td_py} 8px;font-size:{td_fs};">نوع المخالفة المرورية</th>'
+        f'<th style="width:17%;text-align:center;padding:{td_py} 8px;font-size:{td_fs};">العدد المضبوط</th>'
+        f"</tr></thead>"
         f"<tbody>{rows_html}</tbody></table>"
-        '<div class="closing-line">'
+        f'<div class="closing-line" style="margin:{close_m};">'
         "آمل العلم والإحاطة، ولسعادتكم تحياتي وتقديري،،،"
         "</div>"
     )
@@ -2210,12 +2237,28 @@ def build_takmeel_a4_html(
         sig_blocks=[],
         seal_info=None,
     )
+    # ضبط بصري خاص بالتكميل فقط دون تعديل _build_a4_shell.
+    tkv_tune_css = (
+        '<style id="tkv-full-a4-tune">'
+        '#print-area .a4-top-zone{margin-bottom:6px!important;}'
+        f'#print-area .intro-block{{margin:{intro_m}!important;line-height:{intro_lh}!important;font-size:14px!important;}}'
+        f'#print-area .grid-tbl{{margin-bottom:8px!important;font-size:{td_fs}!important;}}'
+        f'#print-area .grid-tbl th{{padding:{td_py} 10px!important;font-size:{td_fs}!important;line-height:19px!important;}}'
+        f'#print-area .grid-tbl td{{padding:{td_py} 10px!important;font-size:{td_fs}!important;line-height:19px!important;}}'
+        f'#print-area .closing-line{{margin:{close_m}!important;font-size:14px!important;}}'
+        '</style>'
+    )
+    if "</head>" in out_html:
+        out_html = out_html.replace("</head>", tkv_tune_css + "</head>", 1)
+    else:
+        out_html = tkv_tune_css + out_html
+
     clean_hj = html.escape(_clean_hijri_str(hijri_date))
     esc_unit = html.escape(unit_name.strip() or "قسم مرور محافظة العارضة")
     esc_ref = html.escape(ref_no.strip())
     cert_footer_html = (
-        '<div class="tkv-cert-box" style="border:1.6px solid #065F46;background:#F0FDF4;border-radius:7px;'
-        'padding:8px 12px;margin-top:6px;-webkit-print-color-adjust:exact;print-color-adjust:exact;">'
+        f'<div class="tkv-cert-box" style="border:1.6px solid #065F46;background:#F0FDF4;border-radius:7px;'
+        f'padding:{box_py} 12px;margin-top:{box_mt};-webkit-print-color-adjust:exact;print-color-adjust:exact;">'
         '<table style="width:100%!important;border-collapse:collapse!important;table-layout:fixed!important;margin:0!important;">'
         '<colgroup><col style="width:74%"><col style="width:26%"></colgroup>'
         '<tr>'
