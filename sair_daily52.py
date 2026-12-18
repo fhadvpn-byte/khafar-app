@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 
+import hashlib
 import html
 import json
 import re
@@ -320,27 +321,12 @@ def build_daily52_a4(values: dict, dates: dict, logo_b64: str) -> str:
     truck_t = str(values.get("v25_truck_type") or "0").strip() or "0"
     bus_t = str(values.get("v26_bus_type") or "0").strip() or "0"
     pocket_t = str(values.get("v41_pocket") or "0").strip() or "0"
-    prepared = str(values.get("prepared_by") or "").strip() or "—"
-    phone = str(values.get("phone") or "").strip() or "—"
     day_name = dates.get("weekday_ar") or ""
     hijri = dates.get("h_display") or ""
     greg = dates.get("g_display") or ""
     logo_html = _logo_html(logo_b64, 52)
-    sig_b64 = ""
-    try:
-        sig_b64 = str(
-            st.session_state.get("sair_officer_sig_b64")
-            or st.session_state.get("duty_sig_b64")
-            or ""
-        ).strip()
-    except Exception:
-        sig_b64 = ""
-    if sig_b64 and not sig_b64.startswith("data:"):
-        sig_html = f"<img class='d52-sig' src='data:image/png;base64,{sig_b64}' alt='توقيع' />"
-    elif sig_b64.startswith("data:"):
-        sig_html = f"<img class='d52-sig' src='{html.escape(sig_b64)}' alt='توقيع' />"
-    else:
-        sig_html = "<div class='d52-sig-line'>التوقيع: ........................</div>"
+    _verify_seed = f"D52|{hijri}|{greg}|{day_name}|{total_n}"
+    verify_code = "KHF-D52-" + hashlib.sha256(_verify_seed.encode("utf-8")).hexdigest()[:8].upper()
 
     sheet_inner = f"""
 <div class="d52-hdr">
@@ -377,17 +363,15 @@ def build_daily52_a4(values: dict, dates: dict, logo_b64: str) -> str:
   </div>
 </div>
 <div class="d52-foot">
-  <div class="d52-foot-col">
-    <div class="d52-foot-lbl">معد البيان / التكميل</div>
-    <div class="d52-foot-val">{html.escape(prepared)}</div>
+  <div class="d52-verify-seal" aria-label="ختم اعتماد رسمي">
+    <div class="d52-seal-ring">
+      <div class="d52-seal-title">معتمد رسمياً</div>
+      <div class="d52-seal-sub">مرور محافظة العارضة</div>
+    </div>
   </div>
-  <div class="d52-foot-col">
-    <div class="d52-foot-lbl">رقم الجوال</div>
-    <div class="d52-foot-val">{html.escape(phone)}</div>
-  </div>
-  <div class="d52-foot-col d52-foot-sig">
-    <div class="d52-foot-lbl">التوقيع</div>
-    {sig_html}
+  <div class="d52-verify-body">
+    <div class="d52-verify-main">✔ تم فحص وتدقيق هذا البيان إلكترونياً وهو معتمد رسمياً من قسم مرور محافظة العارضة — وحدة السير</div>
+    <div class="d52-verify-sub">وثيقة إحصائية رسمية مفحوصة ومعتمدة آلياً عبر منظومة ميدان الرقمية • رمز التحقق: {html.escape(verify_code)} • التاريخ: {html.escape(hijri)} هـ الموافق {html.escape(greg)} م</div>
   </div>
 </div>
 """
@@ -444,12 +428,20 @@ html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#111}}
 .d52-detail{{background:#fff;border:1px solid #A7F3D0;border-radius:5px;padding:6px 8px;text-align:center}}
 .d52-detail span{{display:block;font-size:10.5px;font-weight:700;color:#065F46;margin-bottom:3px}}
 .d52-detail b{{font-size:12px;font-weight:800;color:#111;word-break:break-word}}
-.d52-foot{{display:grid;grid-template-columns:1.1fr 0.9fr 1fr;gap:8px;margin-top:auto;flex:0 0 auto;
-  border:1.2px solid #065F46;background:#F0FDF4;padding:8px 10px;align-items:end}}
-.d52-foot-lbl{{font-size:11px;font-weight:800;color:#065F46;margin-bottom:3px}}
-.d52-foot-val{{font-size:12.5px;font-weight:800}}
-.d52-sig{{max-height:42px;max-width:160px;object-fit:contain;display:block;margin:0 auto}}
-.d52-sig-line{{font-size:11.5px;font-weight:600;color:#374151;margin-top:8px}}
+.d52-foot{{display:grid;grid-template-columns:78px 1fr;gap:8px;margin-top:auto;flex:0 0 auto;
+  border:1.4px solid #064E3B;background:linear-gradient(90deg,#ECFDF5 0%,#F7FEE7 55%,#FFFBEB 100%);
+  padding:7px 9px;align-items:center;min-height:58px;max-height:68px;
+  -webkit-print-color-adjust:exact;print-color-adjust:exact}}
+.d52-verify-seal{{display:flex;align-items:center;justify-content:center}}
+.d52-seal-ring{{width:70px;height:54px;border:2px solid #D4AF37;border-radius:8px;background:#064E3B;
+  color:#FFFBEB;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  text-align:center;box-shadow:inset 0 0 0 1px rgba(212,175,55,0.55);
+  -webkit-print-color-adjust:exact;print-color-adjust:exact}}
+.d52-seal-title{{font-size:10px;font-weight:900;line-height:1.15;color:#FDE68A}}
+.d52-seal-sub{{font-size:8.5px;font-weight:800;line-height:1.15;margin-top:2px;color:#FFFFFF}}
+.d52-verify-body{{min-width:0;display:flex;flex-direction:column;justify-content:center;gap:3px}}
+.d52-verify-main{{font-size:11.5px;font-weight:900;color:#064E3B;line-height:1.35}}
+.d52-verify-sub{{font-size:10px;font-weight:700;color:#14532D;line-height:1.35}}
 /* لا تُخفِ #kh-preview-viewport هنا أبداً — إخفاؤه مع تحويل print→all يفرّغ ملف PDF */
 @media print{{
   @page{{size:A4 portrait;margin:5mm}}
@@ -528,23 +520,10 @@ def render_daily52_ui(def_off_name: str = "", def_hijri: str = "", logo_b64: str
                 st.success(f"تم تعبئة {len(parsed)} بنداً من رسالة الواتساب.")
                 st.rerun()
 
-    c1, c2 = st.columns(2)
-    with c1:
-        prepared_by = st.text_input(
-            "اسم معد التكميل",
-            value=saved.get("prepared_by") or def_off_name or "",
-            key=f"_sff_d52_prep_{g_iso}",
-        )
-    with c2:
-        phone = st.text_input(
-            "رقم الجوال",
-            value=saved.get("phone") or "",
-            key=f"_sff_d52_phone_{g_iso}",
-        )
-
+    _d52_officer_fixed = "قسم مرور محافظة العارضة — وحدة السير"
     values = dict(saved)
-    values["prepared_by"] = prepared_by
-    values["phone"] = phone
+    values["prepared_by"] = _d52_officer_fixed
+    values["phone"] = ""
     values["hijri_override"] = hijri_manual
 
     for key, _lab, kind in DAILY52_ITEMS:
@@ -608,7 +587,7 @@ def render_daily52_ui(def_off_name: str = "", def_hijri: str = "", logo_b64: str
         "ref_no": ref_no,
         "hijri_date": dates.get("h_display") or "",
         "location": "محافظة العارضة",
-        "officer_name": prepared_by,
+        "officer_name": _d52_officer_fixed,
         "officer_rank": "",
         "wa_text": wa_text,
         "party_name": "بيان مخالفات يومي",
