@@ -11,6 +11,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -441,6 +442,27 @@ public class MainActivity extends Activity {
         return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
     }
 
+    private void grantCameraUriPermissions(Intent camIntent, Uri cameraUri) {
+        if (camIntent == null || cameraUri == null) return;
+        int flags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        try {
+            List<ResolveInfo> cams = getPackageManager().queryIntentActivities(
+                    camIntent, PackageManager.MATCH_DEFAULT_ONLY);
+            if (cams != null) {
+                for (ResolveInfo ri : cams) {
+                    if (ri == null || ri.activityInfo == null) continue;
+                    String pkg = ri.activityInfo.packageName;
+                    if (pkg == null || pkg.isEmpty()) continue;
+                    try {
+                        grantUriPermission(pkg, cameraUri, flags);
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private Intent buildCameraIntent() throws IOException {
         File sharedDir = PdfFileProvider.sharedDir(this);
         pendingCameraFile = new File(sharedDir, "cam_" + System.currentTimeMillis() + ".jpg");
@@ -448,13 +470,16 @@ public class MainActivity extends Activity {
             //noinspection ResultOfMethodCallIgnored
             pendingCameraFile.delete();
         }
-        //noinspection ResultOfMethodCallIgnored
-        pendingCameraFile.createNewFile();
+        // لا ننشئ ملفاً فارغاً مسبقاً — PdfFileProvider ينشئه عند فتح الكاميرا للكتابة
         Uri cameraUri = PdfFileProvider.uriFor(this, pendingCameraFile.getName());
         Intent camIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
         camIntent.putExtra(MediaStore.EXTRA_OUTPUT, cameraUri);
         camIntent.setClipData(ClipData.newRawUri("", cameraUri));
         camIntent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        grantCameraUriPermissions(camIntent, cameraUri);
+        if (camIntent.resolveActivity(getPackageManager()) == null) {
+            throw new IOException("No camera app for IMAGE_CAPTURE");
+        }
         return camIntent;
     }
 
