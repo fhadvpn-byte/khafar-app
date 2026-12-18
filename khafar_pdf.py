@@ -1,6 +1,7 @@
 """توليد PDF رسمي A4 من HTML المحضر عبر متصفح صامت (Edge / Chrome / Chromium)."""
 from __future__ import annotations
 
+
 import base64
 import hashlib
 import io
@@ -24,8 +25,8 @@ except ImportError:
 import streamlit as st
 import streamlit.components.v1 as components
 
-_CACHE_KEY = "_khafar_pdf_cache"
-_CACHE_PREFIX = "khafar_pdf_v11:"
+_CACHE_KEY = "_khafar_pdf_cache_v15"
+_CACHE_PREFIX = "khafar_pdf_v15:"
 _CACHE_LIMIT = 15
 
 def _candidate_browsers() -> list[Path]:
@@ -472,6 +473,16 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
         h = re.sub(r"@media\s+print\b", "@media speech and (max-width: 1px)", h, flags=re.I)
         h = re.sub(r'\bmedia\s*=\s*["\x27]print["\x27]', 'media="speech"', h, flags=re.I)
 
+        # أسقط سكربتات المعاينة (studio_js) واحتفظ فقط بـ kh-box-js إن وُجد
+        def _keep_pdf_safe_script(m):
+            full_tag = m.group(0)
+            head = full_tag.split(">", 1)[0]
+            if re.search(r'\bid\s*=\s*["\x27]kh-box-js["\x27]', head, flags=re.I):
+                return full_tag
+            return ""
+
+        h = re.sub(r"<script\b[^>]*>.*?</script\s*>", _keep_pdf_safe_script, h, flags=re.I | re.S)
+
         guard_tag = (
             '<meta charset="utf-8"><!--KHAFAR_TAKMEEL-->'
             '<script id="kh-tk-head-guard">'
@@ -548,6 +559,38 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
   button, input[type="button"], input[type="submit"], .print-btn {
     display: none !important;
   }
+  .kh-studio-bar, #zoomBar {
+    display: none !important;
+  }
+  .kh-studio,
+  #kh-preview-viewport,
+  .kh-preview-viewport,
+  .a4-preview-viewport,
+  #kh-preview-sizer,
+  .kh-preview-sizer,
+  #kh-preview-paper,
+  .kh-preview-paper {
+    display: block !important;
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
+    right: auto !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    outline: none !important;
+    border-radius: 0 !important;
+    background: #FFFFFF !important;
+    box-shadow: none !important;
+    transform: none !important;
+    overflow: visible !important;
+  }
 </style>
 <script id="khafar-takmeel-a4-fit">
 (function() {
@@ -573,7 +616,18 @@ def _prepare_tall_html(html_content, single_page=True, *_extra, **_kw):
     return false;
   }
 
+  function isPreviewChrome(el) {
+    if (!el) return false;
+    var id = String(el.id || '').toLowerCase();
+    var cls = String(el.className || '').toLowerCase();
+    if (id.indexOf('kh-studio') !== -1 || id.indexOf('kh-preview-') !== -1) return true;
+    if (cls.indexOf('kh-studio') !== -1 || cls.indexOf('kh-preview-') !== -1) return true;
+    if (cls.indexOf('a4-preview-viewport') !== -1) return true;
+    return false;
+  }
+
   function hasVisibleBorder(el) {
+    if (isPreviewChrome(el)) return false;
     var cs = window.getComputedStyle(el);
     var bt = parseFloat(cs.borderTopWidth) || 0;
     var bl = parseFloat(cs.borderLeftWidth) || 0;
