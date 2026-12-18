@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+  <title>SecuGen FP Pad</title>
+  <style>
+    :root {
+      --ink: #0D47A1;
+      --line: #c5d4e8;
+      --bg: #f7fafc;
+      --ok: #1b5e20;
+      --err: #b71c1c;
+      --muted: #546e7a;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      background: transparent;
+      font-family: "Segoe UI", Tahoma, sans-serif;
+      color: #102a43;
+    }
+    .wrap {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--bg);
+      padding: 10px;
+      max-width: 360px;
+    }
+    .title {
+      font-size: 13px;
+      font-weight: 700;
+      margin: 0 0 8px;
+      color: var(--ink);
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    button, .file-btn {
+      appearance: none;
+      border: 1px solid #90a4ae;
+      border-radius: 8px;
+      background: #fff;
+      color: #102a43;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 8px 10px;
+      cursor: pointer;
+      line-height: 1.3;
+    }
+    button.primary {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: #fff;
+      flex: 1 1 100%;
+    }
+    button:disabled, .file-btn.disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .file-btn { display: inline-flex; align-items: center; gap: 4px; }
+    .file-btn input { display: none; }
+    .status {
+      font-size: 11px;
+      color: var(--muted);
+      min-height: 16px;
+      margin: 0 0 6px;
+      white-space: pre-wrap;
+    }
+    .status.ok { color: var(--ok); font-weight: 700; }
+    .status.err { color: var(--err); font-weight: 700; }
+    .preview {
+      width: 110px;
+      height: 140px;
+      border: 1px dashed #90caf9;
+      border-radius: 8px;
+      background: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      margin-top: 4px;
+    }
+    .preview img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+    }
+    canvas { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap" id="root">
+    <div class="title" id="padLabel">بصمة SecuGen OTG</div>
+    <div class="status" id="status">اضغط الزر لبدء الالتقاط عند الطلب فقط (بدون استهلاك خلفية).</div>
+    <div class="row">
+      <button type="button" class="primary" id="captureBtn">👆 التقاط بصمة الإصبع (SecuGen OTG)</button>
+      <label class="file-btn" id="fileLabel">
+        📂 إدراج صورة بصمة ملتقطة بتطبيق SecuGen
+        <input type="file" id="fileInput" accept="image/*" />
+      </label>
+      <button type="button" id="clearBtn">مسح</button>
+    </div>
+    <div class="preview"><img id="previewImg" alt="" style="display:none" /></div>
+    <canvas id="workCanvas" width="220" height="280"></canvas>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  var MAX_W = 220;
+  var MAX_H = 280;
+  var MAX_BYTES = 25 * 1024;
+  var INK = [13, 71, 161]; // #0D47A1
+  var isDisabled = false;
+  var busy = false;
+  var lastValue = "";
+
+  var statusEl = document.getElementById("status");
+  var captureBtn = document.getElementById("captureBtn");
+  var clearBtn = document.getElementById("clearBtn");
+  var fileInput = document.getElementById("fileInput");
+  var fileLabel = document.getElementById("fileLabel");
+  var previewImg = document.getElementById("previewImg");
+  var canvas = document.getElementById("workCanvas");
+  var ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+  function sendToStreamlit(type, data) {
+    var msg = Object.assign({ isStreamlitMessage: true, type: type }, data || {});
+    window.parent.postMessage(msg, "*");
+  }
+
+  function reportFrameHeight() {
+    var h = Math.max(180, Math.ceil(document.getElementById("root").getBoundingClientRect().height + 8));
+    sendToStreamlit("streamlit:setFrameHeight", { height: h });
+  }
+
+  function setStatus(text, kind) {
+    statusEl.textContent = text || "";
+    statusEl.className = "status" + (kind ? (" " + kind) : "");
+    reportFrameHeight();
+  }
+
+  function setBusy(on) {
+    busy = !!on;
+    captureBtn.disabled = isDisabled || busy;
+    clearBtn.disabled = isDisabled || busy;
+    fileInput.disabled = isDisabled || busy;
+    if (isDisabled || busy) fileLabel.classList.add("disabled");
+    else fileLabel.classList.remove("disabled");
+  }
+
+  function commitValue(dataUrl) {
+    lastValue = dataUrl || "";
+    if (dataUrl) {
+      previewImg.src = dataUrl;
+      previewImg.style.display = "block";
+      setStatus("تم التقاط البصمة واعتمادها للوثيقة.", "ok");
+    } else {
+      previewImg.removeAttribute("src");
+      previewImg.style.display = "none";
+      setStatus("تم مسح البصمة.", "");
+    }
+    sendToStreamlit("streamlit:setComponentValue", { value: dataUrl || "__CLEARED__", dataType: "json" });
+    reportFrameHeight();
+  }
+
+  function fetchWithTimeout(url, options, timeoutMs) {
+    var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var timer = setTimeout(function () {
+      if (ctrl) ctrl.abort();
+    }, timeoutMs || 900);
+    var opts = Object.assign({}, options || {});
+    if (ctrl) opts.signal = ctrl.signal;
+    return fetch(url, opts).finally(function () { clearTimeout(timer); });
+  }
+
+  function tryJson(res) {
+    return res.text().then(function (t) {
+      try { return JSON.parse(t); } catch (e) { return null; }
+    });
+  }
+
+  function extractImagePayload(obj) {
+    if (!obj || typeof obj !== "object") return "";
+    var keys = [
+      "BMPBase64", "bmpBase64", "ImageBase64", "imageBase64",
+      "PNGBase64", "pngBase64", "FingerPrintImage", "fingerprintImage",
+      "image", "Image", "data", "Data"
+    ];
+    for (var i = 0; i < keys.length; i++) {
+      var v = obj[keys[i]];
+      if (typeof v === "string" && v.length > 80) return v;
+    }
+    if (obj.result && typeof obj.result === "object") return extractImagePayload(obj.result);
+    if (obj.data && typeof obj.data === "object") return extractImagePayload(obj.data);
+    return "";
+  }
+
+  function normalizeRawImage(raw) {
+    if (!raw) return "";
+    var s = String(raw).replace(/\s+/g, "");
+    if (s.indexOf("data:image/") === 0) return s;
+    // BMP magic often starts with Qk after base64 of BM
+    if (s.indexOf("Qk") === 0 || s.indexOf("/9j/") === 0 || s.indexOf("iVBOR") === 0) {
+      var mime = (s.indexOf("Qk") === 0) ? "image/bmp" : (s.indexOf("/9j/") === 0 ? "image/jpeg" : "image/png");
+      return "data:" + mime + ";base64," + s;
+    }
+    return "data:image/bmp;base64," + s;
+  }
+
+  function processToOfficialPng(dataUrl) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var sw = img.naturalWidth || img.width || 1;
+          var sh = img.naturalHeight || img.height || 1;
+          var scale = Math.min(MAX_W / sw, MAX_H / sh, 1);
+          var dw = Math.max(1, Math.round(sw * scale));
+          var dh = Math.max(1, Math.round(sh * scale));
+          canvas.width = dw;
+          canvas.height = dh;
+          ctx.clearRect(0, 0, dw, dh);
+          ctx.drawImage(img, 0, 0, dw, dh);
+          var imageData = ctx.getImageData(0, 0, dw, dh);
+          var d = imageData.data;
+          for (var i = 0; i < d.length; i += 4) {
+            var r = d[i], g = d[i + 1], b = d[i + 2];
+            var lum = (0.299 * r + 0.587 * g + 0.114 * b);
+            // خلفية بيضاء/فاتحة -> شفافة تماماً
+            if (lum >= 210) {
+              d[i] = 0; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 0;
+              continue;
+            }
+            // تعزيز تباين خطوط البصمة وتلوينها بالحبر الأزرق الرسمي
+            var strength = Math.max(0, Math.min(1, (210 - lum) / 180));
+            strength = Math.pow(strength, 0.85);
+            d[i] = INK[0];
+            d[i + 1] = INK[1];
+            d[i + 2] = INK[2];
+            d[i + 3] = Math.round(255 * Math.min(1, strength * 1.15));
+          }
+          ctx.putImageData(imageData, 0, 0);
+
+          var quality = 0.92;
+          var out = canvas.toDataURL("image/png");
+          // ضغط خفيف بإعادة رسم أصغر إن تجاوز الحجم
+          var guard = 0;
+          while (out.length > (MAX_BYTES * 1.37) && guard < 4) {
+            var nw = Math.max(120, Math.round(canvas.width * 0.85));
+            var nh = Math.max(150, Math.round(canvas.height * 0.85));
+            var tmp = document.createElement("canvas");
+            tmp.width = nw; tmp.height = nh;
+            var tctx = tmp.getContext("2d");
+            tctx.clearRect(0, 0, nw, nh);
+            tctx.drawImage(canvas, 0, 0, nw, nh);
+            canvas.width = nw; canvas.height = nh;
+            ctx.clearRect(0, 0, nw, nh);
+            ctx.drawImage(tmp, 0, 0);
+            out = canvas.toDataURL("image/png");
+            quality -= 0.05;
+            guard += 1;
+          }
+          resolve(out);
+        } catch (err) {
+          reject(err);
+        }
+      };
+      img.onerror = function () { reject(new Error("تعذر قراءة صورة البصمة")); };
+      img.src = dataUrl;
+    });
+  }
+
+  async function probeHealth(base) {
+    try {
+      var res = await fetchWithTimeout(base + "/v1/health", { method: "GET", mode: "cors", cache: "no-store" }, 900);
+      if (!res.ok) return false;
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async function captureViaConnectBridge() {
+    var ports = [4499, 4498, 4497, 4496, 4495, 4494];
+    var base = "";
+    for (var i = 0; i < ports.length; i++) {
+      var candidate = "http://127.0.0.1:" + ports[i];
+      setStatus("فحص SecuGen Connect Bridge على :" + ports[i] + " …");
+      if (await probeHealth(candidate)) {
+        base = candidate;
+        break;
+      }
+    }
+    if (!base) return null;
+
+    var started = false;
+    try {
+      setStatus("فتح جلسة الحساس…");
+      var startRes = await fetchWithTimeout(base + "/v1/session/start", {
+        method: "POST",
+        mode: "cors",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: "{}"
+      }, 2500);
+      if (!startRes.ok) throw new Error("فشل بدء الجلسة");
+      started = true;
+
+      setStatus("ضع الإصبع على القارئ…");
+      var capRes = await fetchWithTimeout(base + "/v1/fingerprint/capture", {
+        method: "POST",
+        mode: "cors",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          returnImage: true,
+          smartCapture: true,
+          touchGate: true,
+          blinkLed: true,
+          timeoutMs: 8000,
+          minQuality: 45
+        })
+      }, 10000);
+      var payload = await tryJson(capRes);
+      if (!capRes.ok) throw new Error("فشل التقاط البصمة");
+      var raw = extractImagePayload(payload);
+      if (!raw) throw new Error("لم تُرجع الخدمة صورة بصمة");
+      return normalizeRawImage(raw);
+    } finally {
+      if (started) {
+        try {
+          await fetchWithTimeout(base + "/v1/session/end", {
+            method: "POST",
+            mode: "cors",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: "{}"
+          }, 1500);
+        } catch (e) { /* إغلاق فوري لأقصى حد */ }
+      }
+    }
+  }
+
+  async function captureViaRdService() {
+    var ports = [11100, 11101, 11102, 11103, 11104, 11105];
+    var bodyVariants = [
+      JSON.stringify({ type: "CAPTURE", timeout: 8000 }),
+      JSON.stringify({ Type: "CAPTURE", Timeout: 8000 }),
+      "CAPTURE"
+    ];
+    for (var i = 0; i < ports.length; i++) {
+      var base = "http://127.0.0.1:" + ports[i];
+      setStatus("فحص SecuGen RD Service على :" + ports[i] + " …");
+      for (var b = 0; b < bodyVariants.length; b++) {
+        try {
+          var res = await fetchWithTimeout(base + "/", {
+            method: "POST",
+            mode: "cors",
+            cache: "no-store",
+            headers: { "Content-Type": "text/plain" },
+            body: bodyVariants[b]
+          }, 900);
+          var payload = await tryJson(res);
+          if (!payload) continue;
+          var err = payload.ErrorCode;
+          if (err !== undefined && Number(err) !== 0) continue;
+          var raw = extractImagePayload(payload);
+          if (raw) return normalizeRawImage(raw);
+        } catch (e) { /* جرّب المنفذ التالي */ }
+      }
+      // بعض إصدارات RD تستخدم مسار CAPTURE مباشرة
+      try {
+        var res2 = await fetchWithTimeout(base + "/CAPTURE", {
+          method: "POST",
+          mode: "cors",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: "{}"
+        }, 900);
+        var payload2 = await tryJson(res2);
+        var raw2 = extractImagePayload(payload2);
+        if (raw2 && (payload2.ErrorCode === undefined || Number(payload2.ErrorCode) === 0)) {
+          return normalizeRawImage(raw2);
+        }
+      } catch (e2) { /* تجاهل */ }
+    }
+    return null;
+  }
+
+  async function captureViaSgifp() {
+    var urls = [
+      "https://127.0.0.1:8443/SGIFPCapture",
+      "http://127.0.0.1:8000/SGIFPCapture"
+    ];
+    var body = "Timeout=10000&Quality=45&licstr=&templateFormat=ISO&imageWSQRate=0.75";
+    for (var i = 0; i < urls.length; i++) {
+      setStatus("فحص SGIFPCapture …");
+      try {
+        var res = await fetchWithTimeout(urls[i], {
+          method: "POST",
+          mode: "cors",
+          cache: "no-store",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: body
+        }, 900);
+        var payload = await tryJson(res);
+        if (!payload) continue;
+        if (payload.ErrorCode !== undefined && Number(payload.ErrorCode) !== 0) continue;
+        var raw = payload.BMPBase64 || extractImagePayload(payload);
+        if (raw) return normalizeRawImage(raw);
+      } catch (e) { /* جرّب الرابط التالي */ }
+    }
+    return null;
+  }
+
+  async function runCapturePipeline() {
+    if (isDisabled || busy) return;
+    setBusy(true);
+    try {
+      var rawImg = null;
+      try { rawImg = await captureViaConnectBridge(); } catch (e1) {
+        setStatus("Connect Bridge: " + (e1 && e1.message ? e1.message : e1), "err");
+      }
+      if (!rawImg) {
+        try { rawImg = await captureViaRdService(); } catch (e2) { /* تابع */ }
+      }
+      if (!rawImg) {
+        try { rawImg = await captureViaSgifp(); } catch (e3) { /* تابع */ }
+      }
+      if (!rawImg) {
+        setStatus("تعذر الوصول لقارئ SecuGen محلياً. استخدم زر إدراج الصورة أو ثبّت SecuGen Connect Bridge / RD Service.", "err");
+        return;
+      }
+      setStatus("تحويل البصمة إلى PNG شفاف رسمي…");
+      var png = await processToOfficialPng(rawImg);
+      commitValue(png);
+    } catch (err) {
+      setStatus("فشل الالتقاط: " + (err && err.message ? err.message : err), "err");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleFile(file) {
+    if (!file || isDisabled || busy) return;
+    setBusy(true);
+    setStatus("قراءة الصورة المدرجة…");
+    var reader = new FileReader();
+    reader.onload = function () {
+      processToOfficialPng(String(reader.result || ""))
+        .then(function (png) { commitValue(png); })
+        .catch(function (err) {
+          setStatus("تعذر معالجة الصورة: " + (err && err.message ? err.message : err), "err");
+        })
+        .finally(function () { setBusy(false); });
+    };
+    reader.onerror = function () {
+      setStatus("تعذر قراءة الملف من الجوال.", "err");
+      setBusy(false);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  captureBtn.addEventListener("click", function () { runCapturePipeline(); });
+  clearBtn.addEventListener("click", function () {
+    if (isDisabled || busy) return;
+    commitValue("");
+    setStatus("اضغط الزر لبدء الالتقاط عند الطلب فقط (بدون استهلاك خلفية).");
+  });
+  fileInput.addEventListener("change", function () {
+    var f = fileInput.files && fileInput.files[0];
+    fileInput.value = "";
+    if (f) handleFile(f);
+  });
+
+  window.addEventListener("message", function (event) {
+    if (!event.data || event.data.type !== "streamlit:render") return;
+    var args = event.data.args || {};
+    if (args.label) {
+      document.getElementById("padLabel").textContent = String(args.label);
+    }
+    isDisabled = Boolean(event.data.disabled || args.disabled);
+    setBusy(busy);
+    if (args.initial_fp && String(args.initial_fp).indexOf("data:image/") === 0 && !lastValue) {
+      lastValue = String(args.initial_fp);
+      previewImg.src = lastValue;
+      previewImg.style.display = "block";
+      setStatus("بصمة محفوظة مسبقاً.", "ok");
+    }
+    reportFrameHeight();
+  });
+
+  sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
+  setTimeout(reportFrameHeight, 40);
+})();
+</script>
+</body>
+</html>

@@ -82,6 +82,7 @@ from mobile_uploader import khafar_file_uploader
 from khafar_device_sync import device_sync
 import khafar_stats
 import khafar_cloud_vault
+import khafar_secugen
 
 
 def safe_rerun():
@@ -12237,7 +12238,12 @@ elif st.session_state.attachment_b64 and not st.session_state.attachments:
 if "show_attachments_in_print" not in st.session_state:
     st.session_state.show_attachments_in_print = True
 if "scanner_model" not in st.session_state:
-    st.session_state.scanner_model = "وضع المحاكاة متصل (معزول العتاد)"
+    st.session_state.scanner_model = khafar_secugen.DEFAULT_SCANNER_MODEL
+try:
+    khafar_secugen.load_scanner_model(db_connect)
+except Exception:
+    if not str(st.session_state.get("scanner_model") or "").strip():
+        st.session_state.scanner_model = khafar_secugen.DEFAULT_SCANNER_MODEL
 
 
 def sync_attachments_to_session():
@@ -14148,6 +14154,38 @@ if st.session_state.nav_tab == "النماذج الميدانية":
 
                 chosen_auth = st.radio("وسيلة التوثيق المعتمدة:", auth_opts, disabled=effective_locked)
 
+                _use_secugen_citizen = (
+                    ("بصمة منفذ الشحن" in str(chosen_auth or ""))
+                    and khafar_secugen.is_secugen_protocol()
+                    and not effective_locked
+                )
+                _sg_citizen_ready = True
+                if _use_secugen_citizen:
+                    st.info("قارئ SecuGen نشط — التقط بصمة كل طرف عبر OTG قبل الاعتماد (بدون سحب بطارية بالخلفية).")
+                    _party_signers_live = _waiver_signers(fid, current_values)
+                    if _party_signers_live:
+                        for _sg_signer in _party_signers_live:
+                            _sg_pad = _sg_signer["pad"]
+                            _sg_label = str(_sg_signer.get("label") or _sg_signer.get("name") or _sg_pad)
+                            _sg_key = f"_sg_party_fp_{fid}_{_sg_pad}"
+                            _sg_val = khafar_secugen.render_secugen_capture(
+                                key=_sg_key,
+                                label=f"بصمة الطرف: {_sg_label}",
+                                height=270,
+                                disabled=effective_locked,
+                            )
+                            if not _sg_val:
+                                _sg_citizen_ready = False
+                    else:
+                        _sg_val = khafar_secugen.render_secugen_capture(
+                            key=f"_sg_citizen_fp_{fid}",
+                            label="بصمة الطرف المعني (SecuGen OTG)",
+                            height=270,
+                            disabled=effective_locked,
+                        )
+                        if not _sg_val:
+                            _sg_citizen_ready = False
+
                 if med_ref_missing:
                     st.warning("⚠️ أدخل الرقم المرجعي من (تنسيق) أولاً قبل اعتماد التوثيق أو قفل الحقول.")
                 elif not st.session_state.citizen_locked:
@@ -14168,6 +14206,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             and not (st.session_state.get("attachments") or [])
                         ):
                             st.error("هذا النموذج يتطلب إرفاق صورة قبل اعتماد التوثيق.")
+                        elif _use_secugen_citizen and not _sg_citizen_ready:
+                            st.error("التقط بصمة SecuGen لكل طرف مطلوب قبل الاعتماد.")
                         else:
                             if is_med_form or is_letter_form:
                                 rk_name, rk_role = _receiver_widget_keys(fid)
@@ -14188,7 +14228,21 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             if "بصمة منفذ الشحن" in chosen_auth:
                                 party_signers = _waiver_signers(fid, current_values)
                                 party_stamps = {}
-                                if party_signers:
+                                if khafar_secugen.is_secugen_protocol():
+                                    if party_signers:
+                                        for signer in party_signers:
+                                            pad = signer["pad"]
+                                            party_stamps[pad] = str(
+                                                st.session_state.get(f"_sg_party_fp_{fid}_{pad}") or ""
+                                            ).strip()
+                                        st.session_state.party_stamps = party_stamps
+                                        st.session_state.citizen_stamp_b64 = party_stamps.get(party_signers[0]["pad"], "")
+                                    else:
+                                        st.session_state.citizen_stamp_b64 = str(
+                                            st.session_state.get(f"_sg_citizen_fp_{fid}") or ""
+                                        ).strip()
+                                        st.session_state.party_stamps = {}
+                                elif party_signers:
                                     for signer in party_signers:
                                         pad = signer["pad"]
                                         sid = _signer_id_for_pad(fid, pad, current_values)
@@ -14301,6 +14355,18 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         key=f"officer_auth_radio_{_auth_sk}",
                         disabled=st.session_state.officer_approved or not st.session_state.citizen_locked or med_ref_missing,
                     )
+                    if (
+                        ("بصمة" in str(chosen_officer_auth or ""))
+                        and khafar_secugen.is_secugen_protocol()
+                        and not st.session_state.officer_approved
+                    ):
+                        st.info("التقط بصمة المناوب عبر SecuGen OTG قبل اعتماد الوثيقة.")
+                        khafar_secugen.render_secugen_capture(
+                            key=f"_sg_officer_fp_{_auth_sk}",
+                            label="بصمة مستلم الخفر المناوب (SecuGen OTG)",
+                            height=270,
+                            disabled=not st.session_state.citizen_locked or med_ref_missing,
+                        )
 
                 _form_sk = _stable_form_session_key()
                 manager_auto_now, manager_cfg_now = manager_auto_signature_active()
@@ -14367,18 +14433,28 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             st.session_state.duty_stamp_b64 = str(manager_cfg_now.get("manager_sig_b64") or "")
                         else:
                             st.session_state.duty_stamp_b64 = ""
+                        _officer_ok = True
                         if use_saved_officer_sig and saved_officer_sig:
                             st.session_state.officer_auth_mode = "توقيع محفوظ من الإعدادات (تلقائي)"
                             st.session_state.officer_stamp_b64 = saved_officer_sig
                         else:
                             st.session_state.officer_auth_mode = chosen_officer_auth
                             if "بصمة" in chosen_officer_auth:
-                                seed_off = f"{st.session_state.doc_no}_{officer_label}_OFFICER"
-                                st.session_state.officer_stamp_b64 = generate_fingerprint_png_b64(seed_off, ink_rgb=(0, 68, 204))
+                                if khafar_secugen.is_secugen_protocol():
+                                    _sg_off = str(st.session_state.get(f"_sg_officer_fp_{_auth_sk}") or "").strip()
+                                    if not _sg_off:
+                                        st.error("التقط بصمة SecuGen للمناوب قبل اعتماد الوثيقة.")
+                                        _officer_ok = False
+                                    else:
+                                        st.session_state.officer_stamp_b64 = _sg_off
+                                else:
+                                    seed_off = f"{st.session_state.doc_no}_{officer_label}_OFFICER"
+                                    st.session_state.officer_stamp_b64 = generate_fingerprint_png_b64(seed_off, ink_rgb=(0, 68, 204))
                             else:
                                 st.session_state.officer_stamp_b64 = ""
-                        st.session_state.officer_approved = True
-                        safe_rerun()
+                        if _officer_ok:
+                            st.session_state.officer_approved = True
+                            safe_rerun()
                 else:
                     if is_toxicology_form:
                         st.success(
@@ -15331,40 +15407,35 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
 
     if _settings_show_admin:
         st.caption("وضع المحاكاة الصوري معزول حتى توصيل القارئ الفعلي عبر Type-C.")
+        _scanner_opts = list(khafar_secugen.SCANNER_OPTIONS)
+        _cur_scanner = str(st.session_state.get("scanner_model") or khafar_secugen.DEFAULT_SCANNER_MODEL)
         selected_hw = st.selectbox(
             "بروتوكول القارئ المعتمد:",
-            [
-                "وضع المحاكاة متصل (معزول العتاد)",
-                "SecuGen Hamster Pro 20 (Type-C OTG)",
-                "Mantra MFS110 (RD Local Service 11100)",
-                "ZKTeco Live20R (USB Host)",
-            ],
-            index=(
-                [
-                    "وضع المحاكاة متصل (معزول العتاد)",
-                    "SecuGen Hamster Pro 20 (Type-C OTG)",
-                    "Mantra MFS110 (RD Local Service 11100)",
-                    "ZKTeco Live20R (USB Host)",
-                ].index(st.session_state.scanner_model)
-                if st.session_state.scanner_model in [
-                    "وضع المحاكاة متصل (معزول العتاد)",
-                    "SecuGen Hamster Pro 20 (Type-C OTG)",
-                    "Mantra MFS110 (RD Local Service 11100)",
-                    "ZKTeco Live20R (USB Host)",
-                ]
-                else 0
-            ),
+            _scanner_opts,
+            index=(_scanner_opts.index(_cur_scanner) if _cur_scanner in _scanner_opts else 0),
+            key="settings_scanner_model_select",
         )
         c_usb1, c_usb2 = st.columns(2)
         with c_usb1:
             if st.button("🔄 تحديث ربط منفذ الشحن", type="primary", use_container_width=True):
-                st.session_state.scanner_model = selected_hw
+                khafar_secugen.save_scanner_model(db_connect, selected_hw)
                 st.success(f"تم ضبط البروتوكول النشط على: {selected_hw}")
                 safe_rerun()
         with c_usb2:
-            if st.button("🧬 اختبار بصمة تجريبية", use_container_width=True):
+            if st.button("🧬 اختبار بصمة تجريبية", use_container_width=True, key="settings_fp_test_btn"):
+                st.session_state["_settings_fp_test_open"] = True
+        if st.session_state.get("_settings_fp_test_open"):
+            if khafar_secugen.is_secugen_protocol(selected_hw) or khafar_secugen.is_secugen_protocol():
+                st.info("اختبار القارئ الفعلي SecuGen عبر OTG — الالتقاط عند الطلب فقط بدون سحب بطارية.")
+                khafar_secugen.render_secugen_capture(
+                    key="_settings_secugen_test_fp",
+                    label="اختبار بصمة SecuGen Hamster Pro 20",
+                    height=280,
+                )
+            else:
                 test_b64 = generate_fingerprint_png_b64(f"TEST_{datetime.now().isoformat()}")
-                st.image(base64.b64decode(test_b64), caption="ختم الحبر التجريبي", width=130)
+                st.image(base64.b64decode(test_b64), caption="ختم الحبر التجريبي (محاكاة)", width=130)
+                st.session_state["_settings_fp_test_open"] = False
 
     if _settings_show_import:
         st.markdown("### 🗂️ استرداد وإعادة قيد معاملة رسمية سابقة")
