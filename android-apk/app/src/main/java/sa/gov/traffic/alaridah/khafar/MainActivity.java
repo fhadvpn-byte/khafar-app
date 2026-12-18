@@ -470,29 +470,20 @@ public class MainActivity extends Activity {
         return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void grantCameraUriPermissions(Intent camIntent, Uri cameraUri) {
-        if (camIntent == null || cameraUri == null) return;
-        int flags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION;
-        try {
-            List<ResolveInfo> cams = getPackageManager().queryIntentActivities(
-                    camIntent, PackageManager.MATCH_DEFAULT_ONLY);
-            if (cams != null) {
-                for (ResolveInfo ri : cams) {
-                    if (ri == null || ri.activityInfo == null) continue;
-                    String pkg = ri.activityInfo.packageName;
-                    if (pkg == null || pkg.isEmpty()) continue;
-                    try {
-                        grantUriPermission(pkg, cameraUri, flags);
-                    } catch (Exception ignored) {
-                    }
-                }
+    private void grantCameraUriPermissions(Intent camIntent, Uri camUri) {
+        if (camIntent == null || camUri == null) return;
+        List<ResolveInfo> resList = getPackageManager().queryIntentActivities(
+                camIntent, PackageManager.MATCH_DEFAULT_ONLY);
+        for (ResolveInfo ri : resList) {
+            if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
+                grantUriPermission(ri.activityInfo.packageName, camUri,
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             }
-        } catch (Exception ignored) {
         }
-        // HONOR MagicOS وكاميرات شائعة — منح صريح حتى لو لم تظهر في queryIntentActivities
+        int flags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION;
         for (String pkg : KNOWN_CAMERA_PACKAGES) {
             try {
-                grantUriPermission(pkg, cameraUri, flags);
+                grantUriPermission(pkg, camUri, flags);
             } catch (Exception ignored) {
             }
         }
@@ -506,12 +497,12 @@ public class MainActivity extends Activity {
             pendingCameraFile.delete();
         }
         // لا ننشئ ملفاً فارغاً مسبقاً — PdfFileProvider ينشئه عند فتح الكاميرا للكتابة
-        Uri cameraUri = PdfFileProvider.uriFor(this, pendingCameraFile.getName());
+        Uri camUri = PdfFileProvider.uriFor(this, pendingCameraFile.getName());
         Intent camIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-        camIntent.putExtra(MediaStore.EXTRA_OUTPUT, cameraUri);
-        camIntent.setClipData(ClipData.newRawUri("", cameraUri));
+        camIntent.putExtra(MediaStore.EXTRA_OUTPUT, camUri);
+        camIntent.setClipData(ClipData.newRawUri("", camUri));
         camIntent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        grantCameraUriPermissions(camIntent, cameraUri);
+        grantCameraUriPermissions(camIntent, camUri);
         if (camIntent.resolveActivity(getPackageManager()) == null) {
             throw new IOException("No camera app for IMAGE_CAPTURE");
         }
