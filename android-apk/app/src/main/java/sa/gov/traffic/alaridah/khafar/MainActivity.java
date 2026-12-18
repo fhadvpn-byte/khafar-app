@@ -10,6 +10,7 @@ import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
@@ -64,9 +65,23 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
+    private static final String APP_VERSION_NAME = "1.4.0";
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_CAMERA_CAPTURE = 1002;
     private static final long TEMP_MAX_AGE_MS = 24L * 60L * 60L * 1000L;
+    private static final String[] KNOWN_CAMERA_PACKAGES = new String[]{
+            "com.hihonor.camera",
+            "com.huawei.camera",
+            "com.android.camera",
+            "com.android.camera2",
+            "com.google.android.GoogleCamera",
+            "com.sec.android.app.camera",
+            "com.samsung.android.camera",
+            "com.oneplus.camera",
+            "com.oppo.camera",
+            "com.xiaomi.camera",
+            "org.codeaurora.snapcam",
+    };
 
     private WebView webView;
     private LinearLayout offlinePanel;
@@ -83,6 +98,7 @@ public class MainActivity extends Activity {
             getWindow().setStatusBarColor(Color.parseColor("#064E3B"));
         }
 
+        maybeShowVersionToast();
         cleanupOldSharedFiles();
 
         webView = findViewById(R.id.webView);
@@ -92,6 +108,18 @@ public class MainActivity extends Activity {
 
         setupWebView();
         loadApp();
+    }
+
+    private void maybeShowVersionToast() {
+        try {
+            SharedPreferences sp = getSharedPreferences("khafar_app", MODE_PRIVATE);
+            String key = "shown_ver_" + APP_VERSION_NAME;
+            if (!sp.getBoolean(key, false)) {
+                Toast.makeText(this, "ميدان الخفر — الإصدار " + APP_VERSION_NAME, Toast.LENGTH_SHORT).show();
+                sp.edit().putBoolean(key, true).apply();
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void cleanupOldSharedFiles() {
@@ -461,6 +489,13 @@ public class MainActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
+        // HONOR MagicOS وكاميرات شائعة — منح صريح حتى لو لم تظهر في queryIntentActivities
+        for (String pkg : KNOWN_CAMERA_PACKAGES) {
+            try {
+                grantUriPermission(pkg, cameraUri, flags);
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private Intent buildCameraIntent() throws IOException {
@@ -493,6 +528,7 @@ public class MainActivity extends Activity {
         }
         pendingCaptureAfterPerm = false;
         try {
+            // فتح الكاميرا مباشرة بدون Intent.createChooser (يحافظ على صلاحية الكتابة لـ HONOR)
             Intent camIntent = buildCameraIntent();
             startActivityForResult(camIntent, REQ_FILE_CHOOSER);
         } catch (Exception e) {
@@ -535,6 +571,7 @@ public class MainActivity extends Activity {
         boolean wantImages = acceptsImages(acceptTypes);
         boolean wantPdf = acceptsPdf(acceptTypes);
 
+        // ممنوع Intent.createChooser هنا — يُسقط صلاحية كتابة الكاميرا على HONOR
         Intent pickIntent = new Intent(Intent.ACTION_GET_CONTENT);
         pickIntent.addCategory(Intent.CATEGORY_OPENABLE);
         pickIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -551,23 +588,8 @@ public class MainActivity extends Activity {
             pickIntent.setType("*/*");
         }
 
-        Intent toLaunch;
-        if (wantImages && hasCameraPermission()) {
-            try {
-                Intent camIntent = buildCameraIntent();
-                Intent chooser = Intent.createChooser(pickIntent, "اختر صورة أو ملفاً");
-                chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{camIntent});
-                toLaunch = chooser;
-            } catch (Exception e) {
-                toLaunch = Intent.createChooser(pickIntent, "اختر صورة أو ملفاً");
-                pendingCameraFile = null;
-            }
-        } else {
-            toLaunch = Intent.createChooser(pickIntent, "اختر صورة أو ملفاً");
-        }
-
         try {
-            startActivityForResult(toLaunch, REQ_FILE_CHOOSER);
+            startActivityForResult(pickIntent, REQ_FILE_CHOOSER);
         } catch (ActivityNotFoundException e) {
             cancelUploadCallback();
             Toast.makeText(this, "لا يوجد تطبيق لاختيار الملفات", Toast.LENGTH_SHORT).show();
