@@ -8,6 +8,7 @@ import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.webkit.MimeTypeMap;
 
@@ -17,8 +18,8 @@ import java.io.IOException;
 import java.util.Locale;
 
 /**
- * مزود ملفات خفيف بدون AndroidX — يشارك PDF/صور من مجلد الكاش بأمان،
- * ويدعم الكتابة للكاميرا والقراءة لـ WebView/واتساب.
+ * مزود ملفات متوافق مع androidx FileProvider — يدعم كاميرا HONOR MagicOS
+ * (query بأعمدة projection كاملة بما فيها _data) وكتابة/قراءة EXTRA_OUTPUT.
  */
 public class PdfFileProvider extends ContentProvider {
     public static final String AUTHORITY = "sa.gov.traffic.alaridah.khafar.files";
@@ -61,7 +62,7 @@ public class PdfFileProvider extends ContentProvider {
         return true;
     }
 
-    private File resolveFile(Uri uri, boolean createIfMissing) throws FileNotFoundException {
+    private File resolvePath(Uri uri) throws FileNotFoundException {
         if (MATCHER.match(uri) != CODE_FILE) {
             throw new FileNotFoundException("Unsupported uri: " + uri);
         }
@@ -69,11 +70,14 @@ public class PdfFileProvider extends ContentProvider {
         if (ctx == null) {
             throw new FileNotFoundException("No context");
         }
-        String name = uri.getLastPathSegment();
-        File f = fileFor(ctx, name);
+        return fileFor(ctx, uri.getLastPathSegment());
+    }
+
+    private File resolveFile(Uri uri, boolean createIfMissing) throws FileNotFoundException {
+        File f = resolvePath(uri);
         if (!f.exists()) {
             if (!createIfMissing) {
-                throw new FileNotFoundException("Missing: " + name);
+                throw new FileNotFoundException("Missing: " + f.getName());
             }
             File parent = f.getParentFile();
             if (parent != null && !parent.exists()) {
@@ -84,7 +88,7 @@ public class PdfFileProvider extends ContentProvider {
                 //noinspection ResultOfMethodCallIgnored
                 f.createNewFile();
             } catch (IOException e) {
-                throw new FileNotFoundException("Cannot create: " + name);
+                throw new FileNotFoundException("Cannot create: " + f.getName());
             }
         }
         return f;
@@ -106,24 +110,34 @@ public class PdfFileProvider extends ContentProvider {
     @Override
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
         try {
-            File f = resolveFile(uri, false);
-            String[] cols = projection != null ? projection : new String[]{
-                    OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE
-            };
-            MatrixCursor cursor = new MatrixCursor(cols, 1);
-            Object[] row = new Object[cols.length];
-            for (int i = 0; i < cols.length; i++) {
-                String col = cols[i];
-                if (OpenableColumns.DISPLAY_NAME.equals(col)) {
-                    row[i] = f.getName();
-                } else if (OpenableColumns.SIZE.equals(col)) {
-                    row[i] = f.length();
+            // مثل FileProvider: اسمح بـ query حتى قبل إنشاء الملف (كاميرا HONOR تسأل أولاً)
+            File file = resolvePath(uri);
+            if (projection == null) {
+                projection = new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
+            }
+            String[] cols = new String[projection.length];
+            Object[] vals = new Object[projection.length];
+            for (int i = 0; i < projection.length; i++) {
+                String col = projection[i];
+                cols[i] = col;
+                if (OpenableColumns.DISPLAY_NAME.equals(col)
+                        || MediaStore.MediaColumns.DISPLAY_NAME.equals(col)) {
+                    vals[i] = file.getName();
+                } else if (OpenableColumns.SIZE.equals(col)
+                        || MediaStore.MediaColumns.SIZE.equals(col)) {
+                    vals[i] = file.exists() ? file.length() : 0L;
+                } else if ("_data".equals(col) || MediaStore.MediaColumns.DATA.equals(col)) {
+                    // عمود مطلوب من HONOR — نرجعه باسم العمود وقيمة null الآمنة (مثل FileProvider)
+                    vals[i] = null;
+                } else if (MediaStore.MediaColumns.MIME_TYPE.equals(col)) {
+                    vals[i] = getType(uri);
                 } else {
-                    row[i] = null;
+                    vals[i] = null;
                 }
             }
-            cursor.addRow(row);
-            return cursor;
+            MatrixCursor mc = new MatrixCursor(cols, 1);
+            mc.addRow(vals);
+            return mc;
         } catch (Exception e) {
             return null;
         }
