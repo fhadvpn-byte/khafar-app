@@ -2199,10 +2199,7 @@ def build_takmeel_a4_html(
         "آمل العلم والإحاطة، ولسعادتكم تحياتي وتقديري،،،"
         "</div>"
     )
-    if sig_blocks is None:
-        sig_blocks = [("معد التكميل / راصد الحالة", f"{officer_rank} / {officer_name}".strip(" /"), "")]
-
-    return _build_a4_shell(
+    out_html = _build_a4_shell(
         doc_title="تكميل ضبط المخالفات الميداني",
         doc_subtitle=f"الفترة: {shift_lbl}",
         hijri_date=hijri_date,
@@ -2210,9 +2207,41 @@ def build_takmeel_a4_html(
         unit_name=unit_name,
         meta_line=f"الموقع: {location}",
         body_html=body,
-        sig_blocks=sig_blocks,
-        seal_info=seal_info,
+        sig_blocks=[],
+        seal_info=None,
     )
+    clean_hj = html.escape(_clean_hijri_str(hijri_date))
+    esc_unit = html.escape(unit_name.strip() or "قسم مرور محافظة العارضة")
+    esc_ref = html.escape(ref_no.strip())
+    cert_footer_html = (
+        '<div class="tkv-cert-box" style="border:1.6px solid #065F46;background:#F0FDF4;border-radius:7px;'
+        'padding:8px 12px;margin-top:6px;-webkit-print-color-adjust:exact;print-color-adjust:exact;">'
+        '<table style="width:100%!important;border-collapse:collapse!important;table-layout:fixed!important;margin:0!important;">'
+        '<colgroup><col style="width:74%"><col style="width:26%"></colgroup>'
+        '<tr>'
+        '<td style="border:none!important;padding:0 0 0 10px!important;vertical-align:middle!important;text-align:right!important;background:transparent!important;">'
+        f'<div style="font-size:12.6px;font-weight:900;color:#064E3B!important;line-height:1.45;">تم فحص وتدقيق هذا التكميل إلكترونياً وهو موثق ومعتمد رسمياً من {esc_unit} — وحدة السير</div>'
+        f'<div style="font-size:10.8px;font-weight:700;color:#374151!important;margin-top:3px;line-height:1.35;">وثيقة ميدانية رسمية مفحوصة ومعتمدة من إدارة مرور منطقة جازان ({esc_unit}) • الرقم المرجعي: <span dir="ltr" style="unicode-bidi:isolate;">{esc_ref}</span> • التاريخ: {clean_hj} هـ</div>'
+        '</td>'
+        '<td style="border:none!important;padding:0!important;vertical-align:middle!important;text-align:left!important;background:transparent!important;">'
+        '<div style="display:inline-block;background:#064E3B!important;color:#FACC15!important;-webkit-text-fill-color:#FACC15!important;'
+        'border:1.5px solid #D4AF37!important;border-radius:8px;padding:6px 12px;text-align:center;font-size:12px;font-weight:900;'
+        'line-height:1.35;-webkit-print-color-adjust:exact;print-color-adjust:exact;">'
+        'موثق ومعتمد رسمياً'
+        f'<span style="display:block;color:#FFFFFF!important;-webkit-text-fill-color:#FFFFFF!important;font-size:10.2px;font-weight:800;margin-top:2px;">{esc_unit}</span>'
+        '</div>'
+        '</td>'
+        '</tr>'
+        '</table>'
+        '</div>'
+    )
+    out_html = re.sub(
+        r'<table class="sig-tbl">\s*<tr>\s*</tr>\s*</table>',
+        lambda _: cert_footer_html,
+        out_html,
+        count=1,
+    )
+    return out_html
 
 
 
@@ -2402,8 +2431,8 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
     st.markdown(
         '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
         'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
-        '<div style="font-size:17px;font-weight:800;color:#FACC15;"> تكميل ضبط المخالفات الميداني (نسخ واتساب + توقيع وطباعة رسمية A4)</div>'
-        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">أدخل أعداد المخالفات المضبوطة ثم وقّع إلكترونياً أسفل النموذج ليظهر التوقيع في الجانب الأيسر من المطبوع.</div>'
+        '<div style="font-size:17px;font-weight:800;color:#FACC15;">تكميل ضبط المخالفات الميداني (نسخ واتساب + توثيق وطباعة رسمية A4)</div>'
+        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">أدخل أعداد المخالفات المضبوطة ليصدر التكميل مفحوصاً وموثقاً رسمياً من قسم مرور محافظة العارضة — وحدة السير.</div>'
         "</div>",
         unsafe_allow_html=True,
     )
@@ -2453,10 +2482,8 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
             if ex_lbl.strip():
                 collected.append((ex_num, ex_lbl.strip(), int(ex_cnt)))
 
-    s1, s2 = st.columns(2)
-    off_rank = _rank_selectbox(s1, "رتبة معد التكميل / راصد الحالة", def_off_rank, "_sff_vt_orank", disabled=is_locked)
-    off_name = s2.text_input("اسم معد التكميل / راصد الحالة", value=def_off_name, placeholder="اكتب الاسم", key="_sff_vt_oname", disabled=is_locked)
-    _remember_officer(off_name, off_rank)
+    off_rank = ""
+    off_name = ""
 
     wa_text, total_v = build_violations_whatsapp_text(
         unit_header=unit_hdr, recipient=recipient, intro_line=intro_line,
@@ -2476,11 +2503,8 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
     st.code(wa_text, language=None)
 
     ref_no = _get_stable_ref_no("takmeel_v", "TK-S")
-    sig_blocks, seal_info = render_accidents_style_signatures_section(
-        "takmeel_v",
-        ref_no,
-        [{"role_title": "معد التكميل / راصد الحالة", "person_line": f"{off_rank} / {off_name}".strip(" /"), "extra_line": "", "save_tag": "sair_officer"}],
-    )
+    sig_blocks = []
+    seal_info = None
 
     st.session_state["_sff_last_ready_doc"] = {
         "form_type": "takmeel_v", "title": f"تكميل مخالفات السير ({total_v})",
