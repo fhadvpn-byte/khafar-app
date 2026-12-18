@@ -67,6 +67,7 @@ SAIR_TOOLS: list[tuple[str, str]] = [
     ("fleeing", " محضر هروب / عدم انصياع"),
     ("refusal", " محضر امتناع / عرقلة ضبط"),
     ("hazard", " محضر عائق / خطر طريق"),
+    ("patrol_breakdown", "🚓 محضر تعطل دورية رسمية"),
 ]
 
 _AUTH_LIVE = " توقيع حي بالإصبع على الشاشة"
@@ -1546,6 +1547,17 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
         "الموقع / الطريق": location,
         "راصد الحالة": officer_full,
     }
+    extra_vals = doc_pack.get("values")
+    if isinstance(extra_vals, dict):
+        for ek, ev in extra_vals.items():
+            if ek and ev is not None and ek not in fields_payload:
+                fields_payload[ek] = ev
+            elif ek and ev is not None and ek in (
+                "patrol_no", "veh_model", "plate_no", "odometer", "hijri_dt", "tm",
+                "location", "fault_type", "fault_other", "veh_status", "alt_status",
+                "off_rank", "off_name", "off_contact", "supply_name", "narrative",
+            ):
+                fields_payload[ek] = ev
     if party_name and party_name != location:
         fields_payload["الطرف / السائق"] = party_name
     if party_id:
@@ -3191,6 +3203,15 @@ def render_sair_suite(orig_fn, *args, **kwargs):
         _render_wrong_violation_ui(def_name, def_rank, def_id, def_hijri)
     elif cur_tool == "seizure":
         _render_seizure_ui(def_name, def_rank, def_id, def_hijri)
+    elif cur_tool == "patrol_breakdown":
+        import khafar_patrol_breakdown as _kpb
+        _kpb.render_patrol_breakdown_ui(
+            unit_kind="sair",
+            def_off_name=def_name,
+            def_off_rank=def_rank,
+            def_off_id=def_id,
+            def_hijri=def_hijri,
+        )
     else:
         _render_extra_field_report_ui(cur_tool, def_name, def_rank, def_id, def_hijri)
     return None
