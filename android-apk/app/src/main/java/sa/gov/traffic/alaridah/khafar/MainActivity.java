@@ -11,6 +11,8 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.ConnectivityManager;
 import android.net.NetworkCapabilities;
@@ -27,11 +29,13 @@ import android.print.PrintDocumentAdapter;
 import android.print.PrintDocumentInfo;
 import android.print.PrintManager;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
+import android.webkit.MimeTypeMap;
 import android.webkit.PermissionRequest;
 import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
@@ -53,20 +57,21 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.text.SimpleDateFormat;
-import java.util.Date;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
-    private static final int REQ_FILE = 1001;
-    private static final int REQ_CAMERA_PERM = 1002;
+    private static final int REQ_FILE_CHOOSER = 1001;
+    private static final int REQ_CAMERA_CAPTURE = 1002;
+    private static final long TEMP_MAX_AGE_MS = 24L * 60L * 60L * 1000L;
 
     private WebView webView;
     private LinearLayout offlinePanel;
-    private ValueCallback<Uri[]> filePathCallback;
-    private Uri cameraOutputUri;
-    private String cameraOutputName;
+    private ValueCallback<Uri[]> mUploadCallback;
+    private File pendingCameraFile;
+    private boolean pendingCaptureAfterPerm;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -77,6 +82,8 @@ public class MainActivity extends Activity {
             getWindow().setStatusBarColor(Color.parseColor("#064E3B"));
         }
 
+        cleanupOldSharedFiles();
+
         webView = findViewById(R.id.webView);
         offlinePanel = findViewById(R.id.offlinePanel);
         Button btnRetry = findViewById(R.id.btnRetry);
@@ -84,6 +91,23 @@ public class MainActivity extends Activity {
 
         setupWebView();
         loadApp();
+    }
+
+    private void cleanupOldSharedFiles() {
+        try {
+            File dir = new File(getCacheDir(), "shared_pdfs");
+            if (!dir.exists() || !dir.isDirectory()) return;
+            long now = System.currentTimeMillis();
+            File[] files = dir.listFiles();
+            if (files == null) return;
+            for (File f : files) {
+                if (f != null && f.isFile() && (now - f.lastModified()) > TEMP_MAX_AGE_MS) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
@@ -157,8 +181,15 @@ public class MainActivity extends Activity {
             @Override
             public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback,
                                              FileChooserParams fileChooserParams) {
-                MainActivity.this.filePathCallback = filePathCallback;
-                openFileChooser(fileChooserParams != null && fileChooserParams.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+                if (mUploadCallback != null) {
+                    try {
+                        mUploadCallback.onReceiveValue(null);
+                    } catch (Exception ignored) {
+                    }
+                    mUploadCallback = null;
+                }
+                mUploadCallback = filePathCallback;
+                handleShowFileChooser(fileChooserParams);
                 return true;
             }
 
@@ -392,85 +423,314 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void openFileChooser(boolean multiple) {
-        Intent gallery = new Intent(Intent.ACTION_GET_CONTENT);
-        gallery.addCategory(Intent.CATEGORY_OPENABLE);
-        gallery.setType("*/*");
-        gallery.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
-        gallery.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "application/pdf", "*/*"});
+    private void handleShowFileChooser(WebChromeClient.FileChooserParams params) {
+        boolean captureEnabled = params != null && params.isCaptureEnabled();
+        boolean allowMultiple = params != null
+                && params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE;
+        String[] acceptTypes = params != null ? params.getAcceptTypes() : null;
 
-        Intent chooser = Intent.createChooser(gallery, "اختر ملفاً أو التقط صورة");
+        if (captureEnabled) {
+            launchCameraCapture(true);
+            return;
+        }
+        launchGalleryOrFiles(acceptTypes, allowMultiple);
+    }
 
-        Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-        try {
-            cameraOutputName = "camera_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".jpg";
-            File out = PdfFileProvider.fileFor(this, cameraOutputName);
-            if (out.exists()) {
-                //noinspection ResultOfMethodCallIgnored
-                out.delete();
-            }
+    private boolean hasCameraPermission() {
+        if (Build.VERSION.SDK_INT < 23) return true;
+        return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private Intent buildCameraIntent() throws IOException {
+        File sharedDir = PdfFileProvider.sharedDir(this);
+        pendingCameraFile = new File(sharedDir, "cam_" + System.currentTimeMillis() + ".jpg");
+        if (pendingCameraFile.exists()) {
             //noinspection ResultOfMethodCallIgnored
-            out.createNewFile();
-            cameraOutputUri = PdfFileProvider.uriFor(this, cameraOutputName);
-            camera.putExtra(MediaStore.EXTRA_OUTPUT, cameraOutputUri);
-            camera.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{camera});
-        } catch (Exception ignored) {
-            cameraOutputUri = null;
-            cameraOutputName = null;
+            pendingCameraFile.delete();
+        }
+        //noinspection ResultOfMethodCallIgnored
+        pendingCameraFile.createNewFile();
+        Uri cameraUri = PdfFileProvider.uriFor(this, pendingCameraFile.getName());
+        Intent camIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+        camIntent.putExtra(MediaStore.EXTRA_OUTPUT, cameraUri);
+        camIntent.setClipData(ClipData.newRawUri("", cameraUri));
+        camIntent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        return camIntent;
+    }
+
+    private void launchCameraCapture(boolean requestPermIfNeeded) {
+        if (requestPermIfNeeded && !hasCameraPermission()) {
+            pendingCaptureAfterPerm = true;
+            if (Build.VERSION.SDK_INT >= 23) {
+                requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_CAPTURE);
+            }
+            return;
+        }
+        pendingCaptureAfterPerm = false;
+        try {
+            Intent camIntent = buildCameraIntent();
+            startActivityForResult(camIntent, REQ_FILE_CHOOSER);
+        } catch (Exception e) {
+            cancelUploadCallback();
+            Toast.makeText(this, "تعذر فتح الكاميرا", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private static boolean acceptsImages(String[] acceptTypes) {
+        if (acceptTypes == null || acceptTypes.length == 0) return true;
+        boolean any = false;
+        for (String t : acceptTypes) {
+            if (t == null || t.trim().isEmpty() || "*/*".equals(t.trim())) {
+                return true;
+            }
+            any = true;
+            String low = t.toLowerCase(Locale.US);
+            if (low.startsWith("image/") || "image/*".equals(low)) {
+                return true;
+            }
+        }
+        return !any;
+    }
+
+    private static boolean acceptsPdf(String[] acceptTypes) {
+        if (acceptTypes == null || acceptTypes.length == 0) return true;
+        for (String t : acceptTypes) {
+            if (t == null || t.trim().isEmpty() || "*/*".equals(t.trim())) {
+                return true;
+            }
+            String low = t.toLowerCase(Locale.US);
+            if ("application/pdf".equals(low) || low.contains("pdf")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void launchGalleryOrFiles(String[] acceptTypes, boolean allowMultiple) {
+        boolean wantImages = acceptsImages(acceptTypes);
+        boolean wantPdf = acceptsPdf(acceptTypes);
+
+        Intent pickIntent = new Intent(Intent.ACTION_GET_CONTENT);
+        pickIntent.addCategory(Intent.CATEGORY_OPENABLE);
+        pickIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        pickIntent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple);
+
+        if (wantImages && wantPdf) {
+            pickIntent.setType("*/*");
+            pickIntent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "application/pdf"});
+        } else if (wantImages) {
+            pickIntent.setType("image/*");
+        } else if (wantPdf) {
+            pickIntent.setType("application/pdf");
+        } else {
+            pickIntent.setType("*/*");
         }
 
-        if (Build.VERSION.SDK_INT >= 23
-                && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_PERM);
+        Intent toLaunch;
+        if (wantImages && hasCameraPermission()) {
+            try {
+                Intent camIntent = buildCameraIntent();
+                Intent chooser = Intent.createChooser(pickIntent, "اختر صورة أو ملفاً");
+                chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{camIntent});
+                toLaunch = chooser;
+            } catch (Exception e) {
+                toLaunch = Intent.createChooser(pickIntent, "اختر صورة أو ملفاً");
+                pendingCameraFile = null;
+            }
+        } else {
+            toLaunch = Intent.createChooser(pickIntent, "اختر صورة أو ملفاً");
         }
 
         try {
-            startActivityForResult(chooser, REQ_FILE);
+            startActivityForResult(toLaunch, REQ_FILE_CHOOSER);
         } catch (ActivityNotFoundException e) {
-            if (filePathCallback != null) {
-                filePathCallback.onReceiveValue(null);
-                filePathCallback = null;
-            }
+            cancelUploadCallback();
             Toast.makeText(this, "لا يوجد تطبيق لاختيار الملفات", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void cancelUploadCallback() {
+        if (mUploadCallback != null) {
+            try {
+                mUploadCallback.onReceiveValue(null);
+            } catch (Exception ignored) {
+            }
+            mUploadCallback = null;
+        }
+        pendingCameraFile = null;
+        pendingCaptureAfterPerm = false;
+    }
+
+    private String guessExtensionFromUri(Uri srcUri) {
+        String mime = null;
+        try {
+            mime = getContentResolver().getType(srcUri);
+        } catch (Exception ignored) {
+        }
+        String display = queryDisplayName(srcUri);
+        if (display != null) {
+            int dot = display.lastIndexOf('.');
+            if (dot >= 0 && dot < display.length() - 1) {
+                return display.substring(dot).toLowerCase(Locale.US);
+            }
+        }
+        if (mime != null) {
+            String ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
+            if (ext != null && !ext.isEmpty()) {
+                return "." + ext.toLowerCase(Locale.US);
+            }
+            String low = mime.toLowerCase(Locale.US);
+            if (low.contains("jpeg") || low.contains("jpg")) return ".jpg";
+            if (low.contains("png")) return ".png";
+            if (low.contains("webp")) return ".webp";
+            if (low.contains("gif")) return ".gif";
+            if (low.contains("bmp")) return ".bmp";
+            if (low.contains("heic") || low.contains("heif")) return ".heic";
+            if (low.contains("pdf")) return ".pdf";
+        }
+        return ".bin";
+    }
+
+    private String queryDisplayName(Uri uri) {
+        Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String name = cursor.getString(idx);
+                    if (name != null && !name.trim().isEmpty()) {
+                        return name.trim();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (cursor != null) {
+                try {
+                    cursor.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    private Uri copyContentUriToShared(Uri srcUri) {
+        if (srcUri == null) return null;
+        try {
+            String ext = guessExtensionFromUri(srcUri);
+            String safeName = "pick_" + System.currentTimeMillis() + "_" + Math.abs(srcUri.hashCode()) + ext;
+            safeName = safeName.replace("..", "_").replace("/", "_").replace("\\", "_");
+            File dest = PdfFileProvider.fileFor(this, safeName);
+            try (InputStream in = getContentResolver().openInputStream(srcUri);
+                 FileOutputStream out = new FileOutputStream(dest, false)) {
+                if (in == null) return null;
+                byte[] buf = new byte[8192];
+                int n;
+                long total = 0;
+                while ((n = in.read(buf)) >= 0) {
+                    out.write(buf, 0, n);
+                    total += n;
+                }
+                out.flush();
+                if (total <= 0) {
+                    //noinspection ResultOfMethodCallIgnored
+                    dest.delete();
+                    return null;
+                }
+            }
+            return PdfFileProvider.uriFor(this, dest.getName());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Uri[] copySelectedUris(Intent data) {
+        List<Uri> out = new ArrayList<>();
+        if (data == null) return null;
+        try {
+            if (data.getClipData() != null) {
+                int n = data.getClipData().getItemCount();
+                for (int i = 0; i < n; i++) {
+                    Uri src = data.getClipData().getItemAt(i).getUri();
+                    Uri local = copyContentUriToShared(src);
+                    if (local != null) out.add(local);
+                }
+            } else if (data.getData() != null) {
+                Uri local = copyContentUriToShared(data.getData());
+                if (local != null) out.add(local);
+            }
+        } catch (Exception ignored) {
+        }
+        if (out.isEmpty()) return null;
+        return out.toArray(new Uri[0]);
+    }
+
+    private Uri[] resolveCameraResult(Intent data) {
+        try {
+            if (pendingCameraFile != null && pendingCameraFile.exists() && pendingCameraFile.length() > 0) {
+                return new Uri[]{PdfFileProvider.uriFor(this, pendingCameraFile.getName())};
+            }
+            if (pendingCameraFile != null
+                    && data != null
+                    && data.getExtras() != null
+                    && data.getExtras().get("data") instanceof Bitmap) {
+                Bitmap bmp = (Bitmap) data.getExtras().get("data");
+                if (bmp != null) {
+                    try (FileOutputStream fos = new FileOutputStream(pendingCameraFile, false)) {
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 92, fos);
+                        fos.flush();
+                    }
+                    if (pendingCameraFile.exists() && pendingCameraFile.length() > 0) {
+                        return new Uri[]{PdfFileProvider.uriFor(this, pendingCameraFile.getName())};
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_CAMERA_CAPTURE) {
+            return;
+        }
+        boolean granted = grantResults != null
+                && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (granted && pendingCaptureAfterPerm && mUploadCallback != null) {
+            launchCameraCapture(false);
+            return;
+        }
+        if (pendingCaptureAfterPerm) {
+            cancelUploadCallback();
+            Toast.makeText(this, "يلزم إذن الكاميرا لالتقاط الصورة", Toast.LENGTH_SHORT).show();
+        }
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_FILE || filePathCallback == null) {
+        if (requestCode != REQ_FILE_CHOOSER || mUploadCallback == null) {
             return;
         }
         Uri[] result = null;
         if (resultCode == RESULT_OK) {
-            if (data != null) {
-                if (data.getClipData() != null) {
-                    int n = data.getClipData().getItemCount();
-                    result = new Uri[n];
-                    for (int i = 0; i < n; i++) {
-                        result[i] = data.getClipData().getItemAt(i).getUri();
-                    }
-                } else if (data.getData() != null) {
-                    result = new Uri[]{data.getData()};
-                }
-            }
-            if (result == null && cameraOutputUri != null) {
-                File cam = cameraOutputName != null ? PdfFileProvider.fileFor(this, cameraOutputName) : null;
-                if (cam != null && cam.exists() && cam.length() > 0) {
-                    result = new Uri[]{cameraOutputUri};
-                }
+            result = copySelectedUris(data);
+            if (result == null) {
+                result = resolveCameraResult(data);
             }
         }
-        filePathCallback.onReceiveValue(result);
-        filePathCallback = null;
-        cameraOutputUri = null;
-        cameraOutputName = null;
+        try {
+            mUploadCallback.onReceiveValue(result);
+        } catch (Exception ignored) {
+        }
+        mUploadCallback = null;
+        pendingCameraFile = null;
+        pendingCaptureAfterPerm = false;
     }
 
     @Override

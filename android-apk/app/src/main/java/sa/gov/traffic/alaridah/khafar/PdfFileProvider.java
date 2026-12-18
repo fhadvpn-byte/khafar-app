@@ -9,12 +9,16 @@ import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
+import android.webkit.MimeTypeMap;
 
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.util.Locale;
 
 /**
- * مزود ملفات خفيف بدون AndroidX — يشارك PDF/صور من مجلد الكاش بأمان.
+ * مزود ملفات خفيف بدون AndroidX — يشارك PDF/صور من مجلد الكاش بأمان،
+ * ويدعم الكتابة للكاميرا والقراءة لـ WebView/واتساب.
  */
 public class PdfFileProvider extends ContentProvider {
     public static final String AUTHORITY = "sa.gov.traffic.alaridah.khafar.files";
@@ -57,7 +61,7 @@ public class PdfFileProvider extends ContentProvider {
         return true;
     }
 
-    private File resolveFile(Uri uri) throws FileNotFoundException {
+    private File resolveFile(Uri uri, boolean createIfMissing) throws FileNotFoundException {
         if (MATCHER.match(uri) != CODE_FILE) {
             throw new FileNotFoundException("Unsupported uri: " + uri);
         }
@@ -68,21 +72,41 @@ public class PdfFileProvider extends ContentProvider {
         String name = uri.getLastPathSegment();
         File f = fileFor(ctx, name);
         if (!f.exists()) {
-            throw new FileNotFoundException("Missing: " + name);
+            if (!createIfMissing) {
+                throw new FileNotFoundException("Missing: " + name);
+            }
+            File parent = f.getParentFile();
+            if (parent != null && !parent.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                parent.mkdirs();
+            }
+            try {
+                //noinspection ResultOfMethodCallIgnored
+                f.createNewFile();
+            } catch (IOException e) {
+                throw new FileNotFoundException("Cannot create: " + name);
+            }
         }
         return f;
     }
 
+    private static boolean modeAllowsWrite(String mode) {
+        if (mode == null) return false;
+        String m = mode.toLowerCase(Locale.US);
+        return m.contains("w") || m.contains("t") || m.contains("a");
+    }
+
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        File f = resolveFile(uri);
-        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+        int fileMode = ParcelFileDescriptor.parseMode(mode);
+        File f = resolveFile(uri, modeAllowsWrite(mode));
+        return ParcelFileDescriptor.open(f, fileMode);
     }
 
     @Override
     public Cursor query(Uri uri, String[] projection, String selection, String[] selectionArgs, String sortOrder) {
         try {
-            File f = resolveFile(uri);
+            File f = resolveFile(uri, false);
             String[] cols = projection != null ? projection : new String[]{
                     OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE
             };
@@ -108,18 +132,38 @@ public class PdfFileProvider extends ContentProvider {
     @Override
     public String getType(Uri uri) {
         String name = uri.getLastPathSegment();
-        if (name == null) {
+        if (name == null || name.trim().isEmpty()) {
             return "application/octet-stream";
         }
-        String lower = name.toLowerCase();
-        if (lower.endsWith(".pdf")) {
-            return "application/pdf";
-        }
+        String lower = name.toLowerCase(Locale.US);
         if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
             return "image/jpeg";
         }
         if (lower.endsWith(".png")) {
             return "image/png";
+        }
+        if (lower.endsWith(".webp")) {
+            return "image/webp";
+        }
+        if (lower.endsWith(".gif")) {
+            return "image/gif";
+        }
+        if (lower.endsWith(".bmp")) {
+            return "image/bmp";
+        }
+        if (lower.endsWith(".heic") || lower.endsWith(".heif")) {
+            return "image/heic";
+        }
+        if (lower.endsWith(".pdf")) {
+            return "application/pdf";
+        }
+        int dot = lower.lastIndexOf('.');
+        if (dot >= 0 && dot < lower.length() - 1) {
+            String ext = lower.substring(dot + 1);
+            String mapped = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+            if (mapped != null && !mapped.trim().isEmpty()) {
+                return mapped;
+            }
         }
         return "application/octet-stream";
     }
