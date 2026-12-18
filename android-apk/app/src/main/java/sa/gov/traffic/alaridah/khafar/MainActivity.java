@@ -12,7 +12,6 @@ import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -65,23 +64,11 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
-    private static final String APP_VERSION_NAME = "1.5.0";
+    private static final String APP_VERSION_NAME = "1.6.0";
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_CAMERA_CAPTURE = 1002;
+    private static final int REQ_INTERNAL_CAMERA = 1003;
     private static final long TEMP_MAX_AGE_MS = 24L * 60L * 60L * 1000L;
-    private static final String[] KNOWN_CAMERA_PACKAGES = new String[]{
-            "com.hihonor.camera",
-            "com.huawei.camera",
-            "com.android.camera",
-            "com.android.camera2",
-            "com.google.android.GoogleCamera",
-            "com.sec.android.app.camera",
-            "com.samsung.android.camera",
-            "com.oneplus.camera",
-            "com.oppo.camera",
-            "com.xiaomi.camera",
-            "org.codeaurora.snapcam",
-    };
 
     private WebView webView;
     private LinearLayout offlinePanel;
@@ -91,6 +78,7 @@ public class MainActivity extends Activity {
     private boolean pendingJsCamera;
     private boolean cameraSessionOpen;
     private long lastDirectCameraAt;
+    private boolean keepWebViewAlive;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -611,8 +599,10 @@ public class MainActivity extends Activity {
         pickIntent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple);
         pickIntent.setType(mime == null || mime.isEmpty() ? "*/*" : mime);
         try {
+            keepWebViewAlive = true;
             startActivityForResult(pickIntent, REQ_FILE_CHOOSER);
         } catch (ActivityNotFoundException e) {
+            keepWebViewAlive = false;
             cancelUploadCallback();
             Toast.makeText(this, "لا يوجد تطبيق لاختيار الملفات", Toast.LENGTH_SHORT).show();
         }
@@ -621,47 +611,6 @@ public class MainActivity extends Activity {
     private boolean hasCameraPermission() {
         if (Build.VERSION.SDK_INT < 23) return true;
         return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
-    }
-
-    private void grantCameraUriPermissions(Intent camIntent, Uri camUri) {
-        if (camIntent == null || camUri == null) return;
-        List<ResolveInfo> resList = getPackageManager().queryIntentActivities(
-                camIntent, PackageManager.MATCH_DEFAULT_ONLY);
-        if (resList != null) {
-            for (ResolveInfo ri : resList) {
-                if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
-                    grantUriPermission(ri.activityInfo.packageName, camUri,
-                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                }
-            }
-        }
-        int flags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION;
-        for (String pkg : KNOWN_CAMERA_PACKAGES) {
-            try {
-                grantUriPermission(pkg, camUri, flags);
-            } catch (Exception ignored) {
-            }
-        }
-    }
-
-    private Intent buildCameraIntent() throws IOException {
-        File sharedDir = PdfFileProvider.sharedDir(this);
-        pendingCameraFile = new File(sharedDir, "cam_" + System.currentTimeMillis() + ".jpg");
-        if (pendingCameraFile.exists()) {
-            //noinspection ResultOfMethodCallIgnored
-            pendingCameraFile.delete();
-        }
-        // لا ننشئ ملفاً فارغاً مسبقاً — PdfFileProvider ينشئه عند فتح الكاميرا للكتابة
-        Uri camUri = PdfFileProvider.uriFor(this, pendingCameraFile.getName());
-        Intent camIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-        camIntent.putExtra(MediaStore.EXTRA_OUTPUT, camUri);
-        camIntent.setClipData(ClipData.newRawUri("", camUri));
-        camIntent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        grantCameraUriPermissions(camIntent, camUri);
-        if (camIntent.resolveActivity(getPackageManager()) == null) {
-            throw new IOException("No camera app for IMAGE_CAPTURE");
-        }
-        return camIntent;
     }
 
     private void launchCameraCapture(boolean requestPermIfNeeded) {
@@ -678,13 +627,14 @@ public class MainActivity extends Activity {
         }
         pendingCaptureAfterPerm = false;
         try {
-            // فتح الكاميرا مباشرة بدون Intent.createChooser (يحافظ على صلاحية الكتابة لـ HONOR)
-            Intent camIntent = buildCameraIntent();
             lastDirectCameraAt = now;
             cameraSessionOpen = true;
-            startActivityForResult(camIntent, REQ_FILE_CHOOSER);
+            keepWebViewAlive = true;
+            Intent camIntent = new Intent(this, CameraCaptureActivity.class);
+            startActivityForResult(camIntent, REQ_INTERNAL_CAMERA);
         } catch (Exception e) {
             cameraSessionOpen = false;
+            keepWebViewAlive = false;
             pendingJsCamera = false;
             cancelUploadCallback();
             Toast.makeText(this, "تعذر فتح الكاميرا", Toast.LENGTH_SHORT).show();
@@ -733,6 +683,7 @@ public class MainActivity extends Activity {
         pendingCaptureAfterPerm = false;
         pendingJsCamera = false;
         cameraSessionOpen = false;
+        keepWebViewAlive = false;
     }
 
     private String guessExtensionFromUri(Uri srcUri) {
@@ -841,40 +792,25 @@ public class MainActivity extends Activity {
         return out.toArray(new Uri[0]);
     }
 
-    private Uri[] resolveCameraResult(Intent data) {
+    private Uri[] resolveInternalCameraResult(Intent data) {
         try {
-            if (pendingCameraFile != null && pendingCameraFile.exists() && pendingCameraFile.length() > 0) {
-                return new Uri[]{PdfFileProvider.uriFor(this, pendingCameraFile.getName())};
-            }
-            if (pendingCameraFile != null && data != null && data.getData() != null) {
-                try (InputStream in = getContentResolver().openInputStream(data.getData());
-                     FileOutputStream out = new FileOutputStream(pendingCameraFile, false)) {
-                    if (in != null) {
-                        byte[] buf = new byte[8192];
-                        int n;
-                        while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
-                        out.flush();
-                    }
-                }
-                if (pendingCameraFile.exists() && pendingCameraFile.length() > 0) {
-                    return new Uri[]{PdfFileProvider.uriFor(this, pendingCameraFile.getName())};
+            if (data == null) return null;
+            String path = data.getStringExtra(CameraCaptureActivity.EXTRA_PHOTO_PATH);
+            if (path == null || path.trim().isEmpty()) return null;
+            File src = new File(path);
+            if (!src.exists() || src.length() <= 0) return null;
+            File dest = PdfFileProvider.fileFor(this, src.getName());
+            if (!src.getAbsolutePath().equals(dest.getAbsolutePath())) {
+                try (FileInputStream in = new FileInputStream(src);
+                     FileOutputStream out = new FileOutputStream(dest, false)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
+                    out.flush();
                 }
             }
-            if (pendingCameraFile != null
-                    && data != null
-                    && data.getExtras() != null
-                    && data.getExtras().get("data") instanceof Bitmap) {
-                Bitmap bmp = (Bitmap) data.getExtras().get("data");
-                if (bmp != null) {
-                    try (FileOutputStream fos = new FileOutputStream(pendingCameraFile, false)) {
-                        bmp.compress(Bitmap.CompressFormat.JPEG, 92, fos);
-                        fos.flush();
-                    }
-                    if (pendingCameraFile.exists() && pendingCameraFile.length() > 0) {
-                        return new Uri[]{PdfFileProvider.uriFor(this, pendingCameraFile.getName())};
-                    }
-                }
-            }
+            pendingCameraFile = dest;
+            return new Uri[]{PdfFileProvider.uriFor(this, dest.getName())};
         } catch (Exception ignored) {
         }
         return null;
@@ -902,19 +838,24 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_FILE_CHOOSER) {
+        if (webView != null) {
+            webView.onResume();
+            webView.resumeTimers();
+        }
+        keepWebViewAlive = false;
+        if (requestCode != REQ_FILE_CHOOSER && requestCode != REQ_INTERNAL_CAMERA) {
             return;
         }
         cameraSessionOpen = false;
         Uri[] result = null;
         File captured = pendingCameraFile;
-        boolean wasCamera = captured != null || pendingJsCamera;
+        boolean wasCamera = requestCode == REQ_INTERNAL_CAMERA || pendingJsCamera;
         boolean hadWebCallback = mUploadCallback != null;
         if (resultCode == RESULT_OK) {
-            if (wasCamera) {
-                result = resolveCameraResult(data);
-            }
-            if (result == null) {
+            if (requestCode == REQ_INTERNAL_CAMERA) {
+                result = resolveInternalCameraResult(data);
+                captured = pendingCameraFile;
+            } else {
                 result = copySelectedUris(data);
             }
         }
@@ -936,7 +877,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-        if (webView != null) {
+        if (webView != null && !keepWebViewAlive) {
             webView.onPause();
             webView.pauseTimers();
         }
