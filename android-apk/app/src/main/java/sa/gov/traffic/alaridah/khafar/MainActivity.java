@@ -65,7 +65,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
-    private static final String APP_VERSION_NAME = "1.4.0";
+    private static final String APP_VERSION_NAME = "1.5.0";
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_CAMERA_CAPTURE = 1002;
     private static final long TEMP_MAX_AGE_MS = 24L * 60L * 60L * 1000L;
@@ -88,6 +88,9 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> mUploadCallback;
     private File pendingCameraFile;
     private boolean pendingCaptureAfterPerm;
+    private boolean pendingJsCamera;
+    private boolean cameraSessionOpen;
+    private long lastDirectCameraAt;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -196,6 +199,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 injectPdfBridge();
+                injectCameraBridge();
             }
 
             @Override
@@ -210,6 +214,10 @@ public class MainActivity extends Activity {
             @Override
             public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback,
                                              FileChooserParams fileChooserParams) {
+                if (cameraSessionOpen) {
+                    mUploadCallback = filePathCallback;
+                    return true;
+                }
                 if (mUploadCallback != null) {
                     try {
                         mUploadCallback.onReceiveValue(null);
@@ -355,6 +363,101 @@ public class MainActivity extends Activity {
         webView.evaluateJavascript(js, null);
     }
 
+    private void injectCameraBridge() {
+        if (webView == null) return;
+        String js =
+                "(function(){"
+                        + "function camBridge(){"
+                        + "try{var t=window.top||window;if(t.KhafarAndroid&&t.KhafarAndroid.openDirectCamera){t.KhafarAndroid.openDirectCamera();return true;}}catch(e){}"
+                        + "try{if(window.KhafarAndroid&&window.KhafarAndroid.openDirectCamera){window.KhafarAndroid.openDirectCamera();return true;}}catch(e){}"
+                        + "return false;}"
+                        + "function isCamTarget(el){"
+                        + "var n=el;for(var i=0;i<8&&n;i++){"
+                        + "var id=String(n.id||'');var tag=String(n.tagName||'').toLowerCase();"
+                        + "var txt=String(n.innerText||n.textContent||'');"
+                        + "if(id==='lblCamera'||id==='inp_cam')return true;"
+                        + "if(tag==='input'&&n.getAttribute&&n.getAttribute('capture')!=null)return true;"
+                        + "if(txt.indexOf('الكاميرا')>=0&&(id.indexOf('cam')>=0||(n.className&&String(n.className).indexOf('btn')>=0)))return true;"
+                        + "n=n.parentElement;}return false;}"
+                        + "function onCamEvt(ev){"
+                        + "try{if(!isCamTarget(ev.target))return;"
+                        + "ev.preventDefault();ev.stopPropagation();if(ev.stopImmediatePropagation)ev.stopImmediatePropagation();"
+                        + "camBridge();}catch(e){}}"
+                        + "function hookCam(win){"
+                        + "try{if(!win||!win.document)return;"
+                        + "if(!win.__khCamHooked){win.__khCamHooked=true;"
+                        + "win.document.addEventListener('touchstart',onCamEvt,true);"
+                        + "win.document.addEventListener('pointerdown',onCamEvt,true);}"
+                        + "try{for(var i=0;i<win.frames.length;i++){try{hookCam(win.frames[i]);}catch(e){}}}catch(e){}"
+                        + "}catch(e){}}"
+                        + "hookCam(window);"
+                        + "if(!window.__khCamScanTimer){window.__khCamScanTimer=setInterval(function(){"
+                        + "try{if(document.visibilityState!=='visible')return;hookCam(window);}catch(e){}"
+                        + "},400);}"
+                        + "})();";
+        webView.evaluateJavascript(js, null);
+    }
+
+    private void injectCapturedPhotoIntoUploader(File photo) {
+        if (webView == null || photo == null || !photo.exists() || photo.length() <= 0) return;
+        new Thread(() -> {
+            try {
+                byte[] bytes = compressJpegForInject(photo);
+                if (bytes.length < 20) return;
+                final String b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+                final String name = photo.getName();
+                runOnUiThread(() -> {
+                    String js =
+                            "(function(b64,name){"
+                                    + "function walk(win){try{"
+                                    + "var inp=win.document.getElementById('inp_cam')||win.document.querySelector('input[capture]');"
+                                    + "if(inp){"
+                                    + "var bin=atob(b64);var arr=new Uint8Array(bin.length);"
+                                    + "for(var i=0;i<bin.length;i++)arr[i]=bin.charCodeAt(i);"
+                                    + "var file=new File([arr],name||'camera.jpg',{type:'image/jpeg'});"
+                                    + "var dt=new DataTransfer();dt.items.add(file);inp.files=dt.files;"
+                                    + "inp.dispatchEvent(new Event('change',{bubbles:true}));return true;}"
+                                    + "}catch(e){}"
+                                    + "try{for(var i=0;i<win.frames.length;i++){if(walk(win.frames[i]))return true;}}catch(e){}"
+                                    + "return false;}"
+                                    + "walk(window);"
+                                    + "})(" + jsonStr(b64) + "," + jsonStr(name) + ");";
+                    if (webView != null) webView.evaluateJavascript(js, null);
+                });
+            } catch (Exception ignored) {
+            }
+        }, "khafar-cam-inject").start();
+    }
+
+    private static byte[] compressJpegForInject(File photo) throws IOException {
+        android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        android.graphics.BitmapFactory.decodeFile(photo.getAbsolutePath(), bounds);
+        int maxEdge = 1400;
+        int sample = 1;
+        int w = Math.max(1, bounds.outWidth);
+        int h = Math.max(1, bounds.outHeight);
+        while ((w / sample) > maxEdge || (h / sample) > maxEdge) {
+            sample *= 2;
+        }
+        android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        Bitmap bmp = android.graphics.BitmapFactory.decodeFile(photo.getAbsolutePath(), opts);
+        if (bmp == null) {
+            try (FileInputStream in = new FileInputStream(photo);
+                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) >= 0) bos.write(buf, 0, n);
+                return bos.toByteArray();
+            }
+        }
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        bmp.compress(Bitmap.CompressFormat.JPEG, 82, bos);
+        bmp.recycle();
+        return bos.toByteArray();
+    }
+
     private void downloadHttpPdfInApp(String url, String userAgent, String contentDisposition) {
         final String ua = (userAgent == null || userAgent.trim().isEmpty())
                 ? (webView != null ? webView.getSettings().getUserAgentString() : "MaydanKhafar")
@@ -458,11 +561,61 @@ public class MainActivity extends Activity {
                 && params.getMode() == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE;
         String[] acceptTypes = params != null ? params.getAcceptTypes() : null;
 
-        if (captureEnabled) {
+        if (captureEnabled || pendingJsCamera) {
             launchCameraCapture(true);
             return;
         }
-        launchGalleryOrFiles(acceptTypes, allowMultiple);
+        showUploadSourceDialog(acceptTypes, allowMultiple);
+    }
+
+    private void showUploadSourceDialog(String[] acceptTypes, boolean allowMultiple) {
+        boolean wantImages = acceptsImages(acceptTypes);
+        boolean wantPdf = acceptsPdf(acceptTypes);
+        final List<String> labels = new ArrayList<>();
+        final List<Integer> actions = new ArrayList<>();
+        if (wantImages) {
+            labels.add("📷 الكاميرا");
+            actions.add(0);
+            labels.add("🖼️ معرض الصور");
+            actions.add(1);
+        }
+        if (wantPdf) {
+            labels.add("📄 ملف PDF");
+            actions.add(2);
+        }
+        if (labels.isEmpty()) {
+            labels.add("🖼️ معرض الصور");
+            actions.add(1);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("اختر مصدر المرفق")
+                .setItems(labels.toArray(new String[0]), (d, which) -> {
+                    int act = actions.get(which);
+                    if (act == 0) {
+                        launchCameraCapture(true);
+                    } else if (act == 2) {
+                        launchPickedIntent("application/pdf", false);
+                    } else {
+                        launchPickedIntent(wantImages ? "image/*" : "*/*", allowMultiple);
+                    }
+                })
+                .setOnCancelListener(d -> cancelUploadCallback())
+                .setNegativeButton("إلغاء", (d, w) -> cancelUploadCallback())
+                .show();
+    }
+
+    private void launchPickedIntent(String mime, boolean allowMultiple) {
+        Intent pickIntent = new Intent(Intent.ACTION_GET_CONTENT);
+        pickIntent.addCategory(Intent.CATEGORY_OPENABLE);
+        pickIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        pickIntent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple);
+        pickIntent.setType(mime == null || mime.isEmpty() ? "*/*" : mime);
+        try {
+            startActivityForResult(pickIntent, REQ_FILE_CHOOSER);
+        } catch (ActivityNotFoundException e) {
+            cancelUploadCallback();
+            Toast.makeText(this, "لا يوجد تطبيق لاختيار الملفات", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private boolean hasCameraPermission() {
@@ -474,10 +627,12 @@ public class MainActivity extends Activity {
         if (camIntent == null || camUri == null) return;
         List<ResolveInfo> resList = getPackageManager().queryIntentActivities(
                 camIntent, PackageManager.MATCH_DEFAULT_ONLY);
-        for (ResolveInfo ri : resList) {
-            if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
-                grantUriPermission(ri.activityInfo.packageName, camUri,
-                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (resList != null) {
+            for (ResolveInfo ri : resList) {
+                if (ri.activityInfo != null && ri.activityInfo.packageName != null) {
+                    grantUriPermission(ri.activityInfo.packageName, camUri,
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                }
             }
         }
         int flags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION;
@@ -510,6 +665,10 @@ public class MainActivity extends Activity {
     }
 
     private void launchCameraCapture(boolean requestPermIfNeeded) {
+        long now = System.currentTimeMillis();
+        if (cameraSessionOpen || (now - lastDirectCameraAt) < 700) {
+            return;
+        }
         if (requestPermIfNeeded && !hasCameraPermission()) {
             pendingCaptureAfterPerm = true;
             if (Build.VERSION.SDK_INT >= 23) {
@@ -521,8 +680,12 @@ public class MainActivity extends Activity {
         try {
             // فتح الكاميرا مباشرة بدون Intent.createChooser (يحافظ على صلاحية الكتابة لـ HONOR)
             Intent camIntent = buildCameraIntent();
+            lastDirectCameraAt = now;
+            cameraSessionOpen = true;
             startActivityForResult(camIntent, REQ_FILE_CHOOSER);
         } catch (Exception e) {
+            cameraSessionOpen = false;
+            pendingJsCamera = false;
             cancelUploadCallback();
             Toast.makeText(this, "تعذر فتح الكاميرا", Toast.LENGTH_SHORT).show();
         }
@@ -558,35 +721,6 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    private void launchGalleryOrFiles(String[] acceptTypes, boolean allowMultiple) {
-        boolean wantImages = acceptsImages(acceptTypes);
-        boolean wantPdf = acceptsPdf(acceptTypes);
-
-        // ممنوع Intent.createChooser هنا — يُسقط صلاحية كتابة الكاميرا على HONOR
-        Intent pickIntent = new Intent(Intent.ACTION_GET_CONTENT);
-        pickIntent.addCategory(Intent.CATEGORY_OPENABLE);
-        pickIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        pickIntent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple);
-
-        if (wantImages && wantPdf) {
-            pickIntent.setType("*/*");
-            pickIntent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "application/pdf"});
-        } else if (wantImages) {
-            pickIntent.setType("image/*");
-        } else if (wantPdf) {
-            pickIntent.setType("application/pdf");
-        } else {
-            pickIntent.setType("*/*");
-        }
-
-        try {
-            startActivityForResult(pickIntent, REQ_FILE_CHOOSER);
-        } catch (ActivityNotFoundException e) {
-            cancelUploadCallback();
-            Toast.makeText(this, "لا يوجد تطبيق لاختيار الملفات", Toast.LENGTH_SHORT).show();
-        }
-    }
-
     private void cancelUploadCallback() {
         if (mUploadCallback != null) {
             try {
@@ -597,6 +731,8 @@ public class MainActivity extends Activity {
         }
         pendingCameraFile = null;
         pendingCaptureAfterPerm = false;
+        pendingJsCamera = false;
+        cameraSessionOpen = false;
     }
 
     private String guessExtensionFromUri(Uri srcUri) {
@@ -710,6 +846,20 @@ public class MainActivity extends Activity {
             if (pendingCameraFile != null && pendingCameraFile.exists() && pendingCameraFile.length() > 0) {
                 return new Uri[]{PdfFileProvider.uriFor(this, pendingCameraFile.getName())};
             }
+            if (pendingCameraFile != null && data != null && data.getData() != null) {
+                try (InputStream in = getContentResolver().openInputStream(data.getData());
+                     FileOutputStream out = new FileOutputStream(pendingCameraFile, false)) {
+                    if (in != null) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
+                        out.flush();
+                    }
+                }
+                if (pendingCameraFile.exists() && pendingCameraFile.length() > 0) {
+                    return new Uri[]{PdfFileProvider.uriFor(this, pendingCameraFile.getName())};
+                }
+            }
             if (pendingCameraFile != null
                     && data != null
                     && data.getExtras() != null
@@ -739,7 +889,7 @@ public class MainActivity extends Activity {
         boolean granted = grantResults != null
                 && grantResults.length > 0
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-        if (granted && pendingCaptureAfterPerm && mUploadCallback != null) {
+        if (granted && pendingCaptureAfterPerm && (mUploadCallback != null || pendingJsCamera)) {
             launchCameraCapture(false);
             return;
         }
@@ -752,23 +902,36 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_FILE_CHOOSER || mUploadCallback == null) {
+        if (requestCode != REQ_FILE_CHOOSER) {
             return;
         }
+        cameraSessionOpen = false;
         Uri[] result = null;
+        File captured = pendingCameraFile;
+        boolean wasCamera = captured != null || pendingJsCamera;
+        boolean hadWebCallback = mUploadCallback != null;
         if (resultCode == RESULT_OK) {
-            result = copySelectedUris(data);
-            if (result == null) {
+            if (wasCamera) {
                 result = resolveCameraResult(data);
             }
+            if (result == null) {
+                result = copySelectedUris(data);
+            }
         }
-        try {
-            mUploadCallback.onReceiveValue(result);
-        } catch (Exception ignored) {
+        if (mUploadCallback != null) {
+            try {
+                mUploadCallback.onReceiveValue(result);
+            } catch (Exception ignored) {
+            }
+            mUploadCallback = null;
         }
-        mUploadCallback = null;
+        if (resultCode == RESULT_OK && wasCamera && !hadWebCallback
+                && captured != null && captured.exists() && captured.length() > 0) {
+            injectCapturedPhotoIntoUploader(captured);
+        }
         pendingCameraFile = null;
         pendingCaptureAfterPerm = false;
+        pendingJsCamera = false;
     }
 
     @Override
@@ -787,6 +950,7 @@ public class MainActivity extends Activity {
             webView.onResume();
             webView.resumeTimers();
             injectPdfBridge();
+            injectCameraBridge();
         }
     }
 
@@ -1031,6 +1195,14 @@ public class MainActivity extends Activity {
                 } catch (Exception e) {
                     Toast.makeText(MainActivity.this, "تعذر معالجة ملف PDF", Toast.LENGTH_SHORT).show();
                 }
+            });
+        }
+
+        @JavascriptInterface
+        public void openDirectCamera() {
+            runOnUiThread(() -> {
+                pendingJsCamera = true;
+                launchCameraCapture(true);
             });
         }
 

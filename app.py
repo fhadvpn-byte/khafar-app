@@ -15478,14 +15478,14 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                 with open(_apk_path, "rb") as _apk_f:
                     _apk_bytes = _apk_f.read()
                 st.download_button(
-                    "📥 تحميل تطبيق ميدان الخفر للأندرويد (APK) — الإصدار 1.4.0",
+                    "📥 تحميل تطبيق ميدان الخفر للأندرويد (APK) (الإصدار 1.5.0)",
                     data=_apk_bytes,
                     file_name="Maydan-Khafar-AlAridah.apk",
                     mime="application/vnd.android.package-archive",
                     use_container_width=True,
-                    key="settings_download_android_apk_v140",
+                    key="settings_download_android_apk_v150",
                 )
-                st.caption("الإصدار 1.4.0 — ثبّت الحزمة على الجوال وافتح المنظومة مباشرة مع دعم الكاميرا وSecuGen OTG والطباعة.")
+                st.caption("الإصدار 1.5.0 — ثبّت الحزمة على الجوال وافتح المنظومة مباشرة مع دعم الكاميرا وSecuGen OTG والطباعة.")
             except Exception as _apk_exc:
                 st.warning(f"تعذر قراءة ملف الـ APK: {_apk_exc}")
         else:
