@@ -290,7 +290,10 @@ def strip_data_url(raw: str) -> str:
 
 
 # مرفقات ميدانية مصوّرة — المحاضر الستة فقط. التكميل ونقطة التفتيش خارج هذه المجموعة.
-SAIR_PHOTO_TOOLS = frozenset({"orig_sair", "wrong_v", "hazard", "seizure", "fleeing", "refusal"})
+SAIR_PHOTO_TOOLS = frozenset({
+    "orig_sair", "wrong_v", "hazard", "seizure", "fleeing", "refusal",
+    "patrol_breakdown", "patrol_breakdown_acc",
+})
 SAIR_PHOTO_MAX = 4
 SAIR_PHOTO_MAX_PX = 1400
 SAIR_PHOTO_JPEG_Q = 78
@@ -298,6 +301,8 @@ SAIR_PHOTO_DEFAULT_TITLE = "📎 إرفاق صور توثيقية للمحضر -
 SAIR_PHOTO_TITLES = {
     "wrong_v": "📸 إرفاق صورة إشعار المخالفة / اللوحة",
     "hazard": "📸 إرفاق صور العائق / خطر الطريق",
+    "patrol_breakdown": "📸 إرفاق صور العطل / لوحة العدادات (اختياري)",
+    "patrol_breakdown_acc": "📸 إرفاق صور العطل / لوحة العدادات (اختياري)",
 }
 _SAIR_FP_STATE_PREFIXES = (
     "sair_fp_list_",
@@ -1841,7 +1846,7 @@ def apply_sair_archive_recall(rec: dict) -> None:
     st.session_state.field_forms_gate = "السير"
     _sair_tool_keys = {
         "daily52", "takmeel_v", "orig_sair", "wrong_v", "seizure",
-        "checkpoint", "fleeing", "refusal", "hazard",
+        "checkpoint", "fleeing", "refusal", "hazard", "patrol_breakdown",
     }
     _rec_fid = str(rec.get("form_id") or "").strip()
     _tool = "orig_sair"
@@ -1850,6 +1855,12 @@ def apply_sair_archive_recall(rec: dict) -> None:
         if _cand in _sair_tool_keys:
             _tool = _cand
     st.session_state["_sff_active_tool"] = _tool
+    if _tool == "patrol_breakdown":
+        try:
+            import khafar_patrol_breakdown as _kpb
+            _kpb.apply_recall_fields("sair", fields if isinstance(fields, dict) else {})
+        except Exception:
+            st.session_state["_kpb_sair_recall"] = fields if isinstance(fields, dict) else {}
     try:
         _photo_ref = str(
             fields.get("photo_ref")

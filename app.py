@@ -3866,6 +3866,18 @@ TRAFFIC_FORMS = {
         ),
     },
 
+    "min_patrol_breakdown": {
+        "title": "محضر وخطاب تعطل دورية رسمية",
+        "icon": "🚓",
+        "subtitle": "خطاب رسمي من قائد الدورية إلى مدير قسم مرور العارضة ووحدة التموين لتوثيق عطل الدورية وطلب الصيانة والبديل",
+        "category": "محضر",
+        "allow_absence": True,
+        "require_image": False,
+        "fields": [],
+        "legal_fn": lambda m: "",
+        "custom_ui": True,
+    },
+
     # ==================== ثالثاً: النماذج الطبية والجنائية (3) ====================
     "med_injury": {
         "title": "نموذج معالجة مصاب / مصابين",
@@ -12610,6 +12622,28 @@ def consume_pending_archive_recall() -> None:
         if field_key != k and k not in _ARCHIVE_RECALL_SKIP_KEYS:
             _assign_input(k, value)
 
+    if fid == "min_patrol_breakdown":
+        try:
+            import khafar_patrol_breakdown as _kpb
+            _fields_pb = fields_map if isinstance(fields_map, dict) else {}
+            _kpb.apply_recall_fields("accidents", _fields_pb)
+            try:
+                import sair as _sair_pb
+                _pref = str(
+                    _fields_pb.get("photo_ref")
+                    or _fields_pb.get("الرقم المرجعي")
+                    or _fields_pb.get("ref_no")
+                    or rec.get("doc_no")
+                    or ""
+                ).strip()
+                _sair_pb.restore_field_photos_from_record(
+                    _fields_pb, "patrol_breakdown_acc", _pref
+                )
+            except Exception:
+                pass
+        except Exception:
+            st.session_state["_kpb_acc_recall"] = fields_map if isinstance(fields_map, dict) else {}
+
     # مفاتيح عمر إضافية تستخدمها khafar_med_age
     age_candidates = []
     for ak in (f"{fid}_person_age", "med_person_age", "person_age", "age"):
@@ -13332,6 +13366,37 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     unsafe_allow_html=True,
                 )
             render_takmeel_form(fid, logo_b64_global, shift)
+        elif fid == "min_patrol_breakdown":
+            if st.session_state.pop("_recall_flash_ok", None):
+                st.success(
+                    "✅ تم استدعاء بيانات الوثيقة من الأرشيف — يمكنك الآن تعديل الحقول واعتمادها كسجل جديد"
+                )
+                components.html(
+                    "<script>try{window.parent.scrollTo(0,0);}catch(e){try{window.scrollTo(0,0);}catch(e2){}}</script>",
+                    height=0,
+                )
+            top_bar1, top_bar2 = st.columns([1.2, 2.8])
+            with top_bar1:
+                if st.button("↩️ العودة للنماذج", use_container_width=True, key="pb_acc_back"):
+                    st.session_state.opened_form_id = None
+                    rotate_doc_sig_nonce(clear_party_sigs=True)
+                    safe_rerun()
+            with top_bar2:
+                st.markdown(
+                    f"<div class='badge-gold' style='display:inline-block;margin-top:8px'>"
+                    f"🚓 محضر · {html.escape(form_def['title'])}</div>",
+                    unsafe_allow_html=True,
+                )
+            import khafar_patrol_breakdown as _kpb
+            _def_nm = str(st.session_state.get("officer_full_override") or shift.get("officer_name") or "").strip()
+            _def_rk = str(shift.get("officer_rank") or "").strip()
+            _kpb.render_patrol_breakdown_ui(
+                unit_kind="accidents",
+                def_off_name=_def_nm,
+                def_off_rank=_def_rk,
+                def_off_id="",
+                def_hijri="",
+            )
         else:
             ensure_doc_sig_nonce()
             inject_party_sig_storage_cleanup()
