@@ -929,8 +929,8 @@ def _build_a4_shell(
     overflow-wrap: break-word !important;
     overflow: visible !important;
   }
-  .a4-outer-sheet .hdr-tbl,
-  .hdr-tbl {
+  #print-area.a4-outer-sheet table.hdr-tbl,
+  .a4-outer-sheet table.hdr-tbl {
     width: 100% !important;
     max-width: 100% !important;
     table-layout: fixed !important;
@@ -939,51 +939,36 @@ def _build_a4_shell(
     margin-bottom: 10px;
     padding-bottom: 6px;
   }
-  .a4-outer-sheet .hdr-tbl td.hdr-right,
-  .hdr-right {
-    width: 30% !important;
+  #print-area.a4-outer-sheet table.hdr-tbl td.hdr-right,
+  #print-area.a4-outer-sheet table.hdr-tbl td.hdr-right div {
+    width: auto !important;
     text-align: center !important;
-    font-size: 12.8px !important;
-    line-height: 1.5 !important;
+    font-size: 12.4px !important;
+    line-height: 1.48 !important;
     font-weight: 800 !important;
     color: #064E3B !important;
     white-space: nowrap !important;
-    overflow: hidden !important;
-  }
-  .a4-outer-sheet .hdr-tbl td.hdr-right div,
-  .hdr-right div {
-    text-align: center !important;
-    white-space: nowrap !important;
     word-break: keep-all !important;
     overflow-wrap: normal !important;
-    margin: 0 auto !important;
+    overflow: visible !important;
   }
-  .a4-outer-sheet .hdr-tbl td.hdr-center,
-  .hdr-center {
-    width: 41% !important;
-    text-align: center !important;
-    padding: 2px 6px !important;
+  #print-area.a4-outer-sheet table.hdr-tbl td.hdr-center .doc-badge {
+    font-size: 12.8px !important;
+    padding: 4px 10px !important;
+    max-width: 100% !important;
+    white-space: normal !important;
+    line-height: 1.35 !important;
   }
-  .a4-outer-sheet .hdr-tbl td.hdr-left,
-  .hdr-left {
-    width: 29% !important;
+  #print-area.a4-outer-sheet table.hdr-tbl td.hdr-left,
+  #print-area.a4-outer-sheet table.hdr-tbl td.hdr-left div,
+  #print-area.a4-outer-sheet table.hdr-tbl td.hdr-left span {
     text-align: right !important;
-    font-size: 12.2px !important;
+    font-size: 11.8px !important;
     line-height: 1.55 !important;
-    font-weight: 700 !important;
-    padding: 2px 10px 2px 4px !important;
-    overflow: hidden !important;
-  }
-  .a4-outer-sheet .hdr-tbl td.hdr-left,
-  .a4-outer-sheet .hdr-tbl td.hdr-left div,
-  .a4-outer-sheet .hdr-tbl td.hdr-left span,
-  .hdr-left .hdr-ref-line,
-  .hdr-left .hdr-ref-line span,
-  .a4-outer-sheet .hdr-ref-line,
-  .a4-outer-sheet .hdr-ref-line * {
     white-space: nowrap !important;
     word-break: keep-all !important;
     overflow-wrap: normal !important;
+    padding-right: 4px !important;
   }
   .a4-outer-sheet {
     width: 794px;
@@ -1367,24 +1352,29 @@ def _build_a4_shell(
 <body>
   <div id="print-area" class="a4-outer-sheet kh-sair-a4-sheet __PHOTO_FIT_CLASS__">
     <div class="a4-top-zone">
-      <table class="hdr-tbl">
+      <table class="hdr-tbl" style="width:100%!important;max-width:100%!important;table-layout:fixed!important;border-collapse:collapse!important;">
+        <colgroup>
+          <col style="width:32%!important;" />
+          <col style="width:40%!important;" />
+          <col style="width:28%!important;" />
+        </colgroup>
         <tr>
-          <td class="hdr-right">
-            <div>المملكة العربية السعودية</div>
-            <div>وزارة الداخلية - الأمن العام</div>
-            <div>إدارة مرور منطقة جازان</div>
-            <div>__UNIT_NAME__</div>
-            <div>وحدة السير</div>
+          <td class="hdr-right" style="width:32%!important;text-align:center!important;vertical-align:middle!important;white-space:nowrap!important;padding:2px 2px!important;">
+            <div style="white-space:nowrap!important;text-align:center!important;">المملكة العربية السعودية</div>
+            <div style="white-space:nowrap!important;text-align:center!important;">وزارة الداخلية - الأمن العام</div>
+            <div style="white-space:nowrap!important;text-align:center!important;">إدارة مرور منطقة جازان</div>
+            <div style="white-space:nowrap!important;text-align:center!important;">__UNIT_NAME__</div>
+            <div style="white-space:nowrap!important;text-align:center!important;">وحدة السير</div>
           </td>
-          <td class="hdr-center">
+          <td class="hdr-center" style="width:40%!important;text-align:center!important;vertical-align:middle!important;padding:2px 4px!important;">
             __LOGO_HTML__
             <div class="doc-badge">__DOC_TITLE__</div>
             <div class="doc-sub">__DOC_SUBTITLE__</div>
           </td>
-          <td class="hdr-left">
-            <div class="hdr-ref-line">الرقم المرجعي: <span>__REF_NO__</span></div>
-            <div>التاريخ: <span>__HIJRI_DATE__ هـ</span></div>
-            <div>__META_LINE__</div>
+          <td class="hdr-left" style="width:28%!important;text-align:right!important;vertical-align:middle!important;padding:2px 6px 2px 2px!important;white-space:nowrap!important;">
+            <div class="hdr-ref-line" style="white-space:nowrap!important;">الرقم المرجعي: <span>__REF_NO__</span></div>
+            <div style="white-space:nowrap!important;">التاريخ: <span>__HIJRI_DATE__ هـ</span></div>
+            <div style="white-space:nowrap!important;">__META_LINE__</div>
           </td>
         </tr>
       </table>
