@@ -353,8 +353,8 @@ def build_attachment_section_html(att_items: list | None, *, show: bool = True) 
         parts.append(
             f'<img class="att-img" src="data:{mime};base64,{b64}" alt="" '
             'style="display:inline-block;vertical-align:middle;'
-            'width:150px;height:118px;margin:3px;'
-            'object-fit:cover;border:1px solid #cbd5e1;border-radius:6px;'
+            'width:185px !important;height:122px !important;max-height:122px !important;object-fit:contain !important;background:#F8FAFC !important;'
+            'padding:4px !important;border:1.5px solid #CBD5E1 !important;border-radius:8px !important;margin:0 !important;'
             'visibility:visible;opacity:1;" />'
         )
     if not parts:
@@ -363,7 +363,8 @@ def build_attachment_section_html(att_items: list | None, *, show: bool = True) 
         '<div class="attachment-section report-attachments page-keep">'
         '<div class="attachment-title">● المرفقات المصورة المعتمدة في التقرير</div>'
         '<div class="attachments-box attachment-grid" '
-        'style="width:100%;text-align:center;padding:4px 0;'
+        'style="display:flex !important;flex-wrap:wrap !important;justify-content:space-evenly !important;align-items:center !important;'
+        'gap:18px !important;padding:10px 14px !important;width:100% !important;box-sizing:border-box !important;'
         'page-break-inside:avoid;break-inside:avoid;">'
         f'{"".join(parts)}</div>'
         "</div>"
@@ -7411,15 +7412,17 @@ def _settlement_elastic_css(level: str, n_parties: int, has_photos: bool) -> str
     #a4Sheet.settlement-elastic .settlement-sig-officials,
     #a4Sheet.settlement-elastic .settlement-sig-row4 {{
       display: grid !important;
-      gap: 6px !important;
+      gap: 10px !important;
       width: 100% !important;
       box-sizing: border-box !important;
     }}
     #a4Sheet.settlement-elastic .settlement-sig-parties {{
       grid-template-columns: repeat({n}, minmax(0, 1fr)) !important;
+      gap: 10px !important;
     }}
     #a4Sheet.settlement-elastic .settlement-sig-officials {{
       grid-template-columns: 1fr 1fr !important;
+      gap: 10px !important;
     }}
     #a4Sheet.settlement-elastic .settlement-sig-row4 {{
       grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
@@ -7493,11 +7496,13 @@ def _settlement_elastic_css(level: str, n_parties: int, has_photos: bool) -> str
     }}
     #a4Sheet.settlement-elastic.has-photos img.att-img,
     #a4Sheet.settlement-elastic.has-photos .report-attachments img {{
-      height: {photo_h} !important;
-      max-height: {photo_h} !important;
-      width: auto !important;
-      max-width: 140px !important;
-      object-fit: cover !important;
+      width: 185px !important;
+      max-width: 28% !important;
+      height: 112px !important;
+      object-fit: contain !important;
+      background: #F8FAFC !important;
+      padding: 4px !important;
+      margin: 0 !important;
     }}
     #a4Sheet.settlement-elastic table.sig-tbl,
     #a4Sheet.settlement-elastic .sig-multi {{
