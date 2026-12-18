@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 
-import hashlib
 import html
 import json
 import re
@@ -11,7 +10,6 @@ from pathlib import Path
 
 import streamlit as st
 import streamlit.components.v1 as components
-import khafar_preview_studio as _kps
 
 KSA_TZ = timezone(timedelta(hours=3))
 AR_DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
@@ -325,8 +323,6 @@ def build_daily52_a4(values: dict, dates: dict, logo_b64: str) -> str:
     hijri = dates.get("h_display") or ""
     greg = dates.get("g_display") or ""
     logo_html = _logo_html(logo_b64, 52)
-    _verify_seed = f"D52|{hijri}|{greg}|{day_name}|{total_n}"
-    verify_code = "KHF-D52-" + hashlib.sha256(_verify_seed.encode("utf-8")).hexdigest()[:8].upper()
 
     sheet_inner = f"""
 <div class="d52-hdr">
@@ -341,8 +337,8 @@ def build_daily52_a4(values: dict, dates: dict, logo_b64: str) -> str:
 </div>
 <table class="d52-tbl">
   <colgroup>
-    <col style="width:5%"><col style="width:28%"><col style="width:8%">
-    <col style="width:5%"><col style="width:28%"><col style="width:8%">
+    <col style="width:5.5%"><col style="width:36%"><col style="width:8.5%">
+    <col style="width:5.5%"><col style="width:36%"><col style="width:8.5%">
   </colgroup>
   <thead>
     <tr>
@@ -363,57 +359,51 @@ def build_daily52_a4(values: dict, dates: dict, logo_b64: str) -> str:
   </div>
 </div>
 <div class="d52-foot">
-  <div class="d52-verify-seal" aria-label="ختم اعتماد رسمي">
-    <div class="d52-seal-ring">
-      <div class="d52-seal-title">معتمد رسمياً</div>
-      <div class="d52-seal-sub">مرور محافظة العارضة</div>
-    </div>
-  </div>
-  <div class="d52-verify-body">
-    <div class="d52-verify-main">✔ تم فحص وتدقيق هذا البيان إلكترونياً وهو معتمد رسمياً من قسم مرور محافظة العارضة — وحدة السير</div>
-    <div class="d52-verify-sub">وثيقة إحصائية رسمية مفحوصة ومعتمدة آلياً عبر منظومة ميدان الرقمية • رمز التحقق: {html.escape(verify_code)} • التاريخ: {html.escape(hijri)} هـ الموافق {html.escape(greg)} م</div>
-  </div>
+  <table class="d52-cert-tbl">
+    <colgroup><col style="width:76%"><col style="width:24%"></colgroup>
+    <tr>
+      <td class="d52-cert-right">
+        <div class="d52-cert-title">تم فحص وتدقيق هذا البيان إلكترونياً وهو معتمد رسمياً من قسم مرور محافظة العارضة — وحدة السير</div>
+        <div class="d52-cert-sub">وثيقة إحصائية رسمية مفحوصة ومعتمدة من إدارة مرور منطقة جازان (قسم مرور محافظة العارضة) • التاريخ: {html.escape(hijri)} هـ الموافق {html.escape(greg)} م</div>
+      </td>
+      <td class="d52-cert-left">
+        <div class="d52-cert-seal">معتمد رسمياً<span>قسم مرور محافظة العارضة</span></div>
+      </td>
+    </tr>
+  </table>
 </div>
 """
-    # الورقة مباشرة في تدفق المستند (بدون لفّ viewport في HTML الثابت) حتى لا يُخفى المحتوى
-    # عند تحويل @media print → @media all داخل khafar_pdf. لفّ المعاينة يتم عبر studio_js على الشاشة فقط.
-    sheet = (
-        f'<div class="a4 a4-sheet sair-daily52 has-photos" id="a4Sheet">'
-        f"{sheet_inner}</div>"
-    )
+    # HTML نظيف بدون kh-studio / a4Sheet حتى لا يقفل studio_js العرض على 794px داخل PDF.
+    sheet = f'<div class="d52-sheet-wrap sair-daily52" id="d52PrintSheet">{sheet_inner}</div>'
     css = f"""
 {_FONT_IMPORT}
 *,*::before,*::after{{box-sizing:border-box;font-family:{_FONT_STACK}!important}}
-html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#111}}
-.kh-studio{{background:#DDE5DF;border:1px solid #C5D1C8;border-radius:14px;padding:18px;box-sizing:border-box}}
-{_kps.studio_css()}
-.a4.sair-daily52,.a4-sheet.sair-daily52,#a4Sheet.sair-daily52{{
-  width:100%!important;max-width:794px;margin:0 auto;background:#FFFFFF!important;color:#000!important;
-  display:flex!important;flex-direction:column!important;justify-content:flex-start!important;
-  position:relative!important;min-height:277mm!important;height:auto!important;max-height:none!important;
-  overflow:visible!important;visibility:visible!important;opacity:1!important;
-  padding:8px 10px 10px 10px!important;direction:rtl;box-sizing:border-box!important;
-  border:2px solid #065F46!important;outline:1px solid #A7F3D0!important;outline-offset:-5px!important;
-  border-radius:0!important;box-shadow:0 10px 30px rgba(6,78,59,0.12);
+html,body{{direction:rtl;margin:0;padding:0;background:#FFFFFF;color:#111;width:100%}}
+.d52-sheet-wrap.sair-daily52,#d52PrintSheet{{
+  width:100%!important;max-width:100%!important;margin:0 auto!important;
+  background:#FFFFFF!important;color:#000!important;display:block!important;
+  position:relative!important;height:auto!important;min-height:0!important;max-height:none!important;
+  overflow:visible!important;padding:10px 12px!important;direction:rtl;box-sizing:border-box!important;
+  border:2.2px solid #065F46!important;outline:1px solid #A7F3D0!important;outline-offset:-5px!important;
 }}
 .d52-hdr{{display:grid;grid-template-columns:72px 1fr 72px;gap:6px;align-items:center;
-  border-bottom:2px solid #065F46;padding-bottom:6px;margin-bottom:6px;flex:0 0 auto}}
+  border-bottom:2px solid #065F46;padding-bottom:6px;margin-bottom:6px}}
 .d52-logo{{text-align:center}}.d52-logo img,.d52-logo .logo-img{{height:48px!important;width:auto!important}}
 .d52-titles{{text-align:center}}.d52-org{{font-size:11px;font-weight:700;line-height:1.35;color:#064E3B}}
 .d52-main{{font-size:14.5px;font-weight:900;color:#065F46;margin-top:3px;line-height:1.35}}
 .d52-sub{{font-size:12px;font-weight:700;margin-top:2px;color:#111}}
-.d52-tbl{{width:100%;border-collapse:collapse;table-layout:fixed;margin:0 0 8px 0;flex:0 0 auto;
+.d52-tbl{{width:100%!important;border-collapse:collapse;table-layout:fixed;margin:0 0 8px 0;
   display:table!important;visibility:visible!important}}
-.d52-tbl th{{background:#d9ead3;border:1.2px solid #000;font-size:11px;font-weight:800;padding:3.5px 5px;
+.d52-tbl th{{background:#d9ead3;border:1.2px solid #000;font-size:11.5px;font-weight:800;padding:4.5px 5px;
   -webkit-print-color-adjust:exact;print-color-adjust:exact}}
-.d52-tbl td{{border:1.2px solid #000;padding:3.5px 6px;font-size:11.5px;font-weight:600;vertical-align:middle;
-  line-height:1.25;height:auto!important;max-height:none!important}}
-.d52-idx{{width:5%;text-align:center;background:#f4f7f6;font-weight:800}}
+.d52-tbl td{{border:1.2px solid #000;padding:4.6px 6px;font-size:11.5px;font-weight:600;vertical-align:middle;
+  line-height:1.26;height:auto!important;max-height:none!important}}
+.d52-idx{{text-align:center;background:#f4f7f6;font-weight:800}}
 .d52-lab{{text-align:right;font-weight:700}}
 .d52-num{{text-align:center;font-weight:800}}
 .d52-num.d52-hit{{background:#ECFDF5!important;font-weight:900!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 .d52-empty{{background:#fafafa}}
-.d52-summary{{border:1.4px solid #065F46;background:#F0FDF4;border-radius:6px;padding:8px 10px;margin:0 0 8px 0;flex:0 0 auto;text-align:center}}
+.d52-summary{{border:1.4px solid #065F46;background:#F0FDF4;border-radius:6px;padding:8px 10px;margin:0 0 8px 0;text-align:center}}
 .d52-total-badge{{display:inline-block;background:#065F46!important;background-image:none!important;color:#fff!important;
   font-weight:900;font-size:13px;padding:7px 18px;border-radius:6px;margin:0 auto 8px auto;
   border:none!important;outline:none!important;text-decoration:none!important;box-shadow:none!important;
@@ -428,48 +418,37 @@ html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#111}}
 .d52-detail{{background:#fff;border:1px solid #A7F3D0;border-radius:5px;padding:6px 8px;text-align:center}}
 .d52-detail span{{display:block;font-size:10.5px;font-weight:700;color:#065F46;margin-bottom:3px}}
 .d52-detail b{{font-size:12px;font-weight:800;color:#111;word-break:break-word}}
-.d52-foot{{display:grid;grid-template-columns:78px 1fr;gap:8px;margin-top:auto;flex:0 0 auto;
-  border:1.4px solid #064E3B;background:linear-gradient(90deg,#ECFDF5 0%,#F7FEE7 55%,#FFFBEB 100%);
-  padding:7px 9px;align-items:center;min-height:58px;max-height:68px;
+.d52-foot{{border:1.5px solid #065F46;background:#F0FDF4;border-radius:6px;padding:7px 10px;margin:0;
   -webkit-print-color-adjust:exact;print-color-adjust:exact}}
-.d52-verify-seal{{display:flex;align-items:center;justify-content:center}}
-.d52-seal-ring{{width:70px;height:54px;border:2px solid #D4AF37;border-radius:8px;background:#064E3B;
-  color:#FFFBEB;display:flex;flex-direction:column;align-items:center;justify-content:center;
-  text-align:center;box-shadow:inset 0 0 0 1px rgba(212,175,55,0.55);
+.d52-cert-tbl{{width:100%!important;border-collapse:collapse;table-layout:fixed}}
+.d52-cert-tbl td{{border:none!important;padding:0;vertical-align:middle}}
+.d52-cert-right{{width:76%;text-align:right;padding-left:8px!important}}
+.d52-cert-left{{width:24%;text-align:left}}
+.d52-cert-title{{font-size:11.8px;font-weight:900;color:#064E3B;line-height:1.4}}
+.d52-cert-sub{{font-size:10.2px;font-weight:700;color:#374151;margin-top:2px;line-height:1.35}}
+.d52-cert-seal{{display:inline-block;background:#064E3B!important;color:#FACC15!important;border:1.5px solid #EAB308!important;
+  border-radius:8px;padding:5px 10px;text-align:center;font-size:11.5px;font-weight:900;line-height:1.3;
   -webkit-print-color-adjust:exact;print-color-adjust:exact}}
-.d52-seal-title{{font-size:10px;font-weight:900;line-height:1.15;color:#FDE68A}}
-.d52-seal-sub{{font-size:8.5px;font-weight:800;line-height:1.15;margin-top:2px;color:#FFFFFF}}
-.d52-verify-body{{min-width:0;display:flex;flex-direction:column;justify-content:center;gap:3px}}
-.d52-verify-main{{font-size:11.5px;font-weight:900;color:#064E3B;line-height:1.35}}
-.d52-verify-sub{{font-size:10px;font-weight:700;color:#14532D;line-height:1.35}}
-/* لا تُخفِ #kh-preview-viewport هنا أبداً — إخفاؤه مع تحويل print→all يفرّغ ملف PDF */
+.d52-cert-seal span{{display:block;color:#FFFFFF!important;font-size:9.8px;font-weight:800;margin-top:1px}}
+@media screen{{
+  body{{background:#EEF3F0;padding:10px}}
+  .d52-sheet-wrap.sair-daily52{{max-width:794px;margin:0 auto;box-shadow:0 8px 24px rgba(6,78,59,0.10)}}
+}}
 @media print{{
   @page{{size:A4 portrait;margin:5mm}}
   html,body{{margin:0!important;padding:0!important;background:#fff!important}}
-  .no-print,.kh-studio-bar{{display:none!important}}
-  #kh-preview-viewport,.kh-preview-viewport,
-  #kh-preview-sizer,.kh-preview-sizer,
-  #kh-preview-paper,.kh-preview-paper{{
-    display:block!important;position:static!important;transform:none!important;
-    width:100%!important;height:auto!important;min-height:0!important;max-height:none!important;
-    overflow:visible!important;box-shadow:none!important;background:#fff!important;padding:0!important;margin:0!important}}
-  .a4.sair-daily52,.a4-sheet.sair-daily52,#a4Sheet.sair-daily52{{
-    width:100%!important;min-height:277mm!important;height:auto!important;max-height:none!important;
-    margin:0!important;box-shadow:none!important;visibility:visible!important;display:flex!important}}
+  .d52-sheet-wrap.sair-daily52,#d52PrintSheet{{
+    width:100%!important;max-width:100%!important;margin:0!important;box-shadow:none!important}}
 }}
 """
     return f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=794">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="format-detection" content="telephone=no">
 <title>التكميل اليومي للمخالفات المرورية — 52 بنداً</title>
 <style>{css}</style>
 </head><body>
-<div class="kh-studio">
-{_kps.studio_bar_html()}
 {sheet}
-</div>
-{_kps.studio_js()}
 </body></html>"""
 
 
@@ -522,7 +501,7 @@ def render_daily52_ui(def_off_name: str = "", def_hijri: str = "", logo_b64: str
 
     _d52_officer_fixed = "قسم مرور محافظة العارضة — وحدة السير"
     values = dict(saved)
-    values["prepared_by"] = _d52_officer_fixed
+    values["prepared_by"] = ""
     values["phone"] = ""
     values["hijri_override"] = hijri_manual
 
