@@ -329,19 +329,14 @@ def build_attachment_section_html(att_items: list | None, *, show: bool = True) 
     """
     if not show or not att_items:
         return "", 0
-    parts: list[str] = []
+    collected: list[tuple[str, str, str]] = []
     image_count = 0
     for att in att_items:
         if not isinstance(att, dict):
             continue
         kind = (att.get("kind") or "image").lower()
         if kind == "pdf":
-            parts.append(
-                '<span class="att-pdf-card">'
-                '<span class="att-pdf-icon">📄</span>'
-                '<span class="att-pdf-note">مرفق PDF</span>'
-                "</span>"
-            )
+            collected.append(("pdf", "", ""))
             continue
         b64 = str(att.get("b64") or "").strip()
         if b64.startswith("data:") and "," in b64:
@@ -350,15 +345,28 @@ def build_attachment_section_html(att_items: list | None, *, show: bool = True) 
             continue
         image_count += 1
         mime = html.escape(str(att.get("mime") or "image/png"))
-        parts.append(
+        collected.append(("image", mime, b64))
+    if not collected:
+        return "", 0
+    single_image = image_count == 1
+    img_w, img_h = ("280px", "175px") if single_image else ("185px", "122px")
+    rendered: list[str] = []
+    for kind, mime, b64 in collected:
+        if kind == "pdf":
+            rendered.append(
+                '<span class="att-pdf-card">'
+                '<span class="att-pdf-icon">📄</span>'
+                '<span class="att-pdf-note">مرفق PDF</span>'
+                "</span>"
+            )
+            continue
+        rendered.append(
             f'<img class="att-img" src="data:{mime};base64,{b64}" alt="" '
             'style="display:inline-block;vertical-align:middle;'
-            'width:185px !important;height:122px !important;max-height:122px !important;object-fit:contain !important;background:#F8FAFC !important;'
+            f'width:{img_w} !important;height:{img_h} !important;max-height:{img_h} !important;object-fit:contain !important;background:#F8FAFC !important;'
             'padding:4px !important;border:1.5px solid #CBD5E1 !important;border-radius:8px !important;margin:0 !important;'
             'visibility:visible;opacity:1;" />'
         )
-    if not parts:
-        return "", 0
     block = (
         '<div class="attachment-section report-attachments page-keep">'
         '<div class="attachment-title">● المرفقات المصورة المعتمدة في التقرير</div>'
@@ -366,10 +374,39 @@ def build_attachment_section_html(att_items: list | None, *, show: bool = True) 
         'style="display:flex !important;flex-wrap:wrap !important;justify-content:space-evenly !important;align-items:center !important;'
         'gap:18px !important;padding:10px 14px !important;width:100% !important;box-sizing:border-box !important;'
         'page-break-inside:avoid;break-inside:avoid;">'
-        f'{"".join(parts)}</div>'
+        f'{"".join(rendered)}</div>'
         "</div>"
     )
     return block, image_count
+
+
+def rotate_attachment_image_90(att: dict | None) -> dict | None:
+    """تدوير مرفق مصور 90° عبر Pillow ROTATE_270 وتحديث البايتات."""
+    if not isinstance(att, dict):
+        return None
+    if (att.get("kind") or "image").lower() == "pdf":
+        return None
+    try:
+        raw = base64.b64decode(str(att.get("b64") or ""), validate=False)
+        img = Image.open(io.BytesIO(raw))
+        img = ImageOps.exif_transpose(img)
+        img = img.transpose(Image.Transpose.ROTATE_270)
+        if img.mode not in ("RGB", "L"):
+            img = _image_to_rgb_white(img) if img.mode in ("RGBA", "LA", "P") else img.convert("RGB")
+        elif img.mode == "L":
+            img = img.convert("RGB")
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=90, optimize=True)
+        out = dict(att)
+        out["b64"] = base64.b64encode(buf.getvalue()).decode("ascii")
+        out["mime"] = "image/jpeg"
+        out["kind"] = "image"
+        name = str(out.get("name") or "مرفق.jpg")
+        stem = name.rsplit(".", 1)[0] if "." in name else name
+        out["name"] = f"{stem}.jpg"
+        return out
+    except Exception:
+        return None
 
 
 def process_uploaded_attachment(uploaded_file, *, purpose: str = "attachment") -> dict | None:
@@ -14059,14 +14096,18 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         raw_bytes = base64.b64decode(att.get("b64") or "")
                     except Exception:
                         raw_bytes = b""
-                    c_prev, c_dl, c_del = st.columns([3, 1, 1])
-                    with c_prev:
-                        if kind == "pdf":
-                            st.info(f"📄 مستند PDF: **{att.get('name', 'مرفق.pdf')}**")
-                        elif raw_bytes:
-                            st.image(raw_bytes, caption=att.get("name") or f"مرفق {idx + 1}", use_container_width=True)
-                        else:
-                            st.warning(f"تعذّر عرض المرفق: {att.get('name') or idx + 1}")
+                    if kind == "pdf":
+                        st.info(f"📄 مستند PDF: **{att.get('name', 'مرفق.pdf')}**")
+                    elif raw_bytes:
+                        st.image(
+                            raw_bytes,
+                            caption=att.get("name") or f"مرفق {idx + 1}",
+                            width="stretch",
+                            alt=att.get("name") or f"مرفق مصور {idx + 1}",
+                        )
+                    else:
+                        st.warning(f"تعذّر عرض المرفق: {att.get('name') or idx + 1}")
+                    c_dl, c_rot, c_del = st.columns(3)
                     with c_dl:
                         st.download_button(
                             "⬇️ تحميل المرفق",
@@ -14074,14 +14115,31 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             file_name=att.get("name") or f"attachment_{idx + 1}",
                             mime=mime,
                             key=f"dl_att_{st.session_state.doc_no}_{idx}_{attachment_fingerprint(att)[:8]}",
-                            use_container_width=True,
+                            width="stretch",
                         )
+                    with c_rot:
+                        if kind != "pdf" and st.button(
+                            "🔄 تدوير الصورة 90°",
+                            key=f"rot_att_{st.session_state.doc_no}_{idx}_{attachment_fingerprint(att)[:8]}",
+                            disabled=effective_locked or not raw_bytes,
+                            width="stretch",
+                        ):
+                            rotated = rotate_attachment_image_90(att)
+                            if rotated is None:
+                                st.error("تعذّر تدوير الصورة.")
+                            else:
+                                items_now = list(st.session_state.get("attachments") or [])
+                                if 0 <= idx < len(items_now):
+                                    items_now[idx] = rotated
+                                    st.session_state.attachments = items_now
+                                    sync_attachments_to_session()
+                                    st.rerun()
                     with c_del:
                         if st.button(
                             "🗑️ حذف المرفق",
                             key=f"del_att_{st.session_state.doc_no}_{idx}_{attachment_fingerprint(att)[:8]}",
                             disabled=effective_locked,
-                            use_container_width=True,
+                            width="stretch",
                         ):
                             new_list = [a for i, a in enumerate(st.session_state.attachments) if i != idx]
                             st.session_state.attachments = new_list
@@ -15443,14 +15501,14 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                 with open(_apk_path, "rb") as _apk_f:
                     _apk_bytes = _apk_f.read()
                 st.download_button(
-                    "📥 تحميل تطبيق ميدان الخفر للأندرويد (APK) (الإصدار 1.7.0)",
+                    "📥 تحميل تطبيق ميدان الخفر للأندرويد (APK) (الإصدار 1.8.0)",
                     data=_apk_bytes,
                     file_name="Maydan-Khafar-AlAridah.apk",
                     mime="application/vnd.android.package-archive",
                     use_container_width=True,
-                    key="settings_download_android_apk_v170",
+                    key="settings_download_android_apk_v180",
                 )
-                st.caption("الإصدار 1.7.0 — ثبّت الحزمة على الجوال وافتح المنظومة مباشرة مع دعم الكاميرا وSecuGen OTG والطباعة.")
+                st.caption("الإصدار 1.8.0 — ثبّت الحزمة على الجوال وافتح المنظومة مباشرة مع دعم الكاميرا وSecuGen OTG والطباعة.")
             except Exception as _apk_exc:
                 st.warning(f"تعذر قراءة ملف الـ APK: {_apk_exc}")
         else:

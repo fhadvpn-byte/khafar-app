@@ -8,6 +8,10 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
@@ -20,10 +24,10 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.util.Size;
-import android.view.OrientationEventListener;
-import android.view.Surface;
 import android.view.TextureView;
+import android.view.Surface;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import java.io.File;
@@ -33,10 +37,10 @@ import java.util.Collections;
 import java.util.Comparator;
 
 /**
- * كاميرا خلفية مدمجة داخل التطبيق — بدون ACTION_IMAGE_CAPTURE الخارجي.
- * الشاشة تبقى طولية ثابتة، واتجاه الصورة يُحسب من حساس الميل.
+ * كاميرا خلفية مدمجة — الشاشة طولية ثابتة، والمعاينة 4:3،
+ * واتجاه الصورة من مقياس التسارع مباشرة حتى مع قفل التدوير.
  */
-public class CameraCaptureActivity extends Activity {
+public class CameraCaptureActivity extends Activity implements SensorEventListener {
     public static final String EXTRA_PHOTO_PATH = "photo_path";
 
     private static final int MODE_AUTO = 0;
@@ -54,7 +58,11 @@ public class CameraCaptureActivity extends Activity {
     private Handler cameraHandler;
     private boolean capturing;
 
-    private OrientationEventListener orientationListener;
+    private SensorManager sensorManager;
+    private Sensor accelerometer;
+    private float lastAx;
+    private float lastAy;
+    private boolean haveAccel;
     private int sensorRotationDeg = 0;
     private int orientMode = MODE_AUTO;
     private int lastUiRotationDeg = 0;
@@ -108,7 +116,6 @@ public class CameraCaptureActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // قفل طولي ثابت يمنع الشاشة السوداء عند تدوير الجهاز
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         setContentView(R.layout.activity_camera);
         textureView = findViewById(R.id.cameraPreview);
@@ -121,7 +128,11 @@ public class CameraCaptureActivity extends Activity {
         });
         btnShutter.setOnClickListener(v -> captureStill());
         btnOrientMode.setOnClickListener(v -> cycleOrientMode());
-        setupOrientationListener();
+        textureView.post(this::fitPreviewToFourThree);
+        sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
+        if (sensorManager != null) {
+            accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+        }
         refreshOrientUi(false);
         if (Build.VERSION.SDK_INT >= 23
                 && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
@@ -135,9 +146,10 @@ public class CameraCaptureActivity extends Activity {
     protected void onResume() {
         super.onResume();
         startCameraThread();
-        if (orientationListener != null && orientationListener.canDetectOrientation()) {
-            orientationListener.enable();
+        if (sensorManager != null && accelerometer != null) {
+            sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_GAME);
         }
+        textureView.post(this::fitPreviewToFourThree);
         if (textureView.isAvailable()) {
             openBackCamera();
         } else {
@@ -147,46 +159,86 @@ public class CameraCaptureActivity extends Activity {
 
     @Override
     protected void onPause() {
-        if (orientationListener != null) {
-            orientationListener.disable();
+        if (sensorManager != null) {
+            sensorManager.unregisterListener(this);
         }
         closeCamera();
         stopCameraThread();
         super.onPause();
     }
 
-    private void setupOrientationListener() {
-        orientationListener = new OrientationEventListener(this) {
-            @Override
-            public void onOrientationChanged(int orientation) {
-                if (orientation == OrientationEventListener.ORIENTATION_UNKNOWN) {
-                    return;
-                }
-                int mapped = rotationFromTilt(orientation);
-                if (mapped == sensorRotationDeg) {
-                    return;
-                }
-                sensorRotationDeg = mapped;
-                if (orientMode == MODE_AUTO) {
-                    runOnUiThread(() -> refreshOrientUi(true));
-                }
-            }
-        };
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        if (event == null || event.sensor == null
+                || event.sensor.getType() != Sensor.TYPE_ACCELEROMETER
+                || event.values == null || event.values.length < 2) {
+            return;
+        }
+        lastAx = event.values[0];
+        lastAy = event.values[1];
+        haveAccel = true;
+        int mapped = rotationFromAccel(lastAx, lastAy);
+        if (mapped == sensorRotationDeg) {
+            return;
+        }
+        sensorRotationDeg = mapped;
+        if (orientMode == MODE_AUTO) {
+            refreshOrientUi(true);
+        }
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {
+    }
+
+    /** إطار معاينة طولي 4:3 بدل شريط الشاشة النحيف 20:9. */
+    private void fitPreviewToFourThree() {
+        if (textureView == null) return;
+        ViewParentSize screen = parentSize();
+        if (screen.w <= 0 || screen.h <= 0) return;
+        int w = screen.w;
+        int h = Math.round(w * 4f / 3f);
+        int maxH = Math.max(1, screen.h - dp(140));
+        if (h > maxH) {
+            h = maxH;
+            w = Math.round(h * 3f / 4f);
+        }
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, h);
+        lp.gravity = android.view.Gravity.CENTER;
+        textureView.setLayoutParams(lp);
+    }
+
+    private ViewParentSize parentSize() {
+        ViewParentSize out = new ViewParentSize();
+        if (textureView != null && textureView.getParent() instanceof android.view.View) {
+            android.view.View parent = (android.view.View) textureView.getParent();
+            out.w = parent.getWidth();
+            out.h = parent.getHeight();
+        }
+        if (out.w <= 0 || out.h <= 0) {
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            out.w = dm.widthPixels;
+            out.h = dm.heightPixels;
+        }
+        return out;
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private static final class ViewParentSize {
+        int w;
+        int h;
     }
 
     /**
-     * زاوية الميل الحقيقية من الحساس (حتى مع قفل تدوير النظام):
-     * 45..135 → +90 ، 135..225 → 180 ، 225..315 → 270 (−90) ، وإلا 0 طولي.
+     * إمالة فورية من مقياس التسارع:
+     * Math.abs(ax) > Math.abs(ay) * 0.8 → ax > 0 ? 270 : 90 ، وإلا 0 طولي.
      */
-    private static int rotationFromTilt(int orientation) {
-        if (orientation >= 45 && orientation <= 135) {
-            return 90;
-        }
-        if (orientation >= 225 && orientation <= 315) {
-            return 270;
-        }
-        if (orientation >= 135 && orientation <= 225) {
-            return 180;
+    private static int rotationFromAccel(float ax, float ay) {
+        if (Math.abs(ax) > Math.abs(ay) * 0.8f) {
+            return ax > 0f ? 270 : 90;
         }
         return 0;
     }
@@ -207,27 +259,28 @@ public class CameraCaptureActivity extends Activity {
             return 0;
         }
         if (orientMode == MODE_LOCK_LANDSCAPE) {
-            if (sensorRotationDeg == 90 || sensorRotationDeg == 270) {
-                return sensorRotationDeg;
-            }
-            // مسكة العرض المعتادة عند تثبيت الوضع يدوياً والمستند على الطاولة
             return 270;
+        }
+        if (haveAccel) {
+            return rotationFromAccel(lastAx, lastAy);
         }
         return sensorRotationDeg;
     }
 
-    private boolean isLandscapeRotation(int rotationDeg) {
-        return rotationDeg == 90 || rotationDeg == 270;
+    private boolean wantsLandscapeOutput() {
+        int rotation = captureRotationDeg();
+        return orientMode == MODE_LOCK_LANDSCAPE || rotation == 90 || rotation == 270;
     }
 
     private void refreshOrientUi(boolean animate) {
-        int rotation = captureRotationDeg();
-        boolean landscape = isLandscapeRotation(rotation);
-        String label = landscape ? "↔️ التصوير بالعرض" : "↕️ التصوير بالطول";
-        if (orientMode == MODE_AUTO) {
-            label = label + "  •  تلقائي";
+        boolean landscape = wantsLandscapeOutput();
+        String label;
+        if (orientMode == MODE_LOCK_LANDSCAPE) {
+            label = "↔️ بالعرض  •  مثبت";
+        } else if (landscape) {
+            label = "↔️ التصوير بالعرض" + (orientMode == MODE_AUTO ? "  •  تلقائي" : "  •  مثبت");
         } else {
-            label = label + "  •  مثبت";
+            label = "↕️ التصوير بالطول" + (orientMode == MODE_AUTO ? "  •  تلقائي" : "  •  مثبت");
         }
         if (btnOrientMode != null) {
             btnOrientMode.setText(label);
@@ -235,10 +288,8 @@ public class CameraCaptureActivity extends Activity {
         if (btnShutter == null) {
             return;
         }
-        float target = rotation;
-        if (rotation == 270) {
-            target = -90f;
-        }
+        int rotation = captureRotationDeg();
+        float target = rotation == 270 ? -90f : rotation;
         if (!animate) {
             btnShutter.setRotation(target);
             lastUiRotationDeg = rotation;
@@ -267,6 +318,32 @@ public class CameraCaptureActivity extends Activity {
             src.recycle();
         }
         return rotated;
+    }
+
+    private Bitmap centerCropToRatio(Bitmap src, float targetRatio) {
+        if (src == null || targetRatio <= 0f) return src;
+        int w = src.getWidth();
+        int h = src.getHeight();
+        if (w <= 0 || h <= 0) return src;
+        float current = w / (float) h;
+        int nw = w;
+        int nh = h;
+        if (current > targetRatio) {
+            nw = Math.max(1, Math.round(h * targetRatio));
+        } else if (current < targetRatio) {
+            nh = Math.max(1, Math.round(w / targetRatio));
+        } else {
+            return src;
+        }
+        int x = Math.max(0, (w - nw) / 2);
+        int y = Math.max(0, (h - nh) / 2);
+        if (x + nw > w) nw = w - x;
+        if (y + nh > h) nh = h - y;
+        Bitmap cropped = Bitmap.createBitmap(src, x, y, nw, nh);
+        if (cropped != src) {
+            src.recycle();
+        }
+        return cropped;
     }
 
     private void startCameraThread() {
@@ -327,15 +404,14 @@ public class CameraCaptureActivity extends Activity {
 
     private static Size choosePreviewSize(Size[] choices, int viewW, int viewH) {
         if (choices == null || choices.length == 0) {
-            return new Size(Math.max(viewW, 1280), Math.max(viewH, 720));
+            return new Size(1280, 960);
         }
-        final int vw = Math.max(viewW, 1);
-        final int vh = Math.max(viewH, 1);
+        final float target = 4f / 3f;
         return Collections.min(Arrays.asList(choices), new Comparator<Size>() {
             @Override
             public int compare(Size a, Size b) {
-                float ra = Math.abs((a.getWidth() / (float) a.getHeight()) - (vw / (float) vh));
-                float rb = Math.abs((b.getWidth() / (float) b.getHeight()) - (vw / (float) vh));
+                float ra = Math.abs((a.getWidth() / (float) a.getHeight()) - target);
+                float rb = Math.abs((b.getWidth() / (float) b.getHeight()) - target);
                 int cmp = Float.compare(ra, rb);
                 if (cmp != 0) return cmp;
                 return Integer.compare(b.getWidth() * b.getHeight(), a.getWidth() * a.getHeight());
@@ -349,7 +425,7 @@ public class CameraCaptureActivity extends Activity {
             SurfaceTexture texture = textureView.getSurfaceTexture();
             if (texture == null) return;
             if (previewSize == null) {
-                previewSize = new Size(1280, 720);
+                previewSize = new Size(1280, 960);
             }
             texture.setDefaultBufferSize(previewSize.getWidth(), previewSize.getHeight());
             Surface surface = new Surface(texture);
@@ -384,7 +460,6 @@ public class CameraCaptureActivity extends Activity {
         if (textureView == null || previewSize == null || viewWidth == 0 || viewHeight == 0) return;
         float viewRatio = viewWidth / (float) viewHeight;
         float previewRatio = previewSize.getWidth() / (float) previewSize.getHeight();
-        // المعاينة غالباً أفقية بينما الشاشة عمودية — بدّل الأبعاد عند الحاجة
         if (viewHeight > viewWidth && previewSize.getWidth() > previewSize.getHeight()) {
             previewRatio = previewSize.getHeight() / (float) previewSize.getWidth();
         }
@@ -412,7 +487,13 @@ public class CameraCaptureActivity extends Activity {
                 Toast.makeText(this, "تعذر التقاط الصورة", Toast.LENGTH_SHORT).show();
                 return;
             }
-            bmp = applyCaptureRotation(bmp, captureRotationDeg());
+            int rotation = captureRotationDeg();
+            bmp = applyCaptureRotation(bmp, rotation);
+            if (wantsLandscapeOutput()) {
+                bmp = centerCropToRatio(bmp, 4f / 3f);
+            } else {
+                bmp = centerCropToRatio(bmp, 3f / 4f);
+            }
             File dir = new File(getCacheDir(), "shared_pdfs");
             if (!dir.exists()) {
                 //noinspection ResultOfMethodCallIgnored

@@ -64,7 +64,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
-    private static final String APP_VERSION_NAME = "1.7.0";
+    private static final String APP_VERSION_NAME = "1.8.0";
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_CAMERA_CAPTURE = 1002;
     private static final int REQ_INTERNAL_CAMERA = 1003;
