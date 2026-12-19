@@ -17,3 +17,4 @@ manager_sig_backup.json
 manager_signature.png
 khafar_vault_state.json
 .golden_print_lock/
+static/khafar_build.txt

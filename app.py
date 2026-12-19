@@ -114,6 +114,189 @@ def get_splash_logo_jpeg_b64() -> str:
         return ""
 
 
+@st.cache_resource(show_spinner=False)
+def khafar_build_id() -> str:
+    """معرّف الإصدار الحي: آخر Git Commit، مع بديل مستقر إن غاب المستودع."""
+    for env_key in ("KHAFAR_BUILD_ID", "STREAMLIT_GIT_SHA", "GITHUB_SHA"):
+        env_val = str(os.environ.get(env_key) or "").strip()
+        if env_val:
+            return env_val[:40]
+    try:
+        import subprocess
+
+        out = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=_APP_DIR,
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+        sha = out.decode("utf-8", errors="ignore").strip()
+        if sha:
+            return sha[:40]
+    except Exception:
+        pass
+    try:
+        stamp = Path(__file__).resolve()
+        raw = f"{stamp.stat().st_mtime_ns}:{stamp.stat().st_size}".encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()[:16]
+    except Exception:
+        return "khafar-live"
+
+
+def publish_khafar_build_id() -> str:
+    """ينشر معرّف البناء في ملف ثابت ليقرأه المتصفح دون كاش قديم."""
+    build = khafar_build_id()
+    try:
+        static_dir = Path(_APP_DIR) / "static"
+        static_dir.mkdir(exist_ok=True)
+        target = static_dir / "khafar_build.txt"
+        current = target.read_text(encoding="utf-8").strip() if target.is_file() else ""
+        if current != build:
+            target.write_text(build + "\n", encoding="utf-8")
+    except Exception:
+        pass
+    return build
+
+
+def render_khafar_live_update(build_id: str) -> None:
+    """يفحص إصدار السيرفر دورياً ويعيد التحميل عند وصول تحديث جديد."""
+    safe_build = html.escape(str(build_id or ""), quote=True)
+    st.html(
+        f"""
+<script>
+(function () {{
+  var BUILD = "{safe_build}";
+  if (!BUILD || window.__khafarLiveUpdate === BUILD) return;
+  window.__khafarLiveUpdate = BUILD;
+  var root = window;
+  try {{
+    if (window.parent && window.parent.location) root = window.parent;
+  }} catch (e) {{}}
+  function reloadTo(remote) {{
+    try {{
+      var loc = root.location;
+      var u = new URL(loc.href);
+      if (u.searchParams.get("kh_build") === remote.slice(0, 12)) return;
+      u.searchParams.set("kh_build", remote.slice(0, 12));
+      loc.replace(u.toString());
+    }} catch (e2) {{
+      try {{ root.location.reload(); }} catch (e3) {{}}
+    }}
+  }}
+  async function refreshWorkers() {{
+    try {{
+      if (!navigator.serviceWorker) return;
+      var regs = await navigator.serviceWorker.getRegistrations();
+      for (var i = 0; i < regs.length; i++) {{
+        try {{ await regs[i].update(); }} catch (e) {{}}
+      }}
+    }} catch (e2) {{}}
+    try {{
+      if (!window.caches) return;
+      var keys = await caches.keys();
+      for (var j = 0; j < keys.length; j++) {{
+        try {{ await caches.delete(keys[j]); }} catch (e3) {{}}
+      }}
+    }} catch (e4) {{}}
+  }}
+  async function checkBuild() {{
+    try {{
+      var res = await fetch("/app/static/khafar_build.txt?_=" + Date.now(), {{ cache: "no-store" }});
+      if (!res.ok) return;
+      var remote = String(await res.text() || "").trim();
+      if (remote && remote !== BUILD) {{
+        await refreshWorkers();
+        reloadTo(remote);
+      }}
+    }} catch (e) {{}}
+  }}
+  refreshWorkers();
+  setTimeout(checkBuild, 4000);
+  setInterval(checkBuild, 45000);
+}})();
+</script>
+""",
+        unsafe_allow_javascript=True,
+    )
+
+
+def render_khafar_welcome_splash() -> None:
+    """شاشة تهيئة افتتاحية لمرة واحدة في الجلسة — CSS خالص بدون sleep."""
+    splash_skip_keys = ("gps_lat", "gps_lon", "gps_auto_done", "kh_nav", "kh_cat", "kh_form", "kh_tool")
+    try:
+        if any(k in st.query_params for k in splash_skip_keys):
+            st.session_state["welcome_splash_shown"] = True
+    except Exception:
+        pass
+    if "welcome_splash_shown" in st.session_state:
+        return
+    st.session_state["welcome_splash_shown"] = True
+    splash_logo = get_khafar_app_logo_b64() or get_splash_logo_jpeg_b64()
+    splash_img = (
+        f"<img src='data:image/jpeg;base64,{splash_logo}' alt='شعار منظومة ميدان الخفر' />"
+        if splash_logo
+        else "<span style='font-size:34px;line-height:1;'>🛡️</span>"
+    )
+    st.html(
+        f"""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@500;800&display=swap');
+#kh-bayyinah-splash {{
+  position: fixed; inset: 0; z-index: 999999;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: #041229; direction: rtl; text-align: center;
+  font-family: 'Cairo', Tahoma, sans-serif;
+  animation: khBayyinahSplash 2.15s ease forwards;
+}}
+#kh-bayyinah-splash img {{
+  width: 168px; height: 168px; object-fit: contain; display: block;
+}}
+#kh-bayyinah-splash .kh-by-title {{
+  margin: 18px 0 0; padding: 0 18px;
+  color: #38bdf8; font-weight: 800; font-size: 28px; line-height: 1.4;
+}}
+#kh-bayyinah-splash .kh-by-sub {{
+  margin: 8px 0 0; padding: 0 18px;
+  color: #e2e8f0; font-weight: 500; font-size: 16px; line-height: 1.5;
+}}
+#kh-bayyinah-splash .kh-by-track {{
+  width: 270px; height: 8px; margin-top: 22px;
+  border-radius: 999px; background: rgba(255,255,255,0.12);
+  overflow: hidden; direction: rtl;
+}}
+#kh-bayyinah-splash .kh-by-fill {{
+  display: block; height: 100%; width: 0; margin-left: auto; margin-right: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #67e8f9 0%, #38bdf8 45%, #0284c7 100%);
+  animation: khBayyinahFill 1.6s ease-out forwards;
+}}
+@keyframes khBayyinahFill {{
+  from {{ width: 0%; }}
+  to {{ width: 100%; }}
+}}
+@keyframes khBayyinahSplash {{
+  0%, 78% {{ opacity: 1; visibility: visible; }}
+  100% {{ opacity: 0; visibility: hidden; pointer-events: none; }}
+}}
+@media print {{
+  #kh-bayyinah-splash {{ display: none !important; }}
+}}
+</style>
+<div id="kh-bayyinah-splash" class="khafar-welcome-splash" role="status" aria-live="polite">
+  {splash_img}
+  <div class="kh-by-title">منظومة ميدان الخفر</div>
+  <div class="kh-by-sub">جاري تهيئة المنظومة...</div>
+  <div class="kh-by-track"><span class="kh-by-fill"></span></div>
+</div>
+"""
+    )
+
+
+_KHAFAR_BUILD_ID = publish_khafar_build_id()
+render_khafar_welcome_splash()
+render_khafar_live_update(_KHAFAR_BUILD_ID)
+
+
 def get_traffic_logo_b64() -> str:
     """قراءة شعار المرور الرسمي للتقارير/A4 فقط — لا تُخلط مع شعار التطبيق logo.jpeg."""
     base_dir = Path(__file__).resolve().parent
@@ -452,7 +635,7 @@ def attachment_fingerprint(item: dict) -> str:
 # =====================================================================
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&family=Tajawal:wght@700;800;900&family=JetBrains+Mono:wght@600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&family=Tajawal:wght@700;800;900&family=JetBrains+Mono:wght@600&display=swap');
 
 :root {
     --bg-main: #071A14;
@@ -619,7 +802,8 @@ img[src*="avatars.githubusercontent.com"] {
     padding-top: 0 !important;
     overflow: visible !important;
 }
-.stApp :is([data-testid="stElementContainer"], .element-container):has(#kh-royal-splash) {
+.stApp :is([data-testid="stElementContainer"], .element-container):has(#kh-royal-splash),
+.stApp :is([data-testid="stElementContainer"], .element-container, [data-testid="stHtml"]):has(#kh-bayyinah-splash) {
     position: absolute !important;
     width: 0 !important;
     height: 0 !important;
@@ -1005,6 +1189,9 @@ img[src*="avatars.githubusercontent.com"] {
     line-height: 1.35;
     padding: 3px 10px;
     cursor: pointer;
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
 }
 .stApp .gps-locate-btn:disabled { opacity: 0.7; cursor: wait; }
 .stApp .gps-map-link {
@@ -5907,6 +6094,10 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
             doc_no,
             str(rec.get("created_at") or ""),
         )
+    except Exception:
+        pass
+    try:
+        khafar_cloud_vault.trigger_vault_backup(immediate=True)
     except Exception:
         pass
     return True
@@ -12768,26 +12959,6 @@ consume_pending_archive_recall()
 # =====================================================================
 # 7. الترويسة المدمجة + شريط الحالة الأفقي
 # =====================================================================
-# شاشة ترحيب تقنية لمرة واحدة في الجلسة — CSS خالص (بدون sleep / rerun)
-_splash_skip_keys = ("gps_lat", "gps_lon", "gps_auto_done", "kh_nav", "kh_cat", "kh_form", "kh_tool")
-try:
-    if any(k in st.query_params for k in _splash_skip_keys):
-        st.session_state["welcome_splash_shown"] = True
-except Exception:
-    pass
-if "welcome_splash_shown" not in st.session_state:
-    st.session_state["welcome_splash_shown"] = True
-    _splash_logo = get_splash_logo_jpeg_b64()
-    _splash_img = (
-        f"<img src='data:image/jpeg;base64,{_splash_logo}' alt='ميدان الخفر' />"
-        if _splash_logo
-        else "<span style='font-size:34px;line-height:1;'>🛡️</span>"
-    )
-    st.markdown(
-        __import__("khafar_luxury_splash").build_luxury_splash_html(_splash_img),
-        unsafe_allow_html=True,
-    )
-
 gps_now = str(shift["default_gps"])
 if st.session_state.get("gps_live_value") and not signed_gps_pair(gps_now):
     gps_now = str(st.session_state.get("gps_live_value"))
@@ -12843,10 +13014,38 @@ st.html(
   var AUTO_KEY = "khafar_auto_gps_attempted";
   var FAIL_KEY = "khafar_auto_gps_fail_signaled";
 
+  try {{
+    if (window.frameElement) window.frameElement.setAttribute("allow", "geolocation *");
+  }} catch (eAllow) {{}}
+  try {{
+    if (window.parent && window.parent.document) {{
+      var khFrames = window.parent.document.querySelectorAll("iframe");
+      for (var fi = 0; fi < khFrames.length; fi++) {{
+        var prevAllow = khFrames[fi].getAttribute("allow") || "";
+        if (prevAllow.indexOf("geolocation") === -1) {{
+          khFrames[fi].setAttribute("allow", (prevAllow ? prevAllow + "; " : "") + "geolocation *");
+        }}
+      }}
+    }}
+  }} catch (eFrames) {{}}
+
   function geoApi() {{
-    return (root && root.navigator && root.navigator.geolocation)
-      || (window.parent && window.parent.navigator && window.parent.navigator.geolocation)
-      || navigator.geolocation;
+    try {{
+      if (window.parent && window.parent.navigator && window.parent.navigator.geolocation) {{
+        return window.parent.navigator.geolocation;
+      }}
+    }} catch (eParentGeo) {{}}
+    try {{
+      if (navigator.geolocation) return navigator.geolocation;
+    }} catch (eLocalGeo) {{}}
+    return null;
+  }}
+  function geoErrorText(err) {{
+    var code = err && err.code;
+    if (code === 1) return "📍 إذن الموقع محظور — الصق رابط الخرائط";
+    if (code === 2) return "📍 GPS مغلق أو ضعيف — الصق رابط الخرائط";
+    if (code === 3) return "📍 انتهت مهلة الموقع — الصق رابط الخرائط";
+    return "📍 تعذر الرصد — اسمح بالموقع أو الصق رابط الخرائط";
   }}
   function isIOS() {{
     try {{
@@ -12945,7 +13144,7 @@ st.html(
       var lon = Number(pos.coords.longitude).toFixed(5);
       applyCoords(lat, lon);
     }};
-    var onFailFinal = function () {{
+    var onFailFinal = function (err) {{
       if (btn && !isAuto) {{
         btn.disabled = false;
         btn.textContent = "📍 تحديث موقعي";
@@ -12960,30 +13159,38 @@ st.html(
         signalAutoDoneFail();
         return;
       }}
-      if (btn) btn.textContent = "📍 تعذر الرصد — اسمح بالموقع أو الصق رابط الخرائط";
+      if (btn) btn.textContent = geoErrorText(err);
     }};
-    var onFailNetwork = function () {{
-      if (btn && !isAuto) {{
-        btn.disabled = false;
-        btn.textContent = "📍 تعذر الرصد — الصق رابط الخرائط من الإعدادات";
-      }}
-      if (isAuto) onFailFinal();
+    var onFailSecond = function (err) {{
+      onFailFinal(err);
     }};
     var onFailFirst = function (err) {{
       var code = err && err.code;
       if (code === 2 || code === 3) {{
         if (btn && !isAuto) btn.textContent = "⏳ محاولة ثانية عبر الشبكة...";
         if (isAuto) setChip("⏳ جارٍ رصد الموقع تلقائياً...");
-        geo.getCurrentPosition(onOk, onFailNetwork, {{
-          enableHighAccuracy: false, timeout: 8000, maximumAge: 60000
+        geo.getCurrentPosition(onOk, onFailSecond, {{
+          enableHighAccuracy: false, timeout: 10000, maximumAge: 30000
         }});
         return;
       }}
-      onFailFinal();
+      onFailFinal(err);
     }};
-    geo.getCurrentPosition(onOk, onFailFirst, {{
-      enableHighAccuracy: true, timeout: isAuto ? 8000 : 6000, maximumAge: isAuto ? 30000 : 0
-    }});
+    try {{
+      geo.getCurrentPosition(onOk, onFailFirst, {{
+        enableHighAccuracy: true, timeout: 12000, maximumAge: 30000
+      }});
+    }} catch (eGeoCall) {{
+      try {{
+        if (navigator.geolocation && geo !== navigator.geolocation) {{
+          navigator.geolocation.getCurrentPosition(onOk, onFailFirst, {{
+            enableHighAccuracy: true, timeout: 12000, maximumAge: 30000
+          }});
+          return;
+        }}
+      }} catch (eGeoFallback) {{}}
+      onFailFinal(eGeoCall);
+    }}
   }}
   function armFirstGestureOnce() {{}}
   function tryAutoLocate() {{}}

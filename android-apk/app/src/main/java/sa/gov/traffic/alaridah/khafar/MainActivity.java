@@ -32,7 +32,12 @@ import android.print.PrintManager;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Base64;
+import android.animation.ValueAnimator;
+import android.graphics.Typeface;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.GeolocationPermissions;
@@ -42,6 +47,7 @@ import android.webkit.PermissionRequest;
 import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -74,6 +80,14 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private LinearLayout offlinePanel;
+    private View splashPanel;
+    private View splashFill;
+    private boolean splashPageFinished;
+    private int splashProgress;
+    private boolean splashHidden;
+    private ValueAnimator splashFillAnimator;
+    private GeolocationPermissions.Callback pendingGeoCallback;
+    private String pendingGeoOrigin;
     private ValueCallback<Uri[]> mUploadCallback;
     private File pendingCameraFile;
     private boolean pendingCaptureAfterPerm;
@@ -81,8 +95,6 @@ public class MainActivity extends Activity {
     private boolean cameraSessionOpen;
     private long lastDirectCameraAt;
     private boolean keepWebViewAlive;
-    private String pendingGeoOrigin;
-    private GeolocationPermissions.Callback pendingGeoCallback;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -90,7 +102,7 @@ public class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            getWindow().setStatusBarColor(Color.parseColor("#064E3B"));
+            getWindow().setStatusBarColor(Color.parseColor("#041229"));
         }
 
         maybeShowVersionToast();
@@ -99,6 +111,9 @@ public class MainActivity extends Activity {
 
         webView = findViewById(R.id.webView);
         offlinePanel = findViewById(R.id.offlinePanel);
+        splashPanel = findViewById(R.id.splashPanel);
+        splashFill = findViewById(R.id.splashFill);
+        applySplashTypefaces();
         Button btnRetry = findViewById(R.id.btnRetry);
         btnRetry.setOnClickListener(v -> loadApp());
 
@@ -141,13 +156,17 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
+        s.setGeolocationEnabled(true);
+        try {
+            webView.clearCache(true);
+        } catch (Exception ignored) {
+        }
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setSupportMultipleWindows(false);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(true);
         s.setAllowContentAccess(true);
-        s.setGeolocationEnabled(true);
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -194,17 +213,39 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 injectPdfBridge();
                 injectCameraBridge();
+                if (url != null && !url.startsWith("about:")) {
+                    splashPageFinished = true;
+                    maybeHideSplash();
+                }
             }
 
             @Override
             public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
                 if (failingUrl != null && failingUrl.startsWith(APP_URL)) {
                     showOffline(true);
+                    hideSplashNow();
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame()) {
+                    String failingUrl = request.getUrl() != null ? request.getUrl().toString() : "";
+                    if (failingUrl.startsWith(APP_URL)) {
+                        showOffline(true);
+                        hideSplashNow();
+                    }
                 }
             }
         });
 
         webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                splashProgress = newProgress;
+                maybeHideSplash();
+            }
+
             @Override
             public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> filePathCallback,
                                              FileChooserParams fileChooserParams) {
@@ -547,15 +588,100 @@ public class MainActivity extends Activity {
     private void loadApp() {
         if (!isOnline()) {
             showOffline(true);
+            hideSplashNow();
             return;
         }
         showOffline(false);
+        showSplash();
         webView.loadUrl(APP_URL);
     }
 
     private void showOffline(boolean show) {
         offlinePanel.setVisibility(show ? View.VISIBLE : View.GONE);
         webView.setVisibility(show ? View.GONE : View.VISIBLE);
+    }
+
+    private void applySplashTypefaces() {
+        try {
+            Typeface cairo = Typeface.createFromAsset(getAssets(), "fonts/cairo.ttf");
+            TextView title = findViewById(R.id.splashTitle);
+            TextView sub = findViewById(R.id.splashSub);
+            if (title != null) {
+                title.setTypeface(cairo, Typeface.BOLD);
+                if (Build.VERSION.SDK_INT >= 26) {
+                    title.setFontVariationSettings("'wght' 800");
+                }
+            }
+            if (sub != null) {
+                sub.setTypeface(cairo);
+                if (Build.VERSION.SDK_INT >= 26) {
+                    sub.setFontVariationSettings("'wght' 500");
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void showSplash() {
+        if (splashPanel == null) return;
+        splashHidden = false;
+        splashPageFinished = false;
+        splashProgress = 0;
+        splashPanel.animate().cancel();
+        splashPanel.setAlpha(1f);
+        splashPanel.setVisibility(View.VISIBLE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            getWindow().setStatusBarColor(Color.parseColor("#041229"));
+        }
+        startSplashFill();
+    }
+
+    private void startSplashFill() {
+        if (splashFill == null) return;
+        if (splashFillAnimator != null) {
+            splashFillAnimator.cancel();
+        }
+        final int trackW = Math.round(270f * getResources().getDisplayMetrics().density);
+        splashFill.getLayoutParams().width = 0;
+        splashFill.requestLayout();
+        splashFillAnimator = ValueAnimator.ofInt(0, trackW);
+        splashFillAnimator.setDuration(1600);
+        splashFillAnimator.setInterpolator(new DecelerateInterpolator());
+        splashFillAnimator.addUpdateListener(anim -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) splashFill.getLayoutParams();
+            lp.width = (Integer) anim.getAnimatedValue();
+            splashFill.setLayoutParams(lp);
+        });
+        splashFillAnimator.start();
+    }
+
+    private void maybeHideSplash() {
+        if (splashHidden || splashPanel == null) return;
+        if (!splashPageFinished) return;
+        splashHidden = true;
+        splashPanel.animate()
+                .alpha(0f)
+                .setDuration(420)
+                .withEndAction(() -> {
+                    if (splashPanel != null) {
+                        splashPanel.setVisibility(View.GONE);
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        getWindow().setStatusBarColor(Color.parseColor("#064E3B"));
+                    }
+                })
+                .start();
+    }
+
+    private void hideSplashNow() {
+        if (splashPanel == null) return;
+        splashHidden = true;
+        splashPanel.animate().cancel();
+        splashPanel.setVisibility(View.GONE);
+        splashPanel.setAlpha(1f);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            getWindow().setStatusBarColor(Color.parseColor("#064E3B"));
+        }
     }
 
     private boolean isOnline() {

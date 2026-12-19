@@ -3,12 +3,70 @@
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#064E3B">
+    android:background="#041229">
 
     <WebView
         android:id="@+id/webView"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
+
+    <LinearLayout
+        android:id="@+id/splashPanel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#041229"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:layoutDirection="rtl"
+        android:clickable="true"
+        android:focusable="true">
+
+        <ImageView
+            android:id="@+id/splashLogo"
+            android:layout_width="168dp"
+            android:layout_height="168dp"
+            android:adjustViewBounds="true"
+            android:contentDescription="شعار منظومة ميدان الخفر"
+            android:scaleType="fitCenter"
+            android:src="@drawable/khafar_splash_logo" />
+
+        <TextView
+            android:id="@+id/splashTitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:gravity="center"
+            android:text="منظومة ميدان الخفر"
+            android:textColor="#38BDF8"
+            android:textSize="26sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/splashSub"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center"
+            android:text="جاري تهيئة المنظومة..."
+            android:textColor="#E2E8F0"
+            android:textSize="16sp" />
+
+        <FrameLayout
+            android:id="@+id/splashTrack"
+            android:layout_width="270dp"
+            android:layout_height="8dp"
+            android:layout_marginTop="22dp"
+            android:background="@drawable/splash_track"
+            android:layoutDirection="rtl">
+
+            <View
+                android:id="@+id/splashFill"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_gravity="start"
+                android:background="@drawable/splash_fill" />
+        </FrameLayout>
+    </LinearLayout>
 
     <LinearLayout
         android:id="@+id/offlinePanel"
