@@ -80,6 +80,7 @@ except Exception:
 from sig_pad_component import sig_pad
 from mobile_uploader import khafar_file_uploader
 from khafar_device_sync import device_sync
+from khafar_gps_bridge import gps_bridge
 import khafar_stats
 import khafar_cloud_vault
 import khafar_secugen
@@ -158,70 +159,10 @@ def publish_khafar_build_id() -> str:
     return build
 
 
-def render_khafar_live_update(build_id: str) -> None:
-    """يفحص إصدار السيرفر دورياً ويعيد التحميل عند وصول تحديث جديد."""
-    safe_build = html.escape(str(build_id or ""), quote=True)
-    st.html(
-        f"""
-<script>
-(function () {{
-  var BUILD = "{safe_build}";
-  if (!BUILD || window.__khafarLiveUpdate === BUILD) return;
-  window.__khafarLiveUpdate = BUILD;
-  var root = window;
-  try {{
-    if (window.parent && window.parent.location) root = window.parent;
-  }} catch (e) {{}}
-  function reloadTo(remote) {{
-    try {{
-      var loc = root.location;
-      var u = new URL(loc.href);
-      if (u.searchParams.get("kh_build") === remote.slice(0, 12)) return;
-      u.searchParams.set("kh_build", remote.slice(0, 12));
-      loc.replace(u.toString());
-    }} catch (e2) {{
-      try {{ root.location.reload(); }} catch (e3) {{}}
-    }}
-  }}
-  async function refreshWorkers() {{
-    try {{
-      if (!navigator.serviceWorker) return;
-      var regs = await navigator.serviceWorker.getRegistrations();
-      for (var i = 0; i < regs.length; i++) {{
-        try {{ await regs[i].update(); }} catch (e) {{}}
-      }}
-    }} catch (e2) {{}}
-    try {{
-      if (!window.caches) return;
-      var keys = await caches.keys();
-      for (var j = 0; j < keys.length; j++) {{
-        try {{ await caches.delete(keys[j]); }} catch (e3) {{}}
-      }}
-    }} catch (e4) {{}}
-  }}
-  async function checkBuild() {{
-    try {{
-      var res = await fetch("/app/static/khafar_build.txt?_=" + Date.now(), {{ cache: "no-store" }});
-      if (!res.ok) return;
-      var remote = String(await res.text() || "").trim();
-      if (remote && remote !== BUILD) {{
-        await refreshWorkers();
-        reloadTo(remote);
-      }}
-    }} catch (e) {{}}
-  }}
-  refreshWorkers();
-  setTimeout(checkBuild, 4000);
-  setInterval(checkBuild, 45000);
-}})();
-</script>
-""",
-        unsafe_allow_javascript=True,
-    )
-
-
 def render_khafar_welcome_splash() -> None:
     """شاشة تهيئة افتتاحية لمرة واحدة في الجلسة — CSS خالص بدون sleep."""
+    if st.session_state.get("welcome_splash_done"):
+        return
     splash_skip_keys = ("gps_lat", "gps_lon", "gps_auto_done", "kh_nav", "kh_cat", "kh_form", "kh_tool")
     now = datetime.now(timezone.utc).timestamp()
     if "welcome_splash_until" not in st.session_state:
@@ -233,6 +174,7 @@ def render_khafar_welcome_splash() -> None:
         st.session_state["welcome_splash_shown"] = True
         st.session_state["welcome_splash_until"] = 0.0 if skipped else (now + 5.0)
     if now >= float(st.session_state.get("welcome_splash_until") or 0):
+        st.session_state["welcome_splash_done"] = True
         return
     splash_logo = get_khafar_app_logo_b64() or get_splash_logo_jpeg_b64()
     splash_img = (
@@ -254,6 +196,8 @@ def render_khafar_welcome_splash() -> None:
 }}
 #kh-bayyinah-splash img {{
   width: 130px; height: 130px; object-fit: contain; display: block;
+  border-radius: 18px;
+  box-shadow: 0 6px 20px rgba(0,0,0,0.35);
   filter: drop-shadow(0 0 16px rgba(167, 243, 208, 0.48));
   animation: maydanLogoIn 0.6s ease forwards;
 }}
@@ -306,18 +250,11 @@ def render_khafar_welcome_splash() -> None:
 (function () {{
   var el = document.getElementById("kh-bayyinah-splash");
   if (!el) return;
-  var doneKey = "kh_maydan_splash_done";
-  var atKey = "kh_maydan_splash_at";
-  if (!window.__khMaydanSplashBoot) {{
-    window.__khMaydanSplashBoot = true;
-    try {{
-      sessionStorage.removeItem(doneKey);
-      sessionStorage.removeItem(atKey);
-    }} catch (e0) {{}}
-  }}
+  var doneKey = "maydan_splash_done";
+  var atKey = "maydan_splash_at";
   try {{
     if (sessionStorage.getItem(doneKey) === "1") {{
-      el.remove();
+      el.style.display = "none";
       return;
     }}
   }} catch (e) {{}}
@@ -328,6 +265,11 @@ def render_khafar_welcome_splash() -> None:
     try {{ sessionStorage.setItem(atKey, String(started)); }} catch (e3) {{}}
   }}
   var elapsed = Math.max(0, (Date.now() - started) / 1000);
+  if (elapsed >= 4.8) {{
+    el.style.display = "none";
+    try {{ sessionStorage.setItem(doneKey, "1"); }} catch (eDone) {{}}
+    return;
+  }}
   var img = el.querySelector("img");
   var fill = el.querySelector(".kh-by-fill");
   el.style.animationDelay = Math.max(0, 4.2 - elapsed) + "s";
@@ -336,6 +278,7 @@ def render_khafar_welcome_splash() -> None:
   var remain = Math.max(0, 4800 - elapsed * 1000);
   setTimeout(function () {{
     try {{ sessionStorage.setItem(doneKey, "1"); }} catch (e4) {{}}
+    try {{ el.style.display = "none"; }} catch (e5) {{}}
   }}, remain);
 }})();
 </script>
@@ -344,9 +287,7 @@ def render_khafar_welcome_splash() -> None:
     )
 
 
-_KHAFAR_BUILD_ID = publish_khafar_build_id()
 render_khafar_welcome_splash()
-render_khafar_live_update(_KHAFAR_BUILD_ID)
 
 
 def get_traffic_logo_b64() -> str:
@@ -5836,27 +5777,60 @@ def _query_gps_pair() -> tuple[float, float] | None:
 
 def consume_live_gps_query(device_hash: str) -> None:
     pair = _query_gps_pair()
+    if not pair:
+        pair = signed_gps_pair(read_request_cookie("khafar_live_gps"))
     hash_now = device_hash or str(st.session_state.get("device_hash") or "").strip()
     auto_done_flag = str(st.query_params.get("gps_auto_done") or "").strip() in ("1", "true", "yes")
+    if not auto_done_flag:
+        auto_done_flag = read_request_cookie("khafar_gps_auto_done") in ("1", "true", "yes")
     if pair:
         formatted = format_live_gps(*pair)
+        already = bool(st.session_state.get("gps_live_ok")) and str(st.session_state.get("gps_live_value") or "") == formatted
         st.session_state["gps_live_ok"] = True
         st.session_state["gps_live_value"] = formatted
         st.session_state["auto_gps_done"] = True
         if hash_now:
-            update_default_gps(hash_now, formatted)
+            if not already:
+                update_default_gps(hash_now, formatted)
             st.session_state.pop("pending_live_gps", None)
         else:
             st.session_state["pending_live_gps"] = formatted
-        st.session_state["gps_toast"] = formatted
+        if not already:
+            st.session_state["gps_toast"] = formatted
     elif any(k in st.query_params for k in ("gps_lat", "gps_lon", "live_gps")):
         st.session_state["gps_toast_err"] = "تعذر قراءة إحداثي الموقع."
         st.session_state["auto_gps_done"] = True
     elif auto_done_flag:
         # رفض الصلاحية / انتهاء المهلة من المحاولة التلقائية — قفل بدون إحداثيات
         st.session_state["auto_gps_done"] = True
-    for key in ("gps_lat", "gps_lon", "gps_ts", "live_gps", "gps_auto_done"):
-        st.query_params.pop(key, None)
+    if any(k in st.query_params for k in ("gps_lat", "gps_lon", "gps_ts", "live_gps", "gps_auto_done")):
+        for key in ("gps_lat", "gps_lon", "gps_ts", "live_gps", "gps_auto_done"):
+            st.query_params.pop(key, None)
+
+
+def adopt_gps_bridge_result(val, device_hash: str) -> None:
+    """يعتمد نتيجة الرصد القادمة من المتصفح دون إعادة تحميل الرابط."""
+    if not isinstance(val, dict):
+        return
+    pair = signed_gps_pair(str(val.get("gps") or ""))
+    hash_now = device_hash or str(st.session_state.get("device_hash") or "").strip()
+    if pair:
+        formatted = format_live_gps(*pair)
+        already = bool(st.session_state.get("gps_live_ok")) and str(st.session_state.get("gps_live_value") or "") == formatted
+        st.session_state["gps_live_ok"] = True
+        st.session_state["gps_live_value"] = formatted
+        st.session_state["auto_gps_done"] = True
+        if hash_now and not already:
+            update_default_gps(hash_now, formatted)
+            st.session_state.pop("pending_live_gps", None)
+        elif not hash_now:
+            st.session_state["pending_live_gps"] = formatted
+        if not already:
+            st.session_state["gps_toast"] = formatted
+        return
+    if val.get("fail") or val.get("auto_done"):
+        if not st.session_state.get("gps_live_ok"):
+            st.session_state["auto_gps_done"] = True
 
 
 def gps_header_line(coords: str) -> str:
@@ -13015,6 +12989,10 @@ gps_now = str(shift["default_gps"])
 if st.session_state.get("gps_live_value") and not signed_gps_pair(gps_now):
     gps_now = str(st.session_state.get("gps_live_value"))
 gps_is_live = bool(signed_gps_pair(gps_now)) or bool(st.session_state.get("gps_live_ok"))
+adopt_gps_bridge_result(gps_bridge(key="khafar_gps_bridge", default=None), DEVICE_HASH)
+if st.session_state.get("gps_live_value"):
+    gps_now = str(st.session_state.get("gps_live_value"))
+gps_is_live = bool(signed_gps_pair(gps_now)) or bool(st.session_state.get("gps_live_ok"))
 # جلب تلقائي لمرة واحدة فقط إن لم يُرصد موقع بعد ولم تُقفل المحاولة
 gps_need_auto = (not gps_is_live) and (st.session_state.get("auto_gps_done") != True)
 if gps_is_live:
@@ -13136,39 +13114,27 @@ st.html(
     }} catch (e3) {{}}
     return "";
   }}
+  function writeGpsCookie(name, value) {{
+    var line = name + "=" + encodeURIComponent(String(value || "")) + "; path=/; max-age=31536000; SameSite=Lax";
+    try {{ document.cookie = line; }} catch (e) {{}}
+    try {{
+      if (root && root.document) root.document.cookie = line;
+    }} catch (e2) {{}}
+  }}
   function applyCoords(lat, lon) {{
     markAttempted();
-    var loc = window.location;
-    try {{
-      if (window.parent && window.parent.location && window.parent.location.assign) loc = window.parent.location;
-    }} catch (e) {{}}
-    try {{
-      var u = new URL(loc.href);
-      u.searchParams.set("gps_lat", String(lat));
-      u.searchParams.set("gps_lon", String(lon));
-      u.searchParams.set("gps_ts", String(Date.now()));
-      u.searchParams.delete("gps_auto_done");
-      var duid = currentDuid();
-      if (duid) u.searchParams.set("duid", duid);
-      /* KHAFAR_P1_GPS_NAV_KEEP */ var _kss = (window.parent && window.parent.sessionStorage) ? window.parent.sessionStorage : window.sessionStorage; if (_kss && _kss.getItem("kh_nav")) u.searchParams.set("kh_nav", _kss.getItem("kh_nav")); if (_kss && _kss.getItem("kh_cat")) u.searchParams.set("kh_cat", _kss.getItem("kh_cat")); if (_kss && _kss.getItem("kh_tool")) u.searchParams.set("kh_tool", _kss.getItem("kh_tool")); if (_kss && _kss.getItem("kh_form")) u.searchParams.set("kh_form", _kss.getItem("kh_form"));
-      /* KHAFAR_ABORT_AUTO_GPS_IF_BUSY */ if (!window.__khManualGps && window.parent && window.parent.__khOfficerWorking) return;
-      loc.assign(u.toString());
-    }} catch (err) {{
-      try {{
-        var u2 = new URL(window.location.href);
-        u2.searchParams.set("gps_lat", String(lat));
-        u2.searchParams.set("gps_lon", String(lon));
-        u2.searchParams.set("gps_ts", String(Date.now()));
-        u2.searchParams.delete("gps_auto_done");
-        var duid2 = currentDuid();
-        if (duid2) u2.searchParams.set("duid", duid2);
-        /* KHAFAR_P1_GPS_NAV_KEEP */ var _kss = (window.parent && window.parent.sessionStorage) ? window.parent.sessionStorage : window.sessionStorage; if (_kss && _kss.getItem("kh_nav")) u2.searchParams.set("kh_nav", _kss.getItem("kh_nav")); if (_kss && _kss.getItem("kh_cat")) u2.searchParams.set("kh_cat", _kss.getItem("kh_cat")); if (_kss && _kss.getItem("kh_tool")) u2.searchParams.set("kh_tool", _kss.getItem("kh_tool")); if (_kss && _kss.getItem("kh_form")) u2.searchParams.set("kh_form", _kss.getItem("kh_form"));
-        /* KHAFAR_ABORT_AUTO_GPS_IF_BUSY */ if (!window.__khManualGps && window.parent && window.parent.__khOfficerWorking) return;
-        window.location.assign(u2.toString());
-      }} catch (e2) {{}}
-    }}
+    var pair = String(lat) + "," + String(lon);
+    writeGpsCookie("khafar_live_gps", pair);
+    writeGpsCookie("khafar_gps_auto_done", "1");
+    try {{ sessionStorage.setItem("khafar_live_gps", pair); }} catch (e) {{}}
+    try {{ sessionStorage.removeItem(FAIL_KEY); }} catch (eFail) {{}}
+    setChip("✅ موقع فعلي معتمد " + pair);
   }}
-  function signalAutoDoneFail() {{}}
+  function signalAutoDoneFail() {{
+    markAttempted();
+    writeGpsCookie("khafar_gps_auto_done", "1");
+    try {{ sessionStorage.setItem(FAIL_KEY, "1"); }} catch (e) {{}}
+  }}
   function locate(btn, opts) {{
     opts = opts || {{}};
     var isAuto = !!opts.isAuto;
@@ -13200,11 +13166,6 @@ st.html(
       if (btn && !isAuto) {{
         btn.disabled = false;
         btn.textContent = "📍 تحديث موقعي";
-      }}
-      if (isAuto && !fromGesture && isIOS()) {{
-        setChip("⏳ المس الشاشة لتأكيد الموقع...");
-        armFirstGestureOnce();
-        return;
       }}
       if (isAuto) {{
         setChip("GPS بانتظار رصد الموقع");
@@ -13245,20 +13206,38 @@ st.html(
     }}
   }}
   function armFirstGestureOnce() {{}}
-  function tryAutoLocate() {{}}
+  function tryAutoLocate() {{
+    if (HAS_LIVE || !NEED_AUTO) return;
+    if (wasAttempted()) {{
+      setChip("GPS بانتظار رصد الموقع");
+      return;
+    }}
+    markAttempted();
+    locate(null, {{ isAuto: true }});
+  }}
   function bind(btn) {{
     if (!btn || btn.dataset.khafarGpsBound === "1") return;
     btn.dataset.khafarGpsBound = "1";
     btn.addEventListener("click", function (ev) {{
       if (ev && ev.preventDefault) ev.preventDefault();
+      window.__khManualGps = 1;
       locate(btn, {{ isAuto: false }});
     }});
   }}
   function scan() {{
     bind(doc.getElementById("khafar-gps-btn"));
     try {{ bind(document.getElementById("khafar-gps-btn")); }} catch (e) {{}}
+    var savedGps = "";
+    try {{ savedGps = sessionStorage.getItem("khafar_live_gps") || ""; }} catch (eSaved) {{}}
+    if (savedGps) setChip("✅ موقع فعلي معتمد " + savedGps);
+    else if (!HAS_LIVE) {{
+      try {{
+        if (sessionStorage.getItem(FAIL_KEY) === "1") setChip("GPS بانتظار رصد الموقع");
+      }} catch (eFail) {{}}
+    }}
   }}
   scan();
+  tryAutoLocate();
   if (!root.__khafarGpsObserver) {{
     try {{
       root.__khafarGpsObserver = new MutationObserver(function () {{ scan(); }});

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>جسر الموقع</title>
+  <style>
+    html, body { margin: 0; padding: 0; height: 0; overflow: hidden; background: transparent; }
+  </style>
+</head>
+<body>
+<script>
+(function () {
+  var last = "";
+  var timer = null;
+
+  function send(type, data) {
+    var msg = Object.assign({ isStreamlitMessage: true, type: type }, data || {});
+    try { window.parent.postMessage(msg, "*"); } catch (e) {}
+  }
+  function setReady() { send("streamlit:componentReady", { apiVersion: 1 }); }
+  function setHeight() { send("streamlit:setFrameHeight", { height: 0 }); }
+  function setValue(value) { send("streamlit:setComponentValue", { value: value, dataType: "json" }); }
+
+  function hostStore() {
+    try {
+      if (window.parent && window.parent.sessionStorage) return window.parent.sessionStorage;
+    } catch (e) {}
+    try { return window.sessionStorage; } catch (e2) { return null; }
+  }
+
+  function readState() {
+    var store = hostStore();
+    var gps = "";
+    var attempted = false;
+    var fail = false;
+    try {
+      if (store) {
+        gps = String(store.getItem("khafar_live_gps") || "");
+        attempted = store.getItem("khafar_auto_gps_attempted") === "1";
+        fail = store.getItem("khafar_auto_gps_fail_signaled") === "1";
+      }
+    } catch (e) {}
+    return {
+      gps: gps,
+      auto_done: fail || !!gps,
+      fail: fail && !gps
+    };
+  }
+
+  function emit() {
+    var value = readState();
+    var sig = JSON.stringify(value);
+    if (sig === last) return;
+    last = sig;
+    setValue(value);
+    if (value.gps || value.fail) {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    }
+  }
+
+  window.addEventListener("message", function (ev) {
+    var data = ev.data || {};
+    if (!data || data.type !== "streamlit:render") return;
+    emit();
+  });
+
+  setReady();
+  setHeight();
+  emit();
+  timer = setInterval(emit, 500);
+})();
+</script>
+</body>
+</html>
