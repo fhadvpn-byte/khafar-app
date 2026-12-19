@@ -223,14 +223,17 @@ def render_khafar_live_update(build_id: str) -> None:
 def render_khafar_welcome_splash() -> None:
     """شاشة تهيئة افتتاحية لمرة واحدة في الجلسة — CSS خالص بدون sleep."""
     splash_skip_keys = ("gps_lat", "gps_lon", "gps_auto_done", "kh_nav", "kh_cat", "kh_form", "kh_tool")
-    try:
-        if any(k in st.query_params for k in splash_skip_keys):
-            st.session_state["welcome_splash_shown"] = True
-    except Exception:
-        pass
-    if "welcome_splash_shown" in st.session_state:
+    now = datetime.now(timezone.utc).timestamp()
+    if "welcome_splash_until" not in st.session_state:
+        skipped = False
+        try:
+            skipped = any(k in st.query_params for k in splash_skip_keys)
+        except Exception:
+            skipped = False
+        st.session_state["welcome_splash_shown"] = True
+        st.session_state["welcome_splash_until"] = 0.0 if skipped else (now + 5.0)
+    if now >= float(st.session_state.get("welcome_splash_until") or 0):
         return
-    st.session_state["welcome_splash_shown"] = True
     splash_logo = get_khafar_app_logo_b64() or get_splash_logo_jpeg_b64()
     splash_img = (
         f"<img src='data:image/jpeg;base64,{splash_logo}' alt='شعار منظومة ميدان الخفر' />"
@@ -244,39 +247,50 @@ def render_khafar_welcome_splash() -> None:
 #kh-bayyinah-splash {{
   position: fixed; inset: 0; z-index: 999999;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  background: #041229; direction: rtl; text-align: center;
+  background: radial-gradient(circle at 50% 42%, #0f5c3a 0%, #073621 72%, #042415 100%);
+  direction: rtl; text-align: center;
   font-family: 'Cairo', Tahoma, sans-serif;
-  animation: khBayyinahSplash 2.15s ease forwards;
+  animation: maydanSplashOut 0.6s ease 4.2s forwards;
 }}
 #kh-bayyinah-splash img {{
-  width: 168px; height: 168px; object-fit: contain; display: block;
+  width: 130px; height: 130px; object-fit: contain; display: block;
+  filter: drop-shadow(0 0 16px rgba(167, 243, 208, 0.48));
+  animation: maydanLogoIn 0.6s ease forwards;
 }}
 #kh-bayyinah-splash .kh-by-title {{
   margin: 18px 0 0; padding: 0 18px;
-  color: #38bdf8; font-weight: 800; font-size: 28px; line-height: 1.4;
+  color: #6ee7b7; font-weight: 800; font-size: 28px; line-height: 1.4;
 }}
 #kh-bayyinah-splash .kh-by-sub {{
   margin: 8px 0 0; padding: 0 18px;
-  color: #e2e8f0; font-weight: 500; font-size: 16px; line-height: 1.5;
+  color: #f1f5f9; font-weight: 500; font-size: 16px; line-height: 1.5;
 }}
 #kh-bayyinah-splash .kh-by-track {{
   width: 270px; height: 8px; margin-top: 22px;
   border-radius: 999px; background: rgba(255,255,255,0.12);
-  overflow: hidden; direction: rtl;
+  overflow: visible; direction: rtl;
 }}
 #kh-bayyinah-splash .kh-by-fill {{
-  display: block; height: 100%; width: 0; margin-left: auto; margin-right: 0;
+  display: block; height: 100%; width: 6%; margin-left: auto; margin-right: 0;
   border-radius: 999px;
-  background: linear-gradient(90deg, #67e8f9 0%, #38bdf8 45%, #0284c7 100%);
-  animation: khBayyinahFill 1.6s ease-out forwards;
+  background: linear-gradient(90deg, #a7f3d0 0%, #34d399 45%, #059669 100%);
+  box-shadow: 0 0 14px rgba(52, 211, 153, 0.55);
+  animation: khBayyinahFill 3.6s ease 0.25s forwards;
 }}
 @keyframes khBayyinahFill {{
-  from {{ width: 0%; }}
-  to {{ width: 100%; }}
+  0% {{ width: 6%; }}
+  30% {{ width: 35%; }}
+  65% {{ width: 72%; }}
+  88% {{ width: 92%; }}
+  100% {{ width: 100%; }}
 }}
-@keyframes khBayyinahSplash {{
-  0%, 78% {{ opacity: 1; visibility: visible; }}
-  100% {{ opacity: 0; visibility: hidden; pointer-events: none; }}
+@keyframes maydanLogoIn {{
+  from {{ opacity: 0; transform: scale(0.86); }}
+  to {{ opacity: 1; transform: scale(1); }}
+}}
+@keyframes maydanSplashOut {{
+  from {{ opacity: 1; visibility: visible; }}
+  to {{ opacity: 0; visibility: hidden; pointer-events: none; }}
 }}
 @media print {{
   #kh-bayyinah-splash {{ display: none !important; }}
@@ -288,7 +302,45 @@ def render_khafar_welcome_splash() -> None:
   <div class="kh-by-sub">جاري تهيئة المنظومة...</div>
   <div class="kh-by-track"><span class="kh-by-fill"></span></div>
 </div>
-"""
+<script>
+(function () {{
+  var el = document.getElementById("kh-bayyinah-splash");
+  if (!el) return;
+  var doneKey = "kh_maydan_splash_done";
+  var atKey = "kh_maydan_splash_at";
+  if (!window.__khMaydanSplashBoot) {{
+    window.__khMaydanSplashBoot = true;
+    try {{
+      sessionStorage.removeItem(doneKey);
+      sessionStorage.removeItem(atKey);
+    }} catch (e0) {{}}
+  }}
+  try {{
+    if (sessionStorage.getItem(doneKey) === "1") {{
+      el.remove();
+      return;
+    }}
+  }} catch (e) {{}}
+  var started = 0;
+  try {{ started = Number(sessionStorage.getItem(atKey) || 0); }} catch (e2) {{}}
+  if (!started) {{
+    started = Date.now();
+    try {{ sessionStorage.setItem(atKey, String(started)); }} catch (e3) {{}}
+  }}
+  var elapsed = Math.max(0, (Date.now() - started) / 1000);
+  var img = el.querySelector("img");
+  var fill = el.querySelector(".kh-by-fill");
+  el.style.animationDelay = Math.max(0, 4.2 - elapsed) + "s";
+  if (img) img.style.animationDelay = (-Math.min(elapsed, 0.6)) + "s";
+  if (fill) fill.style.animationDelay = (0.25 - elapsed) + "s";
+  var remain = Math.max(0, 4800 - elapsed * 1000);
+  setTimeout(function () {{
+    try {{ sessionStorage.setItem(doneKey, "1"); }} catch (e4) {{}}
+  }}, remain);
+}})();
+</script>
+""",
+        unsafe_allow_javascript=True,
     )
 
 

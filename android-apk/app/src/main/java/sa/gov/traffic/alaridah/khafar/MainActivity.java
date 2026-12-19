@@ -21,6 +21,8 @@ import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.widget.ImageView;
 import android.os.CancellationSignal;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
@@ -35,7 +37,6 @@ import android.util.Base64;
 import android.animation.ValueAnimator;
 import android.graphics.Typeface;
 import android.view.View;
-import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.webkit.CookieManager;
@@ -86,6 +87,9 @@ public class MainActivity extends Activity {
     private int splashProgress;
     private boolean splashHidden;
     private ValueAnimator splashFillAnimator;
+    private long splashShownAt;
+    private boolean splashHidePosted;
+    private final Runnable splashHideTick = this::maybeHideSplash;
     private GeolocationPermissions.Callback pendingGeoCallback;
     private String pendingGeoOrigin;
     private ValueCallback<Uri[]> mUploadCallback;
@@ -102,7 +106,7 @@ public class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            getWindow().setStatusBarColor(Color.parseColor("#041229"));
+            getWindow().setStatusBarColor(Color.parseColor("#042415"));
         }
 
         maybeShowVersionToast();
@@ -628,12 +632,31 @@ public class MainActivity extends Activity {
         splashPageFinished = false;
         splashProgress = 0;
         splashPanel.animate().cancel();
+        splashPanel.removeCallbacks(splashHideTick);
+        splashHidePosted = false;
+        splashShownAt = SystemClock.uptimeMillis();
         splashPanel.setAlpha(1f);
         splashPanel.setVisibility(View.VISIBLE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            getWindow().setStatusBarColor(Color.parseColor("#041229"));
+            getWindow().setStatusBarColor(Color.parseColor("#042415"));
         }
+        playSplashLogoIntro();
         startSplashFill();
+    }
+
+    private void playSplashLogoIntro() {
+        ImageView logo = findViewById(R.id.splashLogo);
+        if (logo == null) return;
+        logo.animate().cancel();
+        logo.setAlpha(0f);
+        logo.setScaleX(0.86f);
+        logo.setScaleY(0.86f);
+        logo.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(600)
+                .start();
     }
 
     private void startSplashFill() {
@@ -642,26 +665,51 @@ public class MainActivity extends Activity {
             splashFillAnimator.cancel();
         }
         final int trackW = Math.round(270f * getResources().getDisplayMetrics().density);
-        splashFill.getLayoutParams().width = 0;
+        splashFill.getLayoutParams().width = Math.round(trackW * 0.06f);
         splashFill.requestLayout();
-        splashFillAnimator = ValueAnimator.ofInt(0, trackW);
-        splashFillAnimator.setDuration(1600);
-        splashFillAnimator.setInterpolator(new DecelerateInterpolator());
+        splashFillAnimator = ValueAnimator.ofFloat(0f, 1f);
+        splashFillAnimator.setStartDelay(250);
+        splashFillAnimator.setDuration(3600);
         splashFillAnimator.addUpdateListener(anim -> {
+            float t = (Float) anim.getAnimatedValue();
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) splashFill.getLayoutParams();
-            lp.width = (Integer) anim.getAnimatedValue();
+            lp.width = Math.round(trackW * splashFillPercent(t));
             splashFill.setLayoutParams(lp);
         });
         splashFillAnimator.start();
+        if (splashFill instanceof View) {
+            splashFill.setElevation(8f);
+        }
+    }
+
+    private float splashFillPercent(float t) {
+        if (t <= 0.30f) return lerp(0.06f, 0.35f, t / 0.30f);
+        if (t <= 0.65f) return lerp(0.35f, 0.72f, (t - 0.30f) / 0.35f);
+        if (t <= 0.88f) return lerp(0.72f, 0.92f, (t - 0.65f) / 0.23f);
+        return lerp(0.92f, 1f, (t - 0.88f) / 0.12f);
+    }
+
+    private float lerp(float from, float to, float t) {
+        float clamped = Math.max(0f, Math.min(1f, t));
+        return from + (to - from) * clamped;
     }
 
     private void maybeHideSplash() {
         if (splashHidden || splashPanel == null) return;
         if (!splashPageFinished) return;
+        long wait = 4200L - (SystemClock.uptimeMillis() - splashShownAt);
+        if (wait > 0) {
+            if (!splashHidePosted) {
+                splashHidePosted = true;
+                splashPanel.postDelayed(splashHideTick, wait);
+            }
+            return;
+        }
         splashHidden = true;
+        splashHidePosted = false;
         splashPanel.animate()
                 .alpha(0f)
-                .setDuration(420)
+                .setDuration(600)
                 .withEndAction(() -> {
                     if (splashPanel != null) {
                         splashPanel.setVisibility(View.GONE);
@@ -676,6 +724,8 @@ public class MainActivity extends Activity {
     private void hideSplashNow() {
         if (splashPanel == null) return;
         splashHidden = true;
+        splashHidePosted = false;
+        splashPanel.removeCallbacks(splashHideTick);
         splashPanel.animate().cancel();
         splashPanel.setVisibility(View.GONE);
         splashPanel.setAlpha(1f);
