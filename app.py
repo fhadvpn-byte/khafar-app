@@ -159,6 +159,30 @@ def publish_khafar_build_id() -> str:
     return build
 
 
+def render_khafar_boot_chrome() -> None:
+    """يثبّت خلفية الإقلاع ويخفي شريط المطور قبل اكتمال واجهة Streamlit."""
+    st.html(
+        """
+<style>
+[data-testid="stToolbar"], [data-testid="stStatusWidget"], header[data-testid="stHeader"] {
+  visibility: hidden;
+}
+[data-stale="true"], [data-testid="stAppViewBlockContainer"] [data-stale="true"] {
+  transition: none !important;
+}
+#maydan-splash,
+#maydan-splash *,
+:has(#maydan-splash),
+[data-testid="stElementContainer"]:has(#maydan-splash),
+[data-testid="stHtml"]:has(#maydan-splash),
+[data-stale="true"]:has(#maydan-splash) {
+  opacity: 1 !important;
+}
+</style>
+"""
+    )
+
+
 def render_khafar_welcome_splash() -> None:
     """شاشة تهيئة افتتاحية لمرة واحدة في الجلسة — CSS خالص بدون sleep."""
     if st.session_state.get("welcome_splash_done"):
@@ -184,37 +208,38 @@ def render_khafar_welcome_splash() -> None:
     )
     st.html(
         f"""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@500;800&display=swap');
-#kh-bayyinah-splash {{
+<style id="maydan-splash-style">
+#maydan-splash-src {{ display: none !important; }}
+#maydan-splash {{
   position: fixed; inset: 0; z-index: 999999;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   background: radial-gradient(circle at 50% 42%, #0f5c3a 0%, #073621 72%, #042415 100%);
   direction: rtl; text-align: center;
   font-family: 'Cairo', Tahoma, sans-serif;
   animation: maydanSplashOut 0.6s ease 4.2s forwards;
+  opacity: 1 !important;
 }}
-#kh-bayyinah-splash img {{
+#maydan-splash img {{
   width: 130px; height: 130px; object-fit: contain; display: block;
   border-radius: 18px;
   box-shadow: 0 6px 20px rgba(0,0,0,0.35);
   filter: drop-shadow(0 0 16px rgba(167, 243, 208, 0.48));
   animation: maydanLogoIn 0.6s ease forwards;
 }}
-#kh-bayyinah-splash .kh-by-title {{
+#maydan-splash .kh-by-title {{
   margin: 18px 0 0; padding: 0 18px;
   color: #6ee7b7; font-weight: 800; font-size: 28px; line-height: 1.4;
 }}
-#kh-bayyinah-splash .kh-by-sub {{
+#maydan-splash .kh-by-sub {{
   margin: 8px 0 0; padding: 0 18px;
   color: #f1f5f9; font-weight: 500; font-size: 16px; line-height: 1.5;
 }}
-#kh-bayyinah-splash .kh-by-track {{
+#maydan-splash .kh-by-track {{
   width: 270px; height: 8px; margin-top: 22px;
   border-radius: 999px; background: rgba(255,255,255,0.12);
   overflow: visible; direction: rtl;
 }}
-#kh-bayyinah-splash .kh-by-fill {{
+#maydan-splash .kh-by-fill {{
   display: block; height: 100%; width: 6%; margin-left: auto; margin-right: 0;
   border-radius: 999px;
   background: linear-gradient(90deg, #a7f3d0 0%, #34d399 45%, #059669 100%);
@@ -237,10 +262,10 @@ def render_khafar_welcome_splash() -> None:
   to {{ opacity: 0; visibility: hidden; pointer-events: none; }}
 }}
 @media print {{
-  #kh-bayyinah-splash {{ display: none !important; }}
+  #maydan-splash, #maydan-splash-src {{ display: none !important; }}
 }}
 </style>
-<div id="kh-bayyinah-splash" class="khafar-welcome-splash" role="status" aria-live="polite">
+<div id="maydan-splash-src" hidden>
   {splash_img}
   <div class="kh-by-title">منظومة ميدان الخفر</div>
   <div class="kh-by-sub">جاري تهيئة المنظومة...</div>
@@ -248,26 +273,52 @@ def render_khafar_welcome_splash() -> None:
 </div>
 <script>
 (function () {{
-  var el = document.getElementById("kh-bayyinah-splash");
-  if (!el) return;
+  var doc = document;
+  var store = sessionStorage;
+  try {{
+    if (window.parent && window.parent.document && window.parent.document.body) {{
+      doc = window.parent.document;
+      store = window.parent.sessionStorage || sessionStorage;
+    }}
+  }} catch (eParent) {{}}
   var doneKey = "maydan_splash_done";
   var atKey = "maydan_splash_at";
+  function removeSplash() {{
+    try {{
+      var old = doc.getElementById("maydan-splash");
+      if (old) old.remove();
+    }} catch (eRemove) {{}}
+  }}
   try {{
-    if (sessionStorage.getItem(doneKey) === "1") {{
-      el.style.display = "none";
+    if (store.getItem(doneKey) === "1") {{
+      removeSplash();
       return;
     }}
-  }} catch (e) {{}}
+  }} catch (eDone) {{}}
+  if (doc.getElementById("maydan-splash")) return;
+  var src = document.getElementById("maydan-splash-src");
+  if (!src) return;
+  var localStyle = document.getElementById("maydan-splash-style");
+  if (localStyle && doc !== document && !doc.getElementById("maydan-splash-style")) {{
+    (doc.head || doc.documentElement).appendChild(localStyle.cloneNode(true));
+  }}
+  var el = doc.createElement("div");
+  el.id = "maydan-splash";
+  el.className = "khafar-welcome-splash";
+  el.setAttribute("role", "status");
+  el.setAttribute("aria-live", "polite");
+  el.innerHTML = src.innerHTML;
+  doc.body.appendChild(el);
   var started = 0;
-  try {{ started = Number(sessionStorage.getItem(atKey) || 0); }} catch (e2) {{}}
+  try {{ started = Number(store.getItem(atKey) || 0); }} catch (eAt) {{}}
   if (!started) {{
     started = Date.now();
-    try {{ sessionStorage.setItem(atKey, String(started)); }} catch (e3) {{}}
+    try {{ store.setItem(atKey, String(started)); }} catch (eSet) {{}}
   }}
   var elapsed = Math.max(0, (Date.now() - started) / 1000);
   if (elapsed >= 4.8) {{
-    el.style.display = "none";
-    try {{ sessionStorage.setItem(doneKey, "1"); }} catch (eDone) {{}}
+    try {{ store.setItem(doneKey, "1"); }} catch (eLate) {{}}
+    removeSplash();
     return;
   }}
   var img = el.querySelector("img");
@@ -277,8 +328,8 @@ def render_khafar_welcome_splash() -> None:
   if (fill) fill.style.animationDelay = (0.25 - elapsed) + "s";
   var remain = Math.max(0, 4800 - elapsed * 1000);
   setTimeout(function () {{
-    try {{ sessionStorage.setItem(doneKey, "1"); }} catch (e4) {{}}
-    try {{ el.style.display = "none"; }} catch (e5) {{}}
+    try {{ store.setItem(doneKey, "1"); }} catch (eEnd) {{}}
+    removeSplash();
   }}, remain);
 }})();
 </script>
@@ -287,6 +338,7 @@ def render_khafar_welcome_splash() -> None:
     )
 
 
+render_khafar_boot_chrome()
 render_khafar_welcome_splash()
 
 
@@ -796,7 +848,7 @@ img[src*="avatars.githubusercontent.com"] {
     overflow: visible !important;
 }
 .stApp :is([data-testid="stElementContainer"], .element-container):has(#kh-royal-splash),
-.stApp :is([data-testid="stElementContainer"], .element-container, [data-testid="stHtml"]):has(#kh-bayyinah-splash) {
+.stApp :is([data-testid="stElementContainer"], .element-container, [data-testid="stHtml"]):has(#maydan-splash) {
     position: absolute !important;
     width: 0 !important;
     height: 0 !important;
@@ -13210,6 +13262,21 @@ st.html(
     if (HAS_LIVE || !NEED_AUTO) return;
     if (wasAttempted()) {{
       setChip("GPS بانتظار رصد الموقع");
+      return;
+    }}
+    var waitMs = 0;
+    try {{
+      if (sessionStorage.getItem("maydan_splash_done") !== "1") waitMs = 4300;
+    }} catch (eWait) {{}}
+    if (waitMs > 0) {{
+      if (window.__khGpsAutoTimer) return;
+      setChip("⏳ جارٍ رصد الموقع تلقائياً...");
+      window.__khGpsAutoTimer = setTimeout(function () {{
+        window.__khGpsAutoTimer = null;
+        if (wasAttempted() || HAS_LIVE) return;
+        markAttempted();
+        locate(null, {{ isAuto: true }});
+      }}, waitMs);
       return;
     }}
     markAttempted();

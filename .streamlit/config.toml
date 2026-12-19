@@ -1,9 +1,12 @@
 [theme]
 base = "light"
 primaryColor = "#0B5D46"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F8FAF9"
+backgroundColor = "#042415"
+secondaryBackgroundColor = "#073621"
 textColor = "#064E3B"
+
+[client]
+toolbarMode = "minimal"
 
 [server]
 enableStaticServing = true
