@@ -69,6 +69,43 @@ st.set_page_config(
     page_icon=_PAGE_ICON,
     layout="wide",
     initial_sidebar_state="collapsed",
+    menu_items={"Get Help": None, "Report a bug": None, "About": None},
+)
+
+# إخفاء شريط وأزرار وشعارات منصة Streamlit على الشاشة فقط — دون المساس بالطباعة أو ألوان المنظومة.
+_KHAFAR_HIDE_ST_PLATFORM_CSS = """
+@media screen {
+  [data-testid="stDecoration"] { display: none !important; height: 0 !important; visibility: hidden !important; }
+  #MainMenu, [data-testid="stMainMenu"], [data-testid="stToolbar"], [data-testid="stToolbarActions"], [data-testid="stAppDeployButton"], .stDeployButton, .stAppDeployButton, [data-testid="stStatusWidget"], #GithubIcon { display: none !important; visibility: hidden !important; pointer-events: none !important; }
+  footer, [data-testid="stFooter"], [class*="viewerBadge"], [class*="_viewerBadge_"], [data-testid="manage-app-button"], a[href*="streamlit.io/cloud"] { display: none !important; visibility: hidden !important; pointer-events: none !important; }
+  header[data-testid="stHeader"] { background: transparent !important; box-shadow: none !important; height: 0 !important; min-height: 0 !important; overflow: hidden !important; }
+}
+"""
+st.markdown(
+    '<style id="hide-st-platform-ui">' + _KHAFAR_HIDE_ST_PLATFORM_CSS + "</style>",
+    unsafe_allow_html=True,
+)
+st.html(
+    "<script>\n"
+    "(function () {\n"
+    "  try {\n"
+    "    var cssText = " + json.dumps(_KHAFAR_HIDE_ST_PLATFORM_CSS) + ";\n"
+    "    function plant(doc) {\n"
+    "      try {\n"
+    "        if (!doc || !doc.head) return;\n"
+    "        if (doc.getElementById(\"hide-st-platform-ui\")) return;\n"
+    "        var styleEl = doc.createElement(\"style\");\n"
+    "        styleEl.id = \"hide-st-platform-ui\";\n"
+    "        styleEl.textContent = cssText;\n"
+    "        doc.head.appendChild(styleEl);\n"
+    "      } catch (ePlant) {}\n"
+    "    }\n"
+    "    plant(document);\n"
+    "    plant(window.parent && window.parent.document);\n"
+    "  } catch (e) {}\n"
+    "})();\n"
+    "</script>",
+    unsafe_allow_javascript=True,
 )
 
 # === KHAFAR_WHITE_GREEN_GOLD_THEME ===
