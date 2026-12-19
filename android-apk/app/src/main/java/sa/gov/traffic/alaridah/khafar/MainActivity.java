@@ -35,6 +35,7 @@ import android.util.Base64;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
+import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
 import android.webkit.PermissionRequest;
@@ -64,10 +65,11 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
-    private static final String APP_VERSION_NAME = "1.8.0";
+    private static final String APP_VERSION_NAME = "1.9.0";
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_CAMERA_CAPTURE = 1002;
     private static final int REQ_INTERNAL_CAMERA = 1003;
+    private static final int REQ_LOCATION = 1004;
     private static final long TEMP_MAX_AGE_MS = 24L * 60L * 60L * 1000L;
 
     private WebView webView;
@@ -79,6 +81,8 @@ public class MainActivity extends Activity {
     private boolean cameraSessionOpen;
     private long lastDirectCameraAt;
     private boolean keepWebViewAlive;
+    private String pendingGeoOrigin;
+    private GeolocationPermissions.Callback pendingGeoCallback;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -91,6 +95,7 @@ public class MainActivity extends Activity {
 
         maybeShowVersionToast();
         cleanupOldSharedFiles();
+        maybeRequestLocationPermissionOnFirstOpen();
 
         webView = findViewById(R.id.webView);
         offlinePanel = findViewById(R.id.offlinePanel);
@@ -142,6 +147,7 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(true);
         s.setAllowContentAccess(true);
+        s.setGeolocationEnabled(true);
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -224,6 +230,27 @@ public class MainActivity extends Activity {
                     request.grant(request.getResources());
                 }
             }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                if (callback == null) return;
+                if (hasLocationPermission()) {
+                    callback.invoke(origin, true, false);
+                    return;
+                }
+                pendingGeoOrigin = origin;
+                pendingGeoCallback = callback;
+                if (Build.VERSION.SDK_INT >= 23) {
+                    requestPermissions(new String[]{
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                    }, REQ_LOCATION);
+                } else {
+                    callback.invoke(origin, true, false);
+                    pendingGeoCallback = null;
+                    pendingGeoOrigin = null;
+                }
+            }
         });
 
         webView.setDownloadListener(new DownloadListener() {
@@ -283,6 +310,12 @@ public class MainActivity extends Activity {
                         + "function hookFrameTree(win){"
                         + "try{"
                         + "if(!win||!win.document)return;"
+                        + "try{"
+                        + "var _ifs=win.document.querySelectorAll('iframe');"
+                        + "for(var _i=0;_i<_ifs.length;_i++){"
+                        + "try{if(_ifs[_i])_ifs[_i].setAttribute('allow','geolocation *; camera *');}catch(e){}"
+                        + "}"
+                        + "}catch(e){}"
                         + "if(!win.__khApkHooked){"
                         + "win.__khApkHooked=true;"
                         + "try{"
@@ -613,6 +646,39 @@ public class MainActivity extends Activity {
         return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
     }
 
+    private boolean hasLocationPermission() {
+        if (Build.VERSION.SDK_INT < 23) return true;
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void maybeRequestLocationPermissionOnFirstOpen() {
+        if (Build.VERSION.SDK_INT < 23) return;
+        if (hasLocationPermission()) return;
+        try {
+            SharedPreferences sp = getSharedPreferences("khafar_app", MODE_PRIVATE);
+            if (sp.getBoolean("asked_location_perm", false)) return;
+            sp.edit().putBoolean("asked_location_perm", true).apply();
+        } catch (Exception ignored) {
+        }
+        requestPermissions(new String[]{
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+        }, REQ_LOCATION);
+    }
+
+    private void finishPendingGeolocation(boolean granted) {
+        GeolocationPermissions.Callback cb = pendingGeoCallback;
+        String origin = pendingGeoOrigin;
+        pendingGeoCallback = null;
+        pendingGeoOrigin = null;
+        if (cb == null) return;
+        try {
+            cb.invoke(origin, granted, false);
+        } catch (Exception ignored) {
+        }
+    }
+
     private void launchCameraCapture(boolean requestPermIfNeeded) {
         long now = System.currentTimeMillis();
         if (cameraSessionOpen || (now - lastDirectCameraAt) < 700) {
@@ -819,6 +885,10 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_LOCATION) {
+            finishPendingGeolocation(hasLocationPermission());
+            return;
+        }
         if (requestCode != REQ_CAMERA_CAPTURE) {
             return;
         }
