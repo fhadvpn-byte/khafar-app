@@ -234,12 +234,29 @@ _THEME_CSS = r'''
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stTimeInput"] [data-baseweb="input"],
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-baseweb="textarea"],
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stSelectbox"] [data-baseweb="select"] > div,
-    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-baseweb="select"] > div {
-        background: #F4F6F3 !important;
-        background-color: #F4F6F3 !important;
-        border: 2px solid #0E7A5B !important;
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMultiSelect"] [data-baseweb="select"] > div,
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-baseweb="select"] > div,
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stSelectbox"] [role="group"],
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMultiSelect"] [role="group"] {
+        background: #ffffff !important;
+        background-color: #ffffff !important;
+        border: 1.5px solid #166534 !important;
         border-radius: 10px !important;
         box-shadow: 0 1px 4px rgba(6, 78, 59, 0.08) !important;
+        color: #0f172a !important;
+    }
+
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stSelectbox"] input[role="combobox"],
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMultiSelect"] input {
+        color: #0f172a !important;
+        -webkit-text-fill-color: #0f172a !important;
+        caret-color: #0f172a !important;
+    }
+
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMultiSelect"] [aria-label="Selected values"] span,
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMultiSelect"] [aria-label="Selected values"] span * {
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stTextInputRootElement"] :is([data-baseweb="input"], [data-baseweb="base-input"]) {
@@ -296,10 +313,14 @@ _THEME_CSS = r'''
         div[data-baseweb="layer"],
         div[data-baseweb="popover"],
         div[data-baseweb="menu"],
-        ul[role="listbox"]
+        ul[role="listbox"],
+        [role="listbox"],
+        div:has(> [role="listbox"])
     ) {
-        background: #FFFFFF !important;
-        background-color: #FFFFFF !important;
+        background: #ffffff !important;
+        background-color: #ffffff !important;
+        border: 1.5px solid #166534 !important;
+        box-shadow: 0 8px 18px rgba(15, 23, 42, 0.12) !important;
         color-scheme: light !important;
         overflow: visible !important;
     }
@@ -308,21 +329,23 @@ _THEME_CSS = r'''
         [data-baseweb="popover"] div,
         ul[role="listbox"],
         li[role="option"],
-        li[role="option"] *
+        li[role="option"] *,
+        [role="option"],
+        [role="option"] *
     ) {
-        background-color: #FFFFFF !important;
-        color: #0A211A !important;
-        -webkit-text-fill-color: #0A211A !important;
+        background-color: #ffffff !important;
+        color: #0f172a !important;
+        -webkit-text-fill-color: #0f172a !important;
         opacity: 1 !important;
-        font-weight: 700 !important;
+        font-weight: 800 !important;
     }
 
-    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is(li[role="option"]:hover, li[role="option"][aria-selected="true"], li[role="option"]:hover *, li[role="option"][aria-selected="true"] *) {
-        background-color: #FEF9C3 !important;
-        color: #0A211A !important;
-        -webkit-text-fill-color: #0A211A !important;
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([role="option"]:hover, [role="option"][aria-selected="true"], [role="option"][data-focused="true"], [role="option"]:hover *, [role="option"][aria-selected="true"] *, [role="option"][data-focused="true"] *) {
+        background-color: #ecfdf5 !important;
+        color: #064e3b !important;
+        -webkit-text-fill-color: #064e3b !important;
         opacity: 1 !important;
-        font-weight: 700 !important;
+        font-weight: 800 !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stSelectbox"],
