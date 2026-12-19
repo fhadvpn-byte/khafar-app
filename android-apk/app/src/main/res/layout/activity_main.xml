@@ -3,7 +3,7 @@
     android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#041229">
+    android:background="@drawable/splash_bg">
 
     <WebView
         android:id="@+id/webView"
@@ -14,7 +14,7 @@
         android:id="@+id/splashPanel"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#041229"
+        android:background="@drawable/splash_bg"
         android:gravity="center"
         android:orientation="vertical"
         android:layoutDirection="rtl"
@@ -23,10 +23,11 @@
 
         <ImageView
             android:id="@+id/splashLogo"
-            android:layout_width="168dp"
-            android:layout_height="168dp"
+            android:layout_width="130dp"
+            android:layout_height="130dp"
             android:adjustViewBounds="true"
             android:contentDescription="شعار منظومة ميدان الخفر"
+            android:elevation="10dp"
             android:scaleType="fitCenter"
             android:src="@drawable/khafar_splash_logo" />
 
@@ -37,7 +38,7 @@
             android:layout_marginTop="18dp"
             android:gravity="center"
             android:text="منظومة ميدان الخفر"
-            android:textColor="#38BDF8"
+            android:textColor="#6EE7B7"
             android:textSize="26sp"
             android:textStyle="bold" />
 
@@ -48,7 +49,7 @@
             android:layout_marginTop="8dp"
             android:gravity="center"
             android:text="جاري تهيئة المنظومة..."
-            android:textColor="#E2E8F0"
+            android:textColor="#F1F5F9"
             android:textSize="16sp" />
 
         <FrameLayout
