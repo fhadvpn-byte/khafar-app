@@ -2141,6 +2141,57 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
     [data-testid="stSelectbox"] [data-baseweb="select"] svg {
         pointer-events: none !important;
     }
+
+    /* قوائم منسدلة بيضاء — الحقل المغلق والقائمة المفتوحة */
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stSelectbox"] div[data-baseweb="select"] > div,
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stMultiSelect"] div[data-baseweb="select"] > div,
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stSelectbox"] [role="group"],
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stMultiSelect"] [role="group"] {
+        background: #ffffff !important;
+        background-color: #ffffff !important;
+        border: 1.5px solid #166534 !important;
+        color: #0f172a !important;
+    }
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stSelectbox"] input[role="combobox"],
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stMultiSelect"] input,
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stSelectbox"] div[data-baseweb="select"] > div :is(span, div, input, p) {
+        color: #0f172a !important;
+        -webkit-text-fill-color: #0f172a !important;
+        caret-color: #0f172a !important;
+    }
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stMultiSelect"] [aria-label="Selected values"] span,
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stMultiSelect"] [aria-label="Selected values"] span * {
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+    }
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) :is(div[data-baseweb="popover"], div[data-baseweb="menu"], ul[role="listbox"], [role="listbox"]),
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div:has(> [role="listbox"]) {
+        background: #ffffff !important;
+        background-color: #ffffff !important;
+        border: 1.5px solid #166534 !important;
+        box-shadow: 0 8px 18px rgba(15, 23, 42, 0.12) !important;
+        color-scheme: light !important;
+    }
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [role="option"],
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [role="option"] * {
+        background: #ffffff !important;
+        background-color: #ffffff !important;
+        color: #0f172a !important;
+        -webkit-text-fill-color: #0f172a !important;
+        font-weight: 800 !important;
+        opacity: 1 !important;
+    }
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [role="option"]:hover,
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [role="option"][aria-selected="true"],
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [role="option"][data-focused="true"],
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [role="option"]:hover *,
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [role="option"][aria-selected="true"] *,
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [role="option"][data-focused="true"] * {
+        background: #ecfdf5 !important;
+        background-color: #ecfdf5 !important;
+        color: #064e3b !important;
+        -webkit-text-fill-color: #064e3b !important;
+    }
 } /* end @media screen */
 </style>
 """, unsafe_allow_html=True)
