@@ -127,6 +127,10 @@ def _reset_draft(cfg: dict[str, str], sff) -> None:
     )
     st.session_state[f"{pfx}locked"] = False
     st.session_state.pop(f"_sff_saved_fp_{cfg['form_type']}_{cfg['unit_kind']}", None)
+    try:
+        sff._clear_gated_pdf_bar_state(f"kpb_{cfg['unit_kind']}")
+    except Exception:
+        pass
     for key in _FIELD_KEYS:
         st.session_state.pop(f"{pfx}{key}", None)
         st.session_state.pop(f"{pfx}{key}__auto_prev", None)
@@ -635,9 +639,16 @@ def render_patrol_breakdown_ui(
     st.session_state["_sff_last_ready_doc"] = doc_pack
     st.session_state[f"_sff_pending_autosave_{cfg['form_type']}"] = True
 
-    from khafar_pdf import render_pdf_action_bar
-
-    render_pdf_action_bar(a4_html, file_name=f"{ref_no}.pdf", key_prefix=f"kpb_{cfg['unit_kind']}")
+    pdf_locked = bool(
+        is_locked
+        or st.session_state.get(f"_sff_locked_pb_{cfg['unit_kind']}", False)
+    )
+    sff.render_gated_pdf_action_bar(
+        a4_html,
+        file_name=f"{ref_no}.pdf",
+        key_prefix=f"kpb_{cfg['unit_kind']}",
+        locked=pdf_locked,
+    )
     st.markdown(
         '<div style="color:#065F46;font-size:14.5px;font-weight:700;margin:8px 2px 10px 2px;">'
         "✅ يُحفظ تلقائياً في الأرشيف الرسمي والسحابة"

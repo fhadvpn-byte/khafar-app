@@ -19,6 +19,7 @@ import streamlit.components.v1 as components
 import sqlite3
 import json
 import base64
+import gc
 import io
 import html
 import os
@@ -436,6 +437,8 @@ def format_entity(role_label: str, optional_name: str) -> str:
 ATTACH_MAX_PX = 1400
 ATTACH_JPEG_QUALITY = 78
 SIG_UPLOAD_MAX_PX = 1400
+PDF_ATTACH_MAX_BYTES = 4 * 1024 * 1024
+MAX_DOCUMENT_ATTACHMENTS = 6
 UPLOAD_HELP_CAPTION = "المعرض أو الكاميرا أو ملف PDF — جاهز للجوال والكمبيوتر."
 
 
@@ -498,47 +501,72 @@ def _image_to_rgb_white(img: Image.Image) -> Image.Image:
     return img
 
 
-def normalize_mobile_upload(uploaded_file, *, purpose: str = "attachment"):
+def _document_attachment_count(existing_count: int | None = None) -> int:
+    if existing_count is not None:
+        try:
+            return max(0, int(existing_count))
+        except Exception:
+            return 0
+    items = st.session_state.get("attachments")
+    if isinstance(items, list):
+        return len([a for a in items if isinstance(a, dict)])
+    try:
+        return len(parse_attachments(st.session_state.get("attachment_b64")))
+    except Exception:
+        return 0
+
+
+def normalize_mobile_upload(uploaded_file, *, purpose: str = "attachment", existing_count: int | None = None):
     """
     تطبيع مرفقات الجوال اعتماداً على البايتات الفعلية (لا الامتداد فقط).
     purpose: attachment | signature
     يعيد (ملف_مطبَّع | None, رسالة_خطأ_عربية | None).
     """
-    if uploaded_file is None:
-        return None, "لم يتم اختيار ملف."
-    orig_name = (getattr(uploaded_file, "name", None) or "مرفق").strip() or "مرفق"
-    raw = _read_upload_bytes(uploaded_file)
-    if not raw:
-        return None, "الملف فارغ أو تعذّرت قراءته من معرض الجوال."
-
-    # PDF عبر البصمة السحرية — حتى لو الاسم بلا امتداد
-    if raw[:5] == b"%PDF-" or raw[:4] == b"%PDF":
-        if purpose == "signature":
-            return None, "⚠️ رفع التوقيع يقبل الصور فقط (وليس PDF)."
-        stem = _safe_stem(orig_name, "مرفق")
-        return _NormalizedUpload(raw, f"{stem}.pdf", "application/pdf"), None
-
+    raw = b""
     try:
-        img = Image.open(io.BytesIO(raw))
-        img = ImageOps.exif_transpose(img)
-    except Exception:
-        return None, "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF."
+        if uploaded_file is None:
+            return None, "لم يتم اختيار ملف."
+        orig_name = (getattr(uploaded_file, "name", None) or "مرفق").strip() or "مرفق"
+        raw = _read_upload_bytes(uploaded_file)
+        if not raw:
+            return None, "الملف فارغ أو تعذّرت قراءته من معرض الجوال."
 
-    stem = _safe_stem(orig_name, "صورة" if purpose == "attachment" else "توقيع")
-    try:
-        import khafar_images
-        if purpose == "signature":
-            # توقيع شفاف أو بخلفية بيضاء — لا يُحوَّل إلى JPEG حتى لا تسود الخلفية في A4
-            out = khafar_images.compress_signature_bytes(raw, max_px=SIG_UPLOAD_MAX_PX)
+        if purpose == "attachment" and _document_attachment_count(existing_count) >= MAX_DOCUMENT_ATTACHMENTS:
+            return None, "⚠️ يمكن إرفاق 6 ملفات كحد أقصى لكل وثيقة. احذف مرفقاً ثم أعد المحاولة بلطف."
+
+        # PDF عبر البصمة السحرية — حتى لو الاسم بلا امتداد
+        if raw[:5] == b"%PDF-" or raw[:4] == b"%PDF":
+            if purpose == "signature":
+                return None, "⚠️ رفع التوقيع يقبل الصور فقط (وليس PDF)."
+            if len(raw) > PDF_ATTACH_MAX_BYTES:
+                return None, "⚠️ حجم ملف PDF أكبر من 4 ميغابايت. يرجى إرفاق ملف أصغر حتى يبقى التطبيق خفيفاً."
+            stem = _safe_stem(orig_name, "مرفق")
+            return _NormalizedUpload(raw, f"{stem}.pdf", "application/pdf"), None
+
+        try:
+            img = Image.open(io.BytesIO(raw))
+            img = ImageOps.exif_transpose(img)
+        except Exception:
+            return None, "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF."
+
+        stem = _safe_stem(orig_name, "صورة" if purpose == "attachment" else "توقيع")
+        try:
+            import khafar_images
+            if purpose == "signature":
+                # توقيع شفاف أو بخلفية بيضاء — لا يُحوَّل إلى JPEG حتى لا تسود الخلفية في A4
+                out = khafar_images.compress_signature_bytes(raw, max_px=SIG_UPLOAD_MAX_PX)
+                if not out:
+                    return None, "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF."
+                return _NormalizedUpload(out, f"{stem}.png", "image/png"), None
+            out = khafar_images.compress_photo_bytes(raw, max_px=ATTACH_MAX_PX, quality=ATTACH_JPEG_QUALITY)
             if not out:
                 return None, "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF."
-            return _NormalizedUpload(out, f"{stem}.png", "image/png"), None
-        out = khafar_images.compress_photo_bytes(raw, max_px=ATTACH_MAX_PX, quality=ATTACH_JPEG_QUALITY)
-        if not out:
+            return _NormalizedUpload(out, f"{stem}.jpg", "image/jpeg"), None
+        except Exception:
             return None, "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF."
-        return _NormalizedUpload(out, f"{stem}.jpg", "image/jpeg"), None
-    except Exception:
-        return None, "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF."
+    finally:
+        raw = b""
+        gc.collect()
 
 
 def parse_attachments(raw) -> list:
@@ -674,11 +702,11 @@ def rotate_attachment_image_90(att: dict | None) -> dict | None:
         return None
 
 
-def process_uploaded_attachment(uploaded_file, *, purpose: str = "attachment") -> dict | None:
+def process_uploaded_attachment(uploaded_file, *, purpose: str = "attachment", existing_count: int | None = None) -> dict | None:
     """معالجة مرفق جوال بعد التطبيع: PDF كما هو أو صورة JPEG مضغوطة."""
     if uploaded_file is None:
         return None
-    normalized, err = normalize_mobile_upload(uploaded_file, purpose=purpose)
+    normalized, err = normalize_mobile_upload(uploaded_file, purpose=purpose, existing_count=existing_count)
     if err or normalized is None:
         return None
     raw = normalized.getvalue()
@@ -696,14 +724,19 @@ def process_uploaded_attachment(uploaded_file, *, purpose: str = "attachment") -
     }
 
 
-def process_uploaded_attachment_with_status(uploaded_file, *, purpose: str = "attachment") -> tuple[dict | None, str | None]:
+def process_uploaded_attachment_with_status(
+    uploaded_file,
+    *,
+    purpose: str = "attachment",
+    existing_count: int | None = None,
+) -> tuple[dict | None, str | None]:
     """مثل process_uploaded_attachment مع رسالة خطأ عربية واضحة."""
     if uploaded_file is None:
         return None, "لم يتم اختيار ملف."
-    item = process_uploaded_attachment(uploaded_file, purpose=purpose)
+    item = process_uploaded_attachment(uploaded_file, purpose=purpose, existing_count=existing_count)
     if not item:
         # أعد رسالة أوضح من التطبيع
-        _, err = normalize_mobile_upload(uploaded_file, purpose=purpose)
+        _, err = normalize_mobile_upload(uploaded_file, purpose=purpose, existing_count=existing_count)
         return None, err or "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF."
     return item, None
 
@@ -6749,6 +6782,29 @@ def _drop_stale_archive_preview(keep_id: int) -> None:
         for key in stale:
             st.session_state.pop(key, None)
             st.session_state.pop(str(key).replace("_arch_dl_html_", "_arch_dl_name_"), None)
+    except Exception:
+        pass
+
+
+def _enforce_single_archive_a4_preview() -> None:
+    """معاينة A4 واحدة فقط في الأرشيف حتى لا تتراكم ملفات PDF في الذاكرة."""
+    try:
+        open_keys = [
+            str(key)
+            for key in list(st.session_state.keys())
+            if str(key).startswith("chk_prev_") and bool(st.session_state.get(key))
+        ]
+        if len(open_keys) <= 1:
+            st.session_state["_arch_active_prev"] = open_keys[0] if open_keys else ""
+            return
+        prev_active = str(st.session_state.get("_arch_active_prev") or "")
+        newcomers = [key for key in open_keys if key != prev_active]
+        keep = newcomers[-1] if newcomers else open_keys[-1]
+        for key in open_keys:
+            if key != keep:
+                st.session_state[key] = False
+        st.session_state["_arch_active_prev"] = keep
+        gc.collect()
     except Exception:
         pass
 
@@ -13675,7 +13731,7 @@ def _settings_recovery_catalog() -> tuple[list[tuple[str, str, str]], list[tuple
 def _compress_retro_paper(uploaded) -> tuple[str, str]:
     """اضغط صورة الأصل الورقي إلى JPEG بأبعاد آمنة للذاكرة."""
     import gc
-    processed, err = process_uploaded_attachment_with_status(uploaded, purpose="attachment")
+    processed, err = process_uploaded_attachment_with_status(uploaded, purpose="attachment", existing_count=0)
     if not processed:
         return "", err or "تعذرت قراءة الصورة."
     if str(processed.get("kind") or "") == "pdf":
@@ -14451,7 +14507,11 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 known = {attachment_fingerprint(a) for a in existing}
                 added = 0
                 for uf in uploaded_files:
-                    item, err = process_uploaded_attachment_with_status(uf, purpose="attachment")
+                    item, err = process_uploaded_attachment_with_status(
+                        uf,
+                        purpose="attachment",
+                        existing_count=len(existing),
+                    )
                     if not item:
                         st.warning(err or "⚠️ نوع الملف غير مدعوم، يرجى إرفاق صورة أو ملف PDF.")
                         continue
@@ -15346,6 +15406,7 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
             if st.button("التالي", key="arch_page_next", disabled=_page_now >= _page_count, width="stretch"):
                 st.session_state["_arch_page"] = _page_now + 1
                 safe_rerun()
+        _enforce_single_archive_a4_preview()
         for r in page_records:
             rec_raw = r.get("id")
             rec_key = str(rec_raw if rec_raw is not None else r.get("doc_no") or "").strip()
@@ -15417,6 +15478,7 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                         safe_rerun()
 
                 if st.checkbox("عرض معاينة الوثيقة الرسمية (A4)", key=f"chk_prev_{r['id']}"):
+                    st.session_state["_arch_active_prev"] = f"chk_prev_{r['id']}"
                     _full_prev, arch_html = _prepare_archive_a4(r)
                     from khafar_pdf import render_pdf_action_bar
                     render_pdf_action_bar(
