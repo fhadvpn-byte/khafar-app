@@ -1485,6 +1485,7 @@ def _reset_sair_draft(form_id: str, prefix: str) -> None:
     st.session_state.pop(f"_sff_saved_fp_{form_id}", None)
     st.session_state.pop(f"_sff_pending_autosave_{form_id}", None)
     st.session_state.pop(f"_sff_deftm_{form_id[:2]}", None)
+    _clear_gated_pdf_bar_state(f"sff_{form_id}")
     try:
         import sair as _sair_photos
         _sair_photos.clear_tool_field_photos(form_id)
@@ -2099,18 +2100,94 @@ def _maybe_autosave_sair_doc(
         st.error(f" تعذر الحفظ التلقائي في الأرشيف: {exc}")
 
 
+def _pdf_html_fingerprint(a4_html: str) -> str:
+    return hashlib.sha256(str(a4_html or "").encode("utf-8")).hexdigest()[:24]
+
+
+def _clear_gated_pdf_bar_state(key_prefix: str) -> None:
+    prefix = str(key_prefix or "").strip()
+    if not prefix:
+        return
+    st.session_state.pop(f"_kh_pdf_bar_ready_{prefix}", None)
+    st.session_state.pop(f"_kh_pdf_bar_fp_{prefix}", None)
+    st.session_state.pop(f"_kh_pdf_bar_lock_fp_{prefix}", None)
+
+
+def _gated_pdf_bytes_ready(a4_html: str) -> bool:
+    html = str(a4_html or "")
+    if not html.strip():
+        return False
+    try:
+        from khafar_pdf import find_pdf_browser, get_or_build_pdf
+        if find_pdf_browser() is None:
+            return False
+        return bool(get_or_build_pdf(html))
+    except Exception:
+        return False
+
+
+def render_gated_pdf_action_bar(
+    a4_html: str,
+    *,
+    file_name: str,
+    key_prefix: str,
+    locked: bool = False,
+) -> None:
+    """لا يُشغَّل Chromium إلا بعد زر تجهيز PDF أو اعتماد/قفل المحضر."""
+    prefix = str(key_prefix or "pdf").strip() or "pdf"
+    html = str(a4_html or "")
+    fp = _pdf_html_fingerprint(html)
+    ready_key = f"_kh_pdf_bar_ready_{prefix}"
+    fp_key = f"_kh_pdf_bar_fp_{prefix}"
+    lock_fp_key = f"_kh_pdf_bar_lock_fp_{prefix}"
+    prev_fp = str(st.session_state.get(fp_key) or "")
+    if prev_fp and prev_fp != fp:
+        st.session_state[ready_key] = False
+        st.session_state.pop(fp_key, None)
+        st.session_state.pop(lock_fp_key, None)
+
+    if locked and html.strip() and str(st.session_state.get(lock_fp_key) or "") != fp:
+        st.session_state[ready_key] = True
+        st.session_state[fp_key] = fp
+        st.session_state[lock_fp_key] = fp
+
+    ready = bool(st.session_state.get(ready_key)) and str(st.session_state.get(fp_key) or "") == fp
+    if ready:
+        if _gated_pdf_bytes_ready(html):
+            from khafar_pdf import render_pdf_action_bar
+            render_pdf_action_bar(
+                html,
+                file_name=file_name,
+                key_prefix=prefix,
+            )
+            return
+        st.session_state[ready_key] = False
+        st.session_state.pop(fp_key, None)
+        st.warning("تعذر تجهيز ملف PDF الآن. اضغط الزر مرة أخرى للمحاولة.")
+
+    if st.button(
+        "🖨️ تجهيز ملف الطباعة والمشاركة PDF (A4)",
+        use_container_width=True,
+        key=f"_kh_pdf_prep_btn_{prefix}",
+    ):
+        st.session_state[ready_key] = True
+        st.session_state[fp_key] = fp
+        st.rerun()
+
+
 def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: dict | None) -> None:
     doc_pack = dict(st.session_state.get("_sff_last_ready_doc") or {})
     form_id = str(doc_pack.get("form_type") or "sair")
     ref_no = str(doc_pack.get("ref_no") or "SAIR")
     prefix = ref_no.split("-")[0] if "-" in ref_no else "SAIR"
     pending_save = bool(st.session_state.pop(f"_sff_pending_autosave_{form_id}", False))
+    is_locked = bool(st.session_state.get(f"_sff_locked_{form_id}", False))
 
-    from khafar_pdf import render_pdf_action_bar
-    render_pdf_action_bar(
+    render_gated_pdf_action_bar(
         a4_html,
         file_name=f"{ref_no}.pdf",
         key_prefix=f"sff_{form_id}",
+        locked=is_locked,
     )
     st.markdown(
         '<div style="color:#065F46;font-size:14.5px;font-weight:700;margin:8px 2px 10px 2px;">'
