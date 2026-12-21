@@ -13283,7 +13283,7 @@ st.html(
   function setChip(text) {{
     try {{
       var chip = doc.getElementById("khafar-gps-chip") || document.getElementById("khafar-gps-chip");
-      if (chip) chip.textContent = text;
+      if (chip && chip.textContent !== text) chip.textContent = text;
     }} catch (e) {{}}
   }}
   function markAttempted() {{
@@ -13447,11 +13447,39 @@ st.html(
       }} catch (eFail) {{}}
     }}
   }}
+  function gpsChipNode(node) {{
+    try {{
+      if (!node) return false;
+      if (node.id === "khafar-gps-chip") return true;
+      if (node.parentNode && node.parentNode.id === "khafar-gps-chip") return true;
+      if (node.closest && node.closest("#khafar-gps-chip")) return true;
+    }} catch (eChip) {{}}
+    return false;
+  }}
+  function mutationsOnlyFromGpsChip(records) {{
+    if (!records || !records.length) return false;
+    for (var i = 0; i < records.length; i++) {{
+      if (!gpsChipNode(records[i] && records[i].target)) return false;
+    }}
+    return true;
+  }}
+  function scheduleScan() {{
+    try {{
+      if (root.__khafarGpsScanTimer) clearTimeout(root.__khafarGpsScanTimer);
+    }} catch (eClear) {{}}
+    root.__khafarGpsScanTimer = setTimeout(function () {{
+      root.__khafarGpsScanTimer = null;
+      scan();
+    }}, 300);
+  }}
   scan();
   tryAutoLocate();
   if (!root.__khafarGpsObserver) {{
     try {{
-      root.__khafarGpsObserver = new MutationObserver(function () {{ scan(); }});
+      root.__khafarGpsObserver = new MutationObserver(function (records) {{
+        if (mutationsOnlyFromGpsChip(records)) return;
+        scheduleScan();
+      }});
       root.__khafarGpsObserver.observe(doc.documentElement || doc.body, {{ childList: true, subtree: true }});
     }} catch (e) {{}}
   }}
