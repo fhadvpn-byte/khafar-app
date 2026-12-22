@@ -342,6 +342,50 @@ def sair_photo_max_for(tool_id: str = "") -> int:
     return SAIR_PHOTO_MAX
 
 
+def rotate_photo_b64_clockwise(b64: str) -> str:
+    """يدوّر صورة JPEG/PNG بمقدار 90° مع عقارب الساعة ويعيد JPEG مضغوطاً."""
+    payload = strip_data_url(b64)
+    if len(payload) < 32:
+        return ""
+    raw = base64.b64decode(payload, validate=False)
+    if not raw or raw[:5] == b"%PDF-" or raw[:4] == b"%PDF":
+        return ""
+    img = Image.open(io.BytesIO(raw))
+    img = ImageOps.exif_transpose(img)
+    img = img.transpose(Image.Transpose.ROTATE_270)
+    if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in (img.info or {})):
+        rgba = img.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+        bg.paste(rgba, mask=rgba.split()[-1])
+        img = bg
+    elif img.mode != "RGB":
+        img = img.convert("RGB")
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=SAIR_PHOTO_JPEG_Q, optimize=True)
+    import khafar_images
+    compressed = khafar_images.compress_photo_bytes(
+        buf.getvalue(), max_px=SAIR_PHOTO_MAX_PX, quality=SAIR_PHOTO_JPEG_Q
+    )
+    if not compressed:
+        return ""
+    return base64.b64encode(compressed).decode("ascii")
+
+
+def _case_photo_upload_token(uploaded) -> str:
+    if uploaded is None:
+        return ""
+    try:
+        raw = uploaded.getvalue() if hasattr(uploaded, "getvalue") else b""
+        fid = str(getattr(uploaded, "file_id", "") or getattr(uploaded, "name", "") or "")
+        size = getattr(uploaded, "size", None)
+        if size is None:
+            size = len(raw or b"")
+        digest = hashlib.sha1(bytes(raw or b"")).hexdigest() if raw else ""
+        return f"{fid}:{size}:{digest}"
+    except Exception:
+        return ""
+
+
 def _jpeg_field_photo(raw: bytes) -> tuple[str, str]:
     """يصحّح الدوران، يفرد الشفافية على أبيض، ويضغط JPEG. يرفع الاستثناء للمتصل."""
     if not raw:
@@ -636,16 +680,34 @@ def render_sair_field_photos(tool_id: str, case_ref: str, *, locked: bool = Fals
 
         for idx, item in enumerate(list(photos)):
             try:
-                c_img, c_del = st.columns([5, 1])
+                c_img, c_rot, c_del = st.columns([4, 1.3, 1.1])
                 with c_img:
                     st.image(
                         f"data:image/jpeg;base64,{item['b64']}",
                         width=160,
                     )
+                src_fp = str(item.get("sha1") or "")[:8]
+                with c_rot:
+                    if not locked and st.button(
+                        "🔄 تدوير 90°",
+                        key=f"sair_fp_rot_{_fp_token(tool_id)}_{_fp_token(ref)}_{idx}_{src_fp}",
+                    ):
+                        rotated_b64 = rotate_photo_b64_clockwise(str(item.get("b64") or ""))
+                        if not rotated_b64:
+                            st.warning("تعذر تدوير الصورة.")
+                        else:
+                            updated = [dict(p) for p in photos]
+                            # الإبقاء على بصمة الرفع الأصلية حتى لا يعيد الرافع النسخة غير المدوّرة.
+                            updated[idx] = {
+                                "sha1": str(item.get("sha1") or ""),
+                                "b64": rotated_b64,
+                            }
+                            st.session_state[list_key] = updated
+                            st.rerun()
                 with c_del:
                     if not locked and st.button(
                         "🗑️ حذف",
-                        key=f"sair_fp_del_{_fp_token(tool_id)}_{_fp_token(ref)}_{idx}_{item.get('sha1', '')[:8]}",
+                        key=f"sair_fp_del_{_fp_token(tool_id)}_{_fp_token(ref)}_{idx}_{src_fp}",
                     ):
                         remain = [p for n, p in enumerate(photos) if n != idx]
                         st.session_state[list_key] = remain
@@ -1689,6 +1751,7 @@ def clear_vehicle_fields_keep_officer(*, bump_case: bool = True) -> None:
     st.session_state["sair_photo_b64"] = ""
     st.session_state["sair_photo_right_b64"] = ""
     st.session_state["sair_photo_left_b64"] = ""
+    st.session_state.pop("_sair_photo_upload_token", None)
     st.session_state["sair_desc_manual_lock"] = False
     st.session_state["sair_description"] = ""
     st.session_state["_sair_last_auto_desc"] = ""
@@ -1753,6 +1816,19 @@ def _clear_sair_photo(side: str = "single") -> None:
     st.session_state["sair_photo_b64"] = ""
     st.session_state["sair_photo_right_b64"] = ""
     st.session_state["sair_photo_left_b64"] = ""
+    # أبقِ بصمة الرفع الحالية حتى لا يعيد الرافع إدراج الصورة بعد الحذف أو التدوير.
+
+
+def _rotate_sair_case_photo() -> None:
+    current = str(st.session_state.get("sair_photo_b64") or "")
+    rotated = rotate_photo_b64_clockwise(current)
+    if not rotated:
+        st.session_state["_sair_photo_rotate_err"] = True
+        return
+    st.session_state["sair_photo_b64"] = rotated
+    st.session_state["sair_photo_right_b64"] = rotated
+    st.session_state["sair_photo_left_b64"] = ""
+    st.session_state.pop("_sair_photo_rotate_err", None)
 
 
 def _render_quick_buttons(options: list[str], *, key_prefix: str, on_pick) -> None:
@@ -2106,22 +2182,36 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
     if photo_up is not None:
         files = photo_up if isinstance(photo_up, list) else [photo_up]
         if files:
-            b64 = _ingest_upload_to_b64(files[0], purpose="photo")
-            if b64:
-                st.session_state["sair_photo_b64"] = b64
-                # مفاتيح قديمة للتوافق فقط — لا واجهة رفع منفصلة لها
-                st.session_state["sair_photo_right_b64"] = b64
-                st.session_state["sair_photo_left_b64"] = ""
+            upload_token = _case_photo_upload_token(files[0])
+            # نفس ملف الرفع لا يُعاد ضغطه بعد التدوير أو الحذف.
+            if upload_token and upload_token != st.session_state.get("_sair_photo_upload_token"):
+                b64 = _ingest_upload_to_b64(files[0], purpose="photo")
+                if b64:
+                    st.session_state["sair_photo_b64"] = b64
+                    # مفاتيح قديمة للتوافق فقط — لا واجهة رفع منفصلة لها
+                    st.session_state["sair_photo_right_b64"] = b64
+                    st.session_state["sair_photo_left_b64"] = ""
+                    st.session_state["_sair_photo_upload_token"] = upload_token
     if st.session_state.get("sair_photo_b64"):
         st.image(
             f"data:image/jpeg;base64,{strip_data_url(st.session_state['sair_photo_b64'])}",
             use_container_width=True,
         )
-        st.button(
-            "🗑️ حذف الصورة",
-            key="sair_del_photo",
-            on_click=_clear_sair_photo,
-        )
+        c_rot, c_del = st.columns(2)
+        with c_rot:
+            st.button(
+                "🔄 تدوير 90°",
+                key="sair_rot_photo",
+                on_click=_rotate_sair_case_photo,
+            )
+        with c_del:
+            st.button(
+                "🗑️ حذف الصورة",
+                key="sair_del_photo",
+                on_click=_clear_sair_photo,
+            )
+        if st.session_state.pop("_sair_photo_rotate_err", None):
+            st.warning("تعذر تدوير صورة الحالة.")
 
     try:
         render_sair_field_photos(

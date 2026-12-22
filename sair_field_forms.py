@@ -709,13 +709,31 @@ def render_sff_field_photos(form_id: str, ref_no: str, *, locked: bool = False) 
 
     for idx, item in enumerate(list(photos)[:SFF_FIELD_PHOTO_MAX]):
         try:
-            c_img, c_del = st.columns([5, 1])
+            c_img, c_rot, c_del = st.columns([4, 1.3, 1.1])
             with c_img:
                 st.image(f"data:image/jpeg;base64,{item['b64']}", width=160)
+            src_fp = str(item.get("sha1") or "")[:8]
+            with c_rot:
+                if not locked and st.button(
+                    "🔄 تدوير 90°",
+                    key=f"sair_fp_rot_{_sair_photos._fp_token(form_id)}_{_sair_photos._fp_token(ref)}_{idx}_{src_fp}",
+                ):
+                    rotated_b64 = _sair_photos.rotate_photo_b64_clockwise(str(item.get("b64") or ""))
+                    if not rotated_b64:
+                        st.warning("تعذر تدوير الصورة.")
+                    else:
+                        updated = [dict(p) for p in photos][:SFF_FIELD_PHOTO_MAX]
+                        # بصمة الرفع الأصلية تبقى كما هي حتى لا يعيد الرافع النسخة غير المدوّرة.
+                        updated[idx] = {
+                            "sha1": str(item.get("sha1") or ""),
+                            "b64": rotated_b64,
+                        }
+                        st.session_state[list_key] = updated
+                        st.rerun()
             with c_del:
                 if not locked and st.button(
                     "🗑️ حذف",
-                    key=f"sair_fp_del_{_sair_photos._fp_token(form_id)}_{_sair_photos._fp_token(ref)}_{idx}_{item.get('sha1', '')[:8]}",
+                    key=f"sair_fp_del_{_sair_photos._fp_token(form_id)}_{_sair_photos._fp_token(ref)}_{idx}_{src_fp}",
                 ):
                     remain = [p for n, p in enumerate(photos) if n != idx][:SFF_FIELD_PHOTO_MAX]
                     st.session_state[list_key] = remain
