@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import re
 import sqlite3
 import sys
 from typing import Any
@@ -31,6 +32,9 @@ from khafar_choice_rules import (
 DOC_TITLE = "خطاب تسليم جثمان"
 FORM_ID = "letter_body_release"
 PFX = "_kbr_"
+DEFAULT_MGR_TITLE = "مدير قسم مرور العارضة"
+DEFAULT_MGR_RANK = "رئيس رقباء"
+DEFAULT_MGR_NAME = "سلمان بن علي دوشي"
 
 _FIELD_KEYS = (
     "hospital",
@@ -64,6 +68,9 @@ _FIELD_KEYS = (
     "include_receiver_sig",
     "off_rank",
     "off_name",
+    "mgr_title",
+    "mgr_rank",
+    "mgr_name",
 )
 
 
@@ -108,8 +115,11 @@ def apply_recall_fields(fields: dict | None) -> None:
         "agency_date": "تاريخ الوكالة",
         "mandate_no": "رقم التفويض",
         "mandate_issuer": "جهة صدور التفويض",
-        "off_rank": "رتبة المحقق",
-        "off_name": "اسم المحقق",
+        "off_rank": "رتبة معد الإجراء",
+        "off_name": "اسم معد الإجراء",
+        "mgr_title": "مسمى مدير القسم",
+        "mgr_rank": "رتبة مدير القسم",
+        "mgr_name": "اسم مدير القسم",
     }
     for key in _FIELD_KEYS:
         val = fields.get(key)
@@ -203,16 +213,104 @@ def _manager_settings() -> dict[str, Any]:
     return {}
 
 
-def _manager_sig_block() -> tuple[str, str, str, dict]:
+def _rank_with_slash(rank: str) -> str:
+    text = str(rank or "").strip().rstrip("/").strip()
+    return f"{text} /" if text else ""
+
+
+def _sig_uri(meta: dict | None) -> str:
+    raw = str((meta or {}).get("data_uri") or "")
+    return raw if raw.startswith("data:image/") else ""
+
+
+def _manager_sig_meta() -> dict:
     cfg = _manager_settings()
-    title = str(cfg.get("manager_title") or "مدير قسم مرور محافظة العارضة").strip()
-    name = str(cfg.get("manager_name") or cfg.get("display_name") or title).strip()
     raw = str(cfg.get("manager_sig_b64") or "").strip()
     meta = {"mode": "paper", "data_uri": "", "badge": ""}
     if bool(cfg.get("auto_insert", True)) and raw:
         uri = raw if raw.startswith("data:image/") else "data:image/png;base64," + raw
-        meta = {"mode": "sig", "data_uri": uri, "badge": "توقيع معتمد"}
-    return ("اعتماد مدير قسم مرور محافظة العارضة", name, title, meta)
+        meta = {"mode": "sig", "data_uri": uri, "badge": ""}
+    return meta
+
+
+def _manager_sig_block(d: dict[str, str] | None = None) -> tuple[str, str, str, dict]:
+    data = d or {}
+    title = str(data.get("mgr_title") or DEFAULT_MGR_TITLE).strip() or DEFAULT_MGR_TITLE
+    rank = str(data.get("mgr_rank") or DEFAULT_MGR_RANK).strip() or DEFAULT_MGR_RANK
+    name = str(data.get("mgr_name") or DEFAULT_MGR_NAME).strip() or DEFAULT_MGR_NAME
+    return (title, _rank_with_slash(rank), name, _manager_sig_meta())
+
+
+def _official_footer_html(
+    d: dict[str, str],
+    *,
+    preparer_meta: dict | None,
+    receiver_meta: dict | None,
+    include_receiver: bool,
+) -> str:
+    preparer_line = " ".join(
+        part for part in (str(d.get("off_rank") or "").strip(), str(d.get("off_name") or "").strip()) if part
+    ) or "—"
+    preparer_uri = _sig_uri(preparer_meta)
+    if preparer_uri:
+        endorse_html = (
+            f'<img class="br-endorse-img" src="{preparer_uri}" alt="تأشيرة معد الإجراء" '
+            'style="max-height:22px;max-width:72px;object-fit:contain;display:block;margin:2px 0 0 auto;" />'
+        )
+    else:
+        endorse_html = '<div class="br-endorse-space" style="height:18px;margin-top:2px;"></div>'
+
+    mgr_title = html.escape(str(d.get("mgr_title") or DEFAULT_MGR_TITLE).strip() or DEFAULT_MGR_TITLE)
+    mgr_rank = html.escape(_rank_with_slash(str(d.get("mgr_rank") or DEFAULT_MGR_RANK).strip() or DEFAULT_MGR_RANK))
+    mgr_name = html.escape(str(d.get("mgr_name") or DEFAULT_MGR_NAME).strip() or DEFAULT_MGR_NAME)
+    mgr_uri = _sig_uri(_manager_sig_meta())
+    if mgr_uri:
+        mgr_sig_html = (
+            f'<img class="br-mgr-sig" src="{mgr_uri}" alt="توقيع مدير القسم" '
+            'style="max-height:52px;max-width:180px;object-fit:contain;display:block;margin:4px auto 0 auto;" />'
+        )
+    else:
+        mgr_sig_html = (
+            '<div class="br-mgr-sig-space" style="height:46px;margin-top:4px;"></div>'
+            '<div style="width:140px;border-bottom:1px dotted #6B7280;margin:0 auto;"></div>'
+        )
+
+    receiver_html = ""
+    if include_receiver:
+        recv_uri = _sig_uri(receiver_meta)
+        recv_name = html.escape(str(d.get("receiver_name") or "مستلم أصل الخطاب"))
+        if recv_uri:
+            recv_mark = (
+                f'<img src="{recv_uri}" alt="توقيع مستلم أصل الخطاب" '
+                'style="max-height:28px;max-width:90px;object-fit:contain;display:inline-block;vertical-align:middle;" />'
+            )
+        else:
+            recv_mark = '<span style="display:inline-block;min-width:90px;border-bottom:1px dotted #9CA3AF;">&nbsp;</span>'
+        receiver_html = (
+            '<div class="br-receiver-row" style="margin:0 0 6px 0;padding:4px 8px;border:1px solid #D1D5DB;'
+            'border-radius:4px;font-size:11px;color:#374151;text-align:right;">'
+            f"استلام أصل الخطاب: {recv_name} &nbsp;&nbsp; التوقيع: {recv_mark}"
+            "</div>"
+        )
+
+    return (
+        receiver_html
+        + '<table class="br-official-foot" style="width:100%;border-collapse:collapse;margin-top:2px;">'
+        "<tr>"
+        '<td class="br-endorse-cell" style="width:42%;vertical-align:top;text-align:right;padding:4px 8px 2px 8px;border:none;">'
+        '<div style="font-size:11.5px;font-weight:600;color:#374151;line-height:1.45;">'
+        f"معد الإجراء: {html.escape(preparer_line)}</div>"
+        '<div style="font-size:11px;font-weight:600;color:#4B5563;line-height:1.4;margin-top:2px;">التأشيرة:</div>'
+        + endorse_html
+        + "</td>"
+        '<td class="br-mgr-cell" style="width:58%;vertical-align:top;text-align:center;padding:2px 8px;border:none;">'
+        f'<div style="font-size:13.4px;font-weight:900;color:#064E3B;line-height:1.45;">{mgr_title}</div>'
+        f'<div style="font-size:13px;font-weight:800;color:#111827;line-height:1.4;">{mgr_rank}</div>'
+        f'<div style="font-size:13.2px;font-weight:900;color:#111827;line-height:1.4;">{mgr_name}</div>'
+        + mgr_sig_html
+        + "</td>"
+        "</tr></table>"
+    )
 
 
 def _cell(label: str, value: str) -> str:
@@ -228,6 +326,7 @@ def build_body_release_a4(
     legal_text: str,
     sig_blocks: list,
     seal_info: dict | None,
+    include_receiver: bool = False,
 ) -> str:
     import sair_field_forms as sff
 
@@ -259,7 +358,7 @@ def build_body_release_a4(
         unit_name="قسم مرور محافظة العارضة",
         meta_line=f"المرفقات: {attachments or 'لا يوجد'}",
         body_html=body,
-        sig_blocks=sig_blocks or [],
+        sig_blocks=[],
         seal_info=seal_info,
     )
     out_html = out_html.replace(
@@ -273,8 +372,9 @@ def build_body_release_a4(
         "#print-area .sec-title{font-size:12px!important;padding:3px 8px!important;margin:4px 0 3px 0!important;}"
         "#print-area .br-legal,#print-area .note-box.br-legal{padding:7px 9px!important;font-size:11.6px!important;line-height:1.48!important;margin-bottom:4px!important;}"
         "#print-area .a4-footer-zone{margin-top:5px!important;padding-top:4px!important;}"
-        "#print-area .sig-role-txt{font-size:11.4px!important;}"
-        "#print-area .sig-person-txt{font-size:11.2px!important;}"
+        "#print-area .br-official-foot td{border:none!important;background:transparent!important;}"
+        "#print-area .br-endorse-cell{font-size:11.5px!important;}"
+        "#print-area .br-mgr-cell{text-align:center!important;}"
         "#print-area .seal-bar{margin-top:3px!important;padding:3px 8px!important;font-size:10px!important;}"
         "@media print{#print-area{page-break-after:avoid!important;break-after:avoid!important;}}"
         "</style>"
@@ -283,6 +383,27 @@ def build_body_release_a4(
         out_html = out_html.replace("</head>", tune + "</head>", 1)
     else:
         out_html = tune + out_html
+
+    receiver_meta = None
+    preparer_meta = None
+    if include_receiver:
+        receiver_meta = _sig_meta(sig_blocks, 0)
+        preparer_meta = _sig_meta(sig_blocks, 1)
+    else:
+        preparer_meta = _sig_meta(sig_blocks, 0)
+    footer_html = _official_footer_html(
+        d,
+        preparer_meta=preparer_meta,
+        receiver_meta=receiver_meta,
+        include_receiver=include_receiver,
+    )
+    out_html = re.sub(
+        r'(<div class="a4-footer-zone">)\s*<table class="sig-tbl">.*?</table>',
+        lambda match: match.group(1) + footer_html,
+        out_html,
+        count=1,
+        flags=re.S,
+    )
     return out_html
 
 
@@ -470,7 +591,9 @@ def _gaps(d: dict[str, str]) -> list[str]:
         if not d["mandate_issuer"]:
             gaps.append("جهة صدور التفويض")
     if not d["off_name"]:
-        gaps.append("اسم محقق الحادث")
+        gaps.append("اسم معد الإجراء")
+    if not d.get("mgr_name"):
+        gaps.append("اسم مدير القسم")
     return gaps
 
 
@@ -496,7 +619,13 @@ def render_body_release_ui(def_off_name: str = "", def_off_rank: str = "", def_h
     if f"{PFX}attachments" not in st.session_state:
         st.session_state[f"{PFX}attachments"] = "لا يوجد"
     if f"{PFX}include_receiver_sig" not in st.session_state:
-        st.session_state[f"{PFX}include_receiver_sig"] = True
+        st.session_state[f"{PFX}include_receiver_sig"] = False
+    if f"{PFX}mgr_title" not in st.session_state:
+        st.session_state[f"{PFX}mgr_title"] = DEFAULT_MGR_TITLE
+    if f"{PFX}mgr_rank" not in st.session_state:
+        st.session_state[f"{PFX}mgr_rank"] = DEFAULT_MGR_RANK
+    if f"{PFX}mgr_name" not in st.session_state:
+        st.session_state[f"{PFX}mgr_name"] = DEFAULT_MGR_NAME
 
     is_locked = bool(st.session_state.get("_sff_locked_br_acc", False))
     st.markdown(
@@ -561,13 +690,20 @@ def render_body_release_ui(def_off_name: str = "", def_off_rank: str = "", def_h
         mandate_no = m1.text_input("رقم التفويض الرسمي", key=f"{PFX}mandate_no", disabled=is_locked)
         mandate_issuer = m2.text_input("جهة صدوره", key=f"{PFX}mandate_issuer", disabled=is_locked)
 
-    st.markdown("#### خامساً: محقق الحادث / محرر الخطاب")
+    st.markdown("#### خامساً: معد الإجراء")
     o1, o2 = st.columns(2)
-    off_rank = sff._rank_selectbox(o1, "رتبة محقق الحادث", def_off_rank, f"{PFX}off_rank", disabled=is_locked)
-    off_name = o2.text_input("اسم محقق الحادث", key=f"{PFX}off_name", disabled=is_locked)
+    off_rank = sff._rank_selectbox(o1, "رتبة معد الإجراء", def_off_rank, f"{PFX}off_rank", disabled=is_locked)
+    off_name = o2.text_input("اسم معد الإجراء", key=f"{PFX}off_name", disabled=is_locked)
     sff._remember_officer(str(off_name or ""), str(off_rank or ""))
+
+    st.markdown("#### سادساً: اعتماد مدير قسم مرور العارضة")
+    st.caption("البيانات مثبتة افتراضياً، ويمكن تعديلها عند التكليف.")
+    m1, m2, m3 = st.columns(3)
+    mgr_title = m1.text_input("المسمى", key=f"{PFX}mgr_title", disabled=is_locked)
+    mgr_rank = m2.text_input("الرتبة", key=f"{PFX}mgr_rank", disabled=is_locked)
+    mgr_name = m3.text_input("الاسم", key=f"{PFX}mgr_name", disabled=is_locked)
     include_receiver_sig = st.checkbox(
-        "تضمين خانة إقرار وتوقيع مستلم أصل الخطاب أسفل الصفحة",
+        "تضمين خانة استلام وتوقيع مستلم أصل الخطاب",
         key=f"{PFX}include_receiver_sig",
         disabled=is_locked,
     )
@@ -603,6 +739,9 @@ def render_body_release_ui(def_off_name: str = "", def_off_rank: str = "", def_h
         "mandate_issuer": str(mandate_issuer or "").strip(),
         "off_rank": str(off_rank or "").strip(),
         "off_name": str(off_name or "").strip(),
+        "mgr_title": str(mgr_title or "").strip() or DEFAULT_MGR_TITLE,
+        "mgr_rank": str(mgr_rank or "").strip() or DEFAULT_MGR_RANK,
+        "mgr_name": str(mgr_name or "").strip() or DEFAULT_MGR_NAME,
     }
     legal_text = build_body_release_text(data)
     st.markdown("##### نص الخطاب")
@@ -618,13 +757,13 @@ def render_body_release_ui(def_off_name: str = "", def_off_rank: str = "", def_h
             "save_tag": "body_receiver",
         })
     signatories.append({
-        "role_title": "محقق الحادث / محرر الخطاب",
-        "person_line": f"{data['off_rank']} / {data['off_name']}".strip(" /"),
-        "extra_line": "قسم مرور محافظة العارضة - وحدة الحوادث",
+        "role_title": "تأشيرة معد الإجراء",
+        "person_line": f"{data['off_rank']} {data['off_name']}".strip(),
+        "extra_line": "تأشيرة إدارية مختصرة على أصل الخطاب",
         "save_tag": "body_release_officer",
     })
     pad_blocks, seal_info = sff.render_accidents_style_signatures_section("br_acc", ref_no, signatories)
-    sig_blocks = list(pad_blocks) + [_manager_sig_block()]
+    sig_blocks = list(pad_blocks) + [_manager_sig_block(data)]
 
     gaps = _gaps(data)
     if gaps:
@@ -639,6 +778,7 @@ def render_body_release_ui(def_off_name: str = "", def_off_rank: str = "", def_h
         legal_text=legal_text,
         sig_blocks=sig_blocks,
         seal_info=seal_info,
+        include_receiver=bool(include_receiver_sig),
     )
     manager_block = sig_blocks[-1]
     fields_payload = {
@@ -656,8 +796,8 @@ def render_body_release_ui(def_off_name: str = "", def_off_rank: str = "", def_h
         "ref_no": ref_no,
         "party_name": data["deceased_name"],
         "party_id": data["deceased_id"],
-        "officer_full": f"{data['off_rank']} / {data['off_name']}".strip(" /"),
-        "manager_name": manager_block[1],
+        "officer_full": f"{data['off_rank']} {data['off_name']}".strip(),
+        "manager_name": data["mgr_name"],
         "wa_text": legal_text,
     }
     sff.render_gated_pdf_action_bar(a4_html, file_name=f"{ref_no}.pdf", key_prefix="kbr_acc", locked=is_locked)
