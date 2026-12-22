@@ -20,7 +20,6 @@ import streamlit.components.v1 as components
 import khafar_preview_studio as _kps
 import khafar_secugen
 from khafar_choice_rules import (
-    ABSENT_DRIVER_SIGNATURE,
     MULTISELECT_PLACEHOLDER,
     NO_PLATE_VALUE,
     SELECT_PLACEHOLDER,
@@ -2446,6 +2445,29 @@ def build_takmeel_a4_html(
 
 
 
+_SAIR_FORBIDDEN_SIG_MARKERS = (
+    "توقيع القائد",
+    "توقيع المخالف",
+    "توقيع الطرف",
+    "توقيع السائق",
+    "توقيع الحائز",
+    "القائد / الحائز",
+)
+
+
+def _sair_officer_only_sig_blocks(sig_blocks: list | None, fallback: tuple) -> list:
+    """محاضر وحدة السير: توقيع رجل المرور فقط، بلا خانة للقائد أو المخالف أو الطرف."""
+    cleaned: list = []
+    for blk in list(sig_blocks or []):
+        role = str(blk[0] if blk else "")
+        if any(marker in role for marker in _SAIR_FORBIDDEN_SIG_MARKERS):
+            continue
+        cleaned.append(blk)
+    if not cleaned:
+        cleaned = [fallback]
+    return cleaned
+
+
 def build_wrong_violation_a4_html(d: dict, sig_blocks: list | None = None, seal_info: dict | None = None) -> str:
     body = (
         '<div class="sec-title">أولاً: بيانات المخالفة المرصودة وتصنيف الخطأ</div>'
@@ -2475,9 +2497,14 @@ def build_wrong_violation_a4_html(d: dict, sig_blocks: list | None = None, seal_
         '<div class="sec-title">ثالثاً: إفادة وإقرار رجل المرور راصد المخالفة</div>'
         f'<div class="note-box">{html.escape(d["statement"])}</div>'
     )
+    officer_fallback = (
+        "رجل المرور راصد المخالفة",
+        f'{d["off_rank"]} / {d["off_name"]}'.strip(" /"),
+        f'الرقم العسكري: {d["off_id"]}' if d["off_id"] else "",
+    )
     if sig_blocks is None:
-        sig_blocks = [("رجل المرور راصد المخالفة", f'{d["off_rank"]} / {d["off_name"]}'.strip(" /"), f'الرقم العسكري: {d["off_id"]}' if d["off_id"] else "")]
-        pass
+        sig_blocks = [officer_fallback]
+    sig_blocks = _sair_officer_only_sig_blocks(sig_blocks, officer_fallback)
 
     return _build_a4_shell(
         doc_title="محضر مخالفة مرورية مسجلة بالخطأ",
@@ -2530,16 +2557,14 @@ def build_seizure_a4_html(d: dict, sig_blocks: list | None = None, seal_info: di
         f'<td class="lbl-cell">جهة الإيداع والتسليم</td><td><b>{html.escape(d["yard"])}</b></td>'
         "</tr></table>"
     )
+    officer_fallback = (
+        "رجل المرور القابض / المحرر",
+        f'{d["off_rank"]} / {d["off_name"]}'.strip(" /"),
+        f'الرقم العسكري: {d["off_id"]}' if d["off_id"] else "",
+    )
     if sig_blocks is None:
-        sig_blocks = [("رجل المرور القابض / المحرر", f'{d["off_rank"]} / {d["off_name"]}'.strip(" /"), f'الرقم العسكري: {d["off_id"]}' if d["off_id"] else "")]
-        if d.get("partner_name", "").strip():
-            sig_blocks.append(("عضو الدورية المشارك", d["partner_name"], ""))
-        sig_blocks.append(("مستلم السحب / مسؤول الحجز", d["tow_info"] or "مسؤول الحجز المناوب", ""))
-    sig_blocks = list(sig_blocks)
-    if driver_is_absent(d.get("driver_status")):
-        sig_blocks.append(("توقيع القائد", ABSENT_DRIVER_SIGNATURE, str(d.get("driver_status") or "")))
-    elif str(d.get("driver_name") or "").strip():
-        sig_blocks.append(("توقيع القائد / الحائز", str(d.get("driver_name") or ""), str(d.get("driver_id") or "")))
+        sig_blocks = [officer_fallback]
+    sig_blocks = _sair_officer_only_sig_blocks(sig_blocks, officer_fallback)
 
     return _build_a4_shell(
         doc_title=f'محضر قبض وحجز ({d["cat"]})',
@@ -2551,6 +2576,7 @@ def build_seizure_a4_html(d: dict, sig_blocks: list | None = None, seal_info: di
         body_html=body,
         sig_blocks=sig_blocks,
         seal_info=seal_info,
+        adaptive_layout=True,
     )
 
 
@@ -2569,6 +2595,8 @@ def build_generic_sair_report_a4_html(
     sigs: list,
     seal_info: dict | None = None,
 ) -> str:
+    officer_fallback = ("رجل المرور محرر المحضر / راصد الحالة", "", "")
+    sigs = _sair_officer_only_sig_blocks(sigs, officer_fallback)
     tbl_rows = ""
     for l1, v1, l2, v2 in info_rows:
         tbl_rows += (
