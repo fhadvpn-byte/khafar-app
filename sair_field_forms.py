@@ -28,6 +28,7 @@ from khafar_choice_rules import (
     TRAFFIC_LICENSE_STATUS,
     TRAFFIC_PLATE_STATUS,
     absent_driver_fill,
+    build_sair_legal_basis,
     build_sair_seizure_narrative,
     choice_is_unset,
     driver_is_absent,
@@ -2468,6 +2469,82 @@ def _sair_officer_only_sig_blocks(sig_blocks: list | None, fallback: tuple) -> l
     return cleaned
 
 
+def _finalize_sair_a4_html(doc_html: str, *, fit_one_page: bool = False) -> str:
+    """يضبط مطبوع السير بعد القالب المقفول: عنوان توقيع واحد، واحتواء صفحة A4."""
+    doc_html = re.sub(
+        r'(<div class="kh-approval-head">رجل المرور محرر المحضر / راصد الحالة</div>)\s*'
+        r'<div class="sig-role-txt">.*?</div>',
+        r"\1",
+        doc_html,
+        count=1,
+        flags=re.S,
+    )
+    if not fit_one_page:
+        return doc_html
+    tune = (
+        '<style id="kh-sz-a4-fit">'
+        "#print-area.kh-sz-a4-fit{max-height:none!important;height:auto!important;min-height:0!important;"
+        "padding:6mm 8mm!important;}"
+        "#print-area.kh-sz-a4-fit .a4-body-zone{gap:5px!important;}"
+        "#print-area.kh-sz-a4-fit .sec-title{font-size:12px!important;padding:3px 8px!important;margin:0 0 3px 0!important;}"
+        "#print-area.kh-sz-a4-fit .grid-tbl td{padding:3px 6px!important;font-size:11.3px!important;line-height:1.28!important;}"
+        "#print-area.kh-sz-a4-fit .note-box{flex:0 0 auto!important;padding:5px 8px!important;font-size:11px!important;"
+        "line-height:1.38!important;margin-bottom:3px!important;}"
+        "#print-area.kh-sz-a4-fit .kh-nat-phone{white-space:normal!important;overflow-wrap:anywhere!important;}"
+        "#print-area.kh-sz-a4-fit .a4-footer-zone{margin-top:5px!important;padding-top:5px!important;}"
+        "#print-area.kh-sz-a4-fit .kh-approval-cell{min-height:68px!important;padding:6px 10px!important;}"
+        "#print-area.kh-sz-a4-fit .sig-person-txt{font-size:12.2px!important;}"
+        "#print-area.kh-sz-a4-fit .seal-bar{margin-top:4px!important;padding:3px 8px!important;font-size:10px!important;}"
+        "@media print{#print-area.kh-sz-a4-fit{page-break-after:avoid!important;break-after:avoid!important;}}"
+        "</style>"
+    )
+    if "</head>" in doc_html:
+        doc_html = doc_html.replace("</head>", tune + "</head>", 1)
+    doc_html = doc_html.replace(
+        'class="a4-outer-sheet kh-sair-a4-sheet',
+        'class="a4-outer-sheet kh-sair-a4-sheet kh-sz-a4-fit',
+        1,
+    )
+    return doc_html
+
+
+def _seizure_nat_phone_text(d: dict) -> str:
+    status = str(d.get("driver_status") or "")
+    nat = str(d.get("nationality") or "").strip()
+    phone = str(d.get("phone") or "").strip()
+    if driver_is_absent(status):
+        if any(tok in status for tok in ("هروب", "هارب", "مجهول")):
+            return "غير معروف - هروب من الموقع"
+        return "غير متوفر - ضبط المركبة دون قائد"
+    if nat and phone and nat == phone:
+        return nat
+    if nat and phone:
+        return f"{nat} / {phone}"
+    return nat or phone or ""
+
+
+def _seizure_details_text(d: dict) -> str:
+    auto = build_sair_seizure_narrative(
+        location=str(d.get("location") or ""),
+        cat=str(d.get("cat") or ""),
+        veh_desc=str(d.get("veh_desc") or ""),
+        plate_status=str(d.get("plate_status") or ""),
+        plate_no=str(d.get("plate_no") or ""),
+        license_status=str(d.get("license_status") or ""),
+        driver_status=str(d.get("driver_status") or ""),
+        driver_name=str(d.get("driver_name") or ""),
+        reasons=d.get("reasons"),
+        tow_info=str(d.get("tow_info") or "سطحة الحجز المعتمدة"),
+        yard=str(d.get("yard") or ""),
+    )
+    manual = str(d.get("details") or "").strip()
+    if not manual or manual == auto:
+        return auto
+    if auto in manual:
+        return manual
+    return f"{auto} {manual}"
+
+
 def build_wrong_violation_a4_html(d: dict, sig_blocks: list | None = None, seal_info: dict | None = None) -> str:
     body = (
         '<div class="sec-title">أولاً: بيانات المخالفة المرصودة وتصنيف الخطأ</div>'
@@ -2506,22 +2583,31 @@ def build_wrong_violation_a4_html(d: dict, sig_blocks: list | None = None, seal_
         sig_blocks = [officer_fallback]
     sig_blocks = _sair_officer_only_sig_blocks(sig_blocks, officer_fallback)
 
-    return _build_a4_shell(
-        doc_title="محضر مخالفة مرورية مسجلة بالخطأ",
-        doc_subtitle="طلب معالجة / إلغاء مخالفة ميدانية",
-        hijri_date=d["hijri_date"],
-        ref_no=d["ref_no"],
-        unit_name=d["unit_name"],
-        meta_line=f'رقم المخالفة: {d["v_no"] or ""}',
-        body_html=body,
-        sig_blocks=sig_blocks,
-        seal_info=seal_info,
-        adaptive_layout=True,
+    return _finalize_sair_a4_html(
+        _build_a4_shell(
+            doc_title="محضر مخالفة مرورية مسجلة بالخطأ",
+            doc_subtitle="طلب معالجة / إلغاء مخالفة ميدانية",
+            hijri_date=d["hijri_date"],
+            ref_no=d["ref_no"],
+            unit_name=d["unit_name"],
+            meta_line=f'رقم المخالفة: {d["v_no"] or ""}',
+            body_html=body,
+            sig_blocks=sig_blocks,
+            seal_info=seal_info,
+            adaptive_layout=True,
+        )
     )
 
 
 def build_seizure_a4_html(d: dict, sig_blocks: list | None = None, seal_info: dict | None = None) -> str:
     reasons_txt = format_official_choices(d.get("reasons")) or "مخالفة أنظمة وتعليمات المرور الموجبة للحجز"
+    details_txt = _seizure_details_text(d)
+    legal_txt = build_sair_legal_basis(d.get("reasons"))
+    legal_html = (
+        f'<div class="note-box">{html.escape(legal_txt)}</div>'
+        if legal_txt
+        else ""
+    )
     body = (
         '<div class="sec-title">أولاً: بيانات واقعة القبض والمركبة / الدراجة المضبوطة</div>'
         '<table class="grid-tbl">'
@@ -2542,12 +2628,13 @@ def build_seizure_a4_html(d: dict, sig_blocks: list | None = None, seal_info: di
         f'<td class="lbl-cell">الاسم الرباعي</td><td>{html.escape(d["driver_name"] or "")}</td>'
         "</tr><tr>"
         f'<td class="lbl-cell">رقم الهوية / الإقامة</td><td>{html.escape(d["driver_id"] or "")}</td>'
-        f'<td class="lbl-cell">الجنسية ورقم الجوال</td><td>{html.escape(d["nationality"] or "")} / {html.escape(d["phone"] or "")}</td>'
+        f'<td class="lbl-cell">الجنسية ورقم الجوال</td><td class="kh-nat-phone">{html.escape(_seizure_nat_phone_text(d))}</td>'
         "</tr><tr>"
         f'<td class="lbl-cell">حالة رخصة القيادة</td><td colspan="3"><b>{html.escape(d.get("license_status") or "")}</b></td>'
         "</tr></table>"
         '<div class="sec-title">ثالثاً: أسباب القبض والحجز النظامي</div>'
-        f'<div class="note-box"> المخالفات المرصودة: {html.escape(reasons_txt)}\n تفاصيل المحضر: {html.escape(d["details"])}</div>'
+        f'<div class="note-box">المخالفات المرصودة: {html.escape(reasons_txt)}\nتفاصيل المحضر: {html.escape(details_txt)}</div>'
+        f"{legal_html}"
         '<div class="sec-title">رابعاً: الحالة الظاهرية وإجراءات السحب والإيداع</div>'
         '<table class="grid-tbl">'
         "<tr>"
@@ -2566,17 +2653,20 @@ def build_seizure_a4_html(d: dict, sig_blocks: list | None = None, seal_info: di
         sig_blocks = [officer_fallback]
     sig_blocks = _sair_officer_only_sig_blocks(sig_blocks, officer_fallback)
 
-    return _build_a4_shell(
-        doc_title=f'محضر قبض وحجز ({d["cat"]})',
-        doc_subtitle="ضبط ميداني  وحدة السير",
-        hijri_date=d["hijri_date"],
-        ref_no=d["ref_no"],
-        unit_name=d["unit_name"],
-        meta_line=f'وقت الضبط: {d["time"]}',
-        body_html=body,
-        sig_blocks=sig_blocks,
-        seal_info=seal_info,
-        adaptive_layout=True,
+    return _finalize_sair_a4_html(
+        _build_a4_shell(
+            doc_title=f'محضر قبض وحجز ({d["cat"]})',
+            doc_subtitle="ضبط ميداني  وحدة السير",
+            hijri_date=d["hijri_date"],
+            ref_no=d["ref_no"],
+            unit_name=d["unit_name"],
+            meta_line=f'وقت الضبط: {d["time"]}',
+            body_html=body,
+            sig_blocks=sig_blocks,
+            seal_info=seal_info,
+            adaptive_layout=True,
+        ),
+        fit_one_page=True,
     )
 
 
@@ -2613,17 +2703,19 @@ def build_generic_sair_report_a4_html(
         f'<div class="sec-title">ثالثاً: {html.escape(action_title)}</div>'
         f'<div class="note-box">{html.escape(action_body)}</div>'
     )
-    return _build_a4_shell(
-        doc_title=doc_title,
-        doc_subtitle=doc_subtitle,
-        hijri_date=hijri_date,
-        ref_no=ref_no,
-        unit_name=unit_name,
-        meta_line=meta_line,
-        body_html=body,
-        sig_blocks=sigs,
-        seal_info=seal_info,
-        adaptive_layout=True,
+    return _finalize_sair_a4_html(
+        _build_a4_shell(
+            doc_title=doc_title,
+            doc_subtitle=doc_subtitle,
+            hijri_date=hijri_date,
+            ref_no=ref_no,
+            unit_name=unit_name,
+            meta_line=meta_line,
+            body_html=body,
+            sig_blocks=sigs,
+            seal_info=seal_info,
+            adaptive_layout=True,
+        )
     )
 
 
