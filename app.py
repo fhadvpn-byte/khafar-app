@@ -66,12 +66,46 @@ from khafar_choice_rules import (
     with_placeholder,
 )
 from takmeel import TAKMEEL_FORMS, init_takmeel_db, register_archive_saver, render_takmeel_form
+def _khafar_ensure_fresh_module(mod_name: str) -> None:
+    """يعيد تحميل وحدة بايثون إذا تغيّر ملفها على القرص بعد سحب GitHub."""
+    try:
+        import importlib as _il, os as _os, sys as _sys
+        _mod = _sys.modules.get(mod_name)
+        _mfile = getattr(_mod, "__file__", None) if _mod is not None else None
+        if _mod is None or not _mfile or not _os.path.isfile(_mfile):
+            return
+        _cur_mt = _os.path.getmtime(_mfile)
+        if getattr(_mod, "_KHAFAR_HOT_MTIME", None) == _cur_mt:
+            return
+        setattr(_mod, "_KHAFAR_HOT_MTIME", _cur_mt)
+        _mod = _il.reload(_mod)
+        setattr(_mod, "_KHAFAR_HOT_MTIME", _cur_mt)
+    except Exception:
+        pass
+
+
+def _khafar_stamp_module_mtime(mod_name: str) -> None:
+    try:
+        import os as _os, sys as _sys
+        _mod = _sys.modules.get(mod_name)
+        _mfile = getattr(_mod, "__file__", None) if _mod is not None else None
+        if _mod is not None and _mfile and _os.path.isfile(_mfile):
+            setattr(_mod, "_KHAFAR_HOT_MTIME", _os.path.getmtime(_mfile))
+    except Exception:
+        pass
+
+
+# قبل الاستيراد: إن بقيت النسخة القديمة في sys.modules بعد تحديث GitHub فأعد تحميلها.
+_khafar_ensure_fresh_module("sair")
+_khafar_ensure_fresh_module("sair_field_forms")
 from sair import (
     SAIR_FORM_ID,
     apply_sair_archive_recall,
     register_archive_saver as register_sair_archive_saver,
     render_sair_section,
 )
+_khafar_stamp_module_mtime("sair")
+_khafar_stamp_module_mtime("sair_field_forms")
 from khafar_print_portal import (
     KHAFAR_PRINT_PORTAL_CSS,
     inject_print_portal,
