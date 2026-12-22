@@ -292,10 +292,13 @@ _THEME_CSS = r'''
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [role="option"] {
         white-space: normal !important;
         overflow: visible !important;
-        text-overflow: clip !important;
-        line-height: 1.45 !important;
-        padding: 8px 12px !important;
+        text-overflow: unset !important;
+        line-height: 1.75 !important;
+        padding: 10px 14px !important;
         font-size: 0.95rem !important;
+        height: auto !important;
+        min-height: 46px !important;
+        max-height: none !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMultiSelect"] [aria-label="Selected values"] {
@@ -366,14 +369,16 @@ _THEME_CSS = r'''
         border: 1.5px solid #166534 !important;
         box-shadow: 0 8px 18px rgba(15, 23, 42, 0.12) !important;
         color-scheme: light !important;
-        overflow: visible !important;
+        overflow-x: hidden !important;
         direction: rtl !important;
         text-align: right !important;
         min-width: min(92vw, 28rem) !important;
         max-width: min(96vw, 36rem) !important;
         width: max-content !important;
-        max-height: min(60vh, 22rem) !important;
+        max-height: 320px !important;
         overflow-y: auto !important;
+        box-shadow: 0 10px 25px rgba(0,0,0,0.14) !important;
+        z-index: 99999 !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is(
@@ -415,7 +420,10 @@ _THEME_CSS = r'''
         text-overflow: clip !important;
         height: auto !important;
         max-width: 100% !important;
-        line-height: 1.45 !important;
+        line-height: 1.65 !important;
+        min-height: 46px !important;
+        padding-top: 6px !important;
+        padding-bottom: 6px !important;
     }
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) .react-aria-ComboBox,
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) .react-aria-ComboBox > div {
@@ -424,8 +432,13 @@ _THEME_CSS = r'''
         color: #111827 !important;
         direction: rtl !important;
         text-align: right !important;
-        min-height: 42px !important;
+        min-height: 46px !important;
         height: auto !important;
+        padding-top: 6px !important;
+        padding-bottom: 6px !important;
+        white-space: normal !important;
+        line-height: 1.65 !important;
+        overflow: visible !important;
     }
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) input {
         color: #111827 !important;
@@ -728,6 +741,117 @@ _THEME_CSS = r'''
     ) {
         color: #0A211A !important;
         -webkit-text-fill-color: #0A211A !important;
+    }
+
+    /* فك الارتفاع الثابت والتموضع المطلق لخيارات القوائم المنسدلة */
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is(
+        div[data-baseweb="popover"],
+        div[data-baseweb="menu"],
+        ul[role="listbox"],
+        [role="listbox"],
+        div:has(> [role="listbox"])
+    ) {
+        max-height: 320px !important;
+        height: auto !important;
+        overflow-y: auto !important;
+        background-color: #FFFFFF !important;
+        box-shadow: 0 10px 25px rgba(0,0,0,0.14) !important;
+        z-index: 99999 !important;
+    }
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) [role="listbox"] > div[role="option"],
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) div[data-baseweb="popover"] [role="listbox"] > div[role="option"],
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) ul[role="listbox"] > li[role="option"] {
+        height: auto !important;
+        max-height: none !important;
+        position: static !important;
+        transform: none !important;
+    }
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) [role="listbox"] > [role="presentation"] {
+        position: relative !important;
+        transform: none !important;
+        max-height: none !important;
+    }
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is(li[role="option"], div[role="option"]),
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is(li[role="option"], div[role="option"]) :is(div, span) {
+        position: static !important;
+        top: auto !important;
+        left: auto !important;
+        transform: none !important;
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        white-space: normal !important;
+        word-wrap: break-word !important;
+        overflow: visible !important;
+        text-overflow: unset !important;
+        line-height: 1.75 !important;
+        direction: rtl !important;
+        text-align: right !important;
+        color: #111827 !important;
+        -webkit-text-fill-color: #111827 !important;
+        background-color: #FFFFFF !important;
+    }
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is(li[role="option"], div[role="option"]) {
+        min-height: 46px !important;
+        padding: 10px 14px !important;
+        border-bottom: 1px solid #EEF2F6 !important;
+        box-sizing: border-box !important;
+    }
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) [role="listbox"] [role="presentation"] [role="option"],
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) [role="listbox"] [role="presentation"] [role="option"] :is(div, span) {
+        min-height: 0 !important;
+        height: auto !important;
+        max-height: none !important;
+        line-height: 1.65 !important;
+        overflow: visible !important;
+    }
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) [role="listbox"] [role="presentation"] [role="option"] {
+        min-height: 40px !important;
+        height: 40px !important;
+        max-height: 40px !important;
+        padding: 4px 12px !important;
+        box-sizing: border-box !important;
+    }
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is(li[role="option"], div[role="option"]):hover,
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is(li[role="option"], div[role="option"])[aria-selected="true"],
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is(li[role="option"], div[role="option"])[data-focused="true"],
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is(li[role="option"], div[role="option"]):hover :is(div, span),
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is(li[role="option"], div[role="option"])[aria-selected="true"] :is(div, span),
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is(li[role="option"], div[role="option"])[data-focused="true"] :is(div, span) {
+        background-color: #ECFDF5 !important;
+        color: #064E3B !important;
+        -webkit-text-fill-color: #064E3B !important;
+    }
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) div[data-baseweb="select"] > div,
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) div[data-baseweb="select"] > div :is(div, span),
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) [role="group"],
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) [role="group"] :is(div, span),
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) .react-aria-ComboBox,
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) .react-aria-ComboBox > div {
+        height: auto !important;
+        min-height: 46px !important;
+        padding-top: 6px !important;
+        padding-bottom: 6px !important;
+        white-space: normal !important;
+        line-height: 1.65 !important;
+        overflow: visible !important;
+    }
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) [role="listbox"] {
+        max-height: 320px !important;
+        height: auto !important;
+        overflow-x: hidden !important;
+        overflow-y: auto !important;
+    }
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) div:has(> [role="listbox"]) {
+        max-height: 320px !important;
+        height: auto !important;
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+    }
+    html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) [role="listbox"] [role="presentation"] {
+        max-height: none !important;
+        contain: none !important;
+        overflow: visible !important;
     }
 }
 </style>

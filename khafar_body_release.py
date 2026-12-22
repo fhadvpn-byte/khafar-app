@@ -187,7 +187,7 @@ def _relation_text(d: dict[str, str]) -> str:
 def build_body_release_text(d: dict[str, str]) -> str:
     notice = ""
     if str(d.get("death_notice") or "").strip():
-        notice = f" ورقم وتاريخ إشعار أو تقرير الوفاة الطبي ({d['death_notice']})."
+        notice = f" ورقم وتاريخ إشعار الوفاة الطبي ({d['death_notice']})."
     return (
         "السلام عليكم ورحمة الله وبركاته، وبعد:\n"
         "إشارةً إلى الحادث المروري المباشر من قِبل قسم مرور محافظة العارضة (وحدة الحوادث) "
@@ -659,7 +659,7 @@ def render_body_release_ui(def_off_name: str = "", def_off_rank: str = "", def_h
     deceased_id_type = sff._exclusive_select(n3, "نوع إثبات هوية المتوفى", BODY_DECEASED_ID_TYPES, f"{PFX}deceased_id_type", disabled=is_locked)
     deceased_id = n4.text_input("رقم هوية / وثيقة المتوفى", key=f"{PFX}deceased_id", disabled=is_locked)
     deceased_role = sff._exclusive_select(n5, "صفة المتوفى في الحادث", BODY_DECEASED_ROLES, f"{PFX}deceased_role", disabled=is_locked)
-    death_notice = st.text_input("رقم وتاريخ إشعار أو تقرير الوفاة الطبي (اختياري)", key=f"{PFX}death_notice", disabled=is_locked)
+    death_notice = st.text_input("رقم وتاريخ إشعار الوفاة الطبي (اختياري)", key=f"{PFX}death_notice", disabled=is_locked)
 
     st.markdown("#### ثالثاً: المسوغ النظامي والغرض من التسليم")
     release_basis = sff._exclusive_select(st, "مسوغ التسليم النظامي", BODY_RELEASE_BASIS, f"{PFX}release_basis", disabled=is_locked)
