@@ -18,6 +18,8 @@ from khafar_choice_rules import (
     REVIEW_ATTENDANCE_TIMES,
     REVIEW_ID_TYPES,
     REVIEW_PLATE_STATUS,
+    REVIEW_REPRESENTED_KINDS,
+    REVIEW_REPRESENTATIVE_ROLES,
     REVIEW_SAIR_REASONS,
     REVIEW_SAIR_ROLES,
     REVIEW_WEEKDAYS,
@@ -28,6 +30,7 @@ from khafar_choice_rules import (
     migrate_select_value,
     plate_text_when_absent,
     plates_are_absent,
+    review_case_mode,
 )
 
 DOC_TITLE = "إقرار وتعهد مراجعة قسم مرور محافظة العارضة"
@@ -39,11 +42,15 @@ _FIELD_KEYS = (
     "id_no",
     "phone",
     "role",
+    "represented_nature",
     "veh_type",
     "veh_model",
     "veh_color",
     "plate_status",
     "plate_no",
+    "asset_desc",
+    "incident_no",
+    "incident_date",
     "location",
     "review_day",
     "review_date",
@@ -85,6 +92,33 @@ def _cfg(unit_kind: str) -> dict[str, Any]:
     }
 
 
+def _section_two_title(mode: str) -> str:
+    if mode == "property":
+        return "ثانياً: بيانات العين المتضررة والواقعة المرتبطة"
+    if mode == "pedestrian":
+        return "ثانياً: بيانات واقعة الحادث المرتبطة"
+    if mode == "representative_unset":
+        return "ثانياً: بيانات الطرف الممثَّل والواقعة المرتبطة"
+    return "ثانياً: بيانات المركبة والواقعة المرتبطة"
+
+
+def _location_label(cfg: dict[str, Any], mode: str) -> str:
+    if cfg.get("unit_kind") == "accidents" and mode == "property":
+        return "موقع العين والحادث"
+    return str(cfg.get("location_label") or "موقع الحادث")
+
+
+def _optional_row(label: str, value: str) -> str:
+    if not str(value or "").strip():
+        return ""
+    return (
+        "<tr>"
+        f'<td class="lbl-cell">{html.escape(label)}</td>'
+        f'<td colspan="3">{html.escape(str(value).strip())}</td>'
+        "</tr>"
+    )
+
+
 def apply_recall_fields(unit_kind: str, fields: dict | None) -> None:
     if not isinstance(fields, dict):
         return
@@ -97,11 +131,15 @@ def apply_recall_fields(unit_kind: str, fields: dict | None) -> None:
         "id_no": "رقم الهوية / الإقامة",
         "phone": "رقم الجوال",
         "role": "صفة المُقِر",
+        "represented_nature": "طبيعة الطرف الممثَّل",
         "veh_type": "نوع المركبة",
         "veh_model": "طراز المركبة",
         "veh_color": "لون المركبة",
         "plate_status": "حالة اللوحة",
         "plate_no": "رقم اللوحة",
+        "asset_desc": "وصف العين المتضررة",
+        "incident_no": "رقم البلاغ",
+        "incident_date": "تاريخ البلاغ",
         "location": cfg["location_label"],
         "review_day": "يوم المراجعة",
         "review_date": "تاريخ المراجعة",
@@ -119,10 +157,11 @@ def apply_recall_fields(unit_kind: str, fields: dict | None) -> None:
             continue
         if key == "review_reasons":
             st.session_state[f"{pfx}{key}"] = migrate_multiselect_value(val, cfg["reasons"])
-        elif key in {"id_type", "role", "plate_status", "review_day", "attend_time"}:
+        elif key in {"id_type", "role", "represented_nature", "plate_status", "review_day", "attend_time"}:
             opts = {
                 "id_type": REVIEW_ID_TYPES,
                 "role": cfg["roles"],
+                "represented_nature": REVIEW_REPRESENTED_KINDS,
                 "plate_status": REVIEW_PLATE_STATUS,
                 "review_day": REVIEW_WEEKDAYS,
                 "attend_time": REVIEW_ATTENDANCE_TIMES,
@@ -208,6 +247,58 @@ def build_review_decl_a4(
     import sair_field_forms as sff
 
     notes = d.get("notes") or "لا توجد ملاحظات إضافية"
+    mode = str(d.get("case_mode") or "vehicle")
+    section_title = str(d.get("section_two_title") or _section_two_title(mode))
+    location_label = str(d.get("location_label") or _location_label(cfg, mode))
+    role_cell = d["role"]
+    if d.get("represented_nature") and not choice_is_unset(d.get("represented_nature")):
+        role_cell = f"{d['role']} — {d['represented_nature']}"
+    if mode == "property":
+        section_two = (
+            f'<div class="sec-title">{html.escape(section_title)}</div>'
+            '<table class="grid-tbl rd-info-tbl">'
+            "<tr>"
+            + _cell("وصف العين المتضررة", d.get("asset_desc") or "")
+            + _cell(location_label, d["location"])
+            + "</tr>"
+            + _optional_row("رقم البلاغ", d.get("incident_no") or "")
+            + "</table>"
+        )
+    elif mode == "pedestrian":
+        extra = ""
+        incident_no = str(d.get("incident_no") or "").strip()
+        incident_date = str(d.get("incident_date") or "").strip()
+        if incident_no and incident_date:
+            extra += "<tr>" + _cell("رقم البلاغ", incident_no) + _cell("تاريخ البلاغ", incident_date) + "</tr>"
+        elif incident_no:
+            extra += _optional_row("رقم البلاغ", incident_no)
+        elif incident_date:
+            extra += _optional_row("تاريخ البلاغ", incident_date)
+        section_two = (
+            f'<div class="sec-title">{html.escape(section_title)}</div>'
+            '<table class="grid-tbl rd-info-tbl">'
+            "<tr>"
+            + _cell(location_label, d["location"])
+            + _cell("صفة الطرف", "مشاة")
+            + "</tr>"
+            + extra
+            + "</table>"
+        )
+    else:
+        section_two = (
+            f'<div class="sec-title">{html.escape(section_title)}</div>'
+            '<table class="grid-tbl rd-info-tbl">'
+            "<tr>"
+            + _cell("نوع المركبة", d["veh_type"])
+            + _cell("طراز المركبة", d["veh_model"])
+            + "</tr><tr>"
+            + _cell("لون المركبة", d["veh_color"])
+            + _cell("حالة اللوحة", d["plate_status"])
+            + "</tr><tr>"
+            + _cell("رقم اللوحة", d["plate_no"])
+            + _cell(location_label, d["location"])
+            + "</tr></table>"
+        )
     body = (
         '<div class="sec-title">أولاً: بيانات الشخص المُقِر بالمراجعة</div>'
         '<table class="grid-tbl rd-info-tbl">'
@@ -219,21 +310,10 @@ def build_review_decl_a4(
         + _cell("رقم الهوية / الإقامة", d["id_no"])
         + "</tr><tr>"
         + _cell("رقم الجوال", d["phone"])
-        + _cell("صفة المُقِر", d["role"])
+        + _cell("صفة المُقِر", role_cell)
         + "</tr></table>"
-        '<div class="sec-title">ثانياً: بيانات المركبة والواقعة المرتبطة</div>'
-        '<table class="grid-tbl rd-info-tbl">'
-        "<tr>"
-        + _cell("نوع المركبة", d["veh_type"])
-        + _cell("طراز المركبة", d["veh_model"])
-        + "</tr><tr>"
-        + _cell("لون المركبة", d["veh_color"])
-        + _cell("حالة اللوحة", d["plate_status"])
-        + "</tr><tr>"
-        + _cell("رقم اللوحة", d["plate_no"])
-        + _cell(cfg["location_label"], d["location"])
-        + "</tr></table>"
-        '<div class="sec-title">ثالثاً: موعد المراجعة وسببها</div>'
+        + section_two
+        + '<div class="sec-title">ثالثاً: موعد المراجعة وسببها</div>'
         '<table class="grid-tbl rd-info-tbl">'
         "<tr>"
         + _cell("يوم المراجعة", d["review_day"])
@@ -246,7 +326,7 @@ def build_review_decl_a4(
         + "</tr><tr>"
         + f'<td class="lbl-cell">ملاحظات / مستندات مطلوبة</td><td colspan="3">{html.escape(notes)}</td>'
         + "</tr></table>"
-        '<div class="sec-title">رابعاً: نص الإقرار والتعهد</div>'
+        + '<div class="sec-title">رابعاً: نص الإقرار والتعهد</div>'
         f'<div class="note-box rd-legal">{html.escape(legal_text)}</div>'
     )
 
@@ -256,7 +336,7 @@ def build_review_decl_a4(
         hijri_date=hijri_dt,
         ref_no=ref_no,
         unit_name="قسم مرور محافظة العارضة",
-        meta_line=f"{cfg['location_label']}: {d['location']}",
+        meta_line=f"{location_label}: {d['location']}",
         body_html=body,
         sig_blocks=sig_blocks or [],
         seal_info=seal_info,
@@ -466,14 +546,22 @@ def _collect_gaps(cfg: dict[str, Any], d: dict[str, str], reasons: list[str]) ->
         gaps.append("رقم الجوال")
     if choice_is_unset(d["role"]):
         gaps.append("صفة المُقِر")
-    if not d["veh_type"]:
-        gaps.append("نوع المركبة")
-    if choice_is_unset(d["plate_status"]):
-        gaps.append("حالة اللوحة")
-    if not plates_are_absent(d["plate_status"]) and not d["plate_no"]:
-        gaps.append("رقم اللوحة")
+    mode = str(d.get("case_mode") or "vehicle")
+    if cfg.get("unit_kind") == "accidents" and d.get("role") in REVIEW_REPRESENTATIVE_ROLES:
+        if choice_is_unset(d.get("represented_nature")):
+            gaps.append("طبيعة الطرف الممثَّل")
+    if mode == "vehicle":
+        if not d["veh_type"]:
+            gaps.append("نوع المركبة")
+        if choice_is_unset(d["plate_status"]):
+            gaps.append("حالة اللوحة")
+        if not plates_are_absent(d["plate_status"]) and not d["plate_no"]:
+            gaps.append("رقم اللوحة")
+    elif mode == "property":
+        if not d.get("asset_desc"):
+            gaps.append("وصف العين المتضررة")
     if not d["location"]:
-        gaps.append(cfg["location_label"])
+        gaps.append(str(d.get("location_label") or cfg["location_label"]))
     if choice_is_unset(d["review_day"]):
         gaps.append("يوم المراجعة")
     if not d["review_date"]:
@@ -544,30 +632,60 @@ def render_review_decl_ui(
     id_no = c4.text_input("رقم الهوية / الإقامة", key=f"{pfx}id_no", disabled=is_locked)
     phone = c5.text_input("رقم الجوال للتبليغ والتواصل", key=f"{pfx}phone", disabled=is_locked)
     role = sff._exclusive_select(st, "صفة المُقِر", cfg["roles"], f"{pfx}role", disabled=is_locked)
-
-    st.markdown("#### ثانياً: بيانات المركبة والواقعة المرتبطة")
-    v1, v2, v3 = st.columns(3)
-    veh_type = v1.text_input("نوع المركبة", key=f"{pfx}veh_type", disabled=is_locked)
-    veh_model = v2.text_input("طراز المركبة", key=f"{pfx}veh_model", disabled=is_locked)
-    veh_color = v3.text_input("لون المركبة", key=f"{pfx}veh_color", disabled=is_locked)
-    p1, p2 = st.columns(2)
-    plate_status = sff._exclusive_select(
-        p1, "حالة اللوحة", REVIEW_PLATE_STATUS, f"{pfx}plate_status", disabled=is_locked
-    )
-    plate_absent = plates_are_absent(plate_status)
-    if plate_absent:
-        st.session_state[f"{pfx}plate_no"] = plate_text_when_absent(st.session_state.get(f"{pfx}plate_no"))
-    elif str(st.session_state.get(f"{pfx}plate_no") or "").strip() == NO_PLATE_VALUE:
-        st.session_state[f"{pfx}plate_no"] = ""
-    plate_no = p2.text_input(
-        "رقم اللوحة",
-        key=f"{pfx}plate_no",
-        disabled=is_locked or plate_absent,
-    )
-    if plate_absent:
-        plate_no = NO_PLATE_VALUE
-        st.caption("المركبة بدون لوحات، ويُعتمد رقم الهيكل أو أوصاف المركبة عند الحاجة.")
-    location = st.text_input(cfg["location_label"], key=f"{pfx}location", disabled=is_locked)
+    represented_nature = ""
+    if cfg["unit_kind"] == "accidents" and str(role or "") in REVIEW_REPRESENTATIVE_ROLES:
+        represented_nature = sff._exclusive_select(
+            st,
+            "طبيعة الطرف الممثَّل",
+            REVIEW_REPRESENTED_KINDS,
+            f"{pfx}represented_nature",
+            disabled=is_locked,
+        )
+    case_mode = review_case_mode(role, represented_nature) if cfg["unit_kind"] == "accidents" else "vehicle"
+    location_label = _location_label(cfg, case_mode)
+    st.markdown(f"#### {_section_two_title(case_mode)}")
+    veh_type = veh_model = veh_color = plate_status = plate_no = ""
+    asset_desc = incident_no = incident_date = ""
+    if case_mode == "vehicle":
+        v1, v2, v3 = st.columns(3)
+        veh_type = v1.text_input("نوع المركبة", key=f"{pfx}veh_type", disabled=is_locked)
+        veh_model = v2.text_input("طراز المركبة", key=f"{pfx}veh_model", disabled=is_locked)
+        veh_color = v3.text_input("لون المركبة", key=f"{pfx}veh_color", disabled=is_locked)
+        p1, p2 = st.columns(2)
+        plate_status = sff._exclusive_select(
+            p1, "حالة اللوحة", REVIEW_PLATE_STATUS, f"{pfx}plate_status", disabled=is_locked
+        )
+        plate_absent = plates_are_absent(plate_status)
+        if plate_absent:
+            st.session_state[f"{pfx}plate_no"] = plate_text_when_absent(st.session_state.get(f"{pfx}plate_no"))
+        elif str(st.session_state.get(f"{pfx}plate_no") or "").strip() == NO_PLATE_VALUE:
+            st.session_state[f"{pfx}plate_no"] = ""
+        plate_no = p2.text_input(
+            "رقم اللوحة",
+            key=f"{pfx}plate_no",
+            disabled=is_locked or plate_absent,
+        )
+        if plate_absent:
+            plate_no = NO_PLATE_VALUE
+            st.caption("المركبة بدون لوحات، ويُعتمد رقم الهيكل أو أوصاف المركبة عند الحاجة.")
+        location = st.text_input(location_label, key=f"{pfx}location", disabled=is_locked)
+    elif case_mode == "property":
+        asset_desc = st.text_input(
+            "وصف العين المتضررة",
+            key=f"{pfx}asset_desc",
+            placeholder="سور منزل سكني، واجهة محل، عمود إنارة",
+            disabled=is_locked,
+        )
+        location = st.text_input(location_label, key=f"{pfx}location", disabled=is_locked)
+        incident_no = st.text_input("رقم البلاغ إن وجد", key=f"{pfx}incident_no", disabled=is_locked)
+    elif case_mode == "pedestrian":
+        location = st.text_input(location_label, key=f"{pfx}location", disabled=is_locked)
+        i1, i2 = st.columns(2)
+        incident_no = i1.text_input("رقم البلاغ", key=f"{pfx}incident_no", disabled=is_locked)
+        incident_date = i2.text_input("تاريخ البلاغ", key=f"{pfx}incident_date", disabled=is_locked)
+    else:
+        st.caption("حدد طبيعة الطرف الممثَّل لإظهار البيانات المناسبة للواقعة.")
+        location = st.text_input(location_label, key=f"{pfx}location", disabled=is_locked)
 
     st.markdown("#### ثالثاً: موعد المراجعة وسببها")
     t1, t2, t3 = st.columns(3)
@@ -607,11 +725,18 @@ def render_review_decl_ui(
         "id_no": str(id_no or "").strip(),
         "phone": str(phone or "").strip(),
         "role": str(role or "").strip(),
+        "represented_nature": str(represented_nature or "").strip(),
+        "case_mode": case_mode,
+        "section_two_title": _section_two_title(case_mode),
+        "location_label": location_label,
         "veh_type": str(veh_type or "").strip(),
         "veh_model": str(veh_model or "").strip(),
         "veh_color": str(veh_color or "").strip(),
         "plate_status": str(plate_status or "").strip(),
         "plate_no": str(plate_no or "").strip(),
+        "asset_desc": str(asset_desc or "").strip(),
+        "incident_no": str(incident_no or "").strip(),
+        "incident_date": str(incident_date or "").strip(),
         "location": str(location or "").strip(),
         "review_day": str(review_day or "").strip(),
         "review_date": str(review_date or "").strip() or def_hijri,
@@ -669,12 +794,16 @@ def render_review_decl_ui(
         "رقم الهوية / الإقامة": data["id_no"],
         "رقم الجوال": data["phone"],
         "صفة المُقِر": data["role"],
+        "طبيعة الطرف الممثَّل": data["represented_nature"],
         "نوع المركبة": data["veh_type"],
         "طراز المركبة": data["veh_model"],
         "لون المركبة": data["veh_color"],
         "حالة اللوحة": data["plate_status"],
         "رقم اللوحة": data["plate_no"],
-        cfg["location_label"]: data["location"],
+        "وصف العين المتضررة": data["asset_desc"],
+        "رقم البلاغ": data["incident_no"],
+        "تاريخ البلاغ": data["incident_date"],
+        data["location_label"]: data["location"],
         "يوم المراجعة": data["review_day"],
         "تاريخ المراجعة": data["review_date"],
         "وقت الحضور": data["attend_time"],
@@ -694,9 +823,17 @@ def render_review_decl_ui(
         f"• المُقِر: {data['full_name']} — هوية {data['id_no']}\n"
         f"• الجوال: {data['phone']}\n"
         f"• الصفة: {data['role']}\n"
-        f"• المركبة: {data['veh_type']} {data['veh_model']} — {data['plate_status']} {data['plate_no']}\n"
-        f"• الموعد: يوم {data['review_day']} الموافق {data['review_date']} — {data['attend_time']}\n"
-        f"• السبب: {reasons_text}"
+        + (
+            f"• العين المتضررة: {data['asset_desc']} — {data['location']}\n"
+            if data["case_mode"] == "property"
+            else (
+                f"• الواقعة: مشاة — {data['location']}\n"
+                if data["case_mode"] == "pedestrian"
+                else f"• المركبة: {data['veh_type']} {data['veh_model']} — {data['plate_status']} {data['plate_no']}\n"
+            )
+        )
+        + f"• الموعد: يوم {data['review_day']} الموافق {data['review_date']} — {data['attend_time']}\n"
+        + f"• السبب: {reasons_text}"
     )
     try:
         sff._render_whatsapp_bar(wa, f"rd_{cfg['unit_kind']}")
@@ -712,7 +849,7 @@ def render_review_decl_ui(
         "officer_name": data["off_name"],
         "officer_rank": data["off_rank"],
         "wa_text": wa,
-        "plate_no": data["plate_no"],
+        "plate_no": data["plate_no"] if data["case_mode"] == "vehicle" else "",
         "party_name": data["full_name"],
         "party_id": data["id_no"],
         "values": fields_payload,

@@ -45,6 +45,7 @@ from khafar_choice_rules import (
     ACCIDENT_SEIZE_REASONS,
     MULTISELECT_PLACEHOLDER,
     NO_PLATE_VALUE,
+    NO_VEHICLE_ROLE_TOKENS,
     SELECT_PLACEHOLDER,
     absent_driver_fill,
     annotate_conditional_fields,
@@ -52,7 +53,10 @@ from khafar_choice_rules import (
     choice_is_unset,
     display_choice,
     driver_is_absent,
+    no_vehicle_fill,
+    party_has_no_vehicle,
     party_is_pedestrian,
+    speaker_is_non_driver,
     sanitize_generated_text,
     migrate_multiselect_value,
     migrate_select_value,
@@ -3495,8 +3499,8 @@ def _settlement_legal(values: dict) -> str:
         else:
             role_text = f"صفته ({_val(values, f'p{index}_role')})"
         vehicle_text = (
-            "لا ينطبق (طرف من المشاة)"
-            if "مشاة" in role
+            no_vehicle_fill(role)
+            if party_has_no_vehicle(role)
             else _val(values, f"p{index}_vehicle")
         )
         clause = (
@@ -3598,6 +3602,7 @@ def _animal_hit_legal(values: dict) -> str:
 
 
 def _flee_waiver_legal(values: dict) -> str:
+    values = apply_conditional_form_values("decl_flee_waiver", values)
     capacity = str(values.get("signer_capacity") or "")
     if "وكيل" in capacity:
         capacity_text = (
@@ -3616,7 +3621,13 @@ def _flee_waiver_legal(values: dict) -> str:
         branch = f"وأطلب حفظ وإقفال البلاغ بسبب ({_val(values, 'close_reason')}). "
     return (
         f"أقر أنا المُبلّغ المتضرر ({_val(values, 'party_name')})، هوية رقم ({_val(values, 'party_id')})، "
-        f"جوال ({_val(values, 'party_phone')})، والمركبة المتضررة ({_val(values, 'plate_no')})، {capacity_text} "
+        f"جوال ({_val(values, 'party_phone')})، "
+        + (
+            f"بصفتي ({_sel(values, 'reporter_role')})، "
+            if party_has_no_vehicle(values.get("reporter_role"))
+            else f"والمركبة المتضررة ({_val(values, 'plate_no')})، "
+        )
+        + f"{capacity_text} "
         f"بشأن بلاغ الصدم والهروب الواقع في ({_val(values, 'incident_loc')})، "
         f"وحالة التنازل: ({_val(values, 'waiver_status')}). {branch}"
         "وبموجب هذا الإقرار أتنازل تنازلاً نهائياً لا رجعة فيه عن حقي الخاص في واقعة الصدم والهروب المشار إليها، "
@@ -3741,7 +3752,7 @@ def _party_block(index: int, sample: dict) -> list[dict]:
         {"key": f"{prefix}phone", "label": f"رقم جوال الطرف {ordinal}", "type": "text", "sample": sample["phone"],
          "visible_if": count_rule, "a4_label": f"جوال الطرف {ordinal}", "a4_keep_pair": True},
         {"key": f"{prefix}role", "label": f"صفته في الإقرار — الطرف {ordinal}", "type": "select",
-         "options": ["متنازل ومبرئ للذمة", "متنازل له", "صلح وتنازل متبادل", "صلح وتنازل عن مبلغ مالي", "مشاة"],
+         "options": ["متنازل ومبرئ للذمة", "متنازل له", "صلح وتنازل متبادل", "صلح وتنازل عن مبلغ مالي", "مشاة", "صاحب منزل متضرر", "صاحب محل تجاري متضرر", "صاحب ممتلكات ثابتة متضررة"],
          "sample": sample["role"],
          "visible_if": count_rule, "a4_label": f"صفة الطرف {ordinal}", "a4_keep_pair": True,
          "a4_compose": {
@@ -3752,7 +3763,7 @@ def _party_block(index: int, sample: dict) -> list[dict]:
          }},
         {"key": f"{prefix}vehicle", "label": f"نوع المركبة ورقم لوحتها — الطرف {ordinal}", "type": "text", "sample": sample["vehicle"],
          "visible_if": count_rule, "a4_label": f"مركبة الطرف {ordinal}", "a4_keep_pair": True,
-         "ui_hide_if": {"key": f"{prefix}role", "contains_any": ["مشاة"]}},
+         "ui_hide_if": {"key": f"{prefix}role", "contains_any": ["مشاة", "صاحب منزل متضرر", "صاحب محل تجاري متضرر", "صاحب ممتلكات ثابتة متضررة"]}},
         {"key": f"{prefix}amount", "label": f"💰 مقدار المبلغ المالي — الطرف {ordinal}", "type": "text",
          "placeholder": "اكتب المبلغ رقماً أو كتابة (مثال: 5000 ريال سعودي)",
          "sample": "5000 ريال سعودي", "visible_if": money_rule, "stack_under": True, "a4_hidden": True},
@@ -3835,13 +3846,15 @@ def _toxicology_legal(values: dict) -> str:
 def _decl_fault_legal(values: dict) -> str:
     values = apply_conditional_form_values("decl_fault", values)
     kind = display_choice(values.get("accident_kind"))
-    pedestrian = "مشاة" in kind
+    party_role = str(values.get("party_role") or "")
+    pedestrian = "مشاة" in kind or party_has_no_vehicle(party_role)
     single = accident_is_single_party_safe(values)
-    party_bit = (
-        f"بصفتي طرفاً من المشاة"
-        if pedestrian
-        else f"قائد المركبة ({_val(values, 'plate_no')})"
-    )
+    if "مشاة" in kind or party_is_pedestrian(party_role):
+        party_bit = "بصفتي طرفاً من المشاة"
+    elif party_has_no_vehicle(party_role):
+        party_bit = f"بصفتي ({_sel(values, 'party_role')})"
+    else:
+        party_bit = f"قائد المركبة ({_val(values, 'plate_no')})"
     other_bit = (
         "في الحادث المروري المفرد دون طرف آخر"
         if single
@@ -3929,7 +3942,7 @@ def _min_seizure_legal(values: dict) -> str:
 
 def _hit_run_legal(values: dict) -> str:
     values = apply_conditional_form_values("decl_hit_run", values)
-    pedestrian = party_is_pedestrian(values.get("reporter_role")) or "شاهد" in str(values.get("reporter_role") or "")
+    pedestrian = party_has_no_vehicle(values.get("reporter_role")) or "شاهد" in str(values.get("reporter_role") or "")
     victim_bit = (
         "بصفتي طرفاً لا يقود مركبة وقت البلاغ"
         if pedestrian
@@ -3954,12 +3967,10 @@ def _statement_legal(values: dict) -> str:
     statement = _val(values, "statement_text")
     plate = str((values or {}).get("plate_no") or "").strip()
     lane = str((values or {}).get("lane_speed") or "").strip()
-    non_driver = any(
-        token in role
-        for token in ("شاهد", "مشاة", "عابر", "مالك مركبة متوقفة", "عين متضررة", "راكب", "مرافق")
-    )
+    non_driver = speaker_is_non_driver(role) or party_has_no_vehicle(role)
     if non_driver:
-        plate_clause = f"، وبخصوص المركبة/العين ({_rtl_isolate(plate, as_html=True)})" if plate else ""
+        plate_ok = plate and "لا ينطبق" not in plate
+        plate_clause = f"، وبخصوص المركبة/العين ({_rtl_isolate(plate, as_html=True)})" if plate_ok else ""
         lane_clause = f"، وموضعي/ملاحظتي مرتبطة بـ ({_rtl_isolate(lane, as_html=True)})" if lane else ""
         return (
             f"أقر أنا ({name})، حامل الهوية رقم ({nid})، بصفتي ({_val(values, 'speaker_role')})"
@@ -4097,10 +4108,24 @@ _ABSENT_DRIVER_UI_HIDE = {
         ]},
     ]
 }
+_NO_VEHICLE_PARTY_TOKENS = [
+    "مشاة",
+    "صاحب منزل متضرر",
+    "صاحب محل تجاري متضرر",
+    "صاحب ممتلكات ثابتة متضررة",
+    "ممثل جهة حكومية متضررة",
+]
 _PEDESTRIAN_OR_NON_DRIVER_HIDE = {
     "any": [
-        {"key": "speaker_role", "contains_any": ["مشاة", "عابر", "شاهد", "راكب", "مرافق", "مالك مركبة متوقفة", "عين متضررة"]},
+        {"key": "speaker_role", "contains_any": ["مشاة", "عابر", "شاهد", "راكب", "مرافق", "مالك مركبة متوقفة", "عين متضررة", "صاحب منزل متضرر", "صاحب محل تجاري متضرر", "صاحب ممتلكات ثابتة متضررة", "ممثل جهة حكومية متضررة"]},
         {"key": "accident_kind", "contains_any": ["مشاة"]},
+        {"key": "party_role", "contains_any": _NO_VEHICLE_PARTY_TOKENS},
+    ]
+}
+_FAULT_NO_VEHICLE_HIDE = {
+    "any": [
+        {"key": "accident_kind", "contains_any": ["مشاة"]},
+        {"key": "party_role", "contains_any": _NO_VEHICLE_PARTY_TOKENS},
     ]
 }
 _SINGLE_PARTY_HIDE = {
@@ -4215,30 +4240,40 @@ TRAFFIC_FORMS = {
         "fields": [
             {"key": "accident_kind", "label": "نوع الحادث والأطراف", "type": "select",
              "options": ACCIDENT_KIND_OPTIONS, "sample": "حادث بين طرفين أو أكثر", "require_choice": True},
+            {"key": "party_role", "label": "صفة الطرف المقر", "type": "select",
+             "options": [
+                 SELECT_PLACEHOLDER,
+                 "قائد المركبة المقر",
+                 "طرف من المشاة",
+                 "صاحب منزل متضرر",
+                 "صاحب محل تجاري متضرر",
+                 "صاحب ممتلكات ثابتة متضررة",
+                 "ممثل جهة حكومية متضررة",
+             ], "sample": "قائد المركبة المقر", "require_choice": True},
             {"key": "accident_result", "label": "نتيجة الحادث", "type": "select",
              "options": ACCIDENT_RESULT_OPTIONS, "sample": "تلفيات مادية فقط", "require_choice": True},
             {"key": "party_name", "label": "اسم الطرف المقر الرباعي", "type": "text", "sample": "خالد بن سعيد بن أحمد الزهراني"},
             {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1065432189"},
             {"key": "party_phone", "label": "رقم الجوال", "type": "text", "sample": "0509876543"},
             {"key": "plate_no", "label": "مركبة الطرف المقر ورقم اللوحة", "type": "text", "sample": "هيونداي سوناتا - ب د ع 8821",
-             "ui_hide_if": {"key": "accident_kind", "contains_any": ["مشاة"]}},
+             "ui_hide_if": _FAULT_NO_VEHICLE_HIDE},
             {"key": "driver_license_status", "label": "حالة رخصة قيادة المقر", "type": "select",
              "options": ACCIDENT_LICENSE_STATUS, "sample": "يحمل رخصة قيادة سارية المفعول", "require_choice": True,
-             "ui_hide_if": {"key": "accident_kind", "contains_any": ["مشاة"]}},
+             "ui_hide_if": _FAULT_NO_VEHICLE_HIDE},
             {"key": "vehicle_plate_status", "label": "حالة لوحات المركبة", "type": "select",
              "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True,
-             "ui_hide_if": {"key": "accident_kind", "contains_any": ["مشاة"]}},
+             "ui_hide_if": _FAULT_NO_VEHICLE_HIDE},
             {"key": "insurance_status", "label": "حالة التأمين", "type": "select",
              "options": ACCIDENT_INSURANCE_STATUS, "sample": "يوجد تأمين ساري المفعول", "require_choice": True,
-             "ui_hide_if": {"key": "accident_kind", "contains_any": ["مشاة"]}},
+             "ui_hide_if": _FAULT_NO_VEHICLE_HIDE},
             {"key": "insurance_company", "label": "اسم شركة التأمين", "type": "text", "sample": "",
              "ui_hide_if": {"any": [
-                 {"key": "accident_kind", "contains_any": ["مشاة"]},
+                 _FAULT_NO_VEHICLE_HIDE,
                  {"key": "insurance_status", "contains_any": ["لا يوجد تأمين", "غير مؤمن"]},
              ]}},
             {"key": "insurance_policy", "label": "رقم وثيقة التأمين", "type": "text", "sample": "",
              "ui_hide_if": {"any": [
-                 {"key": "accident_kind", "contains_any": ["مشاة"]},
+                 _FAULT_NO_VEHICLE_HIDE,
                  {"key": "insurance_status", "contains_any": ["لا يوجد تأمين", "غير مؤمن"]},
              ]}},
             {"key": "other_party", "label": "بيانات الطرف الآخر ومركبته", "type": "text", "sample": "ماجد بن حسن العتيبي - نيسان باترول (أ ك س 1190)",
@@ -4285,6 +4320,9 @@ TRAFFIC_FORMS = {
                 "قائد المركبة المتضررة",
                 "مالك المركبة المتضررة",
                 "طرف من المشاة",
+                "صاحب منزل متضرر",
+                "صاحب محل تجاري متضرر",
+                "صاحب ممتلكات ثابتة متضررة",
                 "شاهد عيان",
             ], "sample": "قائد المركبة المتضررة", "require_choice": True},
             {"key": "party_name", "label": "اسم المبلّغ المتضرر الرباعي", "type": "text", "sample": "سلطان بن فهد بن ناصر الحربي"},
@@ -4292,9 +4330,9 @@ TRAFFIC_FORMS = {
             {"key": "party_phone", "label": "رقم الجوال", "type": "text", "sample": "0543322110"},
             {"key": "vehicle_plate_status", "label": "حالة لوحات مركبة المبلّغ", "type": "select",
              "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True,
-             "ui_hide_if": {"key": "reporter_role", "contains_any": ["مشاة", "شاهد"]}},
+             "ui_hide_if": {"key": "reporter_role", "contains_any": ["مشاة", "شاهد", "صاحب منزل متضرر", "صاحب محل تجاري متضرر", "صاحب ممتلكات ثابتة متضررة"]}},
             {"key": "plate_no", "label": "مركبة المبلّغ ولوحتها وموضع الإصابة", "type": "text", "sample": "فورد تورس (د ص ق 7740) - صدم بالرفرف الخلفي الأيسر",
-             "ui_hide_if": {"key": "reporter_role", "contains_any": ["مشاة", "شاهد"]}},
+             "ui_hide_if": {"key": "reporter_role", "contains_any": ["مشاة", "شاهد", "صاحب منزل متضرر", "صاحب محل تجاري متضرر", "صاحب ممتلكات ثابتة متضررة"]}},
             {"key": "flee_plate_status", "label": "حالة لوحة المركبة الهاربة", "type": "select", "options": [
                 SELECT_PLACEHOLDER,
                 "لوحة كاملة مرصودة",
@@ -4334,6 +4372,10 @@ TRAFFIC_FORMS = {
                 "عابر طريق من المشاة",
                 "مالك مركبة متوقفة",
                 "مالك عين متضررة",
+                "صاحب منزل متضرر",
+                "صاحب محل تجاري متضرر",
+                "صاحب ممتلكات ثابتة متضررة",
+                "ممثل جهة حكومية متضررة",
                 "شاهد عيان حاضر بالموقع",
             ], "sample": "طرف أول (قائد مركبة)"},
             {"key": "party_name", "label": "الاسم الرباعي للمدلي بالأقوال", "type": "text", "sample": "ياسر بن إبراهيم بن حمد الشهري"},
@@ -4390,14 +4432,25 @@ TRAFFIC_FORMS = {
                 "تنازل عن الحق الخاص بعد حضور الطرف المتسبب والتصالح معه",
                 "تنازل المُبلّغ وطلب حفظ وإقفال بلاغ الصدم والهروب",
             ], "sample": "تنازل عن الحق الخاص بعد حضور الطرف المتسبب والتصالح معه"},
+            {"key": "reporter_role", "label": "صفة المبلّغ المتضرر", "type": "select", "options": [
+                SELECT_PLACEHOLDER,
+                "مالك المركبة المتضررة",
+                "قائد المركبة المتضررة",
+                "طرف من المشاة",
+                "صاحب منزل متضرر",
+                "صاحب محل تجاري متضرر",
+                "صاحب ممتلكات ثابتة متضررة",
+            ], "sample": "مالك المركبة المتضررة", "require_choice": True, "a4_keep_pair": True},
             {"key": "party_name", "label": "الاسم الرباعي للمُبلّغ المتضرر", "type": "text", "sample": "سلطان بن فهد بن ناصر الحربي", "a4_keep_pair": True,
              "a4_label": "المُبلّغ المتنازل",
              "a4_compose": {"keys": ["party_id"], "fmt": "{value} — هوية: {party_id}"}},
             {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1092233445", "a4_hidden": True},
             {"key": "party_phone", "label": "رقم الجوال", "type": "text", "sample": "0543322110", "a4_keep_pair": True},
             {"key": "vehicle_plate_status", "label": "حالة لوحات المركبة المتضررة", "type": "select",
-             "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True, "a4_keep_pair": True},
-            {"key": "plate_no", "label": "نوع المركبة المتضررة ورقم لوحتها", "type": "text", "sample": "فورد تورس (د ص ق 7740) - صدم بالرفرف الخلفي الأيسر", "a4_keep_pair": True},
+             "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True, "a4_keep_pair": True,
+             "ui_hide_if": {"key": "reporter_role", "contains_any": ["مشاة", "صاحب منزل متضرر", "صاحب محل تجاري متضرر", "صاحب ممتلكات ثابتة متضررة"]}},
+            {"key": "plate_no", "label": "نوع المركبة المتضررة ورقم لوحتها", "type": "text", "sample": "فورد تورس (د ص ق 7740) - صدم بالرفرف الخلفي الأيسر", "a4_keep_pair": True,
+             "ui_hide_if": {"key": "reporter_role", "contains_any": ["مشاة", "صاحب منزل متضرر", "صاحب محل تجاري متضرر", "صاحب ممتلكات ثابتة متضررة"]}},
             {"key": "signer_capacity", "label": "صفة المتنازل", "type": "select", "options": [
                 "أصالة عن نفسه",
                 "وكيل شرعي مخول بالتنازل",
@@ -4852,6 +4905,7 @@ _REQUIRE_CHOICE_KEYS = {
     "accident_kind",
     "accident_result",
     "insurance_status",
+    "party_role",
 }
 for _form_id, _form_def in TRAFFIC_FORMS.items():
     _form_def["fields"] = annotate_conditional_fields(_form_id, _form_def.get("fields") or [])

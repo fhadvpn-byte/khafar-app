@@ -3,7 +3,7 @@ import streamlit as st
 import streamlit.components.v1 as comp
 from streamlit.delta_generator import DeltaGenerator as DG
 
-_KHAFAR_BAIL_VER = "v6"
+_KHAFAR_BAIL_VER = "v8"
 BAIL_ID = "decl_accident_bail"
 BAIL_TITLE = "إقرار كفالة حضورية وغرامية في حادث مروري"
 BAIL_OPT = "🛡️ " + BAIL_TITLE
@@ -30,6 +30,9 @@ BAIL_SPECS = [
         "الطرف الأول بنسبة خطأ مشتركة",
         "طرف في حادث إصابات قيد استكمال التقارير الطبية",
         "طرف من المشاة",
+        "صاحب منزل متضرر",
+        "صاحب محل تجاري متضرر",
+        "صاحب ممتلكات ثابتة متضررة",
         "قائد مركبة لا يحمل رخصة قيادة",
         "قائد مركبة يحمل رخصة قيادة منتهية الصلاحية",
         "قيد استكمال التحقيق وتقدير التلفيات",
@@ -82,7 +85,7 @@ def _cv(d, k, fb="...................."):
     return v if v and v != "None" else fb
 
 def build_bail_legal_body(vals):
-    from khafar_choice_rules import apply_conditional_form_values, party_is_pedestrian, plates_are_absent
+    from khafar_choice_rules import apply_conditional_form_values, party_has_no_vehicle, party_is_pedestrian, party_is_property_owner, plates_are_absent
     d = apply_conditional_form_values("decl_accident_bail", vals or {})
     kind = _cv(d, "bail_kind", "....................")
     gn, gid = _cv(d, "guarantor_name"), _cv(d, "guarantor_id")
@@ -99,16 +102,19 @@ def build_bail_legal_body(vals):
     ins_detail = ""
     if ins and "لا يوجد تأمين" not in ins and (ins_co or ins_po):
         ins_detail = f"، وشركة التأمين ({ins_co or '....................'}) ورقم الوثيقة ({ins_po or '....................'})"
-    vehicle_bit = (
-        "بصفته طرفاً من المشاة"
-        if party_is_pedestrian(bst)
-        else f"قائد المركبة ({bveh})، وحالة اللوحات ({plt})"
-    )
+    no_vehicle = party_has_no_vehicle(bst)
+    if party_is_pedestrian(bst):
+        vehicle_bit = "بصفته طرفاً من المشاة"
+    elif party_is_property_owner(bst):
+        vehicle_bit = "بصفته طرفاً صاحب عين متضررة بدون مركبة"
+    else:
+        vehicle_bit = f"قائد المركبة ({bveh})، وحالة اللوحات ({plt})"
+    license_bit = "" if no_vehicle else f"، وحالة رخصة القيادة ({lic})، وحالة التأمين ({ins}){ins_detail}"
     if "تعهد شخصي" in kind:
         return (
             f"أقر أنا المدعو / ({bn})، حامل الهوية/الإقامة رقم ({bid})، وجوالي ({_cv(d, 'bailed_phone')})، "
-            f"{vehicle_bit}، طرف الحادث المروري رقم ({ano}) وتاريخ وموقع ({aloc}) بصفته ({bst})، "
-            f"وحالة رخصة القيادة ({lic})، وحالة التأمين ({ins}){ins_detail}، "
+            f"{vehicle_bit}، طرف الحادث المروري رقم ({ano}) وتاريخ وموقع ({aloc}) بصفته ({bst})"
+            f"{license_bit}، "
             f"وأنا بكامل أهليتي المعتبرة شرعاً ونظاماً ودون إكراه أو إجبار، بأنني أتعهد تعهداً شخصياً بالحضور متى طُلب "
             f"وبالوفاء بما يثبت شرعاً ونظاماً ({scp})، دون كفيل ضامن. "
             "وأقر بصحة بياناتي، والله خير الشاهدين."
@@ -116,7 +122,9 @@ def build_bail_legal_body(vals):
     intro = (f"أقر أنا الكفيل الضامن المدعو / ({gn})، حامل الهوية الوطنية رقم ({gid})، وجوال وصلة قرابة ({gph})، "
              f"وعنواني ({gwa})، وأنا بكامل أهليتي المعتبرة شرعاً ونظاماً ودون إكراه أو إجبار، بأنني أكفل وأضمن "
              f"المدعو / ({bn})، حامل الهوية/الإقامة رقم ({bid})، {vehicle_bit}، طرف الحادث المروري رقم ({ano}) "
-             f"وتاريخ وموقع ({aloc}) بصفته ({bst})، وحالة رخصة القيادة ({lic})، وحالة اللوحات ({plt})، وحالة التأمين ({ins}){ins_detail}؛ ")
+             f"وتاريخ وموقع ({aloc}) بصفته ({bst})"
+             + ("" if no_vehicle else f"، وحالة رخصة القيادة ({lic})، وحالة اللوحات ({plt})، وحالة التأمين ({ins}){ins_detail}")
+             + "؛ ")
     if "حضورية" in kind and "غرامية" not in kind:
         core = (f"كفالةً حضوريةً نظاميةً، ألتزم بموجبها بإحضار المكفول المذكور وتسليمه لقسم مرور محافظة العارضة "
                 f"أو المحكمة المختصة فور طلبه في أي وقت لاستكمال الإجراءات ({scp})، وأتحمل كافة التبعات النظامية "
@@ -351,10 +359,10 @@ def _annotate_bail_fields(fields):
         if key in {"bail_insurance_company", "bail_insurance_policy"}:
             item["ui_hide_if"] = {"any": [
                 {"key": "bail_insurance_status", "contains_any": ["لا يوجد تأمين", "غير مؤمن"]},
-                {"key": "bail_party_status", "contains_any": ["مشاة"]},
+                {"key": "bail_party_status", "contains_any": ["مشاة", "صاحب منزل متضرر", "صاحب محل تجاري متضرر", "صاحب ممتلكات ثابتة متضررة"]},
             ]}
         if key in {"bailed_vehicle", "bail_license_status", "bail_plate_status", "bail_insurance_status"}:
-            item["ui_hide_if"] = {"key": "bail_party_status", "contains_any": ["مشاة"]}
+            item["ui_hide_if"] = {"key": "bail_party_status", "contains_any": ["مشاة", "صاحب منزل متضرر", "صاحب محل تجاري متضرر", "صاحب ممتلكات ثابتة متضررة"]}
         annotated.append(item)
     return annotated
 

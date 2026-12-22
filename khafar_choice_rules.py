@@ -254,8 +254,46 @@ REVIEW_ACCIDENT_ROLES = [
     "سائق الطرف الثاني",
     "سائق طرف مشارك في الحادث",
     "مالك المركبة",
+    "راكب مرافق",
+    "مشاة",
+    "صاحب منزل متضرر",
+    "صاحب محل تجاري متضرر",
+    "صاحب ممتلكات ثابتة متضررة",
+    "ممثل جهة حكومية متضررة",
     "وكيل شرعي مفوض",
+    "ولي أمر طرف في الحادث",
 ]
+REVIEW_PROPERTY_ROLES = (
+    "صاحب منزل متضرر",
+    "صاحب محل تجاري متضرر",
+    "صاحب ممتلكات ثابتة متضررة",
+    "ممثل جهة حكومية متضررة",
+)
+REVIEW_REPRESENTATIVE_ROLES = (
+    "وكيل شرعي مفوض",
+    "ولي أمر طرف في الحادث",
+)
+REVIEW_REPRESENTED_VEHICLE = "طرف مرتبط بمركبة في الحادث"
+REVIEW_REPRESENTED_PEDESTRIAN = "طرف مشاة بدون مركبة"
+REVIEW_REPRESENTED_PROPERTY = "صاحب منزل وممتلكات متضررة بدون مركبة"
+REVIEW_REPRESENTED_KINDS = [
+    SELECT_PLACEHOLDER,
+    REVIEW_REPRESENTED_VEHICLE,
+    REVIEW_REPRESENTED_PEDESTRIAN,
+    REVIEW_REPRESENTED_PROPERTY,
+]
+NO_VEHICLE_ROLE_TOKENS = (
+    "مشاة",
+    "عابر طريق",
+    "عابر",
+    "صاحب منزل متضرر",
+    "صاحب محل تجاري متضرر",
+    "صاحب ممتلكات ثابتة متضررة",
+    "ممثل جهة حكومية متضررة",
+    REVIEW_REPRESENTED_PROPERTY,
+    "عين متضررة",
+)
+PROPERTY_OWNER_NA = "لا ينطبق (طرف صاحب عين متضررة بدون مركبة)"
 REVIEW_ATTENDANCE_TIMES = [
     SELECT_PLACEHOLDER,
     "الساعة الثامنة صباحاً (08:00 ص)",
@@ -282,6 +320,10 @@ REVIEW_ACCIDENT_REASONS = [
     "إحضار كفيل غارم مستوفٍ للشروط النظامية",
     "استلام خطاب الإحالة الرسمي",
     "إنهاء إجراءات الحق الخاص المرتبط بالحادث",
+    "تدوين الإفادة النظامية حول واقعة الحادث",
+    "إحضار مستند إثبات ملكية العين المتضررة",
+    "إحضار تسعيرة إصلاح الأضرار المعتمدة للعين المتضررة",
+    "إحضار التقرير الطبي المعتمد",
 ]
 REVIEW_PLATE_STATUS = [
     SELECT_PLACEHOLDER,
@@ -710,6 +752,52 @@ def party_is_pedestrian(role: Any) -> bool:
     return any(token in text for token in _PEDESTRIAN_TOKENS)
 
 
+def party_is_property_owner(role: Any) -> bool:
+    text = _plain_choice(role)
+    return any(
+        token in text
+        for token in (
+            "صاحب منزل متضرر",
+            "صاحب محل تجاري متضرر",
+            "صاحب ممتلكات ثابتة متضررة",
+            "ممثل جهة حكومية متضررة",
+            REVIEW_REPRESENTED_PROPERTY,
+            "عين متضررة",
+        )
+    )
+
+
+def party_has_no_vehicle(role: Any) -> bool:
+    text = _plain_choice(role)
+    return any(token in text for token in NO_VEHICLE_ROLE_TOKENS)
+
+
+def no_vehicle_fill(role: Any) -> str:
+    if party_is_pedestrian(role):
+        return PEDESTRIAN_NA
+    if party_is_property_owner(role):
+        return PROPERTY_OWNER_NA
+    return PEDESTRIAN_NA
+
+
+def review_case_mode(role: Any, represented: Any = "") -> str:
+    role_text = _plain_choice(role)
+    represented_text = _plain_choice(represented)
+    if role_text in REVIEW_PROPERTY_ROLES:
+        return "property"
+    if role_text == "مشاة":
+        return "pedestrian"
+    if role_text in REVIEW_REPRESENTATIVE_ROLES:
+        if represented_text == REVIEW_REPRESENTED_PEDESTRIAN:
+            return "pedestrian"
+        if represented_text == REVIEW_REPRESENTED_PROPERTY:
+            return "property"
+        if represented_text == REVIEW_REPRESENTED_VEHICLE:
+            return "vehicle"
+        return "representative_unset"
+    return "vehicle"
+
+
 def speaker_is_non_driver(role: Any) -> bool:
     text = _plain_choice(role)
     return any(token in text for token in _NON_DRIVER_SPEAKER_TOKENS)
@@ -785,9 +873,18 @@ def apply_conditional_form_values(
     plate_status = out.get("vehicle_plate_status") or out.get("bail_plate_status") or out.get("plate_status")
     no_plates = plates_are_absent(plate_status)
     pedestrian = (
-        party_is_pedestrian(out.get("speaker_role"))
-        or party_is_pedestrian(out.get("accident_kind"))
-        or party_is_pedestrian(out.get("reporter_role"))
+        party_has_no_vehicle(out.get("speaker_role"))
+        or party_has_no_vehicle(out.get("accident_kind"))
+        or party_has_no_vehicle(out.get("reporter_role"))
+        or party_has_no_vehicle(out.get("party_role"))
+    )
+    no_vehicle_role = (
+        out.get("speaker_role")
+        or out.get("reporter_role")
+        or out.get("party_role")
+        or out.get("accident_kind")
+        or out.get("bail_party_status")
+        or ""
     )
     non_driver = speaker_is_non_driver(out.get("speaker_role"))
     single_party = accident_is_single_party(out)
@@ -826,15 +923,17 @@ def apply_conditional_form_values(
     for index in range(1, 6):
         role_key = f"p{index}_role"
         vehicle_key = f"p{index}_vehicle"
-        if party_is_pedestrian(out.get(role_key)) and (vehicle_key in out or _form_has_key(form_def, vehicle_key)):
-            out[vehicle_key] = PEDESTRIAN_NA
+        if party_has_no_vehicle(out.get(role_key)) and (vehicle_key in out or _form_has_key(form_def, vehicle_key)):
+            out[vehicle_key] = no_vehicle_fill(out.get(role_key))
 
-    if party_is_pedestrian(out.get("bail_party_status")) or party_is_pedestrian(out.get("reporter_role")):
+    if party_has_no_vehicle(out.get("bail_party_status")) or party_has_no_vehicle(out.get("reporter_role")):
+        fill_role = out.get("bail_party_status") if party_has_no_vehicle(out.get("bail_party_status")) else out.get("reporter_role")
         for key in ("bailed_vehicle", "bail_license_status", "bail_plate_status", "bail_insurance_status", "plate_no"):
             if key in out or _form_has_key(form_def, key):
-                out[key] = PEDESTRIAN_NA
+                out[key] = no_vehicle_fill(fill_role)
 
     if pedestrian or (non_driver and form_id == "decl_statement"):
+        vehicle_fill = no_vehicle_fill(no_vehicle_role)
         for key in _VEHICLE_PARTY_KEYS:
             if key in out or _form_has_key(form_def, key):
                 if pedestrian or key in {
@@ -844,7 +943,7 @@ def apply_conditional_form_values(
                     "insurance_company",
                     "insurance_policy",
                 }:
-                    out[key] = PEDESTRIAN_NA if pedestrian else (out.get(key) or PEDESTRIAN_NA)
+                    out[key] = vehicle_fill if pedestrian else (out.get(key) or vehicle_fill)
         if non_driver and not pedestrian:
             if choice_is_unset(out.get("driver_license_status")):
                 out["driver_license_status"] = "لا ينطبق (المدلي ليس قائد مركبة)"
@@ -915,7 +1014,7 @@ def annotate_conditional_fields(form_id: str, fields: list[dict] | None) -> list
         if key in {"guarantor_name", "guarantor_id", "guarantor_phone_rel", "guarantor_work_addr"}:
             field["ui_hide_if"] = {"key": "bail_kind", "contains_any": ["تعهد شخصي"]}
         if key in {"bailed_vehicle", "bail_license_status", "bail_plate_status", "bail_insurance_status"}:
-            field["ui_hide_if"] = {"key": "bail_party_status", "contains_any": ["مشاة"]}
+            field["ui_hide_if"] = {"key": "bail_party_status", "contains_any": list(NO_VEHICLE_ROLE_TOKENS)}
     return fields
 
 
@@ -933,7 +1032,12 @@ def required_choice_errors(fields: list[dict] | None, values: dict | None, form_
             continue
         if driver_is_absent(filled) and key in {"driver_license_status", "bail_license_status"}:
             continue
-        if (party_is_pedestrian(filled.get("speaker_role")) or party_is_pedestrian(filled.get("accident_kind"))) and key in {
+        if (
+            party_has_no_vehicle(filled.get("speaker_role"))
+            or party_has_no_vehicle(filled.get("accident_kind"))
+            or party_has_no_vehicle(filled.get("reporter_role"))
+            or party_has_no_vehicle(filled.get("party_role"))
+        ) and key in {
             "driver_license_status",
             "vehicle_plate_status",
             "insurance_status",
@@ -944,7 +1048,7 @@ def required_choice_errors(fields: list[dict] | None, values: dict | None, form_
             "vehicle_plate_status",
         }:
             continue
-        if party_is_pedestrian(filled.get("bail_party_status")) and key in {
+        if party_has_no_vehicle(filled.get("bail_party_status")) and key in {
             "bail_license_status",
             "bail_plate_status",
             "bail_insurance_status",
