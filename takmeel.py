@@ -15,6 +15,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 import khafar_box_fix
 import khafar_preview_studio as _kps
+from khafar_choice_rules import apply_takmeel_accident_row, takmeel_driver_absent
 
 TAKMEEL_DB = Path(__file__).resolve().parent / "takmeel_records.db"
 # يُحقن من app.py لربط لقطات التكميل بأرشيف records الموحّد
@@ -1824,94 +1825,100 @@ def render_daily_incidents(logo_b64: str, shift: dict) -> None:
         with cause_cols[idx % 4]:
             causes[key] = _num(label, f"cause_{key}_{g_date}", seed_c.get(key, 0))
 
-    st.markdown("**أسماء المصابين**")
-    inj_count = st.number_input(
-        "عدد صفوف المصابين",
-        min_value=0,
-        max_value=20,
-        value=len(saved.get("injured") or []),
-        key=f"inj_rows_n_{g_date}",
-    )
-    injured = []
-    seed_inj = saved.get("injured") or []
-    for i in range(int(inj_count)):
-        seed = seed_inj[i] if i < len(seed_inj) else {}
-        blank_seed = _person_row_blank(seed)
-        with st.expander(f"مصاب #{i+1}", expanded=i == 0):
-            a, b = st.columns(2)
-            with a:
-                name = st.text_input("الاسم", value=seed.get("name", ""), key=f"inj_name_{g_date}_{i}")
-                incident_no = st.text_input("رقم الحادث", value=seed.get("incident_no", ""), key=f"inj_inc_{g_date}_{i}")
-                place = st.text_input("مكان الحادث", value=seed.get("place", ""), key=f"inj_place_{g_date}_{i}")
-                registry_no = st.text_input("رقم السجل", value=seed.get("registry_no", ""), key=f"inj_reg_{g_date}_{i}")
-                coverage = st.text_input("جهة التغطية", value=seed.get("coverage", ""), key=f"inj_cov_{g_date}_{i}")
-            with b:
-                place_type = st.selectbox("المكان", ["داخل المدينة", "خارج المدينة"], index=0 if seed.get("place_type", "داخل المدينة") != "خارج المدينة" else 1, key=f"inj_pt_{g_date}_{i}")
-                gender = st.selectbox("الجنس", ["ذكر", "أنثى"], index=0 if seed.get("gender", "ذكر") != "أنثى" else 1, key=f"inj_g_{g_date}_{i}")
-                nat_opts = ["سعودي", "غير سعودي", "مجهول"]
-                nat_default = seed.get("nationality", "سعودي")
-                nationality = st.selectbox(
-                    "الجنسية",
-                    nat_opts,
-                    index=nat_opts.index(nat_default) if nat_default in nat_opts else 0,
-                    key=f"inj_n_{g_date}_{i}",
-                )
-                age_group = st.selectbox(
-                    "الفئة العمرية",
-                    AGE_BUCKETS,
-                    index=AGE_BUCKETS.index(seed.get("age_group")) if seed.get("age_group") in AGE_BUCKETS else 1,
-                    key=f"inj_age_{g_date}_{i}",
-                )
-                gender_key = f"inj_g_{g_date}_{i}"
-                prev_gender_key = f"_prev_{gender_key}"
-                prev_g = st.session_state.get(prev_gender_key)
-                if prev_g is not None and prev_g != gender and not blank_seed:
-                    st.session_state[f"inj_male_{g_date}_{i}"] = 1 if gender == "ذكر" else 0
-                    st.session_state[f"inj_female_{g_date}_{i}"] = 1 if gender == "أنثى" else 0
-                st.session_state[prev_gender_key] = gender
-                male_default = 0 if blank_seed else seed.get("male", 1 if gender == "ذكر" else 0)
-                female_default = 0 if blank_seed else seed.get("female", 1 if gender == "أنثى" else 0)
-                male = _num("عدد ذكور", f"inj_male_{g_date}_{i}", male_default)
-                female = _num("عدد إناث", f"inj_female_{g_date}_{i}", female_default)
-                hospitalize_24 = st.checkbox("✅ منوّم بالمستشفى لأكثر من 24 ساعة — يُدرج في التكميل الشهري", value=bool(seed.get("hospitalize_24")), key=f"inj_h24_{g_date}_{i}")
-            injured.append({
-                "name": name, "incident_no": incident_no, "place": place, "registry_no": registry_no,
-                "coverage": coverage, "place_type": place_type, "gender": gender, "nationality": nationality,
-                "age_group": age_group, "male": male, "female": female, "hospitalize_24": hospitalize_24,
-                "accident_date": g_date,
-                "hospital_status": HOSPITAL_STATUS[1] if hospitalize_24 else HOSPITAL_STATUS[0],
-            })
-    injured = [row for row in injured if not _person_row_blank(row)]
+    _injury_total = int(sev_inj_in) + int(sev_inj_out) + int(sev_dead_in) + int(sev_dead_out)
+    if _injury_total <= 0:
+        st.caption("تلفيات مادية فقط: لا تُطلب أسماء المصابين أو المتوفين ولا بيانات المستشفى.")
+        injured = []
+        dead = []
+    else:
+        st.markdown("**أسماء المصابين**")
+        inj_count = st.number_input(
+            "عدد صفوف المصابين",
+            min_value=0,
+            max_value=20,
+            value=len(saved.get("injured") or []),
+            key=f"inj_rows_n_{g_date}",
+        )
+        injured = []
+        seed_inj = saved.get("injured") or []
+        for i in range(int(inj_count)):
+            seed = seed_inj[i] if i < len(seed_inj) else {}
+            blank_seed = _person_row_blank(seed)
+            with st.expander(f"مصاب #{i+1}", expanded=i == 0):
+                a, b = st.columns(2)
+                with a:
+                    name = st.text_input("الاسم", value=seed.get("name", ""), key=f"inj_name_{g_date}_{i}")
+                    incident_no = st.text_input("رقم الحادث", value=seed.get("incident_no", ""), key=f"inj_inc_{g_date}_{i}")
+                    place = st.text_input("مكان الحادث", value=seed.get("place", ""), key=f"inj_place_{g_date}_{i}")
+                    registry_no = st.text_input("رقم السجل", value=seed.get("registry_no", ""), key=f"inj_reg_{g_date}_{i}")
+                    coverage = st.text_input("جهة التغطية", value=seed.get("coverage", ""), key=f"inj_cov_{g_date}_{i}")
+                with b:
+                    place_type = st.selectbox("المكان", ["داخل المدينة", "خارج المدينة"], index=0 if seed.get("place_type", "داخل المدينة") != "خارج المدينة" else 1, key=f"inj_pt_{g_date}_{i}")
+                    gender = st.selectbox("الجنس", ["ذكر", "أنثى"], index=0 if seed.get("gender", "ذكر") != "أنثى" else 1, key=f"inj_g_{g_date}_{i}")
+                    nat_opts = ["سعودي", "غير سعودي", "مجهول"]
+                    nat_default = seed.get("nationality", "سعودي")
+                    nationality = st.selectbox(
+                        "الجنسية",
+                        nat_opts,
+                        index=nat_opts.index(nat_default) if nat_default in nat_opts else 0,
+                        key=f"inj_n_{g_date}_{i}",
+                    )
+                    age_group = st.selectbox(
+                        "الفئة العمرية",
+                        AGE_BUCKETS,
+                        index=AGE_BUCKETS.index(seed.get("age_group")) if seed.get("age_group") in AGE_BUCKETS else 1,
+                        key=f"inj_age_{g_date}_{i}",
+                    )
+                    gender_key = f"inj_g_{g_date}_{i}"
+                    prev_gender_key = f"_prev_{gender_key}"
+                    prev_g = st.session_state.get(prev_gender_key)
+                    if prev_g is not None and prev_g != gender and not blank_seed:
+                        st.session_state[f"inj_male_{g_date}_{i}"] = 1 if gender == "ذكر" else 0
+                        st.session_state[f"inj_female_{g_date}_{i}"] = 1 if gender == "أنثى" else 0
+                    st.session_state[prev_gender_key] = gender
+                    male_default = 0 if blank_seed else seed.get("male", 1 if gender == "ذكر" else 0)
+                    female_default = 0 if blank_seed else seed.get("female", 1 if gender == "أنثى" else 0)
+                    male = _num("عدد ذكور", f"inj_male_{g_date}_{i}", male_default)
+                    female = _num("عدد إناث", f"inj_female_{g_date}_{i}", female_default)
+                    hospitalize_24 = st.checkbox("✅ منوّم بالمستشفى لأكثر من 24 ساعة — يُدرج في التكميل الشهري", value=bool(seed.get("hospitalize_24")), key=f"inj_h24_{g_date}_{i}")
+                injured.append({
+                    "name": name, "incident_no": incident_no, "place": place, "registry_no": registry_no,
+                    "coverage": coverage, "place_type": place_type, "gender": gender, "nationality": nationality,
+                    "age_group": age_group, "male": male, "female": female, "hospitalize_24": hospitalize_24,
+                    "accident_date": g_date,
+                    "hospital_status": HOSPITAL_STATUS[1] if hospitalize_24 else HOSPITAL_STATUS[0],
+                })
+        injured = [row for row in injured if not _person_row_blank(row)]
 
-    st.markdown("**أسماء المتوفين**")
-    dead_count = st.number_input(
-        "عدد صفوف المتوفين",
-        min_value=0,
-        max_value=15,
-        value=len(saved.get("dead") or []),
-        key=f"dead_rows_n_{g_date}",
-    )
-    dead = []
-    seed_dead = saved.get("dead") or []
-    for i in range(int(dead_count)):
-        seed = seed_dead[i] if i < len(seed_dead) else {}
-        blank_seed = _person_row_blank(seed)
-        a, b, c = st.columns(3)
-        with a:
-            name = st.text_input("الاسم", value=seed.get("name", ""), key=f"dead_name_{g_date}_{i}")
-            incident_no = st.text_input("رقم الحادث", value=seed.get("incident_no", ""), key=f"dead_inc_{g_date}_{i}")
-        with b:
-            place = st.text_input("مكان الحادث", value=seed.get("place", ""), key=f"dead_place_{g_date}_{i}")
-            registry_no = st.text_input("رقم السجل", value=seed.get("registry_no", ""), key=f"dead_reg_{g_date}_{i}")
-        with c:
-            coverage = st.text_input("جهة التغطية", value=seed.get("coverage", ""), key=f"dead_cov_{g_date}_{i}")
-            male = _num("ذكور", f"dead_m_{g_date}_{i}", 0 if blank_seed else seed.get("male", 0))
-            female = _num("إناث", f"dead_f_{g_date}_{i}", 0 if blank_seed else seed.get("female", 0))
-        dead.append({
-            "name": name, "incident_no": incident_no, "place": place, "registry_no": registry_no,
-            "coverage": coverage, "male": male, "female": female,
-        })
-    dead = [row for row in dead if not _person_row_blank(row)]
+        st.markdown("**أسماء المتوفين**")
+        dead_count = st.number_input(
+            "عدد صفوف المتوفين",
+            min_value=0,
+            max_value=15,
+            value=len(saved.get("dead") or []),
+            key=f"dead_rows_n_{g_date}",
+        )
+        dead = []
+        seed_dead = saved.get("dead") or []
+        for i in range(int(dead_count)):
+            seed = seed_dead[i] if i < len(seed_dead) else {}
+            blank_seed = _person_row_blank(seed)
+            a, b, c = st.columns(3)
+            with a:
+                name = st.text_input("الاسم", value=seed.get("name", ""), key=f"dead_name_{g_date}_{i}")
+                incident_no = st.text_input("رقم الحادث", value=seed.get("incident_no", ""), key=f"dead_inc_{g_date}_{i}")
+            with b:
+                place = st.text_input("مكان الحادث", value=seed.get("place", ""), key=f"dead_place_{g_date}_{i}")
+                registry_no = st.text_input("رقم السجل", value=seed.get("registry_no", ""), key=f"dead_reg_{g_date}_{i}")
+            with c:
+                coverage = st.text_input("جهة التغطية", value=seed.get("coverage", ""), key=f"dead_cov_{g_date}_{i}")
+                male = _num("ذكور", f"dead_m_{g_date}_{i}", 0 if blank_seed else seed.get("male", 0))
+                female = _num("إناث", f"dead_f_{g_date}_{i}", 0 if blank_seed else seed.get("female", 0))
+            dead.append({
+                "name": name, "incident_no": incident_no, "place": place, "registry_no": registry_no,
+                "coverage": coverage, "male": male, "female": female,
+            })
+        dead = [row for row in dead if not _person_row_blank(row)]
 
     prepared_by = st.text_input(
         "معد البيان",
@@ -1981,13 +1988,23 @@ def _accident_form_fields(prefix: str, seed: dict | None = None) -> dict:
         incident_no = st.text_input("رقم الحادث", value=seed.get("incident_no", ""), key=f"{prefix}_inc")
         road_name = st.text_input("اسم الطريق", value=seed.get("road_name", ""), key=f"{prefix}_road")
         road_no = st.text_input("رقم الطريق", value=seed.get("road_no", ""), key=f"{prefix}_roadno")
+        _gender_peek = st.session_state.get(f"{prefix}_gender") or seed.get("gender") or ""
+        _nat_peek = st.session_state.get(f"{prefix}_nat") or seed.get("nationality") or ""
+        _no_driver = "بدون سائق" in f"{_gender_peek} {_nat_peek}"
+        if _no_driver and not st.session_state.get(f"{prefix}_drv_locked"):
+            st.session_state[f"{prefix}_drv_n"] = 0
         drivers_count = st.number_input(
             "عدد السائقين المشتركين بالحادث",
             min_value=0,
             max_value=10,
-            value=_i(seed.get("drivers_count"), 2),
+            value=0 if _no_driver else _i(seed.get("drivers_count"), 2),
             key=f"{prefix}_drv_n",
+            disabled=_no_driver,
         )
+        if takmeel_driver_absent({"gender": _gender_peek, "nationality": _nat_peek}):
+            st.caption(
+                "لا ينطبق عدد السائقين الحاضرين عند الهروب أو المركبة المتوقفة دون سائق، ويُعتمد البيان الإحصائي دون إلزام بهوية قائد."
+            )
     with b:
         sev_idx = SEVERITY_OPTIONS.index(seed["severity"]) if seed.get("severity") in SEVERITY_OPTIONS else 0
         severity = st.selectbox("جسامة الحادث", SEVERITY_OPTIONS, index=sev_idx, key=f"{prefix}_sev")
@@ -2034,7 +2051,7 @@ def _accident_form_fields(prefix: str, seed: dict | None = None) -> dict:
         )
     cause_key = next((k for k, lab in CAUSE_KEYS if lab == cause_category), "other")
     print_cause = cause_detail.strip() if cause_category == "أخرى" and str(cause_detail).strip() else cause_category
-    return {
+    return apply_takmeel_accident_row({
         "incident_no": incident_no,
         "road_name": road_name,
         "road_no": road_no,
@@ -2049,7 +2066,7 @@ def _accident_form_fields(prefix: str, seed: dict | None = None) -> dict:
         "coverage": coverage,
         "place_type": place_type,
         "drivers_count": int(drivers_count),
-    }
+    })
 
 
 def render_accidents_daily(logo_b64: str, shift: dict) -> None:
@@ -2074,24 +2091,22 @@ def render_accidents_daily(logo_b64: str, shift: dict) -> None:
 
     if edit_row:
         st.info(f"✏️ تعديل الحادث رقم السجل #{edit_id}")
-        with st.form(f"acc_edit_form_{edit_id}"):
-            data = _accident_form_fields(f"acc_edit_{edit_id}", edit_row)
-            c1, c2 = st.columns(2)
-            with c1:
-                if st.form_submit_button("💾 حفظ التعديل", use_container_width=True):
-                    update_accident(edit_id, data)
-                    st.session_state.pop(f"edit_acc_{g_date}", None)
-                    st.rerun()
-            with c2:
-                if st.form_submit_button("إلغاء التعديل", use_container_width=True):
-                    st.session_state.pop(f"edit_acc_{g_date}", None)
-                    st.rerun()
-    else:
-        with st.form("acc_add_form", clear_on_submit=True):
-            data = _accident_form_fields("acc_add")
-            if st.form_submit_button("➕ إضافة وحفظ فوري", use_container_width=True):
-                add_accident(g_date, data)
+        data = _accident_form_fields(f"acc_edit_{edit_id}", edit_row)
+        c1, c2 = st.columns(2)
+        with c1:
+            if st.button("💾 حفظ التعديل", use_container_width=True, key=f"acc_edit_save_{edit_id}"):
+                update_accident(edit_id, data)
+                st.session_state.pop(f"edit_acc_{g_date}", None)
                 st.rerun()
+        with c2:
+            if st.button("إلغاء التعديل", use_container_width=True, key=f"acc_edit_cancel_{edit_id}"):
+                st.session_state.pop(f"edit_acc_{g_date}", None)
+                st.rerun()
+    else:
+        data = _accident_form_fields("acc_add")
+        if st.button("➕ إضافة وحفظ فوري", use_container_width=True, key="acc_add_save"):
+            add_accident(g_date, data)
+            st.rerun()
 
     for r in rows:
         cols = st.columns([7, 1, 1])

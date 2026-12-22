@@ -47,10 +47,13 @@ from khafar_choice_rules import (
     NO_PLATE_VALUE,
     SELECT_PLACEHOLDER,
     absent_driver_fill,
+    annotate_conditional_fields,
     apply_conditional_form_values,
     choice_is_unset,
     display_choice,
     driver_is_absent,
+    party_is_pedestrian,
+    sanitize_generated_text,
     migrate_multiselect_value,
     migrate_select_value,
     plates_are_absent,
@@ -2735,7 +2738,7 @@ def structure_official_legal_html(text: str) -> str:
 
 def normalize_official_legal_text(text: str) -> str:
     """وحّد المسافات والصق الأقواس بالنص حتى لا تنفصل على الجوال أو داخل A4."""
-    raw = str(text or "")
+    raw = sanitize_generated_text(text)
     if not raw.strip():
         return ""
     # خطابات معالجة المصابين: أزل «رقم (...)» من مطلع المتن أينما وُجدت (معاينة/طباعة/أرشيف قديم)
@@ -3491,9 +3494,14 @@ def _settlement_legal(values: dict) -> str:
             role_text = f"بصفته في الإقرار (صلح وتنازل عن مبلغ مالي وقدره: {_val(values, f'p{index}_amount')})"
         else:
             role_text = f"صفته ({_val(values, f'p{index}_role')})"
+        vehicle_text = (
+            "لا ينطبق (طرف من المشاة)"
+            if "مشاة" in role
+            else _val(values, f"p{index}_vehicle")
+        )
         clause = (
             f"الطرف {ordinal}: ({_val(values, f'p{index}_name')})، هوية رقم ({_val(values, f'p{index}_id')})، "
-            f"جوال ({_val(values, f'p{index}_phone')})، مركبة ({_val(values, f'p{index}_vehicle')})، "
+            f"جوال ({_val(values, f'p{index}_phone')})، مركبة ({vehicle_text})، "
             f"{role_text}، وتوقيعه ({_val(values, f'p{index}_capacity')})"
         )
         if "وكيل" in str(values.get(f"p{index}_capacity") or ""):
@@ -3685,8 +3693,18 @@ def _waiver_signers(form_id: str, fields_map: dict) -> list[dict]:
         return signers
     # كفالة: الكفيل + المكفول (خانتان مستقلتان)
     if form_id in ("decl_accident_bail", "decl_bail") or "كفالة" in form_id:
-        guarantor = str(fields_map.get("guarantor_name") or "").strip()
+        from khafar_choice_rules import bail_is_personal_undertaking
         bailed = str(fields_map.get("bailed_name") or "").strip()
+        if bail_is_personal_undertaking(fields_map.get("bail_kind")):
+            return [{
+                "pad": "bailed",
+                "header": "إقرار وتوقيع المتعهد شخصياً",
+                "name": bailed,
+                "role": "المتعهد شخصياً",
+                "pad_title": "لوحة توقيع: المتعهد شخصياً",
+                "sub": bailed or "المتعهد شخصياً",
+            }]
+        guarantor = str(fields_map.get("guarantor_name") or "").strip()
         return [
             {
                 "pad": "guarantor",
@@ -3878,7 +3896,7 @@ def _min_inspection_legal(values: dict) -> str:
     )
     return (
         f"إنه في الزمان والمكان المثبتين آلياً بترويسة هذا المحضر، واستناداً للمسوغ النظامي ({_sel(values, 'legal_reason')}) في المعاملة رقم ({_val(values, 'incident_no')})، "
-        f"جرى بمعرفتنا تفتيش المركبة ({_val(values, 'plate_no')}) {party_bit}، وحالة اللوحات ({_sel(values, 'vehicle_plate_status')})، وحالتها الخارجية: ({_val(values, 'body_state')})، "
+        f"جرى بمعرفتنا تفتيش المركبة ({_val(values, 'plate_no')}) {party_bit}، وحالة اللوحات ({_sel(values, 'vehicle_plate_status')}) ورقم اللوحة ({_val(values, 'plate_no')})، وحالتها الخارجية: ({_val(values, 'body_state')})، "
         f"وأسفر الجرد الفعلي لمحتوياتها عن وجود: ({_val(values, 'inventory_list')})، وقد جرى اتخاذ الإجراء التالي حيالها: ({_sel(values, 'items_action')}). "
         + (f" ومباشر الواقعة الميدانية: ({_val(values, 'scene_officer')}). " if str(values.get('scene_officer') or '').strip() else "")
         + "حُرر هذا المحضر الرسمي إثباتاً للحالة وصوناً للأمانات ومنعاً لأي ادعاء لاحق."
@@ -3909,7 +3927,27 @@ def _min_seizure_legal(values: dict) -> str:
     )
 
 
+def _hit_run_legal(values: dict) -> str:
+    values = apply_conditional_form_values("decl_hit_run", values)
+    pedestrian = party_is_pedestrian(values.get("reporter_role")) or "شاهد" in str(values.get("reporter_role") or "")
+    victim_bit = (
+        "بصفتي طرفاً لا يقود مركبة وقت البلاغ"
+        if pedestrian
+        else f"بشأن تعرض مركبتي ({_val(values, 'plate_no')}) وحالة لوحاتها ({_sel(values, 'vehicle_plate_status')})"
+    )
+    flee_plate = display_choice(values.get("flee_plate_status")) or "اللوحة غير واضحة"
+    return (
+        f"أقر أنا المبلّغ ({_val(values, 'party_name')})، حامل الهوية رقم ({_val(values, 'party_id')})، "
+        f"بصفتي ({_sel(values, 'reporter_role')})، بصحة كافة البيانات والأوصاف المدونة أعلاه "
+        f"{victim_bit} لحادث صدم وهروب من قِبل المركبة الموصوفة بـ ({_val(values, 'flee_desc')})، "
+        f"وحالة لوحة المركبة الهاربة ({flee_plate})، وقائدها غير معروف (هروب من الموقع)، "
+        f"والتي غادرت الموقع باتجاه ({_val(values, 'flee_dir')})، وحالة الكاميرات بالمحيط: ({_sel(values, 'cctv_info')}). "
+        f"وأقر بعدم وجود خلاف سابق أو شبهة جنائية خارج نطاق الحادث المروري، وأتحمل المسؤولية النظامية الكاملة في حال ثبوت كيدية البلاغ أو خلاف ما ذُكر."
+    )
+
+
 def _statement_legal(values: dict) -> str:
+    values = apply_conditional_form_values("decl_statement", values)
     role = str((values or {}).get("speaker_role") or "")
     name = _val(values, "party_name")
     nid = _val(values, "party_id")
@@ -3930,15 +3968,26 @@ def _statement_legal(values: dict) -> str:
             f"وقد أدليت بهذه الأقوال طواعية وبكامل أهليتي فور مباشرة الحادث ودون إكراه لاعتمادها ضمن محاضر الاستدلال المروري."
         )
     lane_txt = _rtl_isolate(lane, as_html=True) if lane else "...................."
+    insurance_bit = f"وحالة التأمين ({_sel(values, 'insurance_status')})"
+    if not insurance_is_absent_safe(values.get("insurance_status")):
+        company = str(values.get("insurance_company") or "").strip()
+        policy = str(values.get("insurance_policy") or "").strip()
+        if company or policy:
+            insurance_bit += f" وشركة التأمين ({company or '....................'}) ورقم الوثيقة ({policy or '....................'})"
     return (
         f"أقر أنا ({name})، حامل الهوية رقم ({nid})، بصفتي ({_val(values, 'speaker_role')}) للمركبة ({_val(values, 'plate_no')})، "
-        f"وحالة رخصة القيادة ({_sel(values, 'driver_license_status')}) وحالة اللوحات ({_sel(values, 'vehicle_plate_status')})، "
+        f"وحالة رخصة القيادة ({_sel(values, 'driver_license_status')}) وحالة اللوحات ({_sel(values, 'vehicle_plate_status')}) ورقم اللوحة ({_val(values, 'plate_no')})، "
+        f"{insurance_bit}، "
         f"بأنني كنت أسير في ({lane_txt})، وتتلخص إفادتي الفورية بالموقع في الآتي: "
         f"\"{statement}\". وقد أدليت بهذه الأقوال طواعية وبكامل أهليتي فور مباشرة الحادث ودون إكراه لاعتمادها ضمن محاضر الاستدلال المروري."
     )
 
 
 def _handover_legal(values: dict) -> str:
+    values = apply_conditional_form_values("decl_handover", values)
+    plate_phrase = (
+        f"حالة اللوحات ({_sel(values, 'vehicle_plate_status')}) ورقم اللوحة ({_val(values, 'plate_no')})"
+    )
     closing = (
         " وبكامل مقتنياتها الشخصية دون نقص، "
         "وبموجبه أخلي مسؤولية قسم مرور العارضة والفرقة المباشرة من سحب المركبة أو حجزها، "
@@ -3950,7 +3999,7 @@ def _handover_legal(values: dict) -> str:
             f"جوال رقم ({_val(values, 'party_phone')})، "
             f"بصفتي وكيلاً شرعياً عن مالك المركبة ({_val(values, 'principal_name')} - هوية رقم: {_val(values, 'principal_id')}) "
             f"بموجب الوكالة الشرعية السارية رقم ({_val(values, 'wakala_no')}) وتاريخ ({_val(values, 'wakala_date')})، "
-            f"بأنني استلمت المركبة ({_val(values, 'vehicle_desc')}) التي تحمل اللوحة رقم ({_val(values, 'plate_no')}) "
+            f"بأنني استلمت المركبة ({_val(values, 'vehicle_desc')}) و{plate_phrase} "
             f"في موقع الحادث بحالتها الراهنة ({_sel(values, 'vehicle_state')})"
             + closing
         )
@@ -3959,7 +4008,7 @@ def _handover_legal(values: dict) -> str:
             f"أقر أنا الموقع والمبصم أدناه ({_val(values, 'party_name')})، حامل الهوية رقم ({_val(values, 'party_id')})، "
             f"جوال رقم ({_val(values, 'party_phone')})، "
             f"بصفتي ({_sel(values, 'kin_relation')}) لقائد/مالك المركبة ({_val(values, 'owner_absent_name')} — {_val(values, 'handover_reason')})، "
-            f"بأنني استلمت المركبة ({_val(values, 'vehicle_desc')}) التي تحمل اللوحة رقم ({_val(values, 'plate_no')}) "
+            f"بأنني استلمت المركبة ({_val(values, 'vehicle_desc')}) و{plate_phrase} "
             f"في موقع الحادث بحالتها الراهنة ({_sel(values, 'vehicle_state')}) وبكامل مقتنياتها الشخصية دون نقص؛ "
             f"وذلك لحفظها وصيانتها لتعذر حضور صاحبها، وأتحمل كامل المسؤولية الشرعية والنظامية تجاه مالكها أو ورثته أو أي مطالبات لاحقة، "
             f"مع التزامي بعدم التصرف بها أو قيادتها في حال وجود خلل يؤثر على السلامة العامة، "
@@ -3967,7 +4016,7 @@ def _handover_legal(values: dict) -> str:
         )
     return (
         f"أقر أنا الموقع والمبصم أدناه ({_val(values, 'party_name')})، حامل الهوية رقم ({_val(values, 'party_id')})، "
-        f"بصفتي ({_sel(values, 'receiver_role')})، بأنني استلمت المركبة ({_val(values, 'vehicle_desc')}) التي تحمل اللوحة رقم ({_val(values, 'plate_no')}) "
+        f"بصفتي ({_sel(values, 'receiver_role')})، بأنني استلمت المركبة ({_val(values, 'vehicle_desc')}) و{plate_phrase} "
         f"في موقع الحادث مباشرةً بحالتها الراهنة ({_sel(values, 'vehicle_state')})"
         + closing
     )
@@ -4006,9 +4055,15 @@ def _minutes_form_from_template(src: dict) -> dict:
     field_keys = [item["key"] for item in fields]
 
     def legal_fn(values, template=statement, keys=tuple(field_keys)):
+        values = apply_conditional_form_values(str(src.get("id") or ""), values, {"fields": fields})
         mapped = {}
         for key in keys:
             mapped[key] = _val(values, key)
+        plate_status = display_choice(values.get("vehicle_plate_status"))
+        plate_no = display_choice(values.get("vehicle_plate_type"))
+        mapped["vehicle_plate_type"] = (
+            f"حالة اللوحة ({plate_status or '....................'}) ورقم اللوحة ({plate_no or '....................'})"
+        )
         return template.format_map(mapped)
 
     return {
@@ -4017,7 +4072,7 @@ def _minutes_form_from_template(src: dict) -> dict:
         "icon": src.get("icon") or "🅿️",
         "subtitle": src["subtitle"],
         "category": "محضر",
-        "allow_absence": False,
+        "allow_absence": True,
         "require_image": False,
         "is_official_letter": True,
         "recipient_role_title": src["recipient_role_title"],
@@ -4133,6 +4188,8 @@ TRAFFIC_FORMS = {
              "a4_hidden": True},
             {"key": "party_phone", "label": "رقم الجوال", "type": "text", "sample": "0551234567"},
             {"key": "vehicle_desc", "label": "نوع المركبة وموديلها ولونها", "type": "text", "sample": "تويوتا كامري 2024 - أبيض"},
+            {"key": "vehicle_plate_status", "label": "حالة لوحات المركبة", "type": "select",
+             "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True},
             {"key": "plate_no", "label": "رقم اللوحة", "type": "text", "sample": "ح ط ر 4512"},
             {"key": "vehicle_state", "label": "حالة المركبة عند التسليم بالموقع", "type": "select", "options": [
                 "أضرار سطحية لا تمنع السير الآمن",
@@ -4224,10 +4281,27 @@ TRAFFIC_FORMS = {
         "allow_absence": False,
         "require_image": False,
         "fields": [
+            {"key": "reporter_role", "label": "صفة المبلّغ", "type": "select", "options": [
+                "قائد المركبة المتضررة",
+                "مالك المركبة المتضررة",
+                "طرف من المشاة",
+                "شاهد عيان",
+            ], "sample": "قائد المركبة المتضررة", "require_choice": True},
             {"key": "party_name", "label": "اسم المبلّغ المتضرر الرباعي", "type": "text", "sample": "سلطان بن فهد بن ناصر الحربي"},
             {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1092233445"},
             {"key": "party_phone", "label": "رقم الجوال", "type": "text", "sample": "0543322110"},
-            {"key": "plate_no", "label": "مركبة المبلّغ ولوحتها وموضع الإصابة", "type": "text", "sample": "فورد تورس (د ص ق 7740) - صدم بالرفرف الخلفي الأيسر"},
+            {"key": "vehicle_plate_status", "label": "حالة لوحات مركبة المبلّغ", "type": "select",
+             "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True,
+             "ui_hide_if": {"key": "reporter_role", "contains_any": ["مشاة", "شاهد"]}},
+            {"key": "plate_no", "label": "مركبة المبلّغ ولوحتها وموضع الإصابة", "type": "text", "sample": "فورد تورس (د ص ق 7740) - صدم بالرفرف الخلفي الأيسر",
+             "ui_hide_if": {"key": "reporter_role", "contains_any": ["مشاة", "شاهد"]}},
+            {"key": "flee_plate_status", "label": "حالة لوحة المركبة الهاربة", "type": "select", "options": [
+                SELECT_PLACEHOLDER,
+                "لوحة كاملة مرصودة",
+                "لوحة جزئية مرصودة",
+                "بدون لوحات",
+                "اللوحة غير واضحة",
+            ], "sample": "لوحة جزئية مرصودة", "require_choice": True},
             {"key": "flee_desc", "label": "أوصاف المركبة الهاربة وأرقام اللوحة المرصودة", "type": "text", "sample": "هايلوكس غمارتين أبيض - لوحة تبدأ بـ (34) بدون غطاء صندوق"},
             {"key": "flee_dir", "label": "اتجاه الهروب وموضع التلف المتوقع بالمركبة الهاربة", "type": "text", "sample": "اتجهت شمالاً نحو الطريق العام - يتوقع كسر بالركن الأمامي الأيمن"},
             {"key": "cctv_info", "label": "رصد الكاميرات المحيطة بالموقع", "type": "select", "options": [
@@ -4240,12 +4314,7 @@ TRAFFIC_FORMS = {
              "a4_compose": {"fmt": "{value}", "append_if": "cctv_info_other", "append_fmt": " — {extra}"}},
             _other_field("cctv_info", "اكتب تفاصيل الكاميرات يدوياً"),
         ],
-        "legal_fn": lambda m: (
-            f"أقر أنا المبلّغ ({_val(m, 'party_name')})، حامل الهوية رقم ({_val(m, 'party_id')})، بصحة كافة البيانات والأوصاف المدونة أعلاه "
-            f"بشأن تعرض مركبتي ({_val(m, 'plate_no')}) لحادث صدم وهروب من قِبل المركبة الموصوفة بـ ({_val(m, 'flee_desc')}) "
-            f"والتي غادرت الموقع باتجاه ({_val(m, 'flee_dir')})، وحالة الكاميرات بالمحيط: ({_sel(m, 'cctv_info')}). "
-            f"وأقر بعدم وجود خلاف سابق أو شبهة جنائية خارج نطاق الحادث المروري، وأتحمل المسؤولية النظامية الكاملة في حال ثبوت كيدية البلاغ أو خلاف ما ذُكر."
-        ),
+        "legal_fn": lambda m: _hit_run_legal(m),
     },
 
     "decl_statement": {
@@ -4326,6 +4395,8 @@ TRAFFIC_FORMS = {
              "a4_compose": {"keys": ["party_id"], "fmt": "{value} — هوية: {party_id}"}},
             {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1092233445", "a4_hidden": True},
             {"key": "party_phone", "label": "رقم الجوال", "type": "text", "sample": "0543322110", "a4_keep_pair": True},
+            {"key": "vehicle_plate_status", "label": "حالة لوحات المركبة المتضررة", "type": "select",
+             "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True, "a4_keep_pair": True},
             {"key": "plate_no", "label": "نوع المركبة المتضررة ورقم لوحتها", "type": "text", "sample": "فورد تورس (د ص ق 7740) - صدم بالرفرف الخلفي الأيسر", "a4_keep_pair": True},
             {"key": "signer_capacity", "label": "صفة المتنازل", "type": "select", "options": [
                 "أصالة عن نفسه",
@@ -4427,6 +4498,8 @@ TRAFFIC_FORMS = {
              "sample": "سعودي", "prefill_sample": True, "a4_keep_pair": True},
             {"key": "vehicle_desc", "label": "نوع المركبة وطرازها ولونها", "type": "text",
              "sample": "تويوتا لاندكروزر 2022 - أبيض", "a4_keep_pair": True},
+            {"key": "vehicle_plate_status", "label": "حالة لوحات المركبة", "type": "select",
+             "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True, "a4_keep_pair": True},
             {"key": "plate_no", "label": "رقم اللوحة", "type": "text",
              "sample": "أ ب ج 1234", "a4_keep_pair": True},
             {"key": "vehicle_damage", "label": "الأضرار الظاهرة بالمركبة", "type": "textarea",
@@ -4588,6 +4661,12 @@ TRAFFIC_FORMS = {
         "require_image": False,
         "fields": [
             {"key": "incident_no", "label": "الرقم المرجعي للواقعة", "type": "text", "sample": "460985007"},
+            {"key": "party_status", "label": "حالة الطرف ذي العلاقة", "type": "select", "options": [
+                SELECT_PLACEHOLDER,
+                "الطرف حاضر ومعلوم الهوية",
+                "طرف هارب أو مجهول",
+                "لا يوجد طرف بشري",
+            ], "sample": "الطرف حاضر ومعلوم الهوية", "require_choice": True},
             {"key": "incident_kind", "label": "تصنيف الواقعة الميدانية", "type": "select", "options": [
                 "تلف عمود إنارة جراء حادث",
                 "تلف لوحة إرشادية جراء حادث",
@@ -4612,7 +4691,7 @@ TRAFFIC_FORMS = {
         ],
         "legal_fn": lambda m: (
             f"إنه في الزمان والمكان المثبتين آلياً بترويسة المحضر رقم ({_val(m, 'incident_no')})، وأثناء قيامنا بمهام العمل الميداني باشرنا واقعة ({_sel(m, 'incident_kind')}) "
-            f"المرتبطة بـ ({_val(m, 'party_name')} - هوية: {_val(m, 'party_id')}) والمركبة / الموقع ({_val(m, 'plate_no')}). "
+            f"المرتبطة بـ ({_val(apply_conditional_form_values('min_incident', m), 'party_name')} - هوية: {_val(apply_conditional_form_values('min_incident', m), 'party_id')}) والمركبة / الموقع ({_val(m, 'plate_no')}). "
             f"وقد ثبت لنا بالمعاينة المباشرة الآتي: ({_val(m, 'facts_detail')})، وجرى اتخاذ الإجراء الفوري التالي: ({_val(m, 'taken_measure')}). "
             + (f" ومباشر الواقعة الميدانية: ({_val(m, 'scene_officer')}). " if str(m.get('scene_officer') or '').strip() else "")
             + "وعليه حُرر هذا المحضر الرسمي إثباتاً للواقعة على الطبيعة ورفعه لمستلم الخفر المناوب لاستكمال اللازم نظاماً."
@@ -4750,7 +4829,8 @@ _REQUIRE_CHOICE_KEYS = {
     "accident_result",
     "insurance_status",
 }
-for _form_def in TRAFFIC_FORMS.values():
+for _form_id, _form_def in TRAFFIC_FORMS.items():
+    _form_def["fields"] = annotate_conditional_fields(_form_id, _form_def.get("fields") or [])
     for _fld in _form_def.get("fields") or []:
         _ftype = str(_fld.get("type") or "")
         _fkey = str(_fld.get("key") or "")
@@ -14602,7 +14682,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 )
                 no_plates_now = fld["key"] in plate_keys and plates_are_absent(plate_status_now)
                 if no_plates_now and not locked:
-                    st.session_state[wkey] = NO_PLATE_VALUE
+                    from khafar_choice_rules import plate_text_when_absent
+                    combined_plate = "مركبة" in str(fld.get("label") or "") or "بيانات" in str(fld.get("label") or "")
+                    st.session_state[wkey] = plate_text_when_absent(
+                        st.session_state.get(wkey),
+                        combined=combined_plate,
+                    )
                 elif (
                     fld["key"] in plate_keys
                     and (not plates_are_absent(plate_status_now))
@@ -15248,7 +15333,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         btn_lbl = "🧬 اعتماد التوثيق وقفل الحقول النصية"
                     if st.button(btn_lbl, type="primary", use_container_width=True):
                         sync_attachments_to_session()
-                        _choice_gaps = required_choice_errors(form_def.get("fields") or [], current_values)
+                        _choice_gaps = required_choice_errors(form_def.get("fields") or [], current_values, fid)
                         if _choice_gaps:
                             st.error("حدد الخيار بدقة قبل الاعتماد والطباعة: " + "، ".join(_choice_gaps))
                         elif (
@@ -15502,7 +15587,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                     st.session_state.officer_stamp_b64 = generate_fingerprint_png_b64(seed_off, ink_rgb=(0, 68, 204))
                             else:
                                 st.session_state.officer_stamp_b64 = ""
-                        _choice_gaps_final = required_choice_errors(form_def.get("fields") or [], current_values)
+                        _choice_gaps_final = required_choice_errors(form_def.get("fields") or [], current_values, fid)
                         if _choice_gaps_final:
                             st.error("حدد الخيار بدقة قبل الاعتماد والطباعة: " + "، ".join(_choice_gaps_final))
                             _officer_ok = False
