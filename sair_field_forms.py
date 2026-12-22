@@ -20,15 +20,22 @@ import streamlit.components.v1 as components
 import khafar_preview_studio as _kps
 import khafar_secugen
 from khafar_choice_rules import (
+    ABSENT_DRIVER_SIGNATURE,
     MULTISELECT_PLACEHOLDER,
+    NO_PLATE_VALUE,
     SELECT_PLACEHOLDER,
+    SAIR_DRIVER_STATUS,
     SAIR_SEIZURE_REASONS,
     TRAFFIC_LICENSE_STATUS,
     TRAFFIC_PLATE_STATUS,
+    absent_driver_fill,
+    build_sair_seizure_narrative,
     choice_is_unset,
+    driver_is_absent,
     format_official_choices,
     migrate_multiselect_value,
     migrate_select_value,
+    plates_are_absent,
     stringify_fields_map,
 )
 
@@ -321,7 +328,10 @@ _SAIR_REQUIRED_CHOICES = {
 
 def _sair_choice_gaps(form_id: str) -> list[str]:
     gaps = []
+    driver_absent = form_id == "seizure" and driver_is_absent(st.session_state.get("_sff_sz_dst"))
     for key, label in _SAIR_REQUIRED_CHOICES.get(form_id, ()):
+        if driver_absent and key == "_sff_sz_lic":
+            continue
         if choice_is_unset(st.session_state.get(key)):
             gaps.append(label)
     return gaps
@@ -2493,9 +2503,10 @@ def build_seizure_a4_html(d: dict, sig_blocks: list | None = None, seal_info: di
         f'<td class="lbl-cell">وقت وموقع الضبط</td><td>{html.escape(d["time"])}  {html.escape(d["location"] or "")}</td>'
         "</tr><tr>"
         f'<td class="lbl-cell">النوع والطراز واللون</td><td>{html.escape(d["veh_desc"] or "")}</td>'
-        f'<td class="lbl-cell">حالة ورقم اللوحة</td><td>{html.escape(d["plate_status"])} ({html.escape(d["plate_no"] or "بدون")})</td>'
+        f'<td class="lbl-cell">حالة اللوحة</td><td>{html.escape(d["plate_status"])}</td>'
         "</tr><tr>"
-        f'<td class="lbl-cell">رقم الهيكل (الشاصي)</td><td colspan="3" style="font-family:monospace;font-size:12.5px;font-weight:800;">{html.escape(d["chassis"] or "غير ظاهر / يطابق بالحجز")}</td>'
+        f'<td class="lbl-cell">رقم اللوحة</td><td>{html.escape(d["plate_no"] or ("بدون لوحات" if plates_are_absent(d.get("plate_status")) else "غير مدخل"))}</td>'
+        f'<td class="lbl-cell">رقم الهيكل (الشاصي)</td><td style="font-family:monospace;font-size:12.5px;font-weight:800;">{html.escape(d["chassis"] or "غير ظاهر / يطابق بالحجز")}</td>'
         "</tr></table>"
         '<div class="sec-title">ثانياً: بيانات القائد / الحائز وقت القبض</div>'
         '<table class="grid-tbl">'
@@ -2524,6 +2535,11 @@ def build_seizure_a4_html(d: dict, sig_blocks: list | None = None, seal_info: di
         if d.get("partner_name", "").strip():
             sig_blocks.append(("عضو الدورية المشارك", d["partner_name"], ""))
         sig_blocks.append(("مستلم السحب / مسؤول الحجز", d["tow_info"] or "مسؤول الحجز المناوب", ""))
+    sig_blocks = list(sig_blocks)
+    if driver_is_absent(d.get("driver_status")):
+        sig_blocks.append(("توقيع القائد", ABSENT_DRIVER_SIGNATURE, str(d.get("driver_status") or "")))
+    elif str(d.get("driver_name") or "").strip():
+        sig_blocks.append(("توقيع القائد / الحائز", str(d.get("driver_name") or ""), str(d.get("driver_id") or "")))
 
     return _build_a4_shell(
         doc_title=f'محضر قبض وحجز ({d["cat"]})',
@@ -2864,33 +2880,57 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
     elif "_sff_sz_pst" not in st.session_state:
         st.session_state["_sff_sz_pst"] = SELECT_PLACEHOLDER
     plate_status = v2.selectbox("حالة اللوحة", TRAFFIC_PLATE_STATUS, key="_sff_sz_pst", disabled=is_locked)
+    no_plates = plates_are_absent(plate_status)
+    if no_plates and not is_locked:
+        st.session_state["_sff_sz_plt"] = NO_PLATE_VALUE
+    elif (not no_plates) and str(st.session_state.get("_sff_sz_plt") or "").strip() == NO_PLATE_VALUE and not is_locked:
+        st.session_state["_sff_sz_plt"] = ""
     v3, v4 = st.columns(2)
-    plate_no = v3.text_input("رقم وفئة اللوحة (إن وجدت)", placeholder="أ ب ج 1234 - خصوصي", key="_sff_sz_plt", disabled=is_locked)
+    plate_no = v3.text_input(
+        "رقم وفئة اللوحة (إن وجدت)",
+        placeholder="أ ب ج 1234 - خصوصي",
+        key="_sff_sz_plt",
+        disabled=is_locked or no_plates,
+    )
     chassis = _norm_digits(v4.text_input("رقم الهيكل (الشاصي VIN)", placeholder="مهم للدراجات والمركبات بدون لوحة", key="_sff_sz_vin", disabled=is_locked)).upper()
+    if no_plates:
+        st.caption("لا يُلزم رقم اللوحة عند اختيار بدون لوحات، ويُعتمد رقم الهيكل أو أوصاف المركبة.")
+        plate_no = NO_PLATE_VALUE
 
     d1, d2 = st.columns(2)
-    _driver_opts = ["تم ضبطه في الموقع", "هروب القائد من موقع الضبط", "ضبط المركبة دون قائد"]
+    _driver_opts = [item for item in SAIR_DRIVER_STATUS if item != SELECT_PLACEHOLDER]
     _driver_legacy = {
         "هروب القائد وضبط المركبة/الدراجة": "هروب القائد من موقع الضبط",
         "وقوف مخالف بدون قائد": "ضبط المركبة دون قائد",
+        "هروب القائد قبل الضبط": "هروب القائد قبل الضبط",
     }
     if st.session_state.get("_sff_sz_dst") in _driver_legacy:
         st.session_state["_sff_sz_dst"] = _driver_legacy[st.session_state.get("_sff_sz_dst")]
     driver_status = _exclusive_select(d1, "حالة القائد وقت الضبط", _driver_opts, "_sff_sz_dst", disabled=is_locked)
-    driver_name = d2.text_input("اسم القائد / الحائز", key="_sff_sz_dname", disabled=is_locked)
-    d3, d4 = st.columns(2)
-    driver_id = _norm_digits(d3.text_input("رقم الهوية / الإقامة", key="_sff_sz_did", disabled=is_locked))
-    nat_phone = d4.text_input("الجنسية / الجوال", placeholder="سعودي - 05xxxxxxxx", key="_sff_sz_dnp", disabled=is_locked)
-    if "_sff_sz_lic" in st.session_state:
-        _mapped_lic = migrate_select_value(st.session_state.get("_sff_sz_lic"), TRAFFIC_LICENSE_STATUS)
-        _lic_now = _mapped_lic if _mapped_lic in TRAFFIC_LICENSE_STATUS else (
-            st.session_state.get("_sff_sz_lic") if st.session_state.get("_sff_sz_lic") in TRAFFIC_LICENSE_STATUS else SELECT_PLACEHOLDER
-        )
-        if st.session_state.get("_sff_sz_lic") != _lic_now:
-            st.session_state["_sff_sz_lic"] = _lic_now
+    driver_absent = driver_is_absent(driver_status)
+    absent_fill = absent_driver_fill(driver_status) if driver_absent else ""
+    if driver_absent:
+        d2.info(f"حقول القائد غير منطبقة: {absent_fill}")
+        driver_name = absent_fill
+        driver_id = absent_fill
+        nat_phone = absent_fill
+        license_status = absent_fill
+        st.caption("أُعفيت بيانات القائد ورخصة القيادة من الإلزام لأن القائد غير متواجد وقت الضبط.")
     else:
-        st.session_state["_sff_sz_lic"] = SELECT_PLACEHOLDER
-    license_status = st.selectbox("حالة رخصة قيادة القائد", TRAFFIC_LICENSE_STATUS, key="_sff_sz_lic", disabled=is_locked)
+        driver_name = d2.text_input("اسم القائد / الحائز", key="_sff_sz_dname", disabled=is_locked)
+        d3, d4 = st.columns(2)
+        driver_id = _norm_digits(d3.text_input("رقم الهوية / الإقامة", key="_sff_sz_did", disabled=is_locked))
+        nat_phone = d4.text_input("الجنسية / الجوال", placeholder="سعودي - 05xxxxxxxx", key="_sff_sz_dnp", disabled=is_locked)
+        if "_sff_sz_lic" in st.session_state:
+            _mapped_lic = migrate_select_value(st.session_state.get("_sff_sz_lic"), TRAFFIC_LICENSE_STATUS)
+            _lic_now = _mapped_lic if _mapped_lic in TRAFFIC_LICENSE_STATUS else (
+                st.session_state.get("_sff_sz_lic") if st.session_state.get("_sff_sz_lic") in TRAFFIC_LICENSE_STATUS else SELECT_PLACEHOLDER
+            )
+            if st.session_state.get("_sff_sz_lic") != _lic_now:
+                st.session_state["_sff_sz_lic"] = _lic_now
+        else:
+            st.session_state["_sff_sz_lic"] = SELECT_PLACEHOLDER
+        license_status = st.selectbox("حالة رخصة قيادة القائد", TRAFFIC_LICENSE_STATUS, key="_sff_sz_lic", disabled=is_locked)
 
     if "_sff_sz_rsn" in st.session_state:
         _migrated_rsn = migrate_multiselect_value(st.session_state.get("_sff_sz_rsn"), SAIR_SEIZURE_REASONS)
@@ -2911,12 +2951,19 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
 
     rsn_joined = format_official_choices(reasons) or "لم يُحدد سبب قبض نظامي بعد"
     plate_shown = plate_status if plate_status != SELECT_PLACEHOLDER else "غير محددة"
-    license_shown = license_status if license_status != SELECT_PLACEHOLDER else "غير محددة"
-    auto_det = (
-        f"أثناء قيام دورية السير بمهامها الميدانية في ({location}) تم رصد وضبط ({cat}"
-        + (f" - {veh_desc}" if veh_desc.strip() else "")
-        + f") وحالة اللوحة ({plate_no or plate_shown}) وحالة رخصة القيادة ({license_shown}) وحالة القائد ({driver_status})؛ "
-        f"وذلك بسبب ({rsn_joined})، وجرى سحبها عبر ({tow_info}) لإيداعها في ({yard}) وفق النظام."
+    license_shown = license_status if (driver_absent or license_status != SELECT_PLACEHOLDER) else "غير محددة"
+    auto_det = build_sair_seizure_narrative(
+        location=location,
+        cat=cat,
+        veh_desc=veh_desc,
+        plate_status=plate_shown,
+        plate_no=plate_no,
+        license_status=license_shown,
+        driver_status=driver_status,
+        driver_name=driver_name,
+        reasons=reasons,
+        tow_info=tow_info,
+        yard=yard,
     )
     details = _auto_sync_textarea("تفاصيل واقعة القبض والملاحظات الميدانية", auto_det, "_sff_sz_det", height=80, disabled=is_locked)
 
@@ -2936,7 +2983,7 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
         f" الموقع: {location}\n"
         f" المضبوط: {veh_desc or cat} | اللوحة: {plate_no or plate_status}\n"
         f" رقم الشاصي: {chassis or 'يطابق بالحجز'}\n"
-        f" القائد: {driver_name or driver_status} ({driver_id or ''})\n"
+        f" القائد: {driver_status if driver_absent else (driver_name or driver_status)} ({'' if driver_absent else (driver_id or '')})\n"
         f" سبب القبض: {rsn_joined}\n"
         f" جهة الإيداع: {yard}\n"
         f" راصد الحالة: {off_rank} / {off_name}"
@@ -2959,7 +3006,9 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
         "cat": cat, "time": tm, "location": location,
         "veh_desc": veh_desc, "plate_status": plate_status, "plate_no": plate_no, "chassis": chassis,
         "driver_status": driver_status, "driver_name": driver_name, "driver_id": driver_id,
-        "license_status": license_shown, "nationality": nat_part.strip(), "phone": _norm_digits(ph_part.strip()),
+        "license_status": license_shown,
+        "nationality": (absent_fill if driver_absent else nat_part.strip()),
+        "phone": (absent_fill if driver_absent else _norm_digits(ph_part.strip())),
         "reasons": format_official_choices(reasons), "details": details, "condition": condition,
         "tow_info": tow_info, "yard": yard,
         "off_rank": off_rank, "off_name": off_name, "off_id": off_id, "partner_name": "",
@@ -2972,8 +3021,13 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
         "party_id": driver_id, "plate_no": plate_no, "wa_text": wa_summary,
         "values": stringify_fields_map(payload),
     }
-    if choice_is_unset(reasons) or choice_is_unset(plate_status) or choice_is_unset(license_status):
-        st.warning("الطباعة والاعتماد يتوقفان حتى تحديد حالة اللوحة وحالة رخصة القيادة وسبب قبض نظامي واحد على الأقل.")
+    license_missing = (not driver_absent) and choice_is_unset(license_status)
+    identity_missing = no_plates and not str(chassis or "").strip() and not str(veh_desc or "").strip()
+    if choice_is_unset(reasons) or choice_is_unset(plate_status) or license_missing:
+        st.warning("الطباعة والاعتماد يتوقفان حتى تحديد حالة اللوحة وسبب قبض نظامي واحد على الأقل، وحالة رخصة القيادة عند وجود قائد.")
+        return
+    if identity_missing:
+        st.warning("عند عدم وجود لوحات يلزم إدخال رقم الهيكل أو أوصاف المركبة قبل الاعتماد والطباعة.")
         return
     _render_archive_and_print_tail(a4_html, sig_blocks, seal_info)
 

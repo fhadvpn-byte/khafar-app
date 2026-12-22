@@ -71,6 +71,127 @@ ACCIDENT_INSURANCE_STATUS = [
     "لا يوجد تأمين ساري المفعول",
 ]
 
+SAIR_DRIVER_STATUS = [
+    SELECT_PLACEHOLDER,
+    "تم ضبطه في الموقع",
+    "ضبط المركبة دون قائد",
+    "هروب القائد قبل الضبط",
+    "هروب القائد من موقع الضبط",
+    "مركبة متوقفة دون سائق",
+    "طرف هارب أو مجهول",
+]
+
+ACCIDENT_DRIVER_STATUS = [
+    SELECT_PLACEHOLDER,
+    "تم ضبطه في الموقع",
+    "ضبط المركبة دون قائد",
+    "هروب القائد قبل الضبط",
+    "مركبة متوقفة دون سائق",
+    "طرف هارب أو مجهول",
+]
+
+ACCIDENT_KIND_OPTIONS = [
+    SELECT_PLACEHOLDER,
+    "حادث بين طرفين أو أكثر",
+    "حادث طرف واحد بانقلاب",
+    "حادث طرف واحد باصطدام بجسم ثابت",
+    "طرف من المشاة",
+]
+
+ACCIDENT_RESULT_OPTIONS = [
+    SELECT_PLACEHOLDER,
+    "تلفيات مادية فقط",
+    "إصابات بشرية",
+    "وفاة",
+    "إصابات ووفاة",
+]
+
+BAIL_KIND_OPTIONS = [
+    SELECT_PLACEHOLDER,
+    "كفالة حضورية",
+    "كفالة غرامية",
+    "كفالة حضورية وغرامية",
+    "تعهد شخصي",
+]
+
+ABSENT_DRIVER_SIGNATURE = "ضبطت دون قائد / غير متواجد وقت الضبط"
+NO_PLATE_VALUE = "بدون لوحات"
+PEDESTRIAN_NA = "لا ينطبق (طرف من المشاة)"
+SINGLE_PARTY_NA = "لا يوجد طرف آخر (حادث مفرد)"
+DAMAGE_ONLY_NA = "لا ينطبق (تلفيات مادية فقط)"
+NO_INSURANCE_NA = "لا يوجد تأمين ساري المفعول"
+PERSONAL_UNDERTAKING_NA = "تعهد شخصي من الطرف دون كفيل ضامن"
+
+_ABSENT_DRIVER_TOKENS = (
+    "ضبط المركبة دون قائد",
+    "هروب القائد قبل الضبط",
+    "هروب القائد من موقع الضبط",
+    "مركبة متوقفة دون سائق",
+    "طرف هارب أو مجهول",
+    "السائق هارب من موقع الضبط",
+    "السائق غير متواجد وقت الضبط",
+    "مركبة متروكة",
+    "وفاة قائد المركبة",
+)
+_NO_PLATE_TOKENS = (
+    "بدون لوحات",
+    "قيادة مركبة بدون لوحات",
+    "السير بالمركبة بدون لوحات",
+)
+_PEDESTRIAN_TOKENS = ("مشاة", "عابر طريق", "عابر")
+_NON_DRIVER_SPEAKER_TOKENS = (
+    "شاهد",
+    "مشاة",
+    "عابر",
+    "مالك مركبة متوقفة",
+    "عين متضررة",
+    "راكب",
+    "مرافق",
+)
+_DRIVER_IDENTITY_KEYS = (
+    "party_name",
+    "party_id",
+    "party_phone",
+    "driver_name",
+    "driver_id",
+    "driver_id_nat",
+    "driver_phone",
+    "driver_license_status",
+    "bail_license_status",
+)
+_PLATE_NUMBER_KEYS = (
+    "plate_no",
+    "vehicle_plate_type",
+)
+_INSURANCE_DETAIL_KEYS = (
+    "insurance_company",
+    "insurance_policy",
+    "bail_insurance_company",
+    "bail_insurance_policy",
+)
+_INJURY_DETAIL_KEYS = (
+    "hospital_name",
+    "medical_report",
+    "injury_detail",
+    "injured_count",
+)
+_GUARANTOR_KEYS = (
+    "guarantor_name",
+    "guarantor_id",
+    "guarantor_phone_rel",
+    "guarantor_work_addr",
+)
+_SECOND_PARTY_KEYS = ("other_party",)
+_VEHICLE_PARTY_KEYS = (
+    "plate_no",
+    "vehicle_plate_status",
+    "driver_license_status",
+    "insurance_status",
+    "insurance_company",
+    "insurance_policy",
+    "vehicle_desc",
+)
+
 ACCIDENT_HOLD_REASONS = [
     "الهروب من موقع الحادث بعد وقوعه",
     "حادث مروري نتج عنه وفاة",
@@ -318,8 +439,236 @@ def choice_is_unset(value: Any) -> bool:
     return (not text) or text == SELECT_PLACEHOLDER
 
 
+def _plain_choice(value: Any) -> str:
+    if isinstance(value, (list, tuple, set)):
+        return format_official_choices(value)
+    text = str(value or "").strip()
+    if not text or text == SELECT_PLACEHOLDER:
+        return ""
+    return display_choice(text) or text
+
+
+def driver_status_text(values: dict | None) -> str:
+    values = values or {}
+    for key in ("driver_status", "legal_reason", "speaker_role"):
+        text = _plain_choice(values.get(key))
+        if text:
+            if key == "speaker_role" and not any(tok in text for tok in _ABSENT_DRIVER_TOKENS):
+                continue
+            return text
+    seize = _plain_choice(values.get("seize_reason"))
+    if seize and any(tok in seize for tok in _ABSENT_DRIVER_TOKENS):
+        return seize
+    return _plain_choice(values.get("driver_status"))
+
+
+def driver_is_absent(values: dict | str | None) -> bool:
+    if isinstance(values, str):
+        blob = values
+    else:
+        values = values or {}
+        blob = " ".join(
+            _plain_choice(values.get(key))
+            for key in ("driver_status", "legal_reason", "seize_reason")
+        )
+    return any(token in blob for token in _ABSENT_DRIVER_TOKENS)
+
+
+def absent_driver_fill(values: dict | str | None) -> str:
+    blob = values if isinstance(values, str) else driver_status_text(values)
+    blob = str(blob or "")
+    if any(tok in blob for tok in ("متوقفة دون سائق", "دون سائق", "مركبة متروكة", "متوقفة")):
+        return "لا ينطبق (مركبة متوقفة دون سائق)"
+    if any(tok in blob for tok in ("هروب", "هارب", "مجهول")):
+        return "غير معروف (هروب من الموقع)"
+    return "غير متوفر (ضبط المركبة دون قائد)"
+
+
+def plates_are_absent(status: Any) -> bool:
+    text = _plain_choice(status)
+    if not text:
+        return False
+    if "لوحة أمامية" in text or "لوحة خلفية" in text or "بلوحة واحدة" in text:
+        return False
+    return any(token in text for token in _NO_PLATE_TOKENS)
+
+
+def party_is_pedestrian(role: Any) -> bool:
+    text = _plain_choice(role)
+    return any(token in text for token in _PEDESTRIAN_TOKENS)
+
+
+def speaker_is_non_driver(role: Any) -> bool:
+    text = _plain_choice(role)
+    return any(token in text for token in _NON_DRIVER_SPEAKER_TOKENS)
+
+
+def accident_is_single_party(values: dict | None) -> bool:
+    values = values or {}
+    kind = _plain_choice(values.get("accident_kind"))
+    cause = _plain_choice(values.get("fault_cause"))
+    if party_is_pedestrian(kind):
+        return True
+    if "طرف واحد" in kind or "حادث مفرد" in kind:
+        return True
+    return "لا يوجد طرف آخر" in cause or "حادث مفرد" in cause
+
+
+def insurance_is_absent(status: Any) -> bool:
+    text = _plain_choice(status)
+    return "لا يوجد تأمين" in text or "غير مؤمن" in text
+
+
+def accident_is_damage_only(values: dict | None) -> bool:
+    values = values or {}
+    result = _plain_choice(values.get("accident_result"))
+    statement = _plain_choice(values.get("injury_statement"))
+    if result:
+        return result == "تلفيات مادية فقط"
+    return "تلفيات مادية فقط" in statement and "إصاب" not in statement and "وفاة" not in statement
+
+
+def bail_is_personal_undertaking(kind: Any) -> bool:
+    return "تعهد شخصي" in _plain_choice(kind)
+
+
+def _rule_matches(rule: dict | None, values: dict) -> bool:
+    if not rule:
+        return False
+    nested = rule.get("all")
+    if isinstance(nested, list):
+        return bool(nested) and all(_rule_matches(part, values) for part in nested)
+    nested_any = rule.get("any")
+    if isinstance(nested_any, list):
+        return bool(nested_any) and any(_rule_matches(part, values) for part in nested_any)
+    source = _plain_choice(values.get(rule.get("key"), ""))
+    if "equals" in rule:
+        return source.strip() == str(rule.get("equals") or "").strip()
+    tokens = rule.get("contains_any") or []
+    return any(token in source for token in tokens)
+
+
+def field_ui_visible(field: dict | None, values: dict | None) -> bool:
+    field = field or {}
+    values = values or {}
+    if _rule_matches(field.get("hide_if") or {}, values):
+        return False
+    if _rule_matches(field.get("ui_hide_if") or {}, values):
+        return False
+    rule = field.get("visible_if") or {}
+    if rule and not _rule_matches(rule, values):
+        return False
+    return True
+
+
+def apply_conditional_form_values(
+    form_id: str,
+    values: dict | None,
+    form_def: dict | None = None,
+) -> dict:
+    out = dict(values or {})
+    form_id = str(form_id or "")
+    absent = driver_is_absent(out)
+    fill = absent_driver_fill(out) if absent else ""
+    plate_status = out.get("vehicle_plate_status") or out.get("bail_plate_status") or out.get("plate_status")
+    no_plates = plates_are_absent(plate_status)
+    pedestrian = party_is_pedestrian(out.get("speaker_role")) or party_is_pedestrian(out.get("accident_kind"))
+    non_driver = speaker_is_non_driver(out.get("speaker_role"))
+    single_party = accident_is_single_party(out)
+    no_insurance = insurance_is_absent(out.get("insurance_status") or out.get("bail_insurance_status"))
+    damage_only = accident_is_damage_only(out)
+    personal_bail = bail_is_personal_undertaking(out.get("bail_kind"))
+
+    if absent:
+        for key in _DRIVER_IDENTITY_KEYS:
+            if key in out or _form_has_key(form_def, key) or key in {
+                "party_name",
+                "party_id",
+                "driver_license_status",
+                "driver_name",
+                "driver_id",
+            }:
+                if key in {"party_name", "driver_name"} and form_id in {
+                    "decl_statement",
+                    "decl_fault",
+                    "decl_hit_run",
+                    "decl_handover",
+                    "decl_settlement",
+                    "decl_flee_waiver",
+                    "decl_animal_hit",
+                    "med_injury",
+                    "med_morgue",
+                    "med_toxicology",
+                }:
+                    continue
+                out[key] = fill
+        out["driver_signature_note"] = ABSENT_DRIVER_SIGNATURE
+        if not _plain_choice(out.get("driver_status")):
+            out["driver_status"] = fill
+
+    if no_plates:
+        for key in _PLATE_NUMBER_KEYS:
+            current = str(out.get(key) or "").strip()
+            if (not current) or current in {SELECT_PLACEHOLDER, "-", "...................."}:
+                out[key] = NO_PLATE_VALUE
+            elif NO_PLATE_VALUE not in current and key == "vehicle_plate_type":
+                out[key] = NO_PLATE_VALUE
+        if form_id in {"min_seizure", "decl_accident_bail"} and not str(out.get("plate_no") or "").strip():
+            out["plate_no"] = NO_PLATE_VALUE
+        bailed = str(out.get("bailed_vehicle") or "").strip()
+        if "bailed_vehicle" in out or form_id == "decl_accident_bail":
+            if not bailed:
+                out["bailed_vehicle"] = NO_PLATE_VALUE
+            elif NO_PLATE_VALUE not in bailed:
+                out["bailed_vehicle"] = f"{bailed} — {NO_PLATE_VALUE}"
+
+    if pedestrian or (non_driver and form_id == "decl_statement"):
+        for key in _VEHICLE_PARTY_KEYS:
+            if key in out or _form_has_key(form_def, key):
+                if pedestrian or key in {
+                    "driver_license_status",
+                    "vehicle_plate_status",
+                    "insurance_status",
+                    "insurance_company",
+                    "insurance_policy",
+                }:
+                    out[key] = PEDESTRIAN_NA if pedestrian else (out.get(key) or PEDESTRIAN_NA)
+        if non_driver and not pedestrian:
+            if choice_is_unset(out.get("driver_license_status")):
+                out["driver_license_status"] = "لا ينطبق (المدلي ليس قائد مركبة)"
+            if choice_is_unset(out.get("vehicle_plate_status")):
+                out["vehicle_plate_status"] = "لا ينطبق (المدلي ليس قائد مركبة)"
+
+    if single_party:
+        current_other = str(out.get("other_party") or "").strip()
+        if (not current_other) or current_other in {SELECT_PLACEHOLDER, "...................."}:
+            out["other_party"] = SINGLE_PARTY_NA
+
+    if no_insurance:
+        for key in _INSURANCE_DETAIL_KEYS:
+            out[key] = NO_INSURANCE_NA
+
+    if damage_only:
+        for key in _INJURY_DETAIL_KEYS:
+            out[key] = DAMAGE_ONLY_NA
+
+    if personal_bail:
+        for key in _GUARANTOR_KEYS:
+            out[key] = PERSONAL_UNDERTAKING_NA
+
+    return out
+
+
+def _form_has_key(form_def: dict | None, key: str) -> bool:
+    for field in (form_def or {}).get("fields") or []:
+        if str(field.get("key") or "") == key:
+            return True
+    return False
+
+
 def required_choice_errors(fields: list[dict] | None, values: dict | None) -> list[str]:
     values = values or {}
+    filled = apply_conditional_form_values("", values)
     errors: list[str] = []
     for field in fields or []:
         if not field.get("require_choice"):
@@ -327,9 +676,66 @@ def required_choice_errors(fields: list[dict] | None, values: dict | None) -> li
         key = str(field.get("key") or "")
         if not key:
             continue
-        if choice_is_unset(values.get(key)):
+        if not field_ui_visible(field, filled):
+            continue
+        if driver_is_absent(filled) and key in {"driver_license_status", "bail_license_status"}:
+            continue
+        if (party_is_pedestrian(filled.get("speaker_role")) or party_is_pedestrian(filled.get("accident_kind"))) and key in {
+            "driver_license_status",
+            "vehicle_plate_status",
+            "insurance_status",
+        }:
+            continue
+        if speaker_is_non_driver(filled.get("speaker_role")) and key in {
+            "driver_license_status",
+            "vehicle_plate_status",
+        }:
+            continue
+        if choice_is_unset(filled.get(key)):
             errors.append(str(field.get("label") or key))
     return errors
+
+
+def build_sair_seizure_narrative(
+    *,
+    location: str,
+    cat: str,
+    veh_desc: str,
+    plate_status: str,
+    plate_no: str,
+    license_status: str,
+    driver_status: str,
+    driver_name: str,
+    reasons: Any,
+    tow_info: str,
+    yard: str,
+) -> str:
+    rsn_joined = format_official_choices(reasons) or "لم يُحدد سبب قبض نظامي بعد"
+    plate_shown = plate_status if plate_status and plate_status != SELECT_PLACEHOLDER else "غير محددة"
+    plate_no_shown = NO_PLATE_VALUE if plates_are_absent(plate_status) else (plate_no or "غير مدخل")
+    absent = driver_is_absent(driver_status)
+    license_shown = (
+        absent_driver_fill(driver_status)
+        if absent
+        else (license_status if license_status and license_status != SELECT_PLACEHOLDER else "غير محددة")
+    )
+    vehicle_bit = f"{cat}" + (f" - {veh_desc}" if str(veh_desc or "").strip() else "")
+    if absent:
+        action = (
+            f"تم رصد المركبة ({vehicle_bit}) وضبطها وسحبها دون قائد متواجد وقت الضبط"
+        )
+        driver_bit = f"حالة القائد ({driver_status}) وبيانات القائد ({absent_driver_fill(driver_status)})"
+    else:
+        driver_label = driver_name.strip() if str(driver_name or "").strip() else "القائد المضبوط في الموقع"
+        action = f"تم رصد وضبط المركبة ({vehicle_bit}) وقائدها ({driver_label})"
+        driver_bit = f"حالة القائد ({driver_status}) وحالة رخصة القيادة ({license_shown})"
+    return (
+        f"أثناء قيام دورية السير بمهامها الميدانية في ({location}) {action}. "
+        f"حالة اللوحة ({plate_shown}) ورقم اللوحة ({plate_no_shown}). "
+        f"{driver_bit}. "
+        f"أسباب القبض والحجز النظامي: ({rsn_joined}). "
+        f"وجرى السحب عبر ({tow_info}) لإيداع المركبة في ({yard}) وفق النظام."
+    )
 
 
 def with_placeholder(options: list[str] | None) -> list[str]:

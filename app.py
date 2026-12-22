@@ -35,15 +35,25 @@ from datetime import datetime, timezone, timedelta
 from PIL import Image, ImageDraw, ImageOps
 from abu_arish_impound import ABU_ARISH_IMPOUND_TEMPLATE
 from khafar_choice_rules import (
+    ABSENT_DRIVER_SIGNATURE,
+    ACCIDENT_DRIVER_STATUS,
+    ACCIDENT_INSURANCE_STATUS,
+    ACCIDENT_KIND_OPTIONS,
     ACCIDENT_LICENSE_STATUS,
     ACCIDENT_PLATE_STATUS,
+    ACCIDENT_RESULT_OPTIONS,
     ACCIDENT_SEIZE_REASONS,
     MULTISELECT_PLACEHOLDER,
+    NO_PLATE_VALUE,
     SELECT_PLACEHOLDER,
+    absent_driver_fill,
+    apply_conditional_form_values,
     choice_is_unset,
     display_choice,
+    driver_is_absent,
     migrate_multiselect_value,
     migrate_select_value,
+    plates_are_absent,
     required_choice_errors,
     stringify_fields_map,
     with_placeholder,
@@ -2953,6 +2963,9 @@ def _field_rule_matches(rule: dict, fields_map: dict) -> bool:
     nested = rule.get("all")
     if isinstance(nested, list):
         return bool(nested) and all(_field_rule_matches(part, fields_map) for part in nested)
+    nested_any = rule.get("any")
+    if isinstance(nested_any, list):
+        return bool(nested_any) and any(_field_rule_matches(part, fields_map) for part in nested_any)
     source = display_choice(fields_map.get(rule.get("key"), ""))
     if "min_count" in rule:
         try:
@@ -2969,6 +2982,8 @@ def _field_rule_matches(rule: dict, fields_map: dict) -> bool:
 
 def _field_is_visible(field: dict, fields_map: dict) -> bool:
     if _field_rule_matches(field.get("hide_if") or {}, fields_map):
+        return False
+    if _field_rule_matches(field.get("ui_hide_if") or {}, fields_map):
         return False
     rule = field.get("visible_if") or {}
     if rule and not _field_rule_matches(rule, fields_map):
@@ -3707,10 +3722,8 @@ def _party_block(index: int, sample: dict) -> list[dict]:
          "visible_if": count_rule, "a4_hidden": True},
         {"key": f"{prefix}phone", "label": f"رقم جوال الطرف {ordinal}", "type": "text", "sample": sample["phone"],
          "visible_if": count_rule, "a4_label": f"جوال الطرف {ordinal}", "a4_keep_pair": True},
-        {"key": f"{prefix}vehicle", "label": f"نوع المركبة ورقم لوحتها — الطرف {ordinal}", "type": "text", "sample": sample["vehicle"],
-         "visible_if": count_rule, "a4_label": f"مركبة الطرف {ordinal}", "a4_keep_pair": True},
         {"key": f"{prefix}role", "label": f"صفته في الإقرار — الطرف {ordinal}", "type": "select",
-         "options": ["متنازل ومبرئ للذمة", "متنازل له", "صلح وتنازل متبادل", "صلح وتنازل عن مبلغ مالي"],
+         "options": ["متنازل ومبرئ للذمة", "متنازل له", "صلح وتنازل متبادل", "صلح وتنازل عن مبلغ مالي", "مشاة"],
          "sample": sample["role"],
          "visible_if": count_rule, "a4_label": f"صفة الطرف {ordinal}", "a4_keep_pair": True,
          "a4_compose": {
@@ -3719,6 +3732,9 @@ def _party_block(index: int, sample: dict) -> list[dict]:
              "append_if": f"{prefix}amount",
              "append_fmt": " — وقدره: {extra}",
          }},
+        {"key": f"{prefix}vehicle", "label": f"نوع المركبة ورقم لوحتها — الطرف {ordinal}", "type": "text", "sample": sample["vehicle"],
+         "visible_if": count_rule, "a4_label": f"مركبة الطرف {ordinal}", "a4_keep_pair": True,
+         "ui_hide_if": {"key": f"{prefix}role", "contains_any": ["مشاة"]}},
         {"key": f"{prefix}amount", "label": f"💰 مقدار المبلغ المالي — الطرف {ordinal}", "type": "text",
          "placeholder": "اكتب المبلغ رقماً أو كتابة (مثال: 5000 ريال سعودي)",
          "sample": "5000 ريال سعودي", "visible_if": money_rule, "stack_under": True, "a4_hidden": True},
@@ -3764,6 +3780,17 @@ def _settlement_fields() -> list[dict]:
         {"key": "compensation", "label": "مقدار العوض المالي المستلم أو تفاصيل اتفاق الإصلاح", "type": "textarea",
          "sample": "استلم الطرف الأول مبلغ (1500) ريال مقابل إصلاح الصدام، وأصلح الطرف الثاني مركبته على حسابه.",
              "visible_if": {"key": "settlement_basis", "contains_any": ["عوض", "إصلاح التلفيات"]}},
+        {"key": "accident_result", "label": "نتيجة الحادث", "type": "select",
+         "options": ACCIDENT_RESULT_OPTIONS, "sample": "تلفيات مادية فقط", "require_choice": True},
+        {"key": "hospital_name", "label": "المستشفى / الجهة الصحية", "type": "text",
+         "sample": "مستشفى العارضة العام",
+         "ui_hide_if": {"key": "accident_result", "contains_any": ["تلفيات مادية فقط"]}},
+        {"key": "medical_report", "label": "التقرير الطبي أو رقم الإحالة", "type": "text",
+         "sample": "",
+         "ui_hide_if": {"key": "accident_result", "contains_any": ["تلفيات مادية فقط"]}},
+        {"key": "injury_detail", "label": "بيان الإصابات أو الوفاة", "type": "textarea",
+         "sample": "",
+         "ui_hide_if": {"key": "accident_result", "contains_any": ["تلفيات مادية فقط"]}},
         {"key": "injury_statement", "label": "الإقرار المروري", "type": "textarea", "prefill_sample": True,
          "sample": "الحادث تلفيات مادية فقط ولا توجد أي إصابات بشرية أو وفيات أو تلفيات في الممتلكات العامة"},
     ])
@@ -3785,6 +3812,101 @@ def _toxicology_legal(values: dict) -> str:
         f"وتوثيق وقت أخذ العينة وسلسلة الحيازة النظامية، وموافاتنا بالتقرير المخبري القطعي السري في مظروف رسمي مختوم، مع مراعاة الترتيب الأمني: ({_val(values, 'escort_info')})."
     )
     return _format_medical_letter_html(str((values or {}).get("lab_dest") or ""), body)
+
+
+def _decl_fault_legal(values: dict) -> str:
+    values = apply_conditional_form_values("decl_fault", values)
+    kind = display_choice(values.get("accident_kind"))
+    pedestrian = "مشاة" in kind
+    single = accident_is_single_party_safe(values)
+    party_bit = (
+        f"بصفتي طرفاً من المشاة"
+        if pedestrian
+        else f"قائد المركبة ({_val(values, 'plate_no')})"
+    )
+    other_bit = (
+        "في الحادث المروري المفرد دون طرف آخر"
+        if single
+        else f"في الحادث المروري الواقع مع الطرف الآخر ({_val(values, 'other_party')})"
+    )
+    license_bit = (
+        ""
+        if pedestrian
+        else f"وحالة رخصة القيادة ({_sel(values, 'driver_license_status')}) وحالة اللوحات ({_sel(values, 'vehicle_plate_status')})، "
+    )
+    insurance_bit = ""
+    if not pedestrian:
+        insurance_bit = f"وحالة التأمين ({_sel(values, 'insurance_status')})، "
+        if not insurance_is_absent_safe(values.get("insurance_status")):
+            company = str(values.get("insurance_company") or "").strip()
+            policy = str(values.get("insurance_policy") or "").strip()
+            if company or policy:
+                insurance_bit += f"شركة التأمين ({company or '....................'}) ورقم الوثيقة ({policy or '....................'})، "
+    result_bit = f"ونتيجة الحادث ({_sel(values, 'accident_result')})، "
+    injury_bit = ""
+    if display_choice(values.get("accident_result")) and display_choice(values.get("accident_result")) != "تلفيات مادية فقط":
+        injury_bit = (
+            f"والمستشفى ({_val(values, 'hospital_name')}) والتقرير الطبي ({_val(values, 'medical_report')}) "
+            f"وبيان الإصابات ({_val(values, 'injury_detail')})، "
+        )
+    return (
+        f"أقر أنا ({_val(values, 'party_name')})، حامل الهوية رقم ({_val(values, 'party_id')})، {party_bit}، "
+        f"وأنا بكامل أهليتي المعتبرة شرعاً ونظاماً، باطلاعي وموافقتي واقتناعي التام بنسبة الخطأ المقررة عليّ وقدرها ({_val(values, 'fault_ratio')}) "
+        f"{other_bit} نتيجة ({_sel(values, 'fault_cause')})، "
+        f"{license_bit}{insurance_bit}{result_bit}{injury_bit}"
+        f"والمبنية على المعاينة الميدانية للآثار المادية وأحكام نظام المرور ولائحته التنفيذية، مع احتفاظ الأطراف بحقوقهم التأمينية والنظامية."
+    )
+
+
+def accident_is_single_party_safe(values: dict) -> bool:
+    from khafar_choice_rules import accident_is_single_party
+    return accident_is_single_party(values)
+
+
+def insurance_is_absent_safe(status) -> bool:
+    from khafar_choice_rules import insurance_is_absent
+    return insurance_is_absent(status)
+
+
+def _min_inspection_legal(values: dict) -> str:
+    values = apply_conditional_form_values("min_inspection", values)
+    absent = driver_is_absent(values)
+    party_bit = (
+        f"وحالة القائد ({_sel(values, 'driver_status')}) وبيانات القائد ({absent_driver_fill(values)})"
+        if absent
+        else f"العائدة لـ ({_val(values, 'party_name')} - هوية: {_val(values, 'party_id')})، وحالة رخصة القيادة ({_sel(values, 'driver_license_status')})"
+    )
+    return (
+        f"إنه في الزمان والمكان المثبتين آلياً بترويسة هذا المحضر، واستناداً للمسوغ النظامي ({_sel(values, 'legal_reason')}) في المعاملة رقم ({_val(values, 'incident_no')})، "
+        f"جرى بمعرفتنا تفتيش المركبة ({_val(values, 'plate_no')}) {party_bit}، وحالة اللوحات ({_sel(values, 'vehicle_plate_status')})، وحالتها الخارجية: ({_val(values, 'body_state')})، "
+        f"وأسفر الجرد الفعلي لمحتوياتها عن وجود: ({_val(values, 'inventory_list')})، وقد جرى اتخاذ الإجراء التالي حيالها: ({_sel(values, 'items_action')}). "
+        + (f" ومباشر الواقعة الميدانية: ({_val(values, 'scene_officer')}). " if str(values.get('scene_officer') or '').strip() else "")
+        + "حُرر هذا المحضر الرسمي إثباتاً للحالة وصوناً للأمانات ومنعاً لأي ادعاء لاحق."
+    )
+
+
+def _min_seizure_legal(values: dict) -> str:
+    values = apply_conditional_form_values("min_seizure", values)
+    absent = driver_is_absent(values)
+    plate_status = display_choice(values.get("vehicle_plate_status"))
+    plate_no = str(values.get("plate_no") or "").strip() or (NO_PLATE_VALUE if plates_are_absent(plate_status) else "")
+    if absent:
+        seize_bit = (
+            f"ضبط المركبة ({_rtl_isolate(plate_no, as_html=True) if plate_no else '....................'}) وسحبها دون قائد متواجد وقت الضبط، "
+            f"وحالة القائد ({_sel(values, 'driver_status')}) وبيانات القائد ({absent_driver_fill(values)})، "
+            f"وحالة اللوحات ({_sel(values, 'vehicle_plate_status')})"
+        )
+    else:
+        seize_bit = (
+            f"ضبط المركبة ({_rtl_isolate(plate_no, as_html=True) if plate_no else '....................'}) وقائدها ({_val(values, 'party_name')} - هوية: {_val(values, 'party_id')})، "
+            f"وحالة رخصة القيادة ({_sel(values, 'driver_license_status')})، وحالة اللوحات ({_sel(values, 'vehicle_plate_status')})"
+        )
+    return (
+        f"بناءً على الصلاحيات النظامية المخولة لرجال المرور بموجب نظام المرور ولائحته التنفيذية، جرى في الزمان والمكان الموضحين بترويسة المحضر رقم ({_val(values, 'incident_no')}) "
+        f"{seize_bit}، وأسباب الضبط والحجز النظامي: ({_sel(values, 'seize_reason')}). "
+        f"وبمعاينة المركبة قبل الرفع تبين ({_val(values, 'pre_tow_state')})، وسُلمت ميدانياً إلى ({_val(values, 'tow_truck')}) لإيداعها في ({_val(values, 'impound_loc')}) لاستكمال المقتضى النظامي."
+        + (f" ومباشر الواقعة الميدانية: ({_val(values, 'scene_officer')})." if str(values.get('scene_officer') or '').strip() else "")
+    )
 
 
 def _statement_legal(values: dict) -> str:
@@ -3876,6 +3998,9 @@ def _minutes_form_from_template(src: dict) -> dict:
         }
         if raw.get("options"):
             item["options"] = list(raw["options"])
+        for extra_key in ("require_choice", "visible_if", "hide_if", "ui_hide_if", "placeholder"):
+            if extra_key in raw:
+                item[extra_key] = raw[extra_key]
         fields.append(item)
     statement = src["statement_template"]
     field_keys = [item["key"] for item in fields]
@@ -3900,6 +4025,42 @@ def _minutes_form_from_template(src: dict) -> dict:
         "legal_fn": legal_fn,
     }
 
+
+_ABSENT_DRIVER_UI_HIDE = {
+    "any": [
+        {"key": "driver_status", "contains_any": [
+            "ضبط المركبة دون قائد",
+            "هروب القائد قبل الضبط",
+            "هروب القائد من موقع الضبط",
+            "مركبة متوقفة دون سائق",
+            "طرف هارب أو مجهول",
+        ]},
+        {"key": "legal_reason", "contains_any": ["متروكة", "وفاة قائد"]},
+        {"key": "seize_reason", "contains_any": [
+            "السائق هارب من موقع الضبط",
+            "السائق غير متواجد وقت الضبط",
+        ]},
+    ]
+}
+_PEDESTRIAN_OR_NON_DRIVER_HIDE = {
+    "any": [
+        {"key": "speaker_role", "contains_any": ["مشاة", "عابر", "شاهد", "راكب", "مرافق", "مالك مركبة متوقفة", "عين متضررة"]},
+        {"key": "accident_kind", "contains_any": ["مشاة"]},
+    ]
+}
+_SINGLE_PARTY_HIDE = {
+    "any": [
+        {"key": "accident_kind", "contains_any": ["طرف واحد", "مشاة"]},
+        {"key": "fault_cause", "contains_any": ["لا يوجد طرف آخر", "حادث مفرد"]},
+    ]
+}
+_NO_INSURANCE_HIDE = {
+    "any": [
+        {"key": "insurance_status", "contains_any": ["لا يوجد تأمين", "غير مؤمن"]},
+        {"key": "bail_insurance_status", "contains_any": ["لا يوجد تأمين", "غير مؤمن"]},
+    ]
+}
+_DAMAGE_ONLY_HIDE = {"key": "accident_result", "contains_any": ["تلفيات مادية فقط"]}
 
 TRAFFIC_FORMS = {
     # ==================== أولاً: قائمة الإقرارات الميدانية ====================
@@ -3995,15 +4156,42 @@ TRAFFIC_FORMS = {
         "allow_absence": False,
         "require_image": False,
         "fields": [
+            {"key": "accident_kind", "label": "نوع الحادث والأطراف", "type": "select",
+             "options": ACCIDENT_KIND_OPTIONS, "sample": "حادث بين طرفين أو أكثر", "require_choice": True},
+            {"key": "accident_result", "label": "نتيجة الحادث", "type": "select",
+             "options": ACCIDENT_RESULT_OPTIONS, "sample": "تلفيات مادية فقط", "require_choice": True},
             {"key": "party_name", "label": "اسم الطرف المقر الرباعي", "type": "text", "sample": "خالد بن سعيد بن أحمد الزهراني"},
             {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1065432189"},
             {"key": "party_phone", "label": "رقم الجوال", "type": "text", "sample": "0509876543"},
-            {"key": "plate_no", "label": "مركبة الطرف المقر ورقم اللوحة", "type": "text", "sample": "هيونداي سوناتا - ب د ع 8821"},
+            {"key": "plate_no", "label": "مركبة الطرف المقر ورقم اللوحة", "type": "text", "sample": "هيونداي سوناتا - ب د ع 8821",
+             "ui_hide_if": {"key": "accident_kind", "contains_any": ["مشاة"]}},
             {"key": "driver_license_status", "label": "حالة رخصة قيادة المقر", "type": "select",
-             "options": ACCIDENT_LICENSE_STATUS, "sample": "يحمل رخصة قيادة سارية المفعول", "require_choice": True},
+             "options": ACCIDENT_LICENSE_STATUS, "sample": "يحمل رخصة قيادة سارية المفعول", "require_choice": True,
+             "ui_hide_if": {"key": "accident_kind", "contains_any": ["مشاة"]}},
             {"key": "vehicle_plate_status", "label": "حالة لوحات المركبة", "type": "select",
-             "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True},
-            {"key": "other_party", "label": "بيانات الطرف الآخر ومركبته", "type": "text", "sample": "ماجد بن حسن العتيبي - نيسان باترول (أ ك س 1190)"},
+             "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True,
+             "ui_hide_if": {"key": "accident_kind", "contains_any": ["مشاة"]}},
+            {"key": "insurance_status", "label": "حالة التأمين", "type": "select",
+             "options": ACCIDENT_INSURANCE_STATUS, "sample": "يوجد تأمين ساري المفعول", "require_choice": True,
+             "ui_hide_if": {"key": "accident_kind", "contains_any": ["مشاة"]}},
+            {"key": "insurance_company", "label": "اسم شركة التأمين", "type": "text", "sample": "",
+             "ui_hide_if": {"any": [
+                 {"key": "accident_kind", "contains_any": ["مشاة"]},
+                 {"key": "insurance_status", "contains_any": ["لا يوجد تأمين", "غير مؤمن"]},
+             ]}},
+            {"key": "insurance_policy", "label": "رقم وثيقة التأمين", "type": "text", "sample": "",
+             "ui_hide_if": {"any": [
+                 {"key": "accident_kind", "contains_any": ["مشاة"]},
+                 {"key": "insurance_status", "contains_any": ["لا يوجد تأمين", "غير مؤمن"]},
+             ]}},
+            {"key": "other_party", "label": "بيانات الطرف الآخر ومركبته", "type": "text", "sample": "ماجد بن حسن العتيبي - نيسان باترول (أ ك س 1190)",
+             "ui_hide_if": _SINGLE_PARTY_HIDE},
+            {"key": "hospital_name", "label": "المستشفى / الجهة الصحية", "type": "text", "sample": "",
+             "ui_hide_if": _DAMAGE_ONLY_HIDE},
+            {"key": "medical_report", "label": "التقرير الطبي أو رقم الإحالة", "type": "text", "sample": "",
+             "ui_hide_if": _DAMAGE_ONLY_HIDE},
+            {"key": "injury_detail", "label": "بيان الإصابات أو الوفاة", "type": "textarea", "sample": "",
+             "ui_hide_if": _DAMAGE_ONLY_HIDE},
             {"key": "fault_ratio", "label": "نسبة الخطأ المعتمدة على المقر", "type": "select", "options": ["100%", "75%", "50%", "25%", "0%"], "sample": "75%"},
             {"key": "fault_cause", "label": "المخالفة / السبب المباشر للحادث", "type": "select", "options": [
                 "الانحراف المفاجئ دون التأكد من خلو المسار",
@@ -4025,13 +4213,7 @@ TRAFFIC_FORMS = {
              "a4_compose": {"fmt": "{value}", "append_if": "fault_cause_other", "append_fmt": " — {extra}"}},
             _other_field("fault_cause", "اكتب سبب الخطأ يدوياً"),
         ],
-        "legal_fn": lambda m: (
-            f"أقر أنا ({_val(m, 'party_name')})، حامل الهوية رقم ({_val(m, 'party_id')})، قائد المركبة ({_val(m, 'plate_no')})، "
-            f"وأنا بكامل أهليتي المعتبرة شرعاً ونظاماً، باطلاعي وموافقتي واقتناعي التام بنسبة الخطأ المقررة عليّ وقدرها ({_val(m, 'fault_ratio')}) "
-            f"في الحادث المروري الواقع مع الطرف الآخر ({_val(m, 'other_party')}) نتيجة ({_sel(m, 'fault_cause')})، "
-            f"وحالة رخصة القيادة ({_sel(m, 'driver_license_status')}) وحالة اللوحات ({_sel(m, 'vehicle_plate_status')})، "
-            f"والمبنية على المعاينة الميدانية للآثار المادية وأحكام نظام المرور ولائحته التنفيذية، مع احتفاظ الأطراف بحقوقهم التأمينية والنظامية."
-        ),
+        "legal_fn": lambda m: _decl_fault_legal(m),
     },
 
     "decl_hit_run": {
@@ -4088,11 +4270,27 @@ TRAFFIC_FORMS = {
             {"key": "party_name", "label": "الاسم الرباعي للمدلي بالأقوال", "type": "text", "sample": "ياسر بن إبراهيم بن حمد الشهري"},
             {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1078899001"},
             {"key": "party_phone", "label": "رقم الجوال", "type": "text", "sample": "0567788990"},
-            {"key": "plate_no", "label": "المركبة ورقم اللوحة (إن وجدت)", "type": "text", "sample": "كيا K5 رصاصي - ع م ن 2039"},
+            {"key": "plate_no", "label": "المركبة ورقم اللوحة (إن وجدت)", "type": "text", "sample": "كيا K5 رصاصي - ع م ن 2039",
+             "ui_hide_if": _PEDESTRIAN_OR_NON_DRIVER_HIDE},
             {"key": "driver_license_status", "label": "حالة رخصة القيادة", "type": "select",
-             "options": ACCIDENT_LICENSE_STATUS, "sample": "يحمل رخصة قيادة سارية المفعول", "require_choice": True},
+             "options": ACCIDENT_LICENSE_STATUS, "sample": "يحمل رخصة قيادة سارية المفعول", "require_choice": True,
+             "ui_hide_if": _PEDESTRIAN_OR_NON_DRIVER_HIDE},
             {"key": "vehicle_plate_status", "label": "حالة لوحات المركبة", "type": "select",
-             "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True},
+             "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True,
+             "ui_hide_if": _PEDESTRIAN_OR_NON_DRIVER_HIDE},
+            {"key": "insurance_status", "label": "حالة التأمين", "type": "select",
+             "options": ACCIDENT_INSURANCE_STATUS, "sample": "يوجد تأمين ساري المفعول", "require_choice": True,
+             "ui_hide_if": _PEDESTRIAN_OR_NON_DRIVER_HIDE},
+            {"key": "insurance_company", "label": "اسم شركة التأمين", "type": "text", "sample": "",
+             "ui_hide_if": {"any": [
+                 _PEDESTRIAN_OR_NON_DRIVER_HIDE,
+                 {"key": "insurance_status", "contains_any": ["لا يوجد تأمين", "غير مؤمن"]},
+             ]}},
+            {"key": "insurance_policy", "label": "رقم وثيقة التأمين", "type": "text", "sample": "",
+             "ui_hide_if": {"any": [
+                 _PEDESTRIAN_OR_NON_DRIVER_HIDE,
+                 {"key": "insurance_status", "contains_any": ["لا يوجد تأمين", "غير مؤمن"]},
+             ]}},
             {"key": "lane_speed", "label": "المسار والاتجاه والسرعة التقديرية قبل الحادث (اختياري للشاهد)", "type": "text", "sample": "المسار الأيمن متجهاً شرقاً بسرعة تقارب 70 كم/س"},
             {"key": "statement_text", "label": "نص الإفادة الميدانية الفورية", "type": "textarea", "sample": "أثناء سيري النظامي في مساري فوجئت بدخول المركبة الأخرى من الفتحة الجانبية دون توقف أو إعطاء أفضلية، وحاولت التهدئة وتلافيها إلا أن ضيق المسافة أدى لوقوع الاصطدام."},
         ],
@@ -4266,6 +4464,8 @@ TRAFFIC_FORMS = {
         "require_image": False,
         "fields": [
             {"key": "incident_no", "label": "رقم الحادث / المعاملة", "type": "text", "sample": "460984120"},
+            {"key": "driver_status", "label": "حالة القائد / الطرف وقت الإجراء", "type": "select",
+             "options": ACCIDENT_DRIVER_STATUS, "sample": "تم ضبطه في الموقع", "require_choice": True},
             {"key": "legal_reason", "label": "المسوغ النظامي للتفتيش والجرد", "type": "select", "options": [
                 "نقل قائد المركبة للمستشفى بالهلال الأحمر إثر حادث مروري",
                 "جرد وقائي إلزامي قبل سحب المركبة لساحة الحجز",
@@ -4279,11 +4479,14 @@ TRAFFIC_FORMS = {
             _other_field("legal_reason", "اكتب المسوغ يدوياً"),
             {"key": "plate_no", "label": "بيانات المركبة ورقم اللوحة", "type": "text", "sample": "جيب لكزس أبيض - ر س ل 5500"},
             {"key": "driver_license_status", "label": "حالة رخصة قيادة القائد", "type": "select",
-             "options": ACCIDENT_LICENSE_STATUS, "sample": "يحمل رخصة قيادة سارية المفعول", "require_choice": True},
+             "options": ACCIDENT_LICENSE_STATUS, "sample": "يحمل رخصة قيادة سارية المفعول", "require_choice": True,
+             "ui_hide_if": _ABSENT_DRIVER_UI_HIDE},
             {"key": "vehicle_plate_status", "label": "حالة لوحات المركبة", "type": "select",
              "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True},
-            {"key": "party_name", "label": "اسم القائد / المالك (أو الشاهد الحاضر)", "type": "text", "sample": "نايف بن عبدالله القحطاني"},
-            {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1054433221"},
+            {"key": "party_name", "label": "اسم القائد / المالك (أو الشاهد الحاضر)", "type": "text", "sample": "نايف بن عبدالله القحطاني",
+             "ui_hide_if": _ABSENT_DRIVER_UI_HIDE},
+            {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1054433221",
+             "ui_hide_if": _ABSENT_DRIVER_UI_HIDE},
             {"key": "body_state", "label": "حالة الهيكل الخارجي والزجاج", "type": "text", "sample": "تلفيات بالمقدمة وتهشم الزجاج الأمامي وسلامة المقصورة الخلفية"},
             {"key": "inventory_list", "label": "جرد المقتنيات الشخصية والأمانات المرصودة", "type": "textarea", "sample": "محفظة شخصية بداخلها الهوية الوطنية ومبلغ (450) ريال + جوال آيفون أسود + الإطار الاحتياطي وعدة المركبة."},
             {"key": "items_action", "label": "التصرف النظامي بالمقتنيات", "type": "select", "options": [
@@ -4299,13 +4502,7 @@ TRAFFIC_FORMS = {
             {"key": "scene_officer", "label": "رتبة واسم مباشر الواقعة / الدورية الميدانية (اختياري)", "type": "text",
              "sample": "الرقيب أول / سالم بن أحمد بن يحيى المالكي — دورية ميدانية 14", "placeholder": "يُذكر عند اختلافه عن مستلم الخفر المناوب"},
         ],
-        "legal_fn": lambda m: (
-            f"إنه في الزمان والمكان المثبتين آلياً بترويسة هذا المحضر، واستناداً للمسوغ النظامي ({_sel(m, 'legal_reason')}) في المعاملة رقم ({_val(m, 'incident_no')})، "
-            f"جرى بمعرفتنا تفتيش المركبة ({_val(m, 'plate_no')}) العائدة لـ ({_val(m, 'party_name')} - هوية: {_val(m, 'party_id')})، وحالة رخصة القيادة ({_sel(m, 'driver_license_status')})، وحالة اللوحات ({_sel(m, 'vehicle_plate_status')})، وحالتها الخارجية: ({_val(m, 'body_state')})، "
-            f"وأسفر الجرد الفعلي لمحتوياتها عن وجود: ({_val(m, 'inventory_list')})، وقد جرى اتخاذ الإجراء التالي حيالها: ({_sel(m, 'items_action')}). "
-            + (f" ومباشر الواقعة الميدانية: ({_val(m, 'scene_officer')}). " if str(m.get('scene_officer') or '').strip() else "")
-            + "حُرر هذا المحضر الرسمي إثباتاً للحالة وصوناً للأمانات ومنعاً لأي ادعاء لاحق."
-        ),
+        "legal_fn": lambda m: _min_inspection_legal(m),
     },
 
     "min_seizure": {
@@ -4317,6 +4514,8 @@ TRAFFIC_FORMS = {
         "require_image": False,
         "fields": [
             {"key": "incident_no", "label": "رقم محضر الضبط", "type": "text", "sample": "99012458"},
+            {"key": "driver_status", "label": "حالة القائد وقت الضبط", "type": "select",
+             "options": ACCIDENT_DRIVER_STATUS, "sample": "تم ضبطه في الموقع", "require_choice": True},
             {"key": "seize_reason", "label": "المخالفات الموجبة للضبط والحجز النظامي", "type": "multiselect",
              "options": ACCIDENT_SEIZE_REASONS + [OTHER_OPTION],
              "sample": ["طمس معالم لوحة المركبة بقصد التمويه"],
@@ -4324,24 +4523,22 @@ TRAFFIC_FORMS = {
              "a4_compose": {"fmt": "{value}", "append_if": "seize_reason_other", "append_fmt": " — {extra}"}},
             _other_field("seize_reason", "اكتب سبب الضبط يدوياً"),
             {"key": "driver_license_status", "label": "حالة رخصة قيادة القائد", "type": "select",
-             "options": ACCIDENT_LICENSE_STATUS, "sample": "يحمل رخصة قيادة سارية المفعول", "require_choice": True},
+             "options": ACCIDENT_LICENSE_STATUS, "sample": "يحمل رخصة قيادة سارية المفعول", "require_choice": True,
+             "ui_hide_if": _ABSENT_DRIVER_UI_HIDE},
             {"key": "vehicle_plate_status", "label": "حالة لوحات المركبة", "type": "select",
              "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True},
             {"key": "plate_no", "label": "نوع المركبة ورقم اللوحة / الهيكل", "type": "text", "sample": "شيفروليه كابرس أسود - ك هـ ي 9012"},
-            {"key": "party_name", "label": "اسم قائد المركبة عند الضبط", "type": "text", "sample": "تركي بن منصور الدوسري"},
-            {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1109876543"},
+            {"key": "party_name", "label": "اسم قائد المركبة عند الضبط", "type": "text", "sample": "تركي بن منصور الدوسري",
+             "ui_hide_if": _ABSENT_DRIVER_UI_HIDE},
+            {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1109876543",
+             "ui_hide_if": _ABSENT_DRIVER_UI_HIDE},
             {"key": "tow_truck", "label": "بيانات سطحة السحب واسم السائق", "type": "text", "sample": "سطحة الحجز المعتمدة رقم (14) - السائق: رفيق أحمد"},
             {"key": "impound_loc", "label": "ساحة الحجز المودعة بها المركبة", "type": "text", "sample": "ساحة حجز المرور بالعارضة"},
             {"key": "pre_tow_state", "label": "حالة الهيكل الخارجي قبل الرفع على السطحة", "type": "text", "sample": "خدوش سابقة بالصدام الخلفي والزجاج سليم والأبواب مقفلة"},
             {"key": "scene_officer", "label": "رتبة واسم مباشر الواقعة / الدورية الميدانية (اختياري)", "type": "text",
              "sample": "الرقيب أول / سالم بن أحمد بن يحيى المالكي — دورية ميدانية 14", "placeholder": "يُذكر عند اختلافه عن مستلم الخفر المناوب"},
         ],
-        "legal_fn": lambda m: (
-            f"بناءً على الصلاحيات النظامية المخولة لرجال المرور بموجب نظام المرور ولائحته التنفيذية، جرى في الزمان والمكان الموضحين بترويسة المحضر رقم ({_val(m, 'incident_no')}) "
-            f"ضبط المركبة ({_val(m, 'plate_no')}) بقيادة ({_val(m, 'party_name')} - هوية: {_val(m, 'party_id')})، وحالة رخصة القيادة ({_sel(m, 'driver_license_status')})، وحالة اللوحات ({_sel(m, 'vehicle_plate_status')})، لثبوت الواقعة التالية: ({_sel(m, 'seize_reason')}). "
-            f"وبمعاينة المركبة قبل الرفع تبين ({_val(m, 'pre_tow_state')})، وسُلمت ميدانياً إلى ({_val(m, 'tow_truck')}) لإيداعها في ({_val(m, 'impound_loc')}) لاستكمال المقتضى النظامي."
-            + (f" ومباشر الواقعة الميدانية: ({_val(m, 'scene_officer')})." if str(m.get('scene_officer') or '').strip() else "")
-        ),
+        "legal_fn": lambda m: _min_seizure_legal(m),
     },
 
     "min_wrong_viol": {
@@ -4548,6 +4745,10 @@ _REQUIRE_CHOICE_KEYS = {
     "bail_license_status",
     "bail_plate_status",
     "bail_insurance_status",
+    "driver_status",
+    "accident_kind",
+    "accident_result",
+    "insurance_status",
 }
 for _form_def in TRAFFIC_FORMS.values():
     for _fld in _form_def.get("fields") or []:
@@ -14325,6 +14526,13 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         safe_rerun()
 
             current_values = {}
+            for _seed_fld in form_def.get("fields") or []:
+                _seed_key = str(_seed_fld.get("key") or "")
+                if not _seed_key:
+                    continue
+                _seed_w = f"inp_{fid}_{_seed_key}"
+                if _seed_w in st.session_state:
+                    current_values[_seed_key] = st.session_state[_seed_w]
 
             def _label_values_snapshot() -> dict:
                 snap = dict(current_values)
@@ -14384,10 +14592,28 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 ph = fld.get("placeholder") or ""
                 if fld.get("prefill_shift_gps") and not ph:
                     ph = "اكتب اسم الطريق وموقع الحادث"
+                plate_keys = {"plate_no", "vehicle_plate_type"}
+                plate_status_now = (
+                    current_values.get("vehicle_plate_status")
+                    or current_values.get("bail_plate_status")
+                    or st.session_state.get(f"inp_{fid}_vehicle_plate_status")
+                    or st.session_state.get(f"inp_{fid}_bail_plate_status")
+                    or ""
+                )
+                no_plates_now = fld["key"] in plate_keys and plates_are_absent(plate_status_now)
+                if no_plates_now and not locked:
+                    st.session_state[wkey] = NO_PLATE_VALUE
+                elif (
+                    fld["key"] in plate_keys
+                    and (not plates_are_absent(plate_status_now))
+                    and str(st.session_state.get(wkey) or "").strip() == NO_PLATE_VALUE
+                    and not locked
+                ):
+                    st.session_state[wkey] = ""
                 return st.text_input(
                     label_now,
                     key=wkey,
-                    disabled=locked,
+                    disabled=locked or no_plates_now,
                     placeholder=ph,
                 )
 
@@ -14510,7 +14736,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     party_m = re.match(r"^p([1-5])_", key_now)
                     if party_m:
                         party_fields_map[int(party_m.group(1))].append(fld)
-                    elif key_now in ("settlement_basis", "compensation", "injury_statement"):
+                    elif key_now in ("settlement_basis", "compensation", "accident_result", "hospital_name", "medical_report", "injury_detail", "injury_statement"):
                         trailer_fields.append(fld)
                     else:
                         header_fields.append(fld)
@@ -14643,6 +14869,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
 
             if fid == "med_injury":
                 current_values = _sync_med_injury_aliases(current_values)
+
+            current_values = apply_conditional_form_values(fid, current_values, form_def)
 
             # مستمع خفيف لمرة واحدة: blur لحقول النص على الجوال قبل التوقيع/المعاينة (بدون حلقات)
             components.html(
@@ -14969,7 +15197,11 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         "بصمة منفذ الشحن (USB Type-C)",
                     ]
                     if form_def["allow_absence"]:
-                        auth_opts.append("غياب الطرف / امتناع مثبت بالمحضر")
+                        if driver_is_absent(current_values):
+                            auth_opts = ["غياب الطرف / امتناع مثبت بالمحضر"] + auth_opts
+                            st.caption(ABSENT_DRIVER_SIGNATURE)
+                        else:
+                            auth_opts.append("غياب الطرف / امتناع مثبت بالمحضر")
 
                 chosen_auth = st.radio("وسيلة التوثيق المعتمدة:", auth_opts, disabled=effective_locked)
 
@@ -15392,6 +15624,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             if _primary_ref_key != "incident_no":
                                 current_values["incident_no"] = _cand_n
                             break
+                current_values = apply_conditional_form_values(fid, current_values, form_def)
                 live_legal_text = normalize_official_legal_text(form_def["legal_fn"](current_values))
 
                 fields_for_save = stringify_fields_map(current_values)

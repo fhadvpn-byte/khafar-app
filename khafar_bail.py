@@ -18,8 +18,8 @@ def reset_run_state():
 
 BAIL_SPECS = [
     ("bail_acc_no", "رقم الحادث / المحضر", "text", "460987241", "مثال: 6004996132 أو رقم المحضر", False),
-    ("bail_kind", "نوع الكفالة المعتمدة", "select", "-- حدد الخيار بدقة --", [
-        "-- حدد الخيار بدقة --", "كفالة حضورية", "كفالة غرامية", "كفالة حضورية وغرامية"
+    ("bail_kind", "نوع الإجراء المعتمد", "select", "-- حدد الخيار بدقة --", [
+        "-- حدد الخيار بدقة --", "كفالة حضورية", "كفالة غرامية", "كفالة حضورية وغرامية", "تعهد شخصي"
     ], False),
     ("bail_acc_date_loc", "تاريخ وموقع الحادث", "text",
      "1448/06/18هـ — تقاطع طريق الملك فهد مع شارع السوق بمحافظة العارضة",
@@ -52,6 +52,8 @@ BAIL_SPECS = [
         "يوجد تأمين ساري المفعول",
         "لا يوجد تأمين ساري المفعول",
     ], False),
+    ("bail_insurance_company", "اسم شركة التأمين", "text", "", "اسم شركة التأمين إن وجد تأمين ساري", False),
+    ("bail_insurance_policy", "رقم وثيقة التأمين", "text", "", "رقم وثيقة التأمين", False),
     ("bailed_name", "اسم المكفول (طرف الحادث - رباعياً)", "text",
      "أحمد بن سعيد بن محمد العريشي", "الاسم الرباعي للمكفول", False),
     ("bailed_id_nat", "رقم هوية / إقامة المكفول والجنسية", "text",
@@ -90,10 +92,24 @@ def build_bail_legal_body(vals):
     plt = _cv(d, "bail_plate_status")
     ins = _cv(d, "bail_insurance_status")
     scp = _cv(d, "bail_scope", "استكمال الإجراءات النظامية وسداد ما يثبت شرعاً ونظاماً")
+    ins_co = _cv(d, "bail_insurance_company", "")
+    ins_po = _cv(d, "bail_insurance_policy", "")
+    ins_detail = ""
+    if ins and "لا يوجد تأمين" not in ins and (ins_co or ins_po):
+        ins_detail = f"، وشركة التأمين ({ins_co or '....................'}) ورقم الوثيقة ({ins_po or '....................'})"
+    if "تعهد شخصي" in kind:
+        return (
+            f"أقر أنا المدعو / ({bn})، حامل الهوية/الإقامة رقم ({bid})، وجوالي ({_cv(d, 'bailed_phone')})، "
+            f"قائد المركبة ({bveh})، طرف الحادث المروري رقم ({ano}) وتاريخ وموقع ({aloc}) بصفته ({bst})، "
+            f"وحالة رخصة القيادة ({lic})، وحالة اللوحات ({plt})، وحالة التأمين ({ins}){ins_detail}، "
+            f"وأنا بكامل أهليتي المعتبرة شرعاً ونظاماً ودون إكراه أو إجبار، بأنني أتعهد تعهداً شخصياً بالحضور متى طُلب "
+            f"وبالوفاء بما يثبت شرعاً ونظاماً ({scp})، دون كفيل ضامن. "
+            "وأقر بصحة بياناتي، والله خير الشاهدين."
+        )
     intro = (f"أقر أنا الكفيل الضامن المدعو / ({gn})، حامل الهوية الوطنية رقم ({gid})، وجوال وصلة قرابة ({gph})، "
              f"وعنواني ({gwa})، وأنا بكامل أهليتي المعتبرة شرعاً ونظاماً ودون إكراه أو إجبار، بأنني أكفل وأضمن "
              f"المدعو / ({bn})، حامل الهوية/الإقامة رقم ({bid})، قائد المركبة ({bveh})، طرف الحادث المروري رقم ({ano}) "
-             f"وتاريخ وموقع ({aloc}) بصفته ({bst})، وحالة رخصة القيادة ({lic})، وحالة اللوحات ({plt})، وحالة التأمين ({ins})؛ ")
+             f"وتاريخ وموقع ({aloc}) بصفته ({bst})، وحالة رخصة القيادة ({lic})، وحالة اللوحات ({plt})، وحالة التأمين ({ins}){ins_detail}؛ ")
     if "حضورية" in kind and "غرامية" not in kind:
         core = (f"كفالةً حضوريةً نظاميةً، ألتزم بموجبها بإحضار المكفول المذكور وتسليمه لقسم مرور محافظة العارضة "
                 f"أو المحكمة المختصة فور طلبه في أي وقت لاستكمال الإجراءات ({scp})، وأتحمل كافة التبعات النظامية "
@@ -314,6 +330,22 @@ def _adapt_fields(proto_fields, all_forms):
             out.append(tp(b))
         return out
     return []
+
+def _annotate_bail_fields(fields):
+    annotated = []
+    for fd in fields or []:
+        if not isinstance(fd, dict):
+            annotated.append(fd)
+            continue
+        item = dict(fd)
+        key = str(item.get("key") or "")
+        if key in {"guarantor_name", "guarantor_id", "guarantor_phone_rel", "guarantor_work_addr"}:
+            item["ui_hide_if"] = {"key": "bail_kind", "contains_any": ["تعهد شخصي"]}
+        if key in {"bail_insurance_company", "bail_insurance_policy"}:
+            item["ui_hide_if"] = {"key": "bail_insurance_status", "contains_any": ["لا يوجد تأمين", "غير مؤمن"]}
+        annotated.append(item)
+    return annotated
+
 def _make_bail_form_dict(vp, all_forms):
     ck = next((k for k in ("category", "cat", "section", "group", "tab", "sec") if k in vp), None)
     sibs = [f for f in all_forms if isinstance(f, dict) and (not ck or f.get(ck) == vp.get(ck))]
@@ -333,7 +365,7 @@ def _make_bail_form_dict(vp, all_forms):
                 for c in ("key", "id", "name", "field", "k"):
                     if isinstance(fd.get(c), str): old_fk.add(fd[c])
             elif isinstance(fd, (tuple, list)) and fd and isinstance(fd[0], str): old_fk.add(fd[0])
-        bf[flk] = _adapt_fields(proto[flk], all_forms)
+        bf[flk] = _annotate_bail_fields(_adapt_fields(proto[flk], all_forms))
     for ik in ("id", "key", "code", "form_id", "slug"):
         if ik in bf: bf[ik] = BAIL_ID
     for tk in ("title", "name", "label"):
