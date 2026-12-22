@@ -193,9 +193,9 @@ def build_body_release_text(d: dict[str, str]) -> str:
         "إشارةً إلى الحادث المروري المباشر من قِبل قسم مرور محافظة العارضة (وحدة الحوادث) "
         f"رقم ({d['incident_no']}) وتاريخ ({d['incident_date']}) الواقع في ({d['incident_place']})، "
         "والذي نتج عنه وفاة المذكور أدناه (رحمه الله) والمودع جثمانه بثلاجة الموتى في مستشفاكم؛ "
-        f"ونظراً لـ ({_basis_text(d)})، نفيد سعادتكم بأنه لا مانع لدينا من تسليم جثمان المتوفى إلى مستلمه "
+        f"ونظراً لـ {_basis_text(d)}، نفيد سعادتكم بأنه لا مانع لدينا من تسليم جثمان المتوفى إلى مستلمه "
         "الموضحة هويته وصفته في البيان أدناه، "
-        f"وذلك لـ ({d['release_purpose']})، بعد استكمال الإجراءات الطبية والنظامية المتبعة لديكم "
+        f"وذلك لـ {d['release_purpose']}، بعد استكمال الإجراءات الطبية والنظامية المتبعة لديكم "
         f"وأخذ التوقيع اللازم بالاستلام.{notice}"
     )
 
@@ -333,9 +333,8 @@ def build_body_release_a4(
     hospital = _hospital_name(d)
     heading = f"سعادة مدير ({hospital}) — وفقه الله / المحترم"
     body = (
-        f'<div class="br-addr" style="font-size:13.4px;font-weight:900;color:#064E3B;margin:2px 0 4px 0;">{html.escape(heading)}</div>'
-        '<div style="font-size:12px;font-weight:800;color:#064E3B;margin:0 0 6px 0;">'
-        "إلى وحدة شؤون الوفيات / ثلاجة الموتى</div>"
+        f'<div class="br-addr">{html.escape(heading)}</div>'
+        '<div class="br-dept">إلى وحدة شؤون الوفيات / ثلاجة الموتى</div>'
         f'<div class="note-box br-legal" style="white-space:pre-wrap;">{html.escape(legal_text)}</div>'
         '<div class="sec-title">بيانات المتوفى (رحمه الله)</div>'
         '<table class="grid-tbl br-info-tbl">'
@@ -366,17 +365,65 @@ def build_body_release_a4(
         '<div style="white-space:nowrap!important;text-align:center!important;">وحدة الحوادث</div>',
         1,
     )
+    out_html = out_html.replace(
+        '<div style="white-space:nowrap!important;">المرفقات:',
+        '<div class="br-attach-line" style="white-space:normal!important;line-height:1.45!important;">المرفقات:',
+        1,
+    )
+    out_html = out_html.replace(
+        '<div id="print-area" class="',
+        '<div id="print-area" class="juthman-handover-a4 ',
+        1,
+    )
+    out_html = out_html.replace(
+        '<div id="print-area"',
+        '<div id="juthman-handover-a4"><div id="print-area"',
+        1,
+    )
+    if "</body>" in out_html:
+        out_html = out_html.replace("</body>", "</div></body>", 1)
+    sheet = "#juthman-handover-a4,#print-area.juthman-handover-a4"
+    inner = "#juthman-handover-a4 #print-area,#print-area.juthman-handover-a4"
     tune = (
         '<style id="br-a4-fit">'
-        "#print-area .br-info-tbl td{padding:3px 6px!important;font-size:11.4px!important;line-height:1.28!important;}"
-        "#print-area .sec-title{font-size:12px!important;padding:3px 8px!important;margin:4px 0 3px 0!important;}"
-        "#print-area .br-legal,#print-area .note-box.br-legal{padding:7px 9px!important;font-size:11.6px!important;line-height:1.48!important;margin-bottom:4px!important;}"
-        "#print-area .a4-footer-zone{margin-top:5px!important;padding-top:4px!important;}"
-        "#print-area .br-official-foot td{border:none!important;background:transparent!important;}"
-        "#print-area .br-endorse-cell{font-size:11.5px!important;}"
-        "#print-area .br-mgr-cell{text-align:center!important;}"
-        "#print-area .seal-bar{margin-top:3px!important;padding:3px 8px!important;font-size:10px!important;}"
-        "@media print{#print-area{page-break-after:avoid!important;break-after:avoid!important;}}"
+        f"{sheet}{{box-sizing:border-box!important;display:flex!important;flex-direction:column!important;"
+        "justify-content:space-between!important;width:100%!important;margin:0 auto!important;"
+        "min-height:1086px!important;}"
+        f"{inner}{{box-sizing:border-box!important;display:flex!important;flex-direction:column!important;"
+        "justify-content:space-between!important;width:100%!important;"
+        "min-height:1086px!important;"
+        "page-break-after:avoid!important;break-after:avoid!important;}"
+        "@media print{"
+        f"{sheet},{inner}{{min-height:calc(297mm - 14mm - 3mm)!important;}}"
+        "}"
+        "#juthman-handover-a4 .a4-top-zone,#print-area.juthman-handover-a4 .a4-top-zone{margin-bottom:8px!important;}"
+        "#juthman-handover-a4 .br-attach-line,#print-area.juthman-handover-a4 .br-attach-line{"
+        "white-space:normal!important;overflow-wrap:anywhere!important;word-break:break-word!important;"
+        "line-height:1.45!important;max-width:100%!important;}"
+        "#juthman-handover-a4 .a4-body-zone,#print-area.juthman-handover-a4 .a4-body-zone{"
+        "flex:1 1 auto!important;display:flex!important;flex-direction:column!important;"
+        "justify-content:flex-start!important;gap:0!important;padding:4px 0 0 0!important;}"
+        "#juthman-handover-a4 .br-addr,#print-area.juthman-handover-a4 .br-addr{"
+        "font-size:15px!important;font-weight:900!important;color:#064E3B!important;"
+        "margin:10px 0 6px 0!important;line-height:1.7!important;}"
+        "#juthman-handover-a4 .br-dept,#print-area.juthman-handover-a4 .br-dept{"
+        "font-size:13.5px!important;font-weight:800!important;color:#064E3B!important;margin:0 0 12px 0!important;}"
+        "#juthman-handover-a4 .br-legal,#juthman-handover-a4 .note-box.br-legal,"
+        "#print-area.juthman-handover-a4 .br-legal,#print-area.juthman-handover-a4 .note-box.br-legal{"
+        "padding:10px 12px!important;font-size:14.5px!important;line-height:1.95!important;margin:0 0 14px 0!important;}"
+        "#juthman-handover-a4 .sec-title,#print-area.juthman-handover-a4 .sec-title{"
+        "font-size:13.5px!important;padding:5px 10px!important;margin:12px 0 7px 0!important;}"
+        "#juthman-handover-a4 .br-info-tbl,#print-area.juthman-handover-a4 .br-info-tbl{margin:0 0 10px 0!important;}"
+        "#juthman-handover-a4 .br-info-tbl td,#print-area.juthman-handover-a4 .br-info-tbl td{"
+        "padding:8px 10px!important;font-size:13.2px!important;line-height:1.55!important;}"
+        "#juthman-handover-a4 .a4-footer-zone,#print-area.juthman-handover-a4 .a4-footer-zone{"
+        "margin-top:auto!important;padding-top:16px!important;}"
+        "#juthman-handover-a4 .br-official-foot td,#print-area.juthman-handover-a4 .br-official-foot td{"
+        "border:none!important;background:transparent!important;}"
+        "#juthman-handover-a4 .br-endorse-cell,#print-area.juthman-handover-a4 .br-endorse-cell{font-size:11.5px!important;}"
+        "#juthman-handover-a4 .br-mgr-cell,#print-area.juthman-handover-a4 .br-mgr-cell{text-align:center!important;}"
+        "#juthman-handover-a4 .seal-bar,#print-area.juthman-handover-a4 .seal-bar{"
+        "margin-top:8px!important;padding:5px 8px!important;font-size:10.5px!important;}"
         "</style>"
     )
     if "</head>" in out_html:
