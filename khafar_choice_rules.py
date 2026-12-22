@@ -877,6 +877,111 @@ def build_sair_seizure_narrative(
     )
 
 
+_PLATE_ART4 = (
+    "المادة الرابعة من نظام المرور والتي تنص على: "
+    "«يجب أن تحمل كل مركبة – فيما عدا الدراجة الآلية والمقطورة ونصف المقطورة – لوحتين ظاهرتين مقروءتين، "
+    "توضحان رقم تسجيلها، تكون إحداهما في مقدمة المركبة، والأخرى في مؤخرتها، ولا يجوز سير المركبة دونهما»."
+)
+_PLATE_TABLE6 = (
+    "مخالفة مدرجة ضمن جدول المخالفات رقم (6) الملحق بنظام المرور، الموجبة لحجز المركبة حتى إزالة المخالفة."
+)
+_PLATE_TABLE5 = "مخالفة مدرجة ضمن جدول المخالفات رقم (5) الملحق بنظام المرور."
+_PLATE_TABLE7 = (
+    "مخالفة مدرجة ضمن جدول المخالفات رقم (7) الملحق بنظام المرور، الموجبة لحجز المركبة حتى إزالة المخالفة."
+)
+_DRIVE_LIC_ART32 = (
+    "المادة الثانية والثلاثون من نظام المرور والتي تنص على: "
+    "«يحظر على أي شخص قيادة أي مركبة قبل الحصول على رخصة القيادة اللازمة وفقاً لأحكام هذا النظام ولائحته»، "
+    "والمعاقب عليها وفق جداول المخالفات الملحقة بالمادة الثامنة والستين من نظام المرور."
+)
+_REG_LIC_ART11 = (
+    "المادة الحادية عشرة من نظام المرور ولائحته التنفيذية المتعلقة بحمل وإبراز رخصة سير المركبة سارية المفعول، "
+    "وجداول المخالفات الملحقة بالمادة الثامنة والستين من نظام المرور."
+)
+_TAFHEET_ART69 = (
+    "المادة التاسعة والستون من نظام المرور والتي تنص على اعتبار التفحيط مخالفة مرورية يُعاقب مرتكبها "
+    "بحجز المركبة والغرامة المالية المقررة نظاماً، مع تشديد العقوبة والإحالة للمحكمة المختصة عند التكرار."
+)
+_SAFETY_ART74 = (
+    "المادة الرابعة والسبعون من نظام المرور والتي تنص على الإجراءات النظامية المقررة تجاه المخالفات "
+    "التي تعرض السلامة العامة للخطر."
+)
+
+_PLATE_TABLE6_REASONS = (
+    "قيادة مركبة بدون لوحات",
+    "قيادة مركبة بدون لوحة خلفية",
+    "طمس معالم لوحة المركبة",
+    "إخفاء لوحة المركبة",
+    "نزع لوحة المركبة",
+)
+_PLATE_TABLE5_REASONS = ("قيادة مركبة بدون لوحة أمامية",)
+_PLATE_TABLE7_REASONS = ("تركيب لوحات لا تخص المركبة",)
+_DRIVE_LICENSE_REASONS = (
+    "قيادة مركبة بدون الحصول على رخصة قيادة",
+    "قيادة مركبة برخصة قيادة منتهية",
+    "قيادة مركبة برخصة لا تتناسب مع نوع المركبة",
+    "عدم حمل رخصة القيادة أثناء القيادة",
+)
+_REG_LICENSE_REASONS = (
+    "عدم حمل رخصة السير",
+    "قيادة مركبة برخصة سير منتهية",
+)
+_SERIOUS_SAFETY_REASONS = (
+    "عكس اتجاه السير",
+    "قطع الإشارة الضوئية الحمراء",
+    "عدم التوقف للدورية الرسمية عند التوجيه بذلك",
+    "الهروب من نقطة الضبط المروري",
+    "تجاوز السرعة النظامية بما يعرض السلامة العامة للخطر",
+)
+
+
+def build_sair_legal_basis(reasons: Any) -> str:
+    """يبني بند السند النظامي من نظام المرور بحسب أسباب القبض، بلا تكرار للمادة الواحدة."""
+    items = as_choice_list(reasons)
+    if not items:
+        return ""
+    chosen = set(items)
+    blocks: list[str] = []
+
+    plate_table6 = [r for r in _PLATE_TABLE6_REASONS if r in chosen]
+    plate_table5 = [r for r in _PLATE_TABLE5_REASONS if r in chosen]
+    plate_table7 = [r for r in _PLATE_TABLE7_REASONS if r in chosen]
+    if plate_table6 or plate_table5 or plate_table7:
+        blocks.append(_PLATE_ART4)
+        if plate_table6:
+            blocks.append("التكييف الجزائي لمخالفة اللوحات المرصودة: " + _PLATE_TABLE6)
+        if plate_table5:
+            blocks.append("التكييف الجزائي لقيادة المركبة بدون لوحة أمامية: " + _PLATE_TABLE5)
+        if plate_table7:
+            blocks.append("التكييف الجزائي لتركيب لوحات لا تخص المركبة: " + _PLATE_TABLE7)
+
+    if any(r in chosen for r in _DRIVE_LICENSE_REASONS):
+        blocks.append(_DRIVE_LIC_ART32)
+    if any(r in chosen for r in _REG_LICENSE_REASONS):
+        blocks.append(_REG_LIC_ART11)
+    if "ممارسة التفحيط" in chosen:
+        blocks.append(_TAFHEET_ART69)
+
+    serious = any(r in chosen for r in _SERIOUS_SAFETY_REASONS)
+    abnormal = "الاشتباه بالقيادة في حالة غير طبيعية" in chosen
+    if serious or abnormal:
+        art68_bits = ["المادة الثامنة والستون من نظام المرور"]
+        if serious:
+            art68_bits.append("جدول المخالفات رقم (6) الملحق بالنظام")
+        if abnormal:
+            art68_bits.append(
+                "جدول المخالفات رقم (7) الملحق بالنظام بشأن قيادة المركبة تحت تأثير مسكر أو مخدر "
+                "أو عقاقير محذر من القيادة تحت تأثيرها، وما يوجبه النظام من ضبط وإحالة لجهة الاختصاص"
+            )
+        blocks.append("، ".join(art68_bits) + ".")
+    if serious:
+        blocks.append(_SAFETY_ART74)
+
+    if not blocks:
+        return ""
+    return "السند النظامي:\n" + "\n".join(blocks)
+
+
 def with_placeholder(options: list[str] | None) -> list[str]:
     opts = [str(item) for item in (options or []) if str(item) != SELECT_PLACEHOLDER]
     return [SELECT_PLACEHOLDER] + opts
