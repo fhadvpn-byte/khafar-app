@@ -89,6 +89,7 @@ SAIR_TOOLS: list[tuple[str, str]] = [
     ("refusal", " محضر امتناع / عرقلة ضبط"),
     ("hazard", " محضر عائق / خطر طريق"),
     ("patrol_breakdown", "🚓 محضر تعطل دورية رسمية"),
+    ("review_decl", "إقرار وتعهد مراجعة قسم مرور محافظة العارضة"),
 ]
 
 _AUTH_LIVE = " توقيع حي بالإصبع على الشاشة"
@@ -3598,6 +3599,15 @@ def render_sair_suite(orig_fn, *args, **kwargs):
     elif cur_tool == "patrol_breakdown":
         import khafar_patrol_breakdown as _kpb
         _kpb.render_patrol_breakdown_ui(
+            unit_kind="sair",
+            def_off_name=def_name,
+            def_off_rank=def_rank,
+            def_off_id=def_id,
+            def_hijri=def_hijri,
+        )
+    elif cur_tool == "review_decl":
+        import khafar_review_decl as _krd
+        _krd.render_review_decl_ui(
             unit_kind="sair",
             def_off_name=def_name,
             def_off_rank=def_rank,

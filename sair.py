@@ -1847,6 +1847,7 @@ def apply_sair_archive_recall(rec: dict) -> None:
     _sair_tool_keys = {
         "daily52", "takmeel_v", "orig_sair", "wrong_v", "seizure",
         "checkpoint", "fleeing", "refusal", "hazard", "patrol_breakdown",
+        "review_decl",
     }
     _rec_fid = str(rec.get("form_id") or "").strip()
     _tool = "orig_sair"
@@ -1861,6 +1862,12 @@ def apply_sair_archive_recall(rec: dict) -> None:
             _kpb.apply_recall_fields("sair", fields if isinstance(fields, dict) else {})
         except Exception:
             st.session_state["_kpb_sair_recall"] = fields if isinstance(fields, dict) else {}
+    if _tool == "review_decl":
+        try:
+            import khafar_review_decl as _krd
+            _krd.apply_recall_fields("sair", fields if isinstance(fields, dict) else {})
+        except Exception:
+            st.session_state["_krd_sair_recall"] = fields if isinstance(fields, dict) else {}
     try:
         _photo_ref = str(
             fields.get("photo_ref")
