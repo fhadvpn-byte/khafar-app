@@ -92,6 +92,12 @@ SAIR_TOOLS: list[tuple[str, str]] = [
     ("review_decl", "إقرار وتعهد مراجعة قسم مرور محافظة العارضة"),
 ]
 
+# حد الصور المشترك لمحاضر السير الميدانية، ومنها محضر قبض وحجز المركبة والدراجة الآلية.
+SFF_FIELD_PHOTO_MAX = 6
+SFF_FIELD_PHOTO_CAPTION = "اختياري — حتى 6 صور. تُصحَّح إمالة كاميرا الجوال وتُضغط قبل الحفظ."
+SFF_FIELD_PHOTO_CAP_MSG = "الحد الأقصى ست صور لهذا المحضر."
+SFF_FIELD_PHOTO_FULL_MSG = "تم بلوغ الحد الأقصى (6 صور) لهذا المحضر."
+
 _AUTH_LIVE = " توقيع حي بالإصبع على الشاشة"
 _AUTH_FP = " بصمة منفذ الشحن (USB Type-C)"
 _AUTH_UPLOAD = " صورة توقيع محفوظة / مرفقة"
@@ -555,6 +561,180 @@ def _generate_fingerprint_svg_uri(seed_text: str) -> tuple[str, str]:
 
 
 
+def _sff_clean_photo_list(raw) -> list[dict]:
+    """يقبل حتى 6 صور لمحاضر القبض والحجز وبقية محاضر السير الميدانية."""
+    if not isinstance(raw, list):
+        return []
+    clean: list[dict] = []
+    seen: set[str] = set()
+    for item in raw[:SFF_FIELD_PHOTO_MAX]:
+        if not isinstance(item, dict):
+            continue
+        b64 = str(item.get("b64") or "").strip()
+        if b64.startswith("data:") and "," in b64:
+            b64 = b64.split(",", 1)[-1].strip()
+        sha = str(item.get("sha1") or "").strip()
+        if len(b64) < 32:
+            continue
+        if sha and sha in seen:
+            continue
+        if sha:
+            seen.add(sha)
+        clean.append({"sha1": sha, "b64": b64})
+        if len(clean) >= SFF_FIELD_PHOTO_MAX:
+            break
+    return clean[:SFF_FIELD_PHOTO_MAX]
+
+
+def build_sair_field_photos_section_html(photos, *, show: bool = True) -> str:
+    """يبني قسم المرفقات المصورة حتى 6 صور. من 5 إلى 6 صور تُعرض شبكة 3×2."""
+    if not show:
+        return ""
+    cleaned = _sff_clean_photo_list(photos)[:SFF_FIELD_PHOTO_MAX]
+    if not cleaned:
+        return ""
+    grid = len(cleaned) >= 5
+    imgs: list[str] = []
+    for item in cleaned[:SFF_FIELD_PHOTO_MAX]:
+        b64 = item["b64"]
+        if grid:
+            imgs.append(
+                '<img class="kh-fp-img kh-fp-sz-cell" alt="مرفق" '
+                'style="display:block;width:100%;height:62px;max-height:62px;object-fit:contain;'
+                'background:#F8FAFC;margin:0;padding:1px;border:1px solid #9CA3AF;box-sizing:border-box;" '
+                f'src="data:image/jpeg;base64,{b64}">'
+            )
+        else:
+            imgs.append(
+                '<img class="kh-fp-img" alt="مرفق" '
+                'style="display:inline-block;width:125px;height:84px;object-fit:cover;'
+                'vertical-align:top;margin:3px;border:1px solid #9CA3AF;" '
+                f'src="data:image/jpeg;base64,{b64}">'
+            )
+    if grid:
+        style = (
+            "<style id=\"kh-fp-six-grid\">"
+            ".kh-fp-sz-32{page-break-inside:avoid!important;break-inside:avoid!important;}"
+            ".kh-fp-sz-grid{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;"
+            "gap:3px 5px!important;width:100%!important;box-sizing:border-box!important;}"
+            ".kh-fp-sz-32 .kh-fp-img{display:block!important;width:100%!important;height:16.5mm!important;"
+            "max-height:16.5mm!important;object-fit:contain!important;margin:0!important;padding:1px!important;"
+            "background:#F8FAFC!important;border:1px solid #9CA3AF!important;box-sizing:border-box!important;}"
+            "@media print{.kh-fp-sz-32 .kh-fp-img{width:100%!important;height:14.2mm!important;"
+            "max-height:14.2mm!important;object-fit:contain!important;margin:0!important;}}"
+            "</style>"
+        )
+        return (
+            style
+            + '<div class="kh-fp-box kh-fp-sz-32" style="page-break-inside:avoid;break-inside:avoid;'
+            'margin:4px 0 2px 0;text-align:right;">'
+            '<div class="kh-fp-title" style="font-weight:800;font-size:12px;color:#064E3B;margin:0 0 3px 0;">'
+            "📎 المرفقات المصورة المعتمدة في المحضر</div>"
+            '<div class="kh-fp-sz-grid" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));'
+            'gap:4px 6px;width:100%;box-sizing:border-box;">'
+            + "".join(imgs)
+            + "</div></div>"
+        )
+    return (
+        '<div class="kh-fp-box" style="page-break-inside:avoid;break-inside:avoid;margin:6px 0 4px 0;text-align:right;">'
+        '<div class="kh-fp-title" style="font-weight:800;font-size:13px;color:#064E3B;margin:0 0 4px 0;">'
+        "📎 المرفقات المصورة المعتمدة في المحضر</div>"
+        + "".join(imgs)
+        + "</div>"
+    )
+
+
+def render_sff_field_photos(form_id: str, ref_no: str, *, locked: bool = False) -> None:
+    """رفع وعرض صور محاضر السير الميدانية بحد أقصى 6 صور."""
+    import sair as _sair_photos
+
+    form_id = str(form_id or "").strip()
+    if form_id not in getattr(_sair_photos, "SAIR_PHOTO_TOOLS", ()):
+        return
+    ref = str(ref_no or "").strip() or "draft"
+    st.session_state["_sair_fp_ctx"] = {"tool": form_id, "ref": ref}
+    list_key = _sair_photos._fp_list_key(form_id, ref)
+    show_key = _sair_photos._fp_show_key(form_id, ref)
+    merge_key = _sair_photos._fp_merge_key(form_id, ref)
+    dismiss_key = _sair_photos._fp_dismiss_key(form_id, ref)
+    photos = _sff_clean_photo_list(st.session_state.get(list_key))[:SFF_FIELD_PHOTO_MAX]
+    st.session_state[list_key] = photos
+    if show_key not in st.session_state:
+        st.session_state[show_key] = True
+
+    title = _sair_photos.SAIR_PHOTO_TITLES.get(form_id, _sair_photos.SAIR_PHOTO_DEFAULT_TITLE)
+    st.markdown(f"##### {title}")
+    st.caption(SFF_FIELD_PHOTO_CAPTION)
+
+    mu_key = f"sair_fp_mu_{_sair_photos._fp_token(form_id)}_{_sair_photos._fp_token(ref)}"
+    uploaded = None
+    if locked:
+        st.caption("التوثيق معتمد. الرفع والحذف موقوفان.")
+    elif len(photos) >= SFF_FIELD_PHOTO_MAX:
+        st.caption(SFF_FIELD_PHOTO_FULL_MSG)
+    elif _sair_photos.khafar_file_uploader is not None:
+        uploaded = _sair_photos.khafar_file_uploader(
+            "📷 تصوير أو اختيار صور",
+            key=mu_key,
+            accept_multiple_files=True,
+            allow_pdf=False,
+            preserve_alpha=False,
+            disabled=False,
+            help="كاميرا أو معرض على أندرويد وآيفون، أو ملفات على الكمبيوتر.",
+        )
+    else:
+        uploaded = st.file_uploader(
+            "📷 تصوير أو اختيار صور",
+            type=["jpg", "jpeg", "png", "webp"],
+            key=mu_key,
+            accept_multiple_files=True,
+            disabled=False,
+        )
+
+    files = []
+    if uploaded is not None:
+        files = uploaded if isinstance(uploaded, list) else [uploaded]
+    token = _sair_photos._upload_batch_token(files)
+    if token and token != st.session_state.get(merge_key) and not locked:
+        dismissed = {str(item) for item in (st.session_state.get(dismiss_key) or []) if item}
+        photos, dismissed = _sair_photos._ingest_field_photo_files(
+            list(photos), files, dismissed, max_count=SFF_FIELD_PHOTO_MAX
+        )
+        photos = _sff_clean_photo_list(photos)[:SFF_FIELD_PHOTO_MAX]
+        if len(photos) >= SFF_FIELD_PHOTO_MAX and len(files) > SFF_FIELD_PHOTO_MAX:
+            st.warning(SFF_FIELD_PHOTO_CAP_MSG)
+        st.session_state[list_key] = photos
+        st.session_state[dismiss_key] = list(dismissed)
+        st.session_state[merge_key] = token
+
+    for idx, item in enumerate(list(photos)[:SFF_FIELD_PHOTO_MAX]):
+        try:
+            c_img, c_del = st.columns([5, 1])
+            with c_img:
+                st.image(f"data:image/jpeg;base64,{item['b64']}", width=160)
+            with c_del:
+                if not locked and st.button(
+                    "🗑️ حذف",
+                    key=f"sair_fp_del_{_sair_photos._fp_token(form_id)}_{_sair_photos._fp_token(ref)}_{idx}_{item.get('sha1', '')[:8]}",
+                ):
+                    remain = [p for n, p in enumerate(photos) if n != idx][:SFF_FIELD_PHOTO_MAX]
+                    st.session_state[list_key] = remain
+                    gone = str(item.get("sha1") or "").strip()
+                    if gone:
+                        dismissed_now = {str(x) for x in (st.session_state.get(dismiss_key) or []) if x}
+                        dismissed_now.add(gone)
+                        st.session_state[dismiss_key] = list(dismissed_now)
+                    st.rerun()
+        except Exception:
+            st.caption("تعذر عرض معاينة إحدى الصور.")
+
+    st.checkbox(
+        "إظهار الصور المرفقة في المطبوع الرسمي (A4)",
+        key=show_key,
+        disabled=bool(locked),
+    )
+
+
 def render_accidents_style_signatures_section(
     form_id: str,
     ref_no: str,
@@ -566,8 +746,7 @@ def render_accidents_style_signatures_section(
     is_locked = bool(st.session_state.get(lock_key, False))
     if form_id in ("wrong_v", "hazard", "seizure", "fleeing", "refusal"):
         try:
-            import sair as _sair_photos
-            _sair_photos.render_sair_field_photos(form_id, ref_no, locked=is_locked)
+            render_sff_field_photos(form_id, ref_no, locked=is_locked)
         except Exception:
             st.warning("تعذر عرض قسم الصور. يمكنك متابعة المحضر بدون مرفقات.")
 
@@ -1632,7 +1811,7 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
         import sair as _sair_photos
         snap = _sair_photos.field_photos_archive_snapshot()
         if isinstance(snap, dict) and snap.get("photos"):
-            fields_payload["field_photos"] = snap["photos"]
+            fields_payload["field_photos"] = list(snap["photos"])[:SFF_FIELD_PHOTO_MAX]
             fields_payload["show_field_photos"] = bool(snap.get("show", True))
             fields_payload["photo_tool"] = snap.get("tool") or form_type
             fields_payload["photo_ref"] = snap.get("ref") or doc_no
