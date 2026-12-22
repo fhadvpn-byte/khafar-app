@@ -29,6 +29,7 @@ BAIL_SPECS = [
         "الطرف الأول بنسبة خطأ 100%",
         "الطرف الأول بنسبة خطأ مشتركة",
         "طرف في حادث إصابات قيد استكمال التقارير الطبية",
+        "طرف من المشاة",
         "قائد مركبة لا يحمل رخصة قيادة",
         "قائد مركبة يحمل رخصة قيادة منتهية الصلاحية",
         "قيد استكمال التحقيق وتقدير التلفيات",
@@ -81,7 +82,8 @@ def _cv(d, k, fb="...................."):
     return v if v and v != "None" else fb
 
 def build_bail_legal_body(vals):
-    d = vals or {}
+    from khafar_choice_rules import apply_conditional_form_values, party_is_pedestrian, plates_are_absent
+    d = apply_conditional_form_values("decl_accident_bail", vals or {})
     kind = _cv(d, "bail_kind", "....................")
     gn, gid = _cv(d, "guarantor_name"), _cv(d, "guarantor_id")
     gph, gwa = _cv(d, "guarantor_phone_rel"), _cv(d, "guarantor_work_addr")
@@ -97,18 +99,23 @@ def build_bail_legal_body(vals):
     ins_detail = ""
     if ins and "لا يوجد تأمين" not in ins and (ins_co or ins_po):
         ins_detail = f"، وشركة التأمين ({ins_co or '....................'}) ورقم الوثيقة ({ins_po or '....................'})"
+    vehicle_bit = (
+        "بصفته طرفاً من المشاة"
+        if party_is_pedestrian(bst)
+        else f"قائد المركبة ({bveh})، وحالة اللوحات ({plt})"
+    )
     if "تعهد شخصي" in kind:
         return (
             f"أقر أنا المدعو / ({bn})، حامل الهوية/الإقامة رقم ({bid})، وجوالي ({_cv(d, 'bailed_phone')})، "
-            f"قائد المركبة ({bveh})، طرف الحادث المروري رقم ({ano}) وتاريخ وموقع ({aloc}) بصفته ({bst})، "
-            f"وحالة رخصة القيادة ({lic})، وحالة اللوحات ({plt})، وحالة التأمين ({ins}){ins_detail}، "
+            f"{vehicle_bit}، طرف الحادث المروري رقم ({ano}) وتاريخ وموقع ({aloc}) بصفته ({bst})، "
+            f"وحالة رخصة القيادة ({lic})، وحالة التأمين ({ins}){ins_detail}، "
             f"وأنا بكامل أهليتي المعتبرة شرعاً ونظاماً ودون إكراه أو إجبار، بأنني أتعهد تعهداً شخصياً بالحضور متى طُلب "
             f"وبالوفاء بما يثبت شرعاً ونظاماً ({scp})، دون كفيل ضامن. "
             "وأقر بصحة بياناتي، والله خير الشاهدين."
         )
     intro = (f"أقر أنا الكفيل الضامن المدعو / ({gn})، حامل الهوية الوطنية رقم ({gid})، وجوال وصلة قرابة ({gph})، "
              f"وعنواني ({gwa})، وأنا بكامل أهليتي المعتبرة شرعاً ونظاماً ودون إكراه أو إجبار، بأنني أكفل وأضمن "
-             f"المدعو / ({bn})، حامل الهوية/الإقامة رقم ({bid})، قائد المركبة ({bveh})، طرف الحادث المروري رقم ({ano}) "
+             f"المدعو / ({bn})، حامل الهوية/الإقامة رقم ({bid})، {vehicle_bit}، طرف الحادث المروري رقم ({ano}) "
              f"وتاريخ وموقع ({aloc}) بصفته ({bst})، وحالة رخصة القيادة ({lic})، وحالة اللوحات ({plt})، وحالة التأمين ({ins}){ins_detail}؛ ")
     if "حضورية" in kind and "غرامية" not in kind:
         core = (f"كفالةً حضوريةً نظاميةً، ألتزم بموجبها بإحضار المكفول المذكور وتسليمه لقسم مرور محافظة العارضة "
@@ -342,7 +349,12 @@ def _annotate_bail_fields(fields):
         if key in {"guarantor_name", "guarantor_id", "guarantor_phone_rel", "guarantor_work_addr"}:
             item["ui_hide_if"] = {"key": "bail_kind", "contains_any": ["تعهد شخصي"]}
         if key in {"bail_insurance_company", "bail_insurance_policy"}:
-            item["ui_hide_if"] = {"key": "bail_insurance_status", "contains_any": ["لا يوجد تأمين", "غير مؤمن"]}
+            item["ui_hide_if"] = {"any": [
+                {"key": "bail_insurance_status", "contains_any": ["لا يوجد تأمين", "غير مؤمن"]},
+                {"key": "bail_party_status", "contains_any": ["مشاة"]},
+            ]}
+        if key in {"bailed_vehicle", "bail_license_status", "bail_plate_status", "bail_insurance_status"}:
+            item["ui_hide_if"] = {"key": "bail_party_status", "contains_any": ["مشاة"]}
         annotated.append(item)
     return annotated
 

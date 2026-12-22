@@ -135,9 +135,44 @@ _ABSENT_DRIVER_TOKENS = (
 )
 _NO_PLATE_TOKENS = (
     "بدون لوحات",
+    "بلا لوحات",
     "قيادة مركبة بدون لوحات",
     "السير بالمركبة بدون لوحات",
 )
+_COMBINED_PLATE_FORMS = {
+    "decl_fault",
+    "decl_statement",
+    "decl_hit_run",
+    "decl_handover",
+    "decl_flee_waiver",
+    "decl_animal_hit",
+    "min_inspection",
+    "min_seizure",
+    "min_wrong_viol",
+    "min_incident",
+    "med_morgue",
+    "med_toxicology",
+    "decl_accident_bail",
+}
+_PRESENT_SIGNER_FORMS = {
+    "decl_statement",
+    "decl_fault",
+    "decl_hit_run",
+    "decl_handover",
+    "decl_settlement",
+    "decl_flee_waiver",
+    "decl_animal_hit",
+    "med_injury",
+    "med_morgue",
+    "med_toxicology",
+    "decl_accident_bail",
+}
+_DRIVER_ABSENCE_FORMS = {
+    "min_inspection",
+    "min_seizure",
+    "min_incident",
+    "abu_arish_impound",
+}
 _PEDESTRIAN_TOKENS = ("مشاة", "عابر طريق", "عابر")
 _NON_DRIVER_SPEAKER_TOKENS = (
     "شاهد",
@@ -469,7 +504,7 @@ def driver_is_absent(values: dict | str | None) -> bool:
         values = values or {}
         blob = " ".join(
             _plain_choice(values.get(key))
-            for key in ("driver_status", "legal_reason", "seize_reason")
+            for key in ("driver_status", "party_status", "legal_reason", "seize_reason")
         )
     return any(token in blob for token in _ABSENT_DRIVER_TOKENS)
 
@@ -491,6 +526,58 @@ def plates_are_absent(status: Any) -> bool:
     if "لوحة أمامية" in text or "لوحة خلفية" in text or "بلوحة واحدة" in text:
         return False
     return any(token in text for token in _NO_PLATE_TOKENS)
+
+
+def plate_text_when_absent(current: Any, *, combined: bool = False) -> str:
+    text = str(current or "").strip()
+    if (not text) or text in {SELECT_PLACEHOLDER, "-", "....................", NO_PLATE_VALUE}:
+        return NO_PLATE_VALUE
+    if NO_PLATE_VALUE in text:
+        return text
+    if combined:
+        return f"{text} — {NO_PLATE_VALUE}"
+    return NO_PLATE_VALUE
+
+
+def takmeel_driver_absent(row: dict | None) -> bool:
+    row = row or {}
+    blob = f"{row.get('gender') or ''} {row.get('nationality') or ''}"
+    return "هروب" in blob or "بدون سائق" in blob
+
+
+def apply_takmeel_accident_row(row: dict | None) -> dict:
+    out = dict(row or {})
+    blob = f"{out.get('gender') or ''} {out.get('nationality') or ''}"
+    if "بدون سائق" in blob:
+        out["drivers_count"] = 0
+        out["driver_note"] = "لا ينطبق (مركبة متوقفة دون سائق)"
+    elif "هروب" in blob:
+        out["driver_note"] = "غير معروف (هروب من الموقع)"
+    severity = str(out.get("severity") or "")
+    if severity == "تلفيات":
+        out["injury_note"] = DAMAGE_ONLY_NA
+    return out
+
+
+def sanitize_generated_text(text: Any) -> str:
+    raw = str(text or "")
+    if not raw:
+        return ""
+    raw = raw.replace(SELECT_PLACEHOLDER, "")
+    raw = raw.replace(MULTISELECT_PLACEHOLDER, "")
+    if "['" in raw or '["' in raw:
+        raw = raw.replace("['", "").replace("']", "").replace('["', "").replace('"]', "")
+    return raw
+
+
+def generated_text_issues(text: Any) -> list[str]:
+    raw = str(text or "")
+    issues = []
+    if SELECT_PLACEHOLDER in raw:
+        issues.append("placeholder")
+    if "['" in raw or '["' in raw:
+        issues.append("list_repr")
+    return issues
 
 
 def party_is_pedestrian(role: Any) -> bool:
@@ -572,14 +659,24 @@ def apply_conditional_form_values(
     fill = absent_driver_fill(out) if absent else ""
     plate_status = out.get("vehicle_plate_status") or out.get("bail_plate_status") or out.get("plate_status")
     no_plates = plates_are_absent(plate_status)
-    pedestrian = party_is_pedestrian(out.get("speaker_role")) or party_is_pedestrian(out.get("accident_kind"))
+    pedestrian = (
+        party_is_pedestrian(out.get("speaker_role"))
+        or party_is_pedestrian(out.get("accident_kind"))
+        or party_is_pedestrian(out.get("reporter_role"))
+    )
     non_driver = speaker_is_non_driver(out.get("speaker_role"))
     single_party = accident_is_single_party(out)
     no_insurance = insurance_is_absent(out.get("insurance_status") or out.get("bail_insurance_status"))
     damage_only = accident_is_damage_only(out)
     personal_bail = bail_is_personal_undertaking(out.get("bail_kind"))
 
-    if absent:
+    if form_id == "min_incident" and "لا يوجد طرف" in _plain_choice(out.get("party_status")):
+        for key in ("party_name", "party_id", "party_phone"):
+            if key in out or _form_has_key(form_def, key):
+                out[key] = "لا ينطبق (لا يوجد طرف بشري)"
+        absent = False
+
+    if absent and form_id not in _PRESENT_SIGNER_FORMS:
         for key in _DRIVER_IDENTITY_KEYS:
             if key in out or _form_has_key(form_def, key) or key in {
                 "party_name",
@@ -588,39 +685,29 @@ def apply_conditional_form_values(
                 "driver_name",
                 "driver_id",
             }:
-                if key in {"party_name", "driver_name"} and form_id in {
-                    "decl_statement",
-                    "decl_fault",
-                    "decl_hit_run",
-                    "decl_handover",
-                    "decl_settlement",
-                    "decl_flee_waiver",
-                    "decl_animal_hit",
-                    "med_injury",
-                    "med_morgue",
-                    "med_toxicology",
-                }:
-                    continue
                 out[key] = fill
         out["driver_signature_note"] = ABSENT_DRIVER_SIGNATURE
         if not _plain_choice(out.get("driver_status")):
             out["driver_status"] = fill
 
     if no_plates:
+        combined = form_id in _COMBINED_PLATE_FORMS
         for key in _PLATE_NUMBER_KEYS:
-            current = str(out.get(key) or "").strip()
-            if (not current) or current in {SELECT_PLACEHOLDER, "-", "...................."}:
-                out[key] = NO_PLATE_VALUE
-            elif NO_PLATE_VALUE not in current and key == "vehicle_plate_type":
-                out[key] = NO_PLATE_VALUE
-        if form_id in {"min_seizure", "decl_accident_bail"} and not str(out.get("plate_no") or "").strip():
-            out["plate_no"] = NO_PLATE_VALUE
-        bailed = str(out.get("bailed_vehicle") or "").strip()
-        if "bailed_vehicle" in out or form_id == "decl_accident_bail":
-            if not bailed:
-                out["bailed_vehicle"] = NO_PLATE_VALUE
-            elif NO_PLATE_VALUE not in bailed:
-                out["bailed_vehicle"] = f"{bailed} — {NO_PLATE_VALUE}"
+            if key in out or _form_has_key(form_def, key) or key == "plate_no":
+                out[key] = plate_text_when_absent(out.get(key), combined=combined or key == "plate_no")
+        if "bailed_vehicle" in out or form_id == "decl_accident_bail" or _form_has_key(form_def, "bailed_vehicle"):
+            out["bailed_vehicle"] = plate_text_when_absent(out.get("bailed_vehicle"), combined=True)
+
+    for index in range(1, 6):
+        role_key = f"p{index}_role"
+        vehicle_key = f"p{index}_vehicle"
+        if party_is_pedestrian(out.get(role_key)) and (vehicle_key in out or _form_has_key(form_def, vehicle_key)):
+            out[vehicle_key] = PEDESTRIAN_NA
+
+    if party_is_pedestrian(out.get("bail_party_status")) or party_is_pedestrian(out.get("reporter_role")):
+        for key in ("bailed_vehicle", "bail_license_status", "bail_plate_status", "bail_insurance_status", "plate_no"):
+            if key in out or _form_has_key(form_def, key):
+                out[key] = PEDESTRIAN_NA
 
     if pedestrian or (non_driver and form_id == "decl_statement"):
         for key in _VEHICLE_PARTY_KEYS:
@@ -639,10 +726,8 @@ def apply_conditional_form_values(
             if choice_is_unset(out.get("vehicle_plate_status")):
                 out["vehicle_plate_status"] = "لا ينطبق (المدلي ليس قائد مركبة)"
 
-    if single_party:
-        current_other = str(out.get("other_party") or "").strip()
-        if (not current_other) or current_other in {SELECT_PLACEHOLDER, "...................."}:
-            out["other_party"] = SINGLE_PARTY_NA
+    if single_party and ("other_party" in out or _form_has_key(form_def, "other_party") or form_id == "decl_fault"):
+        out["other_party"] = SINGLE_PARTY_NA
 
     if no_insurance:
         for key in _INSURANCE_DETAIL_KEYS:
@@ -666,9 +751,52 @@ def _form_has_key(form_def: dict | None, key: str) -> bool:
     return False
 
 
-def required_choice_errors(fields: list[dict] | None, values: dict | None) -> list[str]:
+def annotate_conditional_fields(form_id: str, fields: list[dict] | None) -> list[dict]:
+    fields = list(fields or [])
+    keys = {str(field.get("key") or "") for field in fields}
+    absent_rule = {
+        "any": [
+            {"key": "driver_status", "contains_any": [
+                "ضبط المركبة دون قائد",
+                "هروب القائد قبل الضبط",
+                "هروب القائد من موقع الضبط",
+                "مركبة متوقفة دون سائق",
+                "طرف هارب أو مجهول",
+            ]},
+            {"key": "party_status", "contains_any": ["هارب", "مجهول", "غير متواجد", "لا يوجد طرف"]},
+            {"key": "legal_reason", "contains_any": ["متروكة", "وفاة قائد"]},
+            {"key": "seize_reason", "contains_any": [
+                "السائق هارب من موقع الضبط",
+                "السائق غير متواجد وقت الضبط",
+            ]},
+        ]
+    }
+    for field in fields:
+        key = str(field.get("key") or "")
+        if field.get("ui_hide_if"):
+            continue
+        if form_id in _DRIVER_ABSENCE_FORMS and key in {
+            "party_name", "party_id", "party_phone", "driver_name", "driver_id",
+            "driver_id_nat", "driver_phone", "driver_license_status",
+        }:
+            field["ui_hide_if"] = absent_rule
+        if key in {"insurance_company", "insurance_policy", "bail_insurance_company", "bail_insurance_policy"}:
+            field["ui_hide_if"] = {"any": [
+                {"key": "insurance_status", "contains_any": ["لا يوجد تأمين", "غير مؤمن"]},
+                {"key": "bail_insurance_status", "contains_any": ["لا يوجد تأمين", "غير مؤمن"]},
+            ]}
+        if key in {"hospital_name", "medical_report", "injury_detail"} and "accident_result" in keys:
+            field["ui_hide_if"] = {"key": "accident_result", "contains_any": ["تلفيات مادية فقط"]}
+        if key in {"guarantor_name", "guarantor_id", "guarantor_phone_rel", "guarantor_work_addr"}:
+            field["ui_hide_if"] = {"key": "bail_kind", "contains_any": ["تعهد شخصي"]}
+        if key in {"bailed_vehicle", "bail_license_status", "bail_plate_status", "bail_insurance_status"}:
+            field["ui_hide_if"] = {"key": "bail_party_status", "contains_any": ["مشاة"]}
+    return fields
+
+
+def required_choice_errors(fields: list[dict] | None, values: dict | None, form_id: str = "") -> list[str]:
     values = values or {}
-    filled = apply_conditional_form_values("", values)
+    filled = apply_conditional_form_values(form_id, values)
     errors: list[str] = []
     for field in fields or []:
         if not field.get("require_choice"):
@@ -689,6 +817,17 @@ def required_choice_errors(fields: list[dict] | None, values: dict | None) -> li
         if speaker_is_non_driver(filled.get("speaker_role")) and key in {
             "driver_license_status",
             "vehicle_plate_status",
+        }:
+            continue
+        if party_is_pedestrian(filled.get("bail_party_status")) and key in {
+            "bail_license_status",
+            "bail_plate_status",
+            "bail_insurance_status",
+        }:
+            continue
+        if plates_are_absent(filled.get("vehicle_plate_status") or filled.get("bail_plate_status")) and key in {
+            "plate_no",
+            "vehicle_plate_type",
         }:
             continue
         if choice_is_unset(filled.get(key)):

@@ -95,7 +95,7 @@ ABU_ARISH_IMPOUND_TEMPLATE = {
     "statement_template": (
         "سعادة مدير شعبة مرور محافظة أبو عريش (المشرف على حجز المركبات) المحترم، السلام عليكم ورحمة الله وبركاته.. "
         "إشارة إلى البلاغ / الحادث رقم ({ref_incident_no})، نبعث لسعادتكم المركبة نوع ({vehicle_make_model}) "
-        "لوحة رقم ({vehicle_plate_type}) لون ({vehicle_color}) رقم الهيكل ({chassis_vin})، "
+        "({vehicle_plate_type}) لون ({vehicle_color}) رقم الهيكل ({chassis_vin})، "
         "وحالة القائد ({driver_status}) وبيانات القائد ({driver_name} - هوية: {driver_id_nat})، "
         "وحالة رخصة القيادة ({driver_license_status}) وحالة اللوحات ({vehicle_plate_status})، "
         "وأسباب الحجز النظامي ({impound_reason_cat})، "

@@ -3127,12 +3127,29 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
 
         v1, v2, v3 = st.columns(3)
         veh_info = v1.text_input("نوع المركبة / الدراجة ولونها", placeholder="مثال: هايلوكس غمارتين أبيض", key="_sff_fl_veh", disabled=is_locked)
-        plate_seen = v2.text_input("رقم اللوحة المرصود (كامل أو جزئي)", placeholder="أ ب ج 1234 أو بدون لوحة", key="_sff_fl_plt", disabled=is_locked)
-        ops_note = v3.text_input("وقت إبلاغ العمليات / رقم البلاغ", value=f"تم إبلاغ العمليات الساعة {_stable_time_default('fl')}", key="_sff_fl_ops", disabled=is_locked)
+        flee_plate_status = _exclusive_select(
+            v2,
+            "حالة اللوحة المرصودة",
+            ["لوحة كاملة مرصودة", "لوحة جزئية مرصودة", "بدون لوحات", "اللوحة غير واضحة"],
+            "_sff_fl_pst",
+            disabled=is_locked,
+        )
+        no_flee_plate = plates_are_absent(flee_plate_status) or flee_plate_status == "اللوحة غير واضحة"
+        if no_flee_plate and not is_locked:
+            st.session_state["_sff_fl_plt"] = NO_PLATE_VALUE if plates_are_absent(flee_plate_status) else "اللوحة غير واضحة"
+        plate_seen = v3.text_input(
+            "رقم اللوحة المرصود (كامل أو جزئي)",
+            placeholder="أ ب ج 1234 أو بدون لوحة",
+            key="_sff_fl_plt",
+            disabled=is_locked or no_flee_plate,
+        )
+        ops_note = st.text_input("وقت إبلاغ العمليات / رقم البلاغ", value=f"تم إبلاغ العمليات الساعة {_stable_time_default('fl')}", key="_sff_fl_ops", disabled=is_locked)
+        st.caption("قائد المركبة الهاربة غير معروف (هروب من الموقع)، ولا تُطلب هويته أو رخصته.")
 
         auto_nar = (
-            f"أثناء تمركز دورية السير في ({loc}) تم توجيه أمر الوقوف النظامي للمركبة ({veh_info or 'الموضحة أعلاه'}) "
-            f"لوحة ({plate_seen or 'غير واضحة / بدون'})، إلا أن قائدها تعمّد عدم الانصياع ولاذ بالفرار بسرعة عالية "
+            f"أثناء تمركز دورية السير في ({loc}) تم توجيه أمر الوقوف النظامي للمركبة ({veh_info or 'الموضحة أعلاه'}). "
+            f"حالة اللوحة ({flee_plate_status or 'غير محددة'}) ورقم اللوحة ({plate_seen or 'غير واضحة'}). "
+            f"قائد المركبة غير معروف (هروب من الموقع)، وقد تعمّد عدم الانصياع ولاذ بالفرار بسرعة عالية "
             f"({escape_dir or 'من الموقع'}) معرضاً السلامة المرورية للخطر."
         )
         narrative = _auto_sync_textarea("تفاصيل واقعة عدم الانصياع والهروب", auto_nar, "_sff_fl_nar", height=80, disabled=is_locked)
@@ -3209,10 +3226,28 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             "_sff_rf_case",
             disabled=is_locked,
         )
+        id1, id2 = st.columns(2)
+        driver_known = _exclusive_select(
+            id1,
+            "حالة إثبات هوية السائق",
+            ["السائق حاضر وأبرز هويته", "امتنع ولم تُعرف هويته"],
+            "_sff_rf_idst",
+            disabled=is_locked,
+        )
+        identity_unknown = "لم تُعرف" in str(driver_known or "")
+        if identity_unknown and not is_locked:
+            st.session_state["_sff_rf_drv"] = "غير معروف (هروب من الموقع)"
         p1, p2, p3 = st.columns(3)
-        drv_info = p1.text_input("اسم السائق ورقم الهوية (إن عُرف)", key="_sff_rf_drv", disabled=is_locked)
+        drv_info = p1.text_input(
+            "اسم السائق ورقم الهوية (إن عُرف)",
+            key="_sff_rf_drv",
+            disabled=is_locked or identity_unknown,
+        )
         veh_plt = p2.text_input("نوع المركبة ورقم اللوحة", key="_sff_rf_vp", disabled=is_locked)
         action_taken = _exclusive_select(p3, "الإجراء المتخذ", ["إحالة لشرطة محافظة العارضة بمحضر رسمي", "طلب مساندة دورية أمنية واستكمال الحجز", "ضبط الحالة وإحالتها لجهة الاختصاص"], "_sff_rf_act", disabled=is_locked)
+        if identity_unknown:
+            st.caption("أُعفيت هوية السائق من الإلزام لتعذر معرفتها، ويُمرَّر للمحضر: غير معروف (هروب من الموقع).")
+            drv_info = "غير معروف (هروب من الموقع)"
 
         auto_nar = (
             f"أثناء استيقاف المركبة ({veh_plt or 'الموضحة أعلاه'}) في ({loc}) لوجود مخالفة مرورية، "
