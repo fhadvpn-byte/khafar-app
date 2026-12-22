@@ -295,6 +295,7 @@ SAIR_PHOTO_TOOLS = frozenset({
     "patrol_breakdown", "patrol_breakdown_acc",
 })
 SAIR_PHOTO_MAX = 4
+SAIR_SEIZURE_PHOTO_MAX = 6
 SAIR_PHOTO_MAX_PX = 1400
 SAIR_PHOTO_JPEG_Q = 78
 SAIR_PHOTO_DEFAULT_TITLE = "📎 إرفاق صور توثيقية للمحضر - اختياري"
@@ -336,6 +337,13 @@ def _fp_dismiss_key(tool_id: str, case_ref: str) -> str:
     return f"sair_fp_dismiss_{_fp_token(tool_id)}_{_fp_token(case_ref)}"
 
 
+def sair_photo_max_for(tool_id: str = "") -> int:
+    """حد صور المحضر: ست صور لمحضر القبض، وأربع لبقية أدوات السير."""
+    if str(tool_id or "").strip() == "seizure":
+        return SAIR_SEIZURE_PHOTO_MAX
+    return SAIR_PHOTO_MAX
+
+
 def _jpeg_field_photo(raw: bytes) -> tuple[str, str]:
     """يصحّح الدوران، يفرد الشفافية على أبيض، ويضغط JPEG. يرفع الاستثناء للمتصل."""
     if not raw:
@@ -354,7 +362,8 @@ def _jpeg_field_photo(raw: bytes) -> tuple[str, str]:
     return digest, base64.b64encode(out).decode("ascii")
 
 
-def _clean_field_photo_list(raw) -> list[dict]:
+def _clean_field_photo_list(raw, *, max_count: int | None = None) -> list[dict]:
+    limit = SAIR_PHOTO_MAX if max_count is None else max(1, int(max_count))
     if not isinstance(raw, list):
         return []
     clean: list[dict] = []
@@ -371,9 +380,9 @@ def _clean_field_photo_list(raw) -> list[dict]:
         if sha:
             seen.add(sha)
         clean.append({"sha1": sha, "b64": b64})
-        if len(clean) >= SAIR_PHOTO_MAX:
+        if len(clean) >= limit:
             break
-    return clean
+    return clean[:limit]
 
 
 def _drop_other_tool_photo_state(active_tool: str) -> None:
@@ -428,7 +437,10 @@ def clear_tool_field_photos(tool_id: str) -> None:
 
 
 def field_photos_for(tool_id: str, case_ref: str) -> tuple[list[dict], bool]:
-    photos = _clean_field_photo_list(st.session_state.get(_fp_list_key(tool_id, case_ref)))
+    photos = _clean_field_photo_list(
+        st.session_state.get(_fp_list_key(tool_id, case_ref)),
+        max_count=sair_photo_max_for(tool_id),
+    )
     show_key = _fp_show_key(tool_id, case_ref)
     show = True if show_key not in st.session_state else bool(st.session_state.get(show_key))
     return photos, show
@@ -451,23 +463,46 @@ def field_photos_archive_snapshot() -> dict | None:
         return None
 
 
-def field_photos_html_block(photos, *, show: bool) -> str:
+def field_photos_html_block(photos, *, show: bool, tool_id: str = "") -> str:
     if not show:
         return ""
+    tool = str(tool_id or "").strip()
+    photo_max = sair_photo_max_for(tool) if tool else SAIR_PHOTO_MAX
     imgs: list[str] = []
     try:
-        for item in _clean_field_photo_list(photos):
+        cleaned = _clean_field_photo_list(photos, max_count=photo_max)
+        seizure_grid = tool == "seizure" and len(cleaned) >= 5
+        for item in cleaned:
             b64 = item["b64"]
-            imgs.append(
-                '<img class="kh-fp-img" alt="مرفق" '
-                'style="display:inline-block;width:125px;height:84px;object-fit:cover;'
-                'vertical-align:top;margin:3px;border:1px solid #9CA3AF;" '
-                f'src="data:image/jpeg;base64,{b64}">'
-            )
+            if seizure_grid:
+                imgs.append(
+                    '<img class="kh-fp-img kh-fp-sz-cell" alt="مرفق" '
+                    'style="display:block;width:100%;height:62px;max-height:62px;object-fit:contain;'
+                    'background:#F8FAFC;margin:0;padding:1px;border:1px solid #9CA3AF;box-sizing:border-box;" '
+                    f'src="data:image/jpeg;base64,{b64}">'
+                )
+            else:
+                imgs.append(
+                    '<img class="kh-fp-img" alt="مرفق" '
+                    'style="display:inline-block;width:125px;height:84px;object-fit:cover;'
+                    'vertical-align:top;margin:3px;border:1px solid #9CA3AF;" '
+                    f'src="data:image/jpeg;base64,{b64}">'
+                )
     except Exception:
         return ""
     if not imgs:
         return ""
+    if tool == "seizure" and len(imgs) >= 5:
+        return (
+            '<div class="kh-fp-box kh-fp-sz-32" style="page-break-inside:avoid;break-inside:avoid;'
+            'margin:4px 0 2px 0;text-align:right;">'
+            '<div class="kh-fp-title" style="font-weight:800;font-size:12px;color:#064E3B;margin:0 0 3px 0;">'
+            "📎 المرفقات المصورة المعتمدة في المحضر</div>"
+            '<div class="kh-fp-sz-grid" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));'
+            'gap:4px 6px;width:100%;box-sizing:border-box;">'
+            + "".join(imgs)
+            + "</div></div>"
+        )
     return (
         '<div class="kh-fp-box" style="page-break-inside:avoid;break-inside:avoid;margin:6px 0 4px 0;text-align:right;">'
         '<div class="kh-fp-title" style="font-weight:800;font-size:13px;color:#064E3B;margin:0 0 4px 0;">'
@@ -482,7 +517,11 @@ def field_photos_print_html() -> str:
         snap = field_photos_archive_snapshot()
         if not isinstance(snap, dict):
             return ""
-        return field_photos_html_block(snap.get("photos") or [], show=bool(snap.get("show", True)))
+        return field_photos_html_block(
+            snap.get("photos") or [],
+            show=bool(snap.get("show", True)),
+            tool_id=str(snap.get("tool") or ""),
+        )
     except Exception:
         return ""
 
@@ -499,7 +538,7 @@ def restore_field_photos_from_record(fields: dict, tool_id: str, case_ref: str) 
         ref = str(fields.get("photo_ref") or case_ref or "").strip()
         if tool not in SAIR_PHOTO_TOOLS or not ref:
             return
-        photos = _clean_field_photo_list(raw)
+        photos = _clean_field_photo_list(raw, max_count=sair_photo_max_for(tool))
         if not photos:
             return
         st.session_state[_fp_list_key(tool, ref)] = photos
@@ -509,7 +548,14 @@ def restore_field_photos_from_record(fields: dict, tool_id: str, case_ref: str) 
         pass
 
 
-def _ingest_field_photo_files(photos: list[dict], files, dismissed: set[str]) -> tuple[list[dict], set[str]]:
+def _ingest_field_photo_files(
+    photos: list[dict],
+    files,
+    dismissed: set[str],
+    *,
+    max_count: int = SAIR_PHOTO_MAX,
+) -> tuple[list[dict], set[str]]:
+    photo_max = max(1, int(max_count or SAIR_PHOTO_MAX))
     warned_bad = False
     warned_cap = False
     pending: list[tuple[str, bytes]] = []
@@ -529,10 +575,15 @@ def _ingest_field_photo_files(photos: list[dict], files, dismissed: set[str]) ->
                 warned_bad = True
     dismissed = {item for item in dismissed if item in batch_shas}
     known = {str(item.get("sha1") or "") for item in photos if isinstance(item, dict)}
+    cap_msg = (
+        "الحد الأقصى ست صور لهذا المحضر."
+        if photo_max >= SAIR_SEIZURE_PHOTO_MAX
+        else "الحد الأقصى أربع صور لهذا المحضر."
+    )
     for sha, blob in pending:
-        if len(photos) >= SAIR_PHOTO_MAX:
+        if len(photos) >= photo_max:
             if not warned_cap:
-                st.warning("الحد الأقصى أربع صور لهذا المحضر.")
+                st.warning(cap_msg)
                 warned_cap = True
             break
         if sha in dismissed or sha in known:
@@ -548,7 +599,7 @@ def _ingest_field_photo_files(photos: list[dict], files, dismissed: set[str]) ->
             continue
         photos.append({"sha1": sha2, "b64": b64})
         known.add(sha2)
-    return photos[:SAIR_PHOTO_MAX], dismissed
+    return photos[:photo_max], dismissed
 
 
 def _upload_batch_token(files) -> str:
@@ -579,21 +630,24 @@ def render_sair_field_photos(tool_id: str, case_ref: str, *, locked: bool = Fals
         show_key = _fp_show_key(tool_id, ref)
         merge_key = _fp_merge_key(tool_id, ref)
         dismiss_key = _fp_dismiss_key(tool_id, ref)
-        photos = _clean_field_photo_list(st.session_state.get(list_key))
+        photo_max = sair_photo_max_for(tool_id)
+        photos = _clean_field_photo_list(st.session_state.get(list_key), max_count=photo_max)
         st.session_state[list_key] = photos
         if show_key not in st.session_state:
             st.session_state[show_key] = True
 
         title = SAIR_PHOTO_TITLES.get(tool_id, SAIR_PHOTO_DEFAULT_TITLE)
         st.markdown(f"##### {title}")
-        st.caption("اختياري — حتى 4 صور. تُصحَّح إمالة كاميرا الجوال وتُضغط قبل الحفظ.")
+        st.caption(
+            f"اختياري — حتى {photo_max} صور. تُصحَّح إمالة كاميرا الجوال وتُضغط قبل الحفظ."
+        )
 
         mu_key = f"sair_fp_mu_{_fp_token(tool_id)}_{_fp_token(ref)}"
         uploaded = None
         if locked:
             st.caption("التوثيق معتمد. الرفع والحذف موقوفان.")
-        elif len(photos) >= SAIR_PHOTO_MAX:
-            st.caption("تم بلوغ الحد الأقصى (4 صور) لهذا المحضر.")
+        elif len(photos) >= photo_max:
+            st.caption(f"تم بلوغ الحد الأقصى ({photo_max} صور) لهذا المحضر.")
         elif khafar_file_uploader is not None:
             uploaded = khafar_file_uploader(
                 "📷 تصوير أو اختيار صور",
@@ -619,7 +673,9 @@ def render_sair_field_photos(tool_id: str, case_ref: str, *, locked: bool = Fals
         token = _upload_batch_token(files)
         if token and token != st.session_state.get(merge_key) and not locked:
             dismissed = {str(item) for item in (st.session_state.get(dismiss_key) or []) if item}
-            photos, dismissed = _ingest_field_photo_files(list(photos), files, dismissed)
+            photos, dismissed = _ingest_field_photo_files(
+                list(photos), files, dismissed, max_count=photo_max
+            )
             st.session_state[list_key] = photos
             st.session_state[dismiss_key] = list(dismissed)
             st.session_state[merge_key] = token
