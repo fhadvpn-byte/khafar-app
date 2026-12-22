@@ -34,6 +34,20 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from PIL import Image, ImageDraw, ImageOps
 from abu_arish_impound import ABU_ARISH_IMPOUND_TEMPLATE
+from khafar_choice_rules import (
+    ACCIDENT_LICENSE_STATUS,
+    ACCIDENT_PLATE_STATUS,
+    ACCIDENT_SEIZE_REASONS,
+    MULTISELECT_PLACEHOLDER,
+    SELECT_PLACEHOLDER,
+    choice_is_unset,
+    display_choice,
+    migrate_multiselect_value,
+    migrate_select_value,
+    required_choice_errors,
+    stringify_fields_map,
+    with_placeholder,
+)
 from takmeel import TAKMEEL_FORMS, init_takmeel_db, register_archive_saver, render_takmeel_form
 from sair import (
     SAIR_FORM_ID,
@@ -2220,34 +2234,67 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
         background: #ffffff !important;
         background-color: #ffffff !important;
         border: 1.5px solid #166534 !important;
-        color: #0f172a !important;
+        color: #111827 !important;
+        direction: rtl !important;
+        text-align: right !important;
+    }
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-baseweb="select"],
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-baseweb="select"] > div {
+        background: #FFFFFF !important;
+        background-color: #FFFFFF !important;
+        color: #111827 !important;
+        direction: rtl !important;
+        text-align: right !important;
     }
     html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stSelectbox"] input[role="combobox"],
     html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stMultiSelect"] input,
     html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stSelectbox"] div[data-baseweb="select"] > div :is(span, div, input, p) {
-        color: #0f172a !important;
-        -webkit-text-fill-color: #0f172a !important;
-        caret-color: #0f172a !important;
+        color: #111827 !important;
+        -webkit-text-fill-color: #111827 !important;
+        caret-color: #111827 !important;
+        direction: rtl !important;
+        text-align: right !important;
     }
     html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stMultiSelect"] [aria-label="Selected values"] span,
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stMultiSelect"] [data-baseweb="tag"],
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stMultiSelect"] [data-baseweb="tag"] span {
+        background-color: #0B5D46 !important;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+        direction: rtl !important;
+        white-space: normal !important;
+        max-width: 100% !important;
+    }
     html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div[data-testid="stMultiSelect"] [aria-label="Selected values"] span * {
         color: #ffffff !important;
         -webkit-text-fill-color: #ffffff !important;
     }
     html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) :is(div[data-baseweb="popover"], div[data-baseweb="menu"], ul[role="listbox"], [role="listbox"]),
     html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) div:has(> [role="listbox"]) {
-        background: #ffffff !important;
-        background-color: #ffffff !important;
+        background: #FFFFFF !important;
+        background-color: #FFFFFF !important;
         border: 1.5px solid #166534 !important;
         box-shadow: 0 8px 18px rgba(15, 23, 42, 0.12) !important;
         color-scheme: light !important;
+        direction: rtl !important;
+        text-align: right !important;
+        min-width: min(92vw, 28rem) !important;
+        max-width: min(96vw, 36rem) !important;
+        width: max-content !important;
+        max-height: min(60vh, 22rem) !important;
+        overflow-y: auto !important;
+    }
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) ul[role="listbox"],
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) ul[role="listbox"] * {
+        direction: rtl !important;
+        text-align: right !important;
     }
     html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [role="option"],
     html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [role="option"] * {
-        background: #ffffff !important;
-        background-color: #ffffff !important;
-        color: #0f172a !important;
-        -webkit-text-fill-color: #0f172a !important;
+        background: #FFFFFF !important;
+        background-color: #FFFFFF !important;
+        color: #111827 !important;
+        -webkit-text-fill-color: #111827 !important;
         font-weight: 800 !important;
         opacity: 1 !important;
     }
@@ -2261,6 +2308,75 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
         background-color: #ecfdf5 !important;
         color: #064e3b !important;
         -webkit-text-fill-color: #064e3b !important;
+    }
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) {
+        direction: rtl !important;
+        text-align: right !important;
+    }
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) [role="group"] {
+        direction: rtl !important;
+        min-height: 42px !important;
+        height: auto !important;
+        padding: 6px 10px !important;
+        overflow: visible !important;
+    }
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [data-testid="stSelectbox"] [data-baseweb="select"] > div,
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [data-testid="stSelectbox"] [data-baseweb="select"] > div > div,
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [data-testid="stSelectbox"] [data-baseweb="select"] span {
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        height: auto !important;
+        max-width: 100% !important;
+        line-height: 1.45 !important;
+    }
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) .react-aria-ComboBox,
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) .react-aria-ComboBox > div {
+        background: #FFFFFF !important;
+        background-color: #FFFFFF !important;
+        color: #111827 !important;
+        direction: rtl !important;
+        text-align: right !important;
+        min-height: 42px !important;
+        height: auto !important;
+    }
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) input {
+        color: #111827 !important;
+        -webkit-text-fill-color: #111827 !important;
+        caret-color: #111827 !important;
+        direction: rtl !important;
+        text-align: right !important;
+        background: transparent !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        white-space: nowrap !important;
+        min-width: 0 !important;
+        width: 100% !important;
+    }
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) input[role="combobox"] {
+        direction: rtl !important;
+        text-align: right !important;
+        color: #111827 !important;
+        -webkit-text-fill-color: #111827 !important;
+        font-size: 0.95rem !important;
+    }
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [data-testid="stMultiSelect"] [aria-label="Selected values"] {
+        direction: rtl !important;
+        flex-wrap: wrap !important;
+        gap: 6px !important;
+    }
+    html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [role="option"] {
+        direction: rtl !important;
+        text-align: right !important;
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        line-height: 1.45 !important;
+        padding: 8px 12px !important;
+        font-size: 0.95rem !important;
+        color: #111827 !important;
+        -webkit-text-fill-color: #111827 !important;
+        background-color: #FFFFFF !important;
     }
 } /* end @media screen */
 </style>
@@ -2654,7 +2770,10 @@ def normalize_official_legal_text(text: str) -> str:
 
 
 def _val(values: dict, key: str) -> str:
-    v = str(values.get(key, "")).strip()
+    raw = (values or {}).get(key, "")
+    v = display_choice(raw)
+    if v == SELECT_PLACEHOLDER:
+        v = ""
     return _rtl_isolate(v, as_html=True) if v else "...................."
 
 
@@ -2662,8 +2781,9 @@ OTHER_OPTION = "أخرى (تحديد يدوي)"
 
 
 def _sel(values: dict, key: str, other_key: str | None = None) -> str:
-    """قيمة القائمة مع اعتماد النص اليدوي عند اختيار أخرى."""
-    v = str((values or {}).get(key, "") or "").strip()
+    """قيمة القائمة مع اعتماد النص اليدوي عند اختيار أخرى، وصياغة الأسباب المتعددة."""
+    raw = (values or {}).get(key, "")
+    v = display_choice(raw)
     ok = other_key or f"{key}_other"
     if "أخرى" in v:
         other = str((values or {}).get(ok, "") or "").strip()
@@ -2686,7 +2806,9 @@ def _other_field(select_key: str, label: str = "التحديد اليدوي (أ�
 
 
 def _resolve_select_display(fields_map: dict, key: str, shown: str) -> str:
-    text = str(shown or "").strip()
+    text = display_choice(shown) if not isinstance(shown, str) else str(shown or "").strip()
+    if isinstance(shown, str):
+        text = display_choice(shown) or text
     if "أخرى" in text:
         other = str((fields_map or {}).get(f"{key}_other", "") or "").strip()
         if other:
@@ -2831,7 +2953,7 @@ def _field_rule_matches(rule: dict, fields_map: dict) -> bool:
     nested = rule.get("all")
     if isinstance(nested, list):
         return bool(nested) and all(_field_rule_matches(part, fields_map) for part in nested)
-    source = str(fields_map.get(rule.get("key"), "") or "")
+    source = display_choice(fields_map.get(rule.get("key"), ""))
     if "min_count" in rule:
         try:
             m = re.search(r"\d+", source)
@@ -2904,8 +3026,13 @@ def apply_demo_fill_to_open_form(fid: str, form_def: dict) -> None:
         ftype = str(fld.get("type") or "")
         if class_key and key == class_key and class_val:
             sample = class_val
+        if ftype == "multiselect":
+            if isinstance(sample, str):
+                sample = migrate_multiselect_value(sample, opts) or ([sample] if sample in opts else [])
+            elif not isinstance(sample, list):
+                sample = []
         if ftype == "select" and opts and sample not in opts:
-            sample = opts[0]
+            sample = opts[0] if not fld.get("require_choice") else (sample if sample in opts else opts[0])
         assigned[key] = sample
 
     for fld in form_def.get("fields") or []:
@@ -2942,6 +3069,15 @@ def apply_demo_fill_to_open_form(fid: str, form_def: dict) -> None:
                 val = dflt
             st.session_state[f"inp_{fid}_{key}"] = val
             st.session_state[f"_bi_{key}"] = val
+        for _bail_key, _bail_sample in (
+            ("bail_kind", "كفالة حضورية"),
+            ("bail_party_status", "الطرف الأول بنسبة خطأ 100%"),
+            ("bail_license_status", "يحمل رخصة قيادة سارية المفعول"),
+            ("bail_plate_status", "تحمل لوحات رسمية مطابقة"),
+            ("bail_insurance_status", "يوجد تأمين ساري المفعول"),
+        ):
+            st.session_state[f"inp_{fid}_{_bail_key}"] = _bail_sample
+            st.session_state[f"_bi_{_bail_key}"] = _bail_sample
 
 
 _PARTY_ORDINALS = ["", "الأول", "الثاني", "الثالث", "الرابع", "الخامس"]
@@ -3063,7 +3199,8 @@ def _med_injury_fields() -> list[dict]:
     fields.extend([
         {"key": "transport_way", "label": "وسيلة الوصول للمستشفى والحالة الأولية", "type": "select", "options": [
             "نُقل بواسطة فرقة الهلال الأحمر السعودي من موقع الحادث",
-            "راجع الطوارئ عن طريق ذويه / نقل خاص إثر الحادث",
+            "راجع الطوارئ عن طريق ذويه إثر الحادث",
+            "راجع الطوارئ بنقل خاص إثر الحادث",
             "حضر برفقة الدورية المرورية المباشرة للموقع",
             OTHER_OPTION,
         ], "sample": "نُقل بواسطة فرقة الهلال الأحمر السعودي من موقع الحادث",
@@ -3448,7 +3585,7 @@ def _flee_waiver_legal(values: dict) -> str:
         capacity_text = "بصفتي أصالة عن نفسي،"
     if _flee_is_present(values):
         branch = (
-            f"وذلك بعد معرفة/حضور الطرف المتسبب ({_val(values, 'cause_name')})، هوية رقم ({_val(values, 'cause_id')})، "
+            f"وذلك بعد حضور الطرف المتسبب ({_val(values, 'cause_name')})، هوية رقم ({_val(values, 'cause_id')})، "
             f"جوال ({_val(values, 'cause_phone')})، ومركبته ({_val(values, 'cause_vehicle')})، "
             f"وتفاصيل التسوية أو العوض المستلم: ({_val(values, 'settlement_detail')}). "
         )
@@ -3621,11 +3758,12 @@ def _settlement_fields() -> list[dict]:
         {"key": "settlement_basis", "label": "أساس الصلح والتنازل", "type": "select", "options": [
             "صلح وتنازل متبادل بين الأطراف وإصلاح كل طرف لمركبته على حسابه الخاص",
             "تنازل تام بدون مقابل إبراءً للذمة",
-            "تنازل بعد استلام عوض مالي / اتفاق إصلاح التلفيات",
+            "تنازل بعد استلام عوض مالي",
+            "تنازل بعد اتفاق إصلاح التلفيات",
         ], "sample": "صلح وتنازل متبادل بين الأطراف وإصلاح كل طرف لمركبته على حسابه الخاص"},
         {"key": "compensation", "label": "مقدار العوض المالي المستلم أو تفاصيل اتفاق الإصلاح", "type": "textarea",
          "sample": "استلم الطرف الأول مبلغ (1500) ريال مقابل إصلاح الصدام، وأصلح الطرف الثاني مركبته على حسابه.",
-         "visible_if": {"key": "settlement_basis", "contains_any": ["عوض"]}},
+             "visible_if": {"key": "settlement_basis", "contains_any": ["عوض", "إصلاح التلفيات"]}},
         {"key": "injury_statement", "label": "الإقرار المروري", "type": "textarea", "prefill_sample": True,
          "sample": "الحادث تلفيات مادية فقط ولا توجد أي إصابات بشرية أو وفيات أو تلفيات في الممتلكات العامة"},
     ])
@@ -3672,6 +3810,7 @@ def _statement_legal(values: dict) -> str:
     lane_txt = _rtl_isolate(lane, as_html=True) if lane else "...................."
     return (
         f"أقر أنا ({name})، حامل الهوية رقم ({nid})، بصفتي ({_val(values, 'speaker_role')}) للمركبة ({_val(values, 'plate_no')})، "
+        f"وحالة رخصة القيادة ({_sel(values, 'driver_license_status')}) وحالة اللوحات ({_sel(values, 'vehicle_plate_status')})، "
         f"بأنني كنت أسير في ({lane_txt})، وتتلخص إفادتي الفورية بالموقع في الآتي: "
         f"\"{statement}\". وقد أدليت بهذه الأقوال طواعية وبكامل أهليتي فور مباشرة الحادث ودون إكراه لاعتمادها ضمن محاضر الاستدلال المروري."
     )
@@ -3742,7 +3881,10 @@ def _minutes_form_from_template(src: dict) -> dict:
     field_keys = [item["key"] for item in fields]
 
     def legal_fn(values, template=statement, keys=tuple(field_keys)):
-        return template.format_map({key: _val(values, key) for key in keys})
+        mapped = {}
+        for key in keys:
+            mapped[key] = _val(values, key)
+        return template.format_map(mapped)
 
     return {
         "title": src["title"],
@@ -3773,8 +3915,11 @@ TRAFFIC_FORMS = {
                 "مالك المركبة بموجب رخصة السير",
                 "مفوض رسمي بقيادة المركبة",
                 "وكيل شرعي بموجب وكالة سارية",
-                "مندوب جهة حكومية / شركة / مكتب تأجير بموجب تفويض رسمي",
-                "قريب المالك / السائق (لحفظ المركبة بسبب إصابة أو وفاة)",
+                "مندوب جهة حكومية بموجب تفويض رسمي",
+                "مندوب شركة بموجب تفويض رسمي",
+                "مندوب مكتب تأجير بموجب تفويض رسمي",
+                "قريب المالك لحفظ المركبة بسبب إصابة",
+                "قريب المالك لحفظ المركبة بسبب وفاة",
                 OTHER_OPTION,
             ], "sample": "مالك المركبة بموجب رخصة السير"},
             {"key": "party_name", "label": "اسم المستلم الرباعي", "type": "text", "sample": "عبدالرحمن بن محمد بن علي السبيعي",
@@ -3802,8 +3947,8 @@ TRAFFIC_FORMS = {
             {"key": "wakala_date", "label": "تاريخ إصدار الوكالة", "type": "text", "sample": "1448/04/15 هـ", "prefill_sample": True,
              "visible_if": {"key": "receiver_role", "contains_any": ["وكيل", "وكالة"]},
              "a4_hidden": True},
-            {"key": "kin_relation", "label": "صلة القرابة بالمالك / السائق", "type": "select", "options": [
-                "أخ", "أب", "ابن", "عم", "خال", "ابن عم / قريب", OTHER_OPTION,
+            {"key": "kin_relation", "label": "صلة القرابة بالمالك", "type": "select", "options": [
+                "أخ", "أب", "ابن", "عم", "خال", "ابن عم", OTHER_OPTION,
             ], "sample": "أخ",
              "visible_if": {"key": "receiver_role", "contains_any": ["قريب المالك"]}},
             {"key": "kin_relation_other", "label": "حدد صلة القرابة يدوياً", "type": "text", "sample": "",
@@ -3812,11 +3957,12 @@ TRAFFIC_FORMS = {
                  {"key": "kin_relation", "contains_any": ["أخرى"]},
              ]},
              "a4_hidden": True},
-            {"key": "handover_reason", "label": "سبب تعذر حضور المالك / السائق", "type": "select", "options": [
-                "منوم / مصاب إثر الحادث",
+            {"key": "handover_reason", "label": "سبب تعذر حضور المالك", "type": "select", "options": [
+                "منوم إثر الحادث",
+                "مصاب إثر الحادث",
                 "متوفى إثر الحادث (رحمه الله)",
                 "ظرف صحي طارئ يمنع حضوره",
-            ], "sample": "منوم / مصاب إثر الحادث",
+            ], "sample": "مصاب إثر الحادث",
              "visible_if": {"key": "receiver_role", "contains_any": ["قريب المالك"]}},
             {"key": "owner_absent_name", "label": "اسم المالك / السائق (المصاب أو المتوفى)", "type": "text",
              "sample": "محمد بن علي بن سعد السبيعي",
@@ -3853,6 +3999,10 @@ TRAFFIC_FORMS = {
             {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1065432189"},
             {"key": "party_phone", "label": "رقم الجوال", "type": "text", "sample": "0509876543"},
             {"key": "plate_no", "label": "مركبة الطرف المقر ورقم اللوحة", "type": "text", "sample": "هيونداي سوناتا - ب د ع 8821"},
+            {"key": "driver_license_status", "label": "حالة رخصة قيادة المقر", "type": "select",
+             "options": ACCIDENT_LICENSE_STATUS, "sample": "يحمل رخصة قيادة سارية المفعول", "require_choice": True},
+            {"key": "vehicle_plate_status", "label": "حالة لوحات المركبة", "type": "select",
+             "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True},
             {"key": "other_party", "label": "بيانات الطرف الآخر ومركبته", "type": "text", "sample": "ماجد بن حسن العتيبي - نيسان باترول (أ ك س 1190)"},
             {"key": "fault_ratio", "label": "نسبة الخطأ المعتمدة على المقر", "type": "select", "options": ["100%", "75%", "50%", "25%", "0%"], "sample": "75%"},
             {"key": "fault_cause", "label": "المخالفة / السبب المباشر للحادث", "type": "select", "options": [
@@ -3879,6 +4029,7 @@ TRAFFIC_FORMS = {
             f"أقر أنا ({_val(m, 'party_name')})، حامل الهوية رقم ({_val(m, 'party_id')})، قائد المركبة ({_val(m, 'plate_no')})، "
             f"وأنا بكامل أهليتي المعتبرة شرعاً ونظاماً، باطلاعي وموافقتي واقتناعي التام بنسبة الخطأ المقررة عليّ وقدرها ({_val(m, 'fault_ratio')}) "
             f"في الحادث المروري الواقع مع الطرف الآخر ({_val(m, 'other_party')}) نتيجة ({_sel(m, 'fault_cause')})، "
+            f"وحالة رخصة القيادة ({_sel(m, 'driver_license_status')}) وحالة اللوحات ({_sel(m, 'vehicle_plate_status')})، "
             f"والمبنية على المعاينة الميدانية للآثار المادية وأحكام نظام المرور ولائحته التنفيذية، مع احتفاظ الأطراف بحقوقهم التأمينية والنظامية."
         ),
     },
@@ -3927,15 +4078,21 @@ TRAFFIC_FORMS = {
                 "طرف أول (قائد مركبة)",
                 "طرف ثاني (قائد مركبة)",
                 "طرف ثالث",
-                "راكب / مرافق",
-                "عابر طريق - مشاة",
-                "مالك مركبة متوقفة / عين متضررة",
+                "راكب",
+                "مرافق",
+                "عابر طريق من المشاة",
+                "مالك مركبة متوقفة",
+                "مالك عين متضررة",
                 "شاهد عيان حاضر بالموقع",
             ], "sample": "طرف أول (قائد مركبة)"},
             {"key": "party_name", "label": "الاسم الرباعي للمدلي بالأقوال", "type": "text", "sample": "ياسر بن إبراهيم بن حمد الشهري"},
             {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1078899001"},
             {"key": "party_phone", "label": "رقم الجوال", "type": "text", "sample": "0567788990"},
             {"key": "plate_no", "label": "المركبة ورقم اللوحة (إن وجدت)", "type": "text", "sample": "كيا K5 رصاصي - ع م ن 2039"},
+            {"key": "driver_license_status", "label": "حالة رخصة القيادة", "type": "select",
+             "options": ACCIDENT_LICENSE_STATUS, "sample": "يحمل رخصة قيادة سارية المفعول", "require_choice": True},
+            {"key": "vehicle_plate_status", "label": "حالة لوحات المركبة", "type": "select",
+             "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True},
             {"key": "lane_speed", "label": "المسار والاتجاه والسرعة التقديرية قبل الحادث (اختياري للشاهد)", "type": "text", "sample": "المسار الأيمن متجهاً شرقاً بسرعة تقارب 70 كم/س"},
             {"key": "statement_text", "label": "نص الإفادة الميدانية الفورية", "type": "textarea", "sample": "أثناء سيري النظامي في مساري فوجئت بدخول المركبة الأخرى من الفتحة الجانبية دون توقف أو إعطاء أفضلية، وحاولت التهدئة وتلافيها إلا أن ضيق المسافة أدى لوقوع الاصطدام."},
         ],
@@ -3963,9 +4120,9 @@ TRAFFIC_FORMS = {
         "fields": [
             {"key": "incident_loc", "label": "موقع الواقعة", "type": "text", "sample": "الطريق العام جنوب العارضة باتجاه أحد المسارحة", "a4_keep_pair": True},
             {"key": "waiver_status", "label": "حالة التنازل في البلاغ", "type": "select", "options": [
-                "تنازل عن الحق الخاص بعد معرفة/حضور الطرف المتسبب والتصالح معه",
+                "تنازل عن الحق الخاص بعد حضور الطرف المتسبب والتصالح معه",
                 "تنازل المُبلّغ وطلب حفظ وإقفال بلاغ الصدم والهروب",
-            ], "sample": "تنازل عن الحق الخاص بعد معرفة/حضور الطرف المتسبب والتصالح معه"},
+            ], "sample": "تنازل عن الحق الخاص بعد حضور الطرف المتسبب والتصالح معه"},
             {"key": "party_name", "label": "الاسم الرباعي للمُبلّغ المتضرر", "type": "text", "sample": "سلطان بن فهد بن ناصر الحربي", "a4_keep_pair": True,
              "a4_label": "المُبلّغ المتنازل",
              "a4_compose": {"keys": ["party_id"], "fmt": "{value} — هوية: {party_id}"}},
@@ -4024,16 +4181,20 @@ TRAFFIC_FORMS = {
                 "نهاري - داخل النطاق العمراني",
             ], "sample": "ليلي - طريق عام خارج النطاق العمراني", "a4_keep_pair": True},
             {"key": "animal_type", "label": "نوع الحيوان", "type": "select", "options": [
-                "إبل (جمل / ناقة)",
+                "جمل",
+                "ناقة",
                 "حمار",
                 "بقرة",
-                "أغنام (ضأن / ماعز)",
-                "خيل / فرس",
+                "ضأن",
+                "ماعز",
+                "خيل",
+                "فرس",
                 "كلب",
                 "قط",
-                "حيوان بري / قردة",
+                "حيوان بري",
+                "قردة",
                 "أخرى (تحديد يدوي)",
-            ], "sample": "إبل (جمل / ناقة)", "a4_keep_pair": True,
+            ], "sample": "جمل", "a4_keep_pair": True,
              "a4_compose": {"fmt": "{value}", "append_if": "animal_type_other", "append_fmt": " — {extra}"}},
             {"key": "animal_type_other", "label": "اكتب نوع الحيوان", "type": "text",
              "sample": "ظبي بري", "placeholder": "اكتب نوع الحيوان بدقة",
@@ -4047,8 +4208,9 @@ TRAFFIC_FORMS = {
             ], "sample": "نفوق في الموقع", "a4_keep_pair": True},
             {"key": "tag_status", "label": "حالة الوسم أو الشريحة الإلكترونية", "type": "select", "options": [
                 "لا يوجد وسم ولا شريحة (مجهول المالك)",
-                "يوجد وسم / شريحة (موضح بالبيان)",
-                "حيوان غير مملوك بطبيعته (كلب / قط / بري)",
+                "يوجد وسم موضح بالبيان",
+                "توجد شريحة إلكترونية موضحة بالبيان",
+                "حيوان غير مملوك بطبيعته",
             ], "sample": "لا يوجد وسم ولا شريحة (مجهول المالك)", "a4_keep_pair": True},
             {"key": "legal_mode", "label": "الوضع النظامي للإقرار", "type": "select", "options": [
                 "حيوان سائب مجهول المالك — طلب إذن إصلاح وإنهاء إجراء",
@@ -4108,20 +4270,26 @@ TRAFFIC_FORMS = {
                 "نقل قائد المركبة للمستشفى بالهلال الأحمر إثر حادث مروري",
                 "جرد وقائي إلزامي قبل سحب المركبة لساحة الحجز",
                 "مركبة متروكة في موقع يعيق الحركة المرورية",
-                "تفتيش احترازي لوجود شبهة مرورية أو أمنية بالموقع",
+                "تفتيش احترازي لوجود شبهة مرورية بالموقع",
+                "تفتيش احترازي لوجود شبهة أمنية بالموقع",
                 "وفاة قائد المركبة في الحادث",
                 OTHER_OPTION,
             ], "sample": "نقل قائد المركبة للمستشفى بالهلال الأحمر إثر حادث مروري",
              "a4_compose": {"fmt": "{value}", "append_if": "legal_reason_other", "append_fmt": " — {extra}"}},
             _other_field("legal_reason", "اكتب المسوغ يدوياً"),
             {"key": "plate_no", "label": "بيانات المركبة ورقم اللوحة", "type": "text", "sample": "جيب لكزس أبيض - ر س ل 5500"},
+            {"key": "driver_license_status", "label": "حالة رخصة قيادة القائد", "type": "select",
+             "options": ACCIDENT_LICENSE_STATUS, "sample": "يحمل رخصة قيادة سارية المفعول", "require_choice": True},
+            {"key": "vehicle_plate_status", "label": "حالة لوحات المركبة", "type": "select",
+             "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True},
             {"key": "party_name", "label": "اسم القائد / المالك (أو الشاهد الحاضر)", "type": "text", "sample": "نايف بن عبدالله القحطاني"},
             {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1054433221"},
             {"key": "body_state", "label": "حالة الهيكل الخارجي والزجاج", "type": "text", "sample": "تلفيات بالمقدمة وتهشم الزجاج الأمامي وسلامة المقصورة الخلفية"},
             {"key": "inventory_list", "label": "جرد المقتنيات الشخصية والأمانات المرصودة", "type": "textarea", "sample": "محفظة شخصية بداخلها الهوية الوطنية ومبلغ (450) ريال + جوال آيفون أسود + الإطار الاحتياطي وعدة المركبة."},
             {"key": "items_action", "label": "التصرف النظامي بالمقتنيات", "type": "select", "options": [
                 "حُفظت المقتنيات الثمينة بصندوق أمانات القسم بموجب سند رسمي",
-                "سُلمت المقتنيات الشخصية كاملة للمالك أو ذويه في الموقع",
+                "سُلمت المقتنيات الشخصية كاملة للمالك في الموقع",
+                "سُلمت المقتنيات الشخصية كاملة لذوي المالك في الموقع",
                 "سُلمت لجهة الاختصاص بموجب محضر رسمي",
                 "لا توجد مقتنيات ثمينة وبقيت التجهيزات العادية داخل المركبة المقفلة",
                 OTHER_OPTION,
@@ -4133,7 +4301,7 @@ TRAFFIC_FORMS = {
         ],
         "legal_fn": lambda m: (
             f"إنه في الزمان والمكان المثبتين آلياً بترويسة هذا المحضر، واستناداً للمسوغ النظامي ({_sel(m, 'legal_reason')}) في المعاملة رقم ({_val(m, 'incident_no')})، "
-            f"جرى بمعرفتنا تفتيش المركبة ({_val(m, 'plate_no')}) العائدة لـ ({_val(m, 'party_name')} - هوية: {_val(m, 'party_id')})، وحالتها الخارجية: ({_val(m, 'body_state')})، "
+            f"جرى بمعرفتنا تفتيش المركبة ({_val(m, 'plate_no')}) العائدة لـ ({_val(m, 'party_name')} - هوية: {_val(m, 'party_id')})، وحالة رخصة القيادة ({_sel(m, 'driver_license_status')})، وحالة اللوحات ({_sel(m, 'vehicle_plate_status')})، وحالتها الخارجية: ({_val(m, 'body_state')})، "
             f"وأسفر الجرد الفعلي لمحتوياتها عن وجود: ({_val(m, 'inventory_list')})، وقد جرى اتخاذ الإجراء التالي حيالها: ({_sel(m, 'items_action')}). "
             + (f" ومباشر الواقعة الميدانية: ({_val(m, 'scene_officer')}). " if str(m.get('scene_officer') or '').strip() else "")
             + "حُرر هذا المحضر الرسمي إثباتاً للحالة وصوناً للأمانات ومنعاً لأي ادعاء لاحق."
@@ -4149,22 +4317,16 @@ TRAFFIC_FORMS = {
         "require_image": False,
         "fields": [
             {"key": "incident_no", "label": "رقم محضر الضبط", "type": "text", "sample": "99012458"},
-            {"key": "seize_reason", "label": "المخالفة الموجبة للضبط والحجز النظامي", "type": "select", "options": [
-                "طمس أو إخفاء معالم لوحات المركبة بقصد التمويه",
-                "السير بالمركبة بدون لوحات نهائياً على الطريق العام",
-                "ارتكاب مخالفة التفحيط أو الاستعراض الخطر",
-                "تعديلات جوهرية في المحرك أو الهيكل تخل بالسلامة والسكينة",
-                "مركبة مطلوبة بتعميم قبض أو حجز مروري ساري المفعول",
-                "القيادة بدون رخصة",
-                "الاشتباه بحالة غير طبيعية",
-                "الحجز على ذمة حادث جسيم أو هروب",
-                "عكس السير أو قطع الإشارة",
-                "مركبة مهملة/معطلة تعيق الطريق",
-                "السائق هارب / غير متواجد",
-                OTHER_OPTION,
-            ], "sample": "طمس أو إخفاء معالم لوحات المركبة بقصد التمويه",
+            {"key": "seize_reason", "label": "المخالفات الموجبة للضبط والحجز النظامي", "type": "multiselect",
+             "options": ACCIDENT_SEIZE_REASONS + [OTHER_OPTION],
+             "sample": ["طمس معالم لوحة المركبة بقصد التمويه"],
+             "require_choice": True,
              "a4_compose": {"fmt": "{value}", "append_if": "seize_reason_other", "append_fmt": " — {extra}"}},
             _other_field("seize_reason", "اكتب سبب الضبط يدوياً"),
+            {"key": "driver_license_status", "label": "حالة رخصة قيادة القائد", "type": "select",
+             "options": ACCIDENT_LICENSE_STATUS, "sample": "يحمل رخصة قيادة سارية المفعول", "require_choice": True},
+            {"key": "vehicle_plate_status", "label": "حالة لوحات المركبة", "type": "select",
+             "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True},
             {"key": "plate_no", "label": "نوع المركبة ورقم اللوحة / الهيكل", "type": "text", "sample": "شيفروليه كابرس أسود - ك هـ ي 9012"},
             {"key": "party_name", "label": "اسم قائد المركبة عند الضبط", "type": "text", "sample": "تركي بن منصور الدوسري"},
             {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1109876543"},
@@ -4176,7 +4338,7 @@ TRAFFIC_FORMS = {
         ],
         "legal_fn": lambda m: (
             f"بناءً على الصلاحيات النظامية المخولة لرجال المرور بموجب نظام المرور ولائحته التنفيذية، جرى في الزمان والمكان الموضحين بترويسة المحضر رقم ({_val(m, 'incident_no')}) "
-            f"ضبط المركبة ({_val(m, 'plate_no')}) بقيادة ({_val(m, 'party_name')} - هوية: {_val(m, 'party_id')}) لارتكاب مخالفة ({_sel(m, 'seize_reason')}). "
+            f"ضبط المركبة ({_val(m, 'plate_no')}) بقيادة ({_val(m, 'party_name')} - هوية: {_val(m, 'party_id')})، وحالة رخصة القيادة ({_sel(m, 'driver_license_status')})، وحالة اللوحات ({_sel(m, 'vehicle_plate_status')})، لثبوت الواقعة التالية: ({_sel(m, 'seize_reason')}). "
             f"وبمعاينة المركبة قبل الرفع تبين ({_val(m, 'pre_tow_state')})، وسُلمت ميدانياً إلى ({_val(m, 'tow_truck')}) لإيداعها في ({_val(m, 'impound_loc')}) لاستكمال المقتضى النظامي."
             + (f" ومباشر الواقعة الميدانية: ({_val(m, 'scene_officer')})." if str(m.get('scene_officer') or '').strip() else "")
         ),
@@ -4196,12 +4358,14 @@ TRAFFIC_FORMS = {
             {"key": "party_name", "label": "اسم المستفيد المتضرر / اللوحة الصحيحة", "type": "text", "sample": "عمر بن صالح المالكي (اللوحة الصحيحة للمخالف: أ ب ح 1234)"},
             {"key": "party_id", "label": "رقم هوية المتضرر أو السجل المرجعي", "type": "text", "sample": "1045678912"},
             {"key": "error_reason", "label": "سبب الخطأ (حوكمة العرض على الهيئة المرورية)", "type": "select", "options": [
-                "خطأ مطبعي غير مقصود في أحرف أو أرقام اللوحة أثناء الرصد الميداني",
+                "خطأ مطبعي غير مقصود في أحرف اللوحة أثناء الرصد الميداني",
+                "خطأ مطبعي غير مقصود في أرقام اللوحة أثناء الرصد الميداني",
                 "تشابه مركبتين في ذات الموقع لحظة تحرير المخالفة",
-                "اختيار بند أو وصف مخالفة غير مطابق للواقعة بالخطأ",
+                "اختيار بند مخالفة غير مطابق للواقعة بالخطأ",
+                "اختيار وصف مخالفة غير مطابق للواقعة بالخطأ",
                 "تكرار تقني مزدوج لذات المخالفة في وقت واحد بجهاز الرصد",
                 OTHER_OPTION,
-            ], "sample": "خطأ مطبعي غير مقصود في أحرف أو أرقام اللوحة أثناء الرصد الميداني",
+            ], "sample": "خطأ مطبعي غير مقصود في أحرف اللوحة أثناء الرصد الميداني",
              "a4_compose": {"fmt": "{value}", "append_if": "error_reason_other", "append_fmt": " — {extra}"}},
             _other_field("error_reason", "اكتب سبب الخطأ يدوياً"),
             {"key": "observer_name", "label": "رتبة واسم راصد المخالفة", "type": "text",
@@ -4228,13 +4392,17 @@ TRAFFIC_FORMS = {
         "fields": [
             {"key": "incident_no", "label": "الرقم المرجعي للواقعة", "type": "text", "sample": "460985007"},
             {"key": "incident_kind", "label": "تصنيف الواقعة الميدانية", "type": "select", "options": [
-                "تلف ممتلكات عامة (عمود إنارة / لوحة إرشادية / سياج) جراء حادث",
-                "امتناع قائد مركبة عن إبراز الهوية أو التجاوب مع الفرقة",
-                "وجود عائق مروري خطر أو انسكاب مواد على الطريق العام",
+                "تلف عمود إنارة جراء حادث",
+                "تلف لوحة إرشادية جراء حادث",
+                "تلف سياج جراء حادث",
+                "امتناع قائد مركبة عن إبراز الهوية",
+                "امتناع قائد مركبة عن التجاوب مع الفرقة",
+                "وجود عائق مروري خطر على الطريق العام",
+                "انسكاب مواد على الطريق العام",
                 "خلاف ميداني بين أطراف حادث مروري والسيطرة عليه بالموقع",
                 "واقعة ميدانية مرورية عارضة تستوجب التوثيق الرسمي",
                 OTHER_OPTION,
-            ], "sample": "تلف ممتلكات عامة (عمود إنارة / لوحة إرشادية / سياج) جراء حادث",
+            ], "sample": "تلف عمود إنارة جراء حادث",
              "a4_compose": {"fmt": "{value}", "append_if": "incident_kind_other", "append_fmt": " — {extra}"}},
             _other_field("incident_kind", "اكتب تصنيف الواقعة يدوياً"),
             {"key": "party_name", "label": "اسم الطرف ذي العلاقة (إن وجد)", "type": "text", "sample": "فيصل بن راشد الغامدي"},
@@ -4336,17 +4504,23 @@ TRAFFIC_FORMS = {
             {"key": "party_id", "label": "رقم الهوية / الإقامة والجنسية", "type": "text", "sample": "1089911223 - سعودي"},
             {"key": "plate_no", "label": "بيانات المركبة وصفته بالواقعة", "type": "text", "sample": "هيونداي إلنترا (ط س ع 6120) - قائد المركبة الطرف الأول"},
             {"key": "suspicion_signs", "label": "المسوغ النظامي والقرائن الميدانية لطلب التحليل", "type": "select", "options": [
-                "الاشتباه بالقيادة تحت تأثير مسكر أو مخدر أو مؤثر عقلي لقرائن المعاينة الميدانية",
-                "حادث مروري جسيم نتج عنه وفيات أو إصابات بالغة يستوجب الفحص النظامي الشامل",
-                "ظهور علامات غير طبيعية واضطراب في التوازن والنطق أو العثور على مواد يشتبه بها",
-                "سحب عينة حيوية احترازية لحالة منومة أو متوفاة لتحديد المسببات السمية",
+                "الاشتباه بالقيادة تحت تأثير مسكر لقرائن المعاينة الميدانية",
+                "الاشتباه بالقيادة تحت تأثير مخدر لقرائن المعاينة الميدانية",
+                "الاشتباه بالقيادة تحت تأثير مؤثر عقلي لقرائن المعاينة الميدانية",
+                "حادث مروري جسيم نتج عنه وفاة يستوجب الفحص النظامي الشامل",
+                "حادث مروري جسيم نتج عنه إصابة بالغة يستوجب الفحص النظامي الشامل",
+                "ظهور علامات غير طبيعية واضطراب في التوازن والنطق",
+                "العثور على مواد يشتبه بها",
+                "سحب عينة حيوية احترازية لحالة منومة لتحديد المسببات السمية",
+                "سحب عينة حيوية احترازية لحالة متوفاة لتحديد المسببات السمية",
                 OTHER_OPTION,
-            ], "sample": "الاشتباه بالقيادة تحت تأثير مسكر أو مخدر أو مؤثر عقلي لقرائن المعاينة الميدانية",
+            ], "sample": "الاشتباه بالقيادة تحت تأثير مسكر لقرائن المعاينة الميدانية",
              "a4_compose": {"fmt": "{value}", "append_if": "suspicion_signs_other", "append_fmt": " — {extra}"}},
             _other_field("suspicion_signs", "اكتب المسوغ يدوياً"),
             {"key": "sample_type", "label": "نوع العينات والفحص المخبري المطلوب", "type": "select", "options": [
                 "سحب عينتي دم وبول للكشف الكمي والنوعي عن الكحول والمخدرات والمؤثرات العقلية",
-                "سحب عينة دم وريدية عاجلة لقياس نسبة الكحول والسموم (حالة طوارئ / منوم)",
+                "سحب عينة دم وريدية عاجلة لقياس نسبة الكحول والسموم لحالة طوارئ",
+                "سحب عينة دم وريدية عاجلة لقياس نسبة الكحول والسموم لحالة منومة",
                 "فحص سموم جنائي شامل للعينات الحيوية مع تحريزها بأختام رسمية",
                 OTHER_OPTION,
             ], "sample": "سحب عينتي دم وبول للكشف الكمي والنوعي عن الكحول والمخدرات والمؤثرات العقلية",
@@ -4363,6 +4537,24 @@ import khafar_bail; khafar_bail.register_catalog(locals(), globals())
 # المحضر الخامس داخل قائمة المحاضر الرسمية — البيانات من ABU_ARISH_IMPOUND_TEMPLATE
 TRAFFIC_FORMS[ABU_ARISH_IMPOUND_TEMPLATE["id"]] = _minutes_form_from_template(ABU_ARISH_IMPOUND_TEMPLATE)
 TRAFFIC_FORMS.update(TAKMEEL_FORMS)
+
+_REQUIRE_CHOICE_KEYS = {
+    "driver_license_status",
+    "vehicle_plate_status",
+    "seize_reason",
+    "impound_reason_cat",
+    "bail_kind",
+    "bail_party_status",
+    "bail_license_status",
+    "bail_plate_status",
+    "bail_insurance_status",
+}
+for _form_def in TRAFFIC_FORMS.values():
+    for _fld in _form_def.get("fields") or []:
+        _ftype = str(_fld.get("type") or "")
+        _fkey = str(_fld.get("key") or "")
+        if _ftype == "multiselect" or _fkey in _REQUIRE_CHOICE_KEYS:
+            _fld["require_choice"] = True
 
 
 # =====================================================================
@@ -6056,6 +6248,8 @@ def doc_exists_in_archive(doc_no: str, device_hash: str = "", form_id: str = "")
 
 def _archive_safe_text(value, fallback: str = "-") -> str:
     """قيمة نصية آمنة للأرشيف/البحث — لا None ولا سلسلة 'None'."""
+    if isinstance(value, (list, tuple, set)):
+        value = display_choice(value)
     text = str(value if value is not None else "").strip()
     if not text or text.lower() == "none":
         return fallback
@@ -6111,6 +6305,7 @@ def _prepare_archive_record(rec: dict) -> dict:
     out["archived_html"] = out.get("archived_html") or ""
     if not isinstance(out.get("fields"), dict):
         out["fields"] = fields if isinstance(fields, dict) else {}
+    out["fields"] = stringify_fields_map(out.get("fields") or {})
     return out
 
 
@@ -6141,7 +6336,7 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
         rec["live_sig_pads"] = dict(signatures)
         for pad_key, pad_b64 in signatures.items():
             fields_map[f"__sig_{pad_key}"] = pad_b64
-    rec["fields"] = fields_map
+    rec["fields"] = stringify_fields_map(fields_map)
     rec["signatures_json"] = json.dumps(signatures, ensure_ascii=False)
     try:
         rec = khafar_cloud_vault.compress_record_photos(rec)
@@ -6489,7 +6684,7 @@ def _khafar_wrap_manual_archive(_orig_fn, _fn_name=""):
                         _rec["officer_stamp_b64"] = _sigs["officer"]
                     if _sigs.get("duty"):
                         _rec["duty_stamp_b64"] = _sigs["duty"]
-                    _rec["fields"] = _fields
+                    _rec["fields"] = stringify_fields_map(_fields)
                     _args[0] = _rec
                 _res_saved = _orig_fn(*_args, **kwargs)
                 _khafar_clear_archive_caches()
@@ -6724,10 +6919,10 @@ def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool =
                 rows = conn.execute(
                     f"""
                     SELECT {cols} FROM records
-                    WHERE party_id LIKE ? OR plate_no LIKE ? OR party_name LIKE ? OR doc_no LIKE ? OR form_title LIKE ?
+                    WHERE party_id LIKE ? OR plate_no LIKE ? OR party_name LIKE ? OR doc_no LIKE ? OR form_title LIKE ? OR fields_json LIKE ?
                     ORDER BY id DESC
                     """,
-                    (like, like, like, like, like),
+                    (like, like, like, like, like, like),
                 ).fetchall()
         else:
             if not q:
@@ -6741,11 +6936,11 @@ def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool =
                     f"""
                     SELECT {cols} FROM records
                     WHERE device_hash=? AND (
-                        party_id LIKE ? OR plate_no LIKE ? OR party_name LIKE ? OR doc_no LIKE ? OR form_title LIKE ?
+                        party_id LIKE ? OR plate_no LIKE ? OR party_name LIKE ? OR doc_no LIKE ? OR form_title LIKE ? OR fields_json LIKE ?
                     )
                     ORDER BY id DESC
                     """,
-                    (device_hash, like, like, like, like, like),
+                    (device_hash, like, like, like, like, like, like),
                 ).fetchall()
         try:
             deleted_index = khafar_cloud_vault._deleted_index_from_conn(conn)
@@ -8056,7 +8251,7 @@ def _data_table_rows(form_def: dict | None, fields_map: dict, dense: bool, form_
                 pending = None
             rows.append(_med_injury_persons_table_html(fields_map))
             injury_table_emitted = True
-        shown = _resolve_select_display(fields_map, key, str(fields_map.get(key, "-") or "-"))
+        shown = _resolve_select_display(fields_map, key, display_choice(fields_map.get(key, "-")) or "-")
         label = str(field.get("a4_label") or field["label"])
         # تسميات المفرد/الجمع في جدول A4 (مثل: اسم المصاب بدل المصاب الأول)
         if form_id in {"med_injury", "med_morgue"}:
@@ -13048,10 +13243,19 @@ def consume_pending_archive_recall() -> None:
         if isinstance(value, str) and not value.strip():
             return
         meta = field_meta.get(field_key)
-        if meta and str(meta.get("type") or "") == "select":
-            opts = list(meta.get("options") or [])
-            if opts and value not in opts:
+        field_type = str((meta or {}).get("type") or "")
+        opts = list((meta or {}).get("options") or [])
+        if field_type == "multiselect":
+            value = migrate_multiselect_value(value, opts)
+            if not value:
                 return
+        elif field_type == "select":
+            if meta and meta.get("require_choice"):
+                opts = with_placeholder(opts)
+            mapped = migrate_select_value(value, opts) if value not in opts else str(value)
+            if opts and mapped not in opts:
+                return
+            value = mapped or value
         st.session_state[f"{prefix}{field_key}"] = value
 
     for key, value in fields_map.items():
@@ -14146,12 +14350,32 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     if gps_seed and not waiting and signed_gps_pair(gps_seed):
                         st.session_state[wkey] = gps_seed
                 label_now = _field_display_label(fid, fld, _label_values_snapshot())
+                if fld["type"] == "multiselect":
+                    opts = list(fld.get("options") or [])
+                    cur_multi = st.session_state.get(wkey)
+                    migrated = migrate_multiselect_value(cur_multi, opts)
+                    if wkey not in st.session_state or not isinstance(cur_multi, list) or migrated != list(cur_multi or []):
+                        st.session_state[wkey] = migrated
+                    return st.multiselect(
+                        label_now,
+                        options=opts,
+                        key=wkey,
+                        disabled=locked,
+                        placeholder=MULTISELECT_PLACEHOLDER,
+                    )
                 if fld["type"] == "select":
                     opts = list(fld.get("options") or [])
+                    if fld.get("require_choice"):
+                        opts = with_placeholder(opts)
                     cur_sel = st.session_state.get(wkey)
-                    if (wkey not in st.session_state) or (opts and cur_sel not in opts):
+                    if isinstance(cur_sel, list):
+                        cur_sel = cur_sel[0] if cur_sel else ""
+                    mapped_sel = migrate_select_value(cur_sel, opts) if cur_sel not in opts else str(cur_sel)
+                    if (wkey not in st.session_state) or (opts and mapped_sel not in opts):
                         if opts:
-                            st.session_state[wkey] = opts[0]
+                            st.session_state[wkey] = mapped_sel if mapped_sel in opts else opts[0]
+                    elif mapped_sel and mapped_sel != cur_sel:
+                        st.session_state[wkey] = mapped_sel
                     return st.selectbox(label_now, options=opts, key=wkey, disabled=locked)
                 if fld["type"] == "textarea":
                     val_ta = st.text_area(label_now, key=wkey, height=88, disabled=locked)
@@ -14181,7 +14405,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     return
                 columns = st.columns(2)
                 for idx, fld in enumerate(visible_fields):
-                    target = st.container() if fld["type"] == "textarea" else columns[idx % 2]
+                    target = st.container() if fld["type"] in {"textarea", "multiselect"} else columns[idx % 2]
                     with target:
                         current_values[fld["key"]] = render_field(fld)
             if fid == "decl_handover":
@@ -14268,7 +14492,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             continue
                         if not _field_is_visible(fld, current_values):
                             continue
-                        if fld["type"] == "textarea" or fld.get("stack_under"):
+                        if fld["type"] in {"textarea", "multiselect"} or fld.get("stack_under"):
                             current_values[fld["key"]] = render_field(fld)
                             pair_slot = 0
                             continue
@@ -14334,7 +14558,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     if fid == "decl_animal_hit" and fld["key"] == "owner_name":
                         st.markdown("**بيانات مالك الحيوان والتسوية**")
                         pair_slot = 0
-                    if fld["type"] == "textarea" or fld.get("stack_under"):
+                    if fld["type"] in {"textarea", "multiselect"} or fld.get("stack_under"):
                         current_values[fld["key"]] = render_field(fld)
                         pair_slot = 0
                         continue
@@ -14355,7 +14579,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         continue
                     if not _field_is_visible(fld, current_values):
                         continue
-                    if fld["type"] == "textarea" or fld.get("stack_under"):
+                    if fld["type"] in {"textarea", "multiselect"} or fld.get("stack_under"):
                         current_values[fld["key"]] = render_field(fld)
                         pair_slot = 0
                         continue
@@ -14368,7 +14592,9 @@ if st.session_state.nav_tab == "النماذج الميدانية":
             for fld in form_def["fields"]:
                 key = fld.get("key")
                 if key and key in current_values and _should_normalize_digits(fld):
-                    current_values[key] = normalize_western_digits(current_values.get(key) or "")
+                    _raw_norm = current_values.get(key)
+                    if not isinstance(_raw_norm, (list, tuple, set)):
+                        current_values[key] = normalize_western_digits(_raw_norm or "")
 
             # تأمين: إن ضاعت قيمة الحقل من واجهة الودجت فاسترجعها من session_state (خصوصاً textarea)
             for fld in form_def.get("fields") or []:
@@ -14790,7 +15016,10 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         btn_lbl = "🧬 اعتماد التوثيق وقفل الحقول النصية"
                     if st.button(btn_lbl, type="primary", use_container_width=True):
                         sync_attachments_to_session()
-                        if (
+                        _choice_gaps = required_choice_errors(form_def.get("fields") or [], current_values)
+                        if _choice_gaps:
+                            st.error("حدد الخيار بدقة قبل الاعتماد والطباعة: " + "، ".join(_choice_gaps))
+                        elif (
                             form_def.get("require_image")
                             and not (st.session_state.get("attachments") or [])
                         ):
@@ -15041,6 +15270,10 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                     st.session_state.officer_stamp_b64 = generate_fingerprint_png_b64(seed_off, ink_rgb=(0, 68, 204))
                             else:
                                 st.session_state.officer_stamp_b64 = ""
+                        _choice_gaps_final = required_choice_errors(form_def.get("fields") or [], current_values)
+                        if _choice_gaps_final:
+                            st.error("حدد الخيار بدقة قبل الاعتماد والطباعة: " + "، ".join(_choice_gaps_final))
+                            _officer_ok = False
                         if _officer_ok:
                             st.session_state.officer_approved = True
                             safe_rerun()
@@ -15161,7 +15394,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             break
                 live_legal_text = normalize_official_legal_text(form_def["legal_fn"](current_values))
 
-                fields_for_save = dict(current_values)
+                fields_for_save = stringify_fields_map(current_values)
                 if party_stamps:
                     fields_for_save["__party_stamps"] = party_stamps
                 if live_pads:

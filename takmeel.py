@@ -48,10 +48,10 @@ CAUSE_KEYS = [
 CAUSE_LABELS = [label for _key, label in CAUSE_KEYS]
 SEVERITY_OPTIONS = ["تلفيات", "إصابات", "وفيات", "وفيات وإصابات"]
 GENDER_DRIVER_OPTIONS = [
-    "ذكر", "أنثى", "ذكر وأنثى", "مجهول / هروب", "بدون سائق (مركبة واقفة)", "ذكر ومجهول", "أنثى ومجهول",
+    "ذكر", "أنثى", "ذكر وأنثى", "مجهول", "هروب", "بدون سائق (مركبة واقفة)", "ذكر ومجهول", "أنثى ومجهول",
 ]
 NATIONALITY_DRIVER_OPTIONS = [
-    "سعودي", "غير سعودي", "سعودي وغير سعودي", "مجهول / هروب", "بدون سائق (مركبة واقفة)",
+    "سعودي", "غير سعودي", "سعودي وغير سعودي", "مجهول", "هروب", "بدون سائق (مركبة واقفة)",
     "سعودي ومجهول", "غير سعودي ومجهول",
 ]
 VIOLATION_ACCIDENT_TYPES = [
@@ -318,7 +318,7 @@ def _is_excluded_driver_party(val: str) -> bool:
         return False
     if "بدون سائق" in v:
         return True
-    if v in ("مجهول", "مجهول / هروب"):
+    if v in ("مجهول", "هروب", "مجهول / هروب"):
         return True
     if "مجهول" in v and "ذكر" not in v and "أنثى" not in v and "انثى" not in v:
         if "سعودي" not in v.replace("غير سعودي", ""):
@@ -1992,19 +1992,38 @@ def _accident_form_fields(prefix: str, seed: dict | None = None) -> dict:
         sev_idx = SEVERITY_OPTIONS.index(seed["severity"]) if seed.get("severity") in SEVERITY_OPTIONS else 0
         severity = st.selectbox("جسامة الحادث", SEVERITY_OPTIONS, index=sev_idx, key=f"{prefix}_sev")
         accident_type = st.text_input("نوع الحادث", value=seed.get("accident_type", ""), key=f"{prefix}_atype")
-        cause_idx = CAUSE_LABELS.index(seed["cause_category"]) if seed.get("cause_category") in CAUSE_LABELS else (
-            CAUSE_LABELS.index(seed["cause"]) if seed.get("cause") in CAUSE_LABELS else 0
-        )
-        cause_category = st.selectbox("سبب الحادث", CAUSE_LABELS, index=cause_idx, key=f"{prefix}_cause")
+        _legacy_causes = {
+            "الإرهاق أو النعاس": "الإرهاق أثناء القيادة",
+            "التفحيط أو القيادة بتهور": "ممارسة التفحيط",
+            "انفجار أو تلف الإطار": "انفجار الإطار",
+            "خلل فني بالمكابح أو المقود": "خلل فني بالمكابح",
+            "وجود حفريات أو عوائق": "وجود حفريات في الطريق",
+            "قيادة غير مؤهل للقيادة": "قيادة شخص غير مؤهل للقيادة",
+        }
+        _cause_key = f"{prefix}_cause"
+        _cause_now = st.session_state.get(_cause_key)
+        if _cause_now and _cause_now not in CAUSE_LABELS:
+            st.session_state[_cause_key] = _legacy_causes.get(_cause_now, "أخرى" if "أخرى" in CAUSE_LABELS else CAUSE_LABELS[0])
+        _cause_seed = seed.get("cause_category") or seed.get("cause") or ""
+        if _cause_seed not in CAUSE_LABELS:
+            _cause_seed = _legacy_causes.get(_cause_seed, "أخرى" if "أخرى" in CAUSE_LABELS else "")
+        cause_idx = CAUSE_LABELS.index(_cause_seed) if _cause_seed in CAUSE_LABELS else 0
+        cause_category = st.selectbox("سبب الحادث", CAUSE_LABELS, index=cause_idx, key=_cause_key)
         cause_detail = st.text_input(
             "تفصيل السبب (يظهر في الكشف عند اختيار أخرى)",
             value=seed.get("cause_detail", "") if seed.get("cause_category") == "أخرى" or seed.get("cause") not in CAUSE_LABELS else seed.get("cause_detail", ""),
             key=f"{prefix}_cause_detail",
         )
     with c:
-        g_idx = GENDER_DRIVER_OPTIONS.index(seed["gender"]) if seed.get("gender") in GENDER_DRIVER_OPTIONS else 0
+        if st.session_state.get(f"{prefix}_gender") == "مجهول / هروب":
+            st.session_state[f"{prefix}_gender"] = "مجهول"
+        if st.session_state.get(f"{prefix}_nat") == "مجهول / هروب":
+            st.session_state[f"{prefix}_nat"] = "مجهول"
+        _gender_seed = "مجهول" if seed.get("gender") == "مجهول / هروب" else seed.get("gender")
+        g_idx = GENDER_DRIVER_OPTIONS.index(_gender_seed) if _gender_seed in GENDER_DRIVER_OPTIONS else 0
         gender = st.selectbox("جنس السائق", GENDER_DRIVER_OPTIONS, index=g_idx, key=f"{prefix}_gender")
-        n_idx = NATIONALITY_DRIVER_OPTIONS.index(seed["nationality"]) if seed.get("nationality") in NATIONALITY_DRIVER_OPTIONS else 0
+        _nat_seed = "مجهول" if seed.get("nationality") == "مجهول / هروب" else seed.get("nationality")
+        n_idx = NATIONALITY_DRIVER_OPTIONS.index(_nat_seed) if _nat_seed in NATIONALITY_DRIVER_OPTIONS else 0
         nationality = st.selectbox("جنسية السائق", NATIONALITY_DRIVER_OPTIONS, index=n_idx, key=f"{prefix}_nat")
         coverage = st.text_input("جهة التغطية", value=seed.get("coverage", ""), key=f"{prefix}_cov")
         place_type = st.selectbox(

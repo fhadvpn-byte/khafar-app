@@ -11,16 +11,22 @@ from typing import Any
 import streamlit as st
 
 FAULT_OPTIONS = [
-    "عطل ميكانيكي بالمحرك / ارتفاع حرارة",
-    "عطل في ناقل الحركة (القير)",
-    "عطل كهربائي / بطارية / دينمو",
-    "عطل في المكابح أو نظام التعليق",
-    "تلف / بنشر إطار",
-    "عطل في التجهيزات الأمنية (السفتي / اللاسلكي)",
+    "عطل ميكانيكي بالمحرك",
+    "ارتفاع حرارة المحرك",
+    "عطل في ناقل الحركة",
+    "عطل كهربائي",
+    "عطل في البطارية",
+    "عطل في الدينمو",
+    "عطل في المكابح",
+    "عطل في نظام التعليق",
+    "تلف إطار",
+    "بنشر إطار",
+    "عطل في السفتي",
+    "عطل في اللاسلكي",
     "أخرى — تحديد يدوي",
 ]
 VEH_STATUS_OPTIONS = [
-    "متوقفة تماماً وتحتاج سحب بسطحة إلى وحدة التموين / الورشة",
+    "متوقفة تماماً وتحتاج سحب بسطحة إلى وحدة التموين والورشة",
     "قابلة للتحرك بحذر إلى مقر القسم لتسليمها لوحدة التموين",
     "تم تأمينها في مواقف القسم لتسليمها لوحدة التموين",
 ]
@@ -479,6 +485,9 @@ def render_patrol_breakdown_ui(
     hijri_dt = sff._hijri_date_input(d1, "التاريخ الهجري", def_hijri, f"{pfx}hijri_dt", disabled=is_locked)
     tm = d2.text_input("وقت حدوث التعطل", key=f"{pfx}tm", disabled=is_locked)
     location = d3.text_input("موقع التعطل", key=f"{pfx}location", disabled=is_locked)
+    _veh_legacy = "متوقفة تماماً وتحتاج سحب بسطحة إلى وحدة التموين / الورشة"
+    if st.session_state.get(f"{pfx}veh_status") == _veh_legacy:
+        st.session_state[f"{pfx}veh_status"] = VEH_STATUS_OPTIONS[0]
     fault_type = d4.selectbox(
         "تصنيف ونوع العطل الفني",
         FAULT_OPTIONS,

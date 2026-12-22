@@ -243,20 +243,64 @@ _THEME_CSS = r'''
         border: 1.5px solid #166534 !important;
         border-radius: 10px !important;
         box-shadow: 0 1px 4px rgba(6, 78, 59, 0.08) !important;
-        color: #0f172a !important;
+        color: #111827 !important;
+        direction: rtl !important;
+        text-align: right !important;
+    }
+
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) div[data-baseweb="select"],
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) div[data-baseweb="select"] > div {
+        background: #FFFFFF !important;
+        background-color: #FFFFFF !important;
+        color: #111827 !important;
+        direction: rtl !important;
+        text-align: right !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stSelectbox"] input[role="combobox"],
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMultiSelect"] input {
-        color: #0f172a !important;
-        -webkit-text-fill-color: #0f172a !important;
-        caret-color: #0f172a !important;
+        color: #111827 !important;
+        -webkit-text-fill-color: #111827 !important;
+        caret-color: #111827 !important;
+        direction: rtl !important;
+        text-align: right !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMultiSelect"] [aria-label="Selected values"] span,
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMultiSelect"] [data-baseweb="tag"],
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMultiSelect"] [data-baseweb="tag"] span {
+        background-color: #0B5D46 !important;
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+        direction: rtl !important;
+        white-space: normal !important;
+        max-width: 100% !important;
+    }
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMultiSelect"] [aria-label="Selected values"] span * {
         color: #ffffff !important;
         -webkit-text-fill-color: #ffffff !important;
+    }
+
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]),
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) [role="group"],
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [role="listbox"],
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [role="option"] {
+        direction: rtl !important;
+        text-align: right !important;
+    }
+
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [role="option"] {
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        line-height: 1.45 !important;
+        padding: 8px 12px !important;
+        font-size: 0.95rem !important;
+    }
+
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMultiSelect"] [aria-label="Selected values"] {
+        flex-wrap: wrap !important;
+        gap: 6px !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stTextInputRootElement"] :is([data-baseweb="input"], [data-baseweb="base-input"]) {
@@ -317,12 +361,19 @@ _THEME_CSS = r'''
         [role="listbox"],
         div:has(> [role="listbox"])
     ) {
-        background: #ffffff !important;
-        background-color: #ffffff !important;
+        background: #FFFFFF !important;
+        background-color: #FFFFFF !important;
         border: 1.5px solid #166534 !important;
         box-shadow: 0 8px 18px rgba(15, 23, 42, 0.12) !important;
         color-scheme: light !important;
         overflow: visible !important;
+        direction: rtl !important;
+        text-align: right !important;
+        min-width: min(92vw, 28rem) !important;
+        max-width: min(96vw, 36rem) !important;
+        width: max-content !important;
+        max-height: min(60vh, 22rem) !important;
+        overflow-y: auto !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is(
@@ -333,11 +384,14 @@ _THEME_CSS = r'''
         [role="option"],
         [role="option"] *
     ) {
-        background-color: #ffffff !important;
-        color: #0f172a !important;
-        -webkit-text-fill-color: #0f172a !important;
+        background-color: #FFFFFF !important;
+        color: #111827 !important;
+        -webkit-text-fill-color: #111827 !important;
         opacity: 1 !important;
         font-weight: 800 !important;
+        direction: rtl !important;
+        text-align: right !important;
+        white-space: normal !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([role="option"]:hover, [role="option"][aria-selected="true"], [role="option"][data-focused="true"], [role="option"]:hover *, [role="option"][aria-selected="true"] *, [role="option"][data-focused="true"] *) {
@@ -352,6 +406,38 @@ _THEME_CSS = r'''
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stSelectbox"] [data-baseweb="select"] {
         overflow: visible !important;
         pointer-events: auto !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stSelectbox"] [data-baseweb="select"] > div,
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stSelectbox"] [data-baseweb="select"] > div > div,
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stSelectbox"] [data-baseweb="select"] span {
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        height: auto !important;
+        max-width: 100% !important;
+        line-height: 1.45 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) .react-aria-ComboBox,
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) .react-aria-ComboBox > div {
+        background: #FFFFFF !important;
+        background-color: #FFFFFF !important;
+        color: #111827 !important;
+        direction: rtl !important;
+        text-align: right !important;
+        min-height: 42px !important;
+        height: auto !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"]) input {
+        color: #111827 !important;
+        -webkit-text-fill-color: #111827 !important;
+        caret-color: #111827 !important;
+        direction: rtl !important;
+        text-align: right !important;
+        background: transparent !important;
+        overflow: visible !important;
+        text-overflow: clip !important;
+        min-width: 0 !important;
+        width: 100% !important;
     }
 
     /* 5) ALL Buttons, Tabs, Expanders & Metrics = Official Emerald Green + Gold Frame + Pure White Text */

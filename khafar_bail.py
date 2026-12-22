@@ -18,18 +18,39 @@ def reset_run_state():
 
 BAIL_SPECS = [
     ("bail_acc_no", "رقم الحادث / المحضر", "text", "460987241", "مثال: 6004996132 أو رقم المحضر", False),
-    ("bail_kind", "نوع الكفالة المعتمدة", "select", "كفالة حضورية وغرامية", [
-        "كفالة حضورية وغرامية", "كفالة حضورية", "كفالة غرامية (مالية)"
+    ("bail_kind", "نوع الكفالة المعتمدة", "select", "-- حدد الخيار بدقة --", [
+        "-- حدد الخيار بدقة --", "كفالة حضورية", "كفالة غرامية", "كفالة حضورية وغرامية"
     ], False),
     ("bail_acc_date_loc", "تاريخ وموقع الحادث", "text",
      "1448/06/18هـ — تقاطع طريق الملك فهد مع شارع السوق بمحافظة العارضة",
      "مثال: 1448/06/14هـ — العارضة الشارع العام", False),
-    ("bail_party_status", "صفة المكفول وموجب الكفالة", "select", "الطرف الأول (خطأ 100%) — بدون تأمين ساري", [
-        "الطرف الأول (خطأ 100%) — بدون تأمين ساري",
-        "الطرف الأول (مشترك بالخطأ) — بدون تأمين ساري",
-        "طرف بحادث إصابات — قيد استكمال التقارير الطبية",
-        "قائد مركبة بدون رخصة قيادة سارية",
+    ("bail_party_status", "صفة المكفول وموجب الكفالة", "select", "-- حدد الخيار بدقة --", [
+        "-- حدد الخيار بدقة --",
+        "الطرف الأول بنسبة خطأ 100%",
+        "الطرف الأول بنسبة خطأ مشتركة",
+        "طرف في حادث إصابات قيد استكمال التقارير الطبية",
+        "قائد مركبة لا يحمل رخصة قيادة",
+        "قائد مركبة يحمل رخصة قيادة منتهية الصلاحية",
         "قيد استكمال التحقيق وتقدير التلفيات",
+    ], False),
+    ("bail_license_status", "حالة رخصة قيادة المكفول", "select", "-- حدد الخيار بدقة --", [
+        "-- حدد الخيار بدقة --",
+        "يحمل رخصة قيادة سارية المفعول",
+        "يحمل رخصة قيادة منتهية الصلاحية",
+        "لا يحمل رخصة قيادة",
+    ], False),
+    ("bail_plate_status", "حالة لوحات مركبة المكفول", "select", "-- حدد الخيار بدقة --", [
+        "-- حدد الخيار بدقة --",
+        "تحمل لوحات رسمية مطابقة",
+        "بدون لوحات",
+        "بلوحة واحدة فقط",
+        "لوحات تالفة جراء الحادث",
+        "لوحات غير مطابقة للمركبة",
+    ], False),
+    ("bail_insurance_status", "حالة التأمين", "select", "-- حدد الخيار بدقة --", [
+        "-- حدد الخيار بدقة --",
+        "يوجد تأمين ساري المفعول",
+        "لا يوجد تأمين ساري المفعول",
     ], False),
     ("bailed_name", "اسم المكفول (طرف الحادث - رباعياً)", "text",
      "أحمد بن سعيد بن محمد العريشي", "الاسم الرباعي للمكفول", False),
@@ -53,21 +74,26 @@ _TR = str.maketrans("".join(chr(0x0660 + i) for i in range(10)), "0123456789")
 
 def _cv(d, k, fb="...................."):
     v = str((d or {}).get(k, "") or "").translate(_TR).strip()
+    if v == "-- حدد الخيار بدقة --":
+        v = ""
     return v if v and v != "None" else fb
 
 def build_bail_legal_body(vals):
     d = vals or {}
-    kind = _cv(d, "bail_kind", "كفالة حضورية وغرامية")
+    kind = _cv(d, "bail_kind", "....................")
     gn, gid = _cv(d, "guarantor_name"), _cv(d, "guarantor_id")
     gph, gwa = _cv(d, "guarantor_phone_rel"), _cv(d, "guarantor_work_addr")
     bn, bid, bveh = _cv(d, "bailed_name"), _cv(d, "bailed_id_nat"), _cv(d, "bailed_vehicle")
     ano, aloc = _cv(d, "bail_acc_no"), _cv(d, "bail_acc_date_loc")
     bst = _cv(d, "bail_party_status", "طرف في الحادث")
+    lic = _cv(d, "bail_license_status")
+    plt = _cv(d, "bail_plate_status")
+    ins = _cv(d, "bail_insurance_status")
     scp = _cv(d, "bail_scope", "استكمال الإجراءات النظامية وسداد ما يثبت شرعاً ونظاماً")
     intro = (f"أقر أنا الكفيل الضامن المدعو / ({gn})، حامل الهوية الوطنية رقم ({gid})، وجوال وصلة قرابة ({gph})، "
              f"وعنواني ({gwa})، وأنا بكامل أهليتي المعتبرة شرعاً ونظاماً ودون إكراه أو إجبار، بأنني أكفل وأضمن "
              f"المدعو / ({bn})، حامل الهوية/الإقامة رقم ({bid})، قائد المركبة ({bveh})، طرف الحادث المروري رقم ({ano}) "
-             f"وتاريخ وموقع ({aloc}) بصفته ({bst})؛ ")
+             f"وتاريخ وموقع ({aloc}) بصفته ({bst})، وحالة رخصة القيادة ({lic})، وحالة اللوحات ({plt})، وحالة التأمين ({ins})؛ ")
     if "حضورية" in kind and "غرامية" not in kind:
         core = (f"كفالةً حضوريةً نظاميةً، ألتزم بموجبها بإحضار المكفول المذكور وتسليمه لقسم مرور محافظة العارضة "
                 f"أو المحكمة المختصة فور طلبه في أي وقت لاستكمال الإجراءات ({scp})، وأتحمل كافة التبعات النظامية "
@@ -206,6 +232,8 @@ def _adapt_fields(proto_fields, all_forms):
                 if dk: it[dk] = dflt
                 if pk and isinstance(ph_opts, str): it[pk] = ph_opts
             it["sample"] = dflt if isinstance(dflt, str) else (dflt or "")
+            if key in {"bail_kind", "bail_party_status", "bail_license_status", "bail_plate_status", "bail_insurance_status"}:
+                it["require_choice"] = True
             if is_full and wk: it[wk[0]] = wk[1]
             out.append(it)
         return out
@@ -267,6 +295,8 @@ def _adapt_fields(proto_fields, all_forms):
                 if dk: it[dk] = dflt
                 if pk and isinstance(ph_opts, str): it[pk] = ph_opts
             it["sample"] = dflt if isinstance(dflt, str) else (dflt or "")
+            if key in {"bail_kind", "bail_party_status", "bail_license_status", "bail_plate_status", "bail_insurance_status"}:
+                it["require_choice"] = True
             if is_full and wk: it[wk[0]] = wk[1]
             out.append(it)
         return out
