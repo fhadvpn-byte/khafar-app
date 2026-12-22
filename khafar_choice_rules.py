@@ -299,6 +299,66 @@ REVIEW_WEEKDAYS = [
     "الأربعاء",
     "الخميس",
 ]
+BODY_HOSPITAL_OTHER = "مستشفى آخر (تحديد يدوي)"
+BODY_HOSPITALS = [
+    SELECT_PLACEHOLDER,
+    "مستشفى العارضة العام",
+    "مستشفى الملك فهد المركزي بجازان",
+    "مستشفى الأمير محمد بن ناصر بجازان",
+    "مستشفى أبو عريش العام",
+    "مستشفى أحد المسارحة العام",
+    "مستشفى العيدابي العام",
+    "مستشفى صامطة العام",
+    "مستشفى بيش العام",
+    BODY_HOSPITAL_OTHER,
+]
+BODY_DECEASED_ID_TYPES = [
+    SELECT_PLACEHOLDER,
+    "هوية وطنية",
+    "هوية مقيم",
+    "هوية زائر",
+    "جواز سفر",
+    "سجل الأسرة",
+    "شهادة ميلاد",
+]
+BODY_DECEASED_ROLES = [
+    SELECT_PLACEHOLDER,
+    "قائد مركبة",
+    "راكب مرافق",
+    "مشاة",
+]
+BODY_RELEASE_BASIS_INVESTIGATION = "استكمال إجراءات المعاينة والتحقيق المروري الأولي وعدم وجود شبهة جنائية في الحادث"
+BODY_RELEASE_BASIS_PROSECUTION = "صدور توجيه النيابة العامة بالموافقة على تسليم الجثمان"
+BODY_RELEASE_BASIS = [
+    SELECT_PLACEHOLDER,
+    BODY_RELEASE_BASIS_INVESTIGATION,
+    BODY_RELEASE_BASIS_PROSECUTION,
+]
+BODY_RELEASE_PURPOSES = [
+    SELECT_PLACEHOLDER,
+    "استكمال إجراءات الغسل والصلاة والدفن حسب المتبع نظاماً",
+    "استكمال إجراءات نقل الجثمان ودفنه في محافظة أو منطقة أخرى داخل المملكة وفق التعليمات",
+    "استكمال إجراءات ترحيل الجثمان إلى خارج المملكة بالتنسيق مع الجهات المختصة",
+]
+BODY_RECEIVER_ID_TYPES = [
+    SELECT_PLACEHOLDER,
+    "هوية وطنية",
+    "هوية مقيم",
+    "هوية زائر",
+    "جواز سفر",
+]
+BODY_RECEIVER_AGENT = "وكيل شرعي بموجب وكالة رسمية سارية"
+BODY_RECEIVER_DELEGATE = "مفوض رسمي بموجب تفويض معتمد"
+BODY_RECEIVER_RELATIONS = [
+    SELECT_PLACEHOLDER,
+    "والد المتوفى",
+    "ابن المتوفى البالغ",
+    "شقيق المتوفى",
+    "زوج المتوفاة",
+    "قريب المتوفى (عصبة)",
+    BODY_RECEIVER_AGENT,
+    BODY_RECEIVER_DELEGATE,
+]
 
 SAIR_SEIZURE_REASONS = [
     *TRAFFIC_PLATE_VIOLATIONS,

@@ -4734,6 +4734,18 @@ TRAFFIC_FORMS = {
         "legal_fn": _med_injury_legal,
     },
 
+    "letter_body_release": {
+        "title": "خطاب تسليم جثمان",
+        "icon": "📜",
+        "subtitle": "خطاب رسمي من وحدة الحوادث إلى مدير المستشفى لتسليم الجثمان لمستلمه المعتمد",
+        "category": "إحالة طبية",
+        "allow_absence": False,
+        "require_image": False,
+        "custom_ui": True,
+        "fields": [],
+        "legal_fn": lambda m: "",
+    },
+
     "med_morgue": {
         "title": "نموذج إيداع جثمان / جثامين",
         "icon": "🏥",
@@ -6644,12 +6656,13 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
         logo = ""
     _fid_arch = str(rec.get("form_id") or "")
     _cat_arch = str(rec.get("category") or "")
-    # قوالب مستقلة (تكملة / سير): الإبقاء على archived_html الجاهز دون إعادة بناء A4 العام
+    # قوالب مستقلة (تكملة / سير / خطابات مخصصة): الإبقاء على archived_html الجاهز دون إعادة بناء A4 العام
     if (
         _cat_arch in ("تكميل", "السير")
         or _fid_arch.startswith("tak_")
         or _fid_arch.startswith("sair_")
         or _fid_arch == SAIR_FORM_ID
+        or _fid_arch in {"letter_body_release", "decl_review_visit", "min_patrol_breakdown"}
     ):
         archived_html = str(rec.get("archived_html") or "")
     else:
@@ -13080,10 +13093,12 @@ NAV_ALIASES = {
 }
 _DECL_FORM_COUNT = sum(1 for _f in TRAFFIC_FORMS.values() if _f.get("category") == "إقرار")
 _DECL_TAB_LABEL = f"✍️ الإقرارات الميدانية ({_DECL_FORM_COUNT})"
+_MED_FORM_COUNT = sum(1 for _f in TRAFFIC_FORMS.values() if _f.get("category") == "إحالة طبية")
+_MED_TAB_LABEL = f"🚑 الطبية والجنائية ({_MED_FORM_COUNT})"
 CATEGORY_TAB_MAP = {
     _DECL_TAB_LABEL: "إقرار",
     "🚓 المحاضر النظامية (5)": "محضر",
-    "🚑 الطبية والجنائية (3)": "إحالة طبية",
+    _MED_TAB_LABEL: "إحالة طبية",
     "📊 التكميل (4)": "تكميل",
     "🛣️ السير": "السير",
 }
@@ -13091,6 +13106,7 @@ CATEGORY_TAB_ALIASES = {
     "✍️ الإقرارات الميدانية (6)": _DECL_TAB_LABEL,
     "✍️ الإقرارات الميدانية (7)": _DECL_TAB_LABEL,
     "✍️ الإقرارات الميدانية (8)": _DECL_TAB_LABEL,
+    "🚑 الطبية والجنائية (3)": _MED_TAB_LABEL,
     "📊 التكميل (5)": "📊 التكميل (4)",
 }
 
@@ -13565,6 +13581,13 @@ def consume_pending_archive_recall() -> None:
         _assign_input(field_key, value)
         if field_key != k and k not in _ARCHIVE_RECALL_SKIP_KEYS:
             _assign_input(k, value)
+
+    if fid == "letter_body_release":
+        try:
+            import khafar_body_release as _kbr
+            _kbr.apply_recall_fields(fields_map if isinstance(fields_map, dict) else {})
+        except Exception:
+            st.session_state["_kbr_recall"] = fields_map if isinstance(fields_map, dict) else {}
 
     if fid == "decl_review_visit":
         try:
@@ -14407,6 +14430,27 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 def_off_name=_def_nm,
                 def_off_rank=_def_rk,
                 def_off_id="",
+                def_hijri="",
+            )
+        elif fid == "letter_body_release":
+            top_bar1, top_bar2 = st.columns([1.2, 2.8])
+            with top_bar1:
+                if st.button("↩️ العودة للنماذج", key="body_release_acc_back", width="stretch"):
+                    st.session_state.opened_form_id = None
+                    rotate_doc_sig_nonce(clear_party_sigs=True)
+                    safe_rerun()
+            with top_bar2:
+                st.markdown(
+                    f"<div class='badge-gold' style='display:inline-block;margin-top:8px'>"
+                    f"📜 خطاب · {html.escape(form_def['title'])}</div>",
+                    unsafe_allow_html=True,
+                )
+            import khafar_body_release as _kbr
+            _def_nm = str(st.session_state.get("officer_full_override") or shift.get("officer_name") or "").strip()
+            _def_rk = str(shift.get("officer_rank") or "").strip()
+            _kbr.render_body_release_ui(
+                def_off_name=_def_nm,
+                def_off_rank=_def_rk,
                 def_hijri="",
             )
         elif fid == "decl_review_visit":
@@ -15991,7 +16035,12 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
             or _arch_fid.startswith("sair_")
             or _arch_fid == SAIR_FORM_ID
         )
-        if (_is_takmeel_arch or _is_sair_arch) and saved_html:
+        _is_custom_a4_arch = _arch_fid in {
+            "letter_body_release",
+            "decl_review_visit",
+            "min_patrol_breakdown",
+        }
+        if (_is_takmeel_arch or _is_sair_arch or _is_custom_a4_arch) and saved_html:
             arch_html = embed_signatures_in_html(saved_html, arch_sigs_only) if 'slot_' in saved_html else saved_html
             if _is_sair_arch and '<table class="hdr-tbl">' in arch_html and "kh-legacy-hdr-patch" not in arch_html:
                 _sair_hdr_patch = (
