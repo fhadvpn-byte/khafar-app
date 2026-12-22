@@ -4430,6 +4430,18 @@ TRAFFIC_FORMS = {
         "legal_fn": _flee_waiver_legal,
     },
 
+    "decl_review_visit": {
+        "title": "إقرار وتعهد مراجعة قسم مرور محافظة العارضة",
+        "icon": "📝",
+        "subtitle": "تبليغ رسمي للمقر بموعد مراجعة القسم والتعهد بالحضور وإحضار الوثائق",
+        "category": "إقرار",
+        "allow_absence": False,
+        "require_image": False,
+        "custom_ui": True,
+        "fields": [],
+        "legal_fn": lambda m: "",
+    },
+
     "decl_animal_hit": {
         "title": "نموذج وإقرار صدم حيوان",
         "icon": "🐪",
@@ -13077,6 +13089,7 @@ CATEGORY_TAB_MAP = {
 }
 CATEGORY_TAB_ALIASES = {
     "✍️ الإقرارات الميدانية (6)": _DECL_TAB_LABEL,
+    "✍️ الإقرارات الميدانية (7)": _DECL_TAB_LABEL,
     "✍️ الإقرارات الميدانية (8)": _DECL_TAB_LABEL,
     "📊 التكميل (5)": "📊 التكميل (4)",
 }
@@ -13552,6 +13565,13 @@ def consume_pending_archive_recall() -> None:
         _assign_input(field_key, value)
         if field_key != k and k not in _ARCHIVE_RECALL_SKIP_KEYS:
             _assign_input(k, value)
+
+    if fid == "decl_review_visit":
+        try:
+            import khafar_review_decl as _krd
+            _krd.apply_recall_fields("accidents", fields_map if isinstance(fields_map, dict) else {})
+        except Exception:
+            st.session_state["_krd_acc_recall"] = fields_map if isinstance(fields_map, dict) else {}
 
     if fid == "min_patrol_breakdown":
         try:
@@ -14383,6 +14403,29 @@ if st.session_state.nav_tab == "النماذج الميدانية":
             _def_nm = str(st.session_state.get("officer_full_override") or shift.get("officer_name") or "").strip()
             _def_rk = str(shift.get("officer_rank") or "").strip()
             _kpb.render_patrol_breakdown_ui(
+                unit_kind="accidents",
+                def_off_name=_def_nm,
+                def_off_rank=_def_rk,
+                def_off_id="",
+                def_hijri="",
+            )
+        elif fid == "decl_review_visit":
+            top_bar1, top_bar2 = st.columns([1.2, 2.8])
+            with top_bar1:
+                if st.button("↩️ العودة للنماذج", key="review_decl_acc_back", width="stretch"):
+                    st.session_state.opened_form_id = None
+                    rotate_doc_sig_nonce(clear_party_sigs=True)
+                    safe_rerun()
+            with top_bar2:
+                st.markdown(
+                    f"<div class='badge-gold' style='display:inline-block;margin-top:8px'>"
+                    f"📝 إقرار · {html.escape(form_def['title'])}</div>",
+                    unsafe_allow_html=True,
+                )
+            import khafar_review_decl as _krd
+            _def_nm = str(st.session_state.get("officer_full_override") or shift.get("officer_name") or "").strip()
+            _def_rk = str(shift.get("officer_rank") or "").strip()
+            _krd.render_review_decl_ui(
                 unit_kind="accidents",
                 def_off_name=_def_nm,
                 def_off_rank=_def_rk,
