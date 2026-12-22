@@ -19,6 +19,18 @@ import streamlit as st
 import streamlit.components.v1 as components
 import khafar_preview_studio as _kps
 import khafar_secugen
+from khafar_choice_rules import (
+    MULTISELECT_PLACEHOLDER,
+    SELECT_PLACEHOLDER,
+    SAIR_SEIZURE_REASONS,
+    TRAFFIC_LICENSE_STATUS,
+    TRAFFIC_PLATE_STATUS,
+    choice_is_unset,
+    format_official_choices,
+    migrate_multiselect_value,
+    migrate_select_value,
+    stringify_fields_map,
+)
 
 _APP_DIR = Path(__file__).resolve().parent
 _SIG_PAD_DIR = _APP_DIR / "sair_sig_pad"
@@ -35,9 +47,11 @@ _ARABIC_INDIC = ("", "", "", "", "", "", "", "", "", "")
 
 VIOLATION_TAKMEEL_ITEMS: list[tuple[str, str]] = [
     ("", "مخالفة عدم وجود رخصة قيادة"),
-    ("", "رخصة لاتتناسب"),
+    ("", "مخالفة قيادة مركبة برخصة لا تتناسب مع نوع المركبة"),
     ("", "مخالفة عدم تقديم المركبة للفحص الدوري"),
-    ("", "مخالفة عدم وجود إنارة جانبية أو عواكس أو سواتر للشاحنات والمقطورات"),
+    ("", "مخالفة عدم وجود إنارة جانبية للشاحنات والمقطورات"),
+    ("", "مخالفة عدم وجود عواكس للشاحنات والمقطورات"),
+    ("", "مخالفة عدم وجود سواتر للشاحنات والمقطورات"),
     ("", "مخالفة تغطية الحمولة وتثبيتها"),
     ("", "تجهيزات"),
     ("", "مخالفة عدم التزام الشاحنات بالمسار الايمن"),
@@ -45,7 +59,7 @@ VIOLATION_TAKMEEL_ITEMS: list[tuple[str, str]] = [
     ("", "استخدام الجوال"),
     ("", "عدم اعطاء الافضلية لمن داخل الدوار"),
     ("", "ذروة"),
-    ("", "مخالفة اللوحات بجميع انواعها"),
+    ("", "مخالفة قيادة مركبة بدون لوحات"),
     ("", "عدم ترك مسافة كافية"),
 ]
 
@@ -278,6 +292,39 @@ def _default_officer_info(bound_kwargs: dict | None = None) -> tuple[str, str, s
 def _rank_selectbox(col, label: str, default_rank: str, key: str, disabled: bool = False) -> str:
     idx = _ENLISTED_RANKS.index(default_rank) if default_rank in _ENLISTED_RANKS else 4
     return col.selectbox(label, _ENLISTED_RANKS, index=idx, key=key, disabled=disabled)
+
+
+def _exclusive_options(options: list[str]) -> list[str]:
+    cleaned = [str(item) for item in options if str(item) != SELECT_PLACEHOLDER]
+    return [SELECT_PLACEHOLDER] + cleaned
+
+
+def _exclusive_select(host, label: str, options: list[str], key: str, disabled: bool = False) -> str:
+    opts = _exclusive_options(options)
+    current = st.session_state.get(key)
+    if key not in st.session_state:
+        st.session_state[key] = SELECT_PLACEHOLDER
+    elif current not in opts:
+        mapped = migrate_select_value(current, opts)
+        st.session_state[key] = mapped if mapped in opts else SELECT_PLACEHOLDER
+    return host.selectbox(label, opts, key=key, disabled=disabled)
+
+
+_SAIR_REQUIRED_CHOICES = {
+    "wrong_v": (("_sff_wv_tool", "أداة الرصد"), ("_sff_wv_etype", "سبب وتصنيف الخطأ"), ("_sff_wv_act", "الإجراء النظامي المطلوب")),
+    "seizure": (("_sff_sz_cat", "تصنيف المضبوط"), ("_sff_sz_pst", "حالة اللوحة"), ("_sff_sz_dst", "حالة القائد"), ("_sff_sz_lic", "حالة رخصة القيادة"), ("_sff_sz_rsn", "أسباب القبض"), ("_sff_sz_yard", "جهة الإيداع")),
+    "checkpoint": (("_sff_cp_t", "نوع المهمة"),),
+    "refusal": (("_sff_rf_case", "نوع الامتناع"), ("_sff_rf_act", "الإجراء المتخذ")),
+    "hazard": (("_sff_hz_tp", "نوع الخطر"), ("_sff_hz_imp", "التأثير على حركة السير"), ("_sff_hz_ent", "الجهة المختصة")),
+}
+
+
+def _sair_choice_gaps(form_id: str) -> list[str]:
+    gaps = []
+    for key, label in _SAIR_REQUIRED_CHOICES.get(form_id, ()):
+        if choice_is_unset(st.session_state.get(key)):
+            gaps.append(label)
+    return gaps
 
 
 
@@ -712,14 +759,18 @@ def render_accidents_style_signatures_section(
     with lc1:
         if not is_locked:
             if st.button(" اعتماد التوثيق وقفل الحقول والتواقيع", type="primary", use_container_width=True, key=f"_sff_lockbtn_{form_id}"):
-                raw_hash = hashlib.sha256(f"{form_id}|{ref_no}|{_ksa_now().isoformat()}".encode("utf-8")).hexdigest().upper()[:10]
-                st.session_state[lock_key] = True
-                st.session_state[seal_key] = {
-                    "code": f"KH-SAIR-{raw_hash}",
-                    "ts": _ksa_now().strftime("%Y/%m/%d - %H:%M"),
-                }
-                st.session_state[f"_sff_pending_autosave_{form_id}"] = True
-                st.rerun()
+                _gaps = _sair_choice_gaps(form_id)
+                if _gaps:
+                    st.error("حدد الخيار بدقة قبل الاعتماد والطباعة: " + "، ".join(_gaps))
+                else:
+                    raw_hash = hashlib.sha256(f"{form_id}|{ref_no}|{_ksa_now().isoformat()}".encode("utf-8")).hexdigest().upper()[:10]
+                    st.session_state[lock_key] = True
+                    st.session_state[seal_key] = {
+                        "code": f"KH-SAIR-{raw_hash}",
+                        "ts": _ksa_now().strftime("%Y/%m/%d - %H:%M"),
+                    }
+                    st.session_state[f"_sff_pending_autosave_{form_id}"] = True
+                    st.rerun()
         else:
             if st.button(" فك القفل لتعديل البيانات أو التوقيع", use_container_width=True, key=f"_sff_unlockbtn_{form_id}"):
                 st.session_state[lock_key] = False
@@ -1550,6 +1601,7 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
     }
     extra_vals = doc_pack.get("values")
     if isinstance(extra_vals, dict):
+        extra_vals = stringify_fields_map(extra_vals)
         for ek, ev in extra_vals.items():
             if ek and ev is not None and ek not in fields_payload:
                 fields_payload[ek] = ev
@@ -2178,6 +2230,10 @@ def render_gated_pdf_action_bar(
 def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: dict | None) -> None:
     doc_pack = dict(st.session_state.get("_sff_last_ready_doc") or {})
     form_id = str(doc_pack.get("form_type") or "sair")
+    _gaps = _sair_choice_gaps(form_id)
+    if _gaps:
+        st.warning("الطباعة والاعتماد يتوقفان حتى تحديد الخيار بدقة: " + "، ".join(_gaps))
+        return
     ref_no = str(doc_pack.get("ref_no") or "SAIR")
     prefix = ref_no.split("-")[0] if "-" in ref_no else "SAIR"
     pending_save = bool(st.session_state.pop(f"_sff_pending_autosave_{form_id}", False))
@@ -2428,7 +2484,7 @@ def build_wrong_violation_a4_html(d: dict, sig_blocks: list | None = None, seal_
 
 
 def build_seizure_a4_html(d: dict, sig_blocks: list | None = None, seal_info: dict | None = None) -> str:
-    reasons_txt = " ، ".join(d["reasons"]) if d["reasons"] else "مخالفة أنظمة وتعليمات المرور الموجبة للحجز"
+    reasons_txt = format_official_choices(d.get("reasons")) or "مخالفة أنظمة وتعليمات المرور الموجبة للحجز"
     body = (
         '<div class="sec-title">أولاً: بيانات واقعة القبض والمركبة / الدراجة المضبوطة</div>'
         '<table class="grid-tbl">'
@@ -2449,6 +2505,8 @@ def build_seizure_a4_html(d: dict, sig_blocks: list | None = None, seal_info: di
         "</tr><tr>"
         f'<td class="lbl-cell">رقم الهوية / الإقامة</td><td>{html.escape(d["driver_id"] or "")}</td>'
         f'<td class="lbl-cell">الجنسية ورقم الجوال</td><td>{html.escape(d["nationality"] or "")} / {html.escape(d["phone"] or "")}</td>'
+        "</tr><tr>"
+        f'<td class="lbl-cell">حالة رخصة القيادة</td><td colspan="3"><b>{html.escape(d.get("license_status") or "")}</b></td>'
         "</tr></table>"
         '<div class="sec-title">ثالثاً: أسباب القبض والحجز النظامي</div>'
         f'<div class="note-box"> المخالفات المرصودة: {html.escape(reasons_txt)}\n تفاصيل المحضر: {html.escape(d["details"])}</div>'
@@ -2673,27 +2731,34 @@ def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id:
     location = c4.text_input("موقع الرصد", value="محافظة العارضة", key="_sff_wv_loc", disabled=is_locked)
 
     c5, c6, c7 = st.columns(3)
-    tool = c5.selectbox("أداة الرصد", ["تطبيق باشر الميداني", "سجل المخالفات الورقي", "رصد ميداني مباشر"], key="_sff_wv_tool", disabled=is_locked)
-    err_type = c6.selectbox(
+    tool = _exclusive_select(c5, "أداة الرصد", ["تطبيق باشر الميداني", "سجل المخالفات الورقي", "رصد ميداني مباشر"], "_sff_wv_tool", disabled=is_locked)
+    err_type = _exclusive_select(
+        c6,
         "سبب وتصنيف الخطأ",
         [
-            "خطأ في رقم أو أحرف اللوحة",
-            "خطأ في اختيار فئة اللوحة (خصوصي / نقل)",
-            "خطأ في اختيار مسمى / رمز المخالفة",
-            "خطأ في رقم الهوية أو السجل المدني",
+            "خطأ في رقم اللوحة",
+            "خطأ في أحرف اللوحة",
+            "خطأ في اختيار فئة اللوحة",
+            "خطأ في اختيار مسمى المخالفة",
+            "خطأ في اختيار رمز المخالفة",
+            "خطأ في رقم الهوية",
+            "خطأ في رقم السجل المدني",
             "تكرار رصد نفس المخالفة بالخطأ",
             "أخرى",
         ],
-        key="_sff_wv_etype", disabled=is_locked,
+        "_sff_wv_etype",
+        disabled=is_locked,
     )
-    req_action = c7.selectbox(
+    req_action = _exclusive_select(
+        c7,
         "الإجراء النظامي المطلوب",
         [
             "إلغاء المخالفة المسجلة بالخطأ",
             "إلغاء المخالفة الخاطئة بعد قيدها على اللوحة الصحيحة",
             "تعديل بيانات المخالفة في النظام",
         ],
-        key="_sff_wv_act", disabled=is_locked,
+        "_sff_wv_act",
+        disabled=is_locked,
     )
 
     col_w, col_c = st.columns(2)
@@ -2780,51 +2845,77 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
         unsafe_allow_html=True,
     )
 
-    c1, c2, c3, c4 = st.columns(4)
-    cat = c1.selectbox("تصنيف المضبوط", ["دراجة آلية (نارية)", "مركبة خصوصي", "مركبة نقل خاص / شاحنة", "مركبة أجرة", "معدة ثقيلة"], key="_sff_sz_cat", disabled=is_locked)
+    c1, c2 = st.columns(2)
+    cat = _exclusive_select(c1, "تصنيف المضبوط", ["دراجة آلية", "مركبة خصوصي", "مركبة نقل خاص", "شاحنة", "مركبة أجرة", "معدة ثقيلة"], "_sff_sz_cat", disabled=is_locked)
     hijri_dt = _hijri_date_input(c2, "التاريخ الهجري", def_hijri, "_sff_sz_dt", disabled=is_locked)
+    c3, c4 = st.columns(2)
     tm = c3.text_input("وقت القبض", value=_stable_time_default("sz"), key="_sff_sz_tm", disabled=is_locked)
     location = c4.text_input("موقع الضبط / الطريق", value="طريق العارضة العام", key="_sff_sz_loc", disabled=is_locked)
 
-    v1, v2, v3, v4 = st.columns(4)
+    v1, v2 = st.columns(2)
     veh_desc = v1.text_input("النوع والطراز واللون", placeholder="مثال: دراجة سوزوكي أسود / كامري أبيض", key="_sff_sz_vdesc", disabled=is_locked)
-    plate_status = v2.selectbox("حالة اللوحة", ["بدون لوحات نهائياً", "تحمل لوحة", "لوحة مطموسة / مخفية", "لوحة لا تخص المركبة"], key="_sff_sz_pst", disabled=is_locked)
+    if "_sff_sz_pst" in st.session_state:
+        _mapped_plate = migrate_select_value(st.session_state.get("_sff_sz_pst"), TRAFFIC_PLATE_STATUS)
+        _plate_now = _mapped_plate if _mapped_plate in TRAFFIC_PLATE_STATUS else (
+            st.session_state.get("_sff_sz_pst") if st.session_state.get("_sff_sz_pst") in TRAFFIC_PLATE_STATUS else SELECT_PLACEHOLDER
+        )
+        if st.session_state.get("_sff_sz_pst") != _plate_now:
+            st.session_state["_sff_sz_pst"] = _plate_now
+    elif "_sff_sz_pst" not in st.session_state:
+        st.session_state["_sff_sz_pst"] = SELECT_PLACEHOLDER
+    plate_status = v2.selectbox("حالة اللوحة", TRAFFIC_PLATE_STATUS, key="_sff_sz_pst", disabled=is_locked)
+    v3, v4 = st.columns(2)
     plate_no = v3.text_input("رقم وفئة اللوحة (إن وجدت)", placeholder="أ ب ج 1234 - خصوصي", key="_sff_sz_plt", disabled=is_locked)
     chassis = _norm_digits(v4.text_input("رقم الهيكل (الشاصي VIN)", placeholder="مهم للدراجات والمركبات بدون لوحة", key="_sff_sz_vin", disabled=is_locked)).upper()
 
-    d1, d2, d3, d4 = st.columns(4)
-    driver_status = d1.selectbox("حالة القائد وقت الضبط", ["تم ضبطه في الموقع", "هروب القائد وضبط المركبة/الدراجة", "وقوف مخالف بدون قائد"], key="_sff_sz_dst", disabled=is_locked)
+    d1, d2 = st.columns(2)
+    _driver_opts = ["تم ضبطه في الموقع", "هروب القائد من موقع الضبط", "ضبط المركبة دون قائد"]
+    _driver_legacy = {
+        "هروب القائد وضبط المركبة/الدراجة": "هروب القائد من موقع الضبط",
+        "وقوف مخالف بدون قائد": "ضبط المركبة دون قائد",
+    }
+    if st.session_state.get("_sff_sz_dst") in _driver_legacy:
+        st.session_state["_sff_sz_dst"] = _driver_legacy[st.session_state.get("_sff_sz_dst")]
+    driver_status = _exclusive_select(d1, "حالة القائد وقت الضبط", _driver_opts, "_sff_sz_dst", disabled=is_locked)
     driver_name = d2.text_input("اسم القائد / الحائز", key="_sff_sz_dname", disabled=is_locked)
+    d3, d4 = st.columns(2)
     driver_id = _norm_digits(d3.text_input("رقم الهوية / الإقامة", key="_sff_sz_did", disabled=is_locked))
     nat_phone = d4.text_input("الجنسية / الجوال", placeholder="سعودي - 05xxxxxxxx", key="_sff_sz_dnp", disabled=is_locked)
+    if "_sff_sz_lic" in st.session_state:
+        _mapped_lic = migrate_select_value(st.session_state.get("_sff_sz_lic"), TRAFFIC_LICENSE_STATUS)
+        _lic_now = _mapped_lic if _mapped_lic in TRAFFIC_LICENSE_STATUS else (
+            st.session_state.get("_sff_sz_lic") if st.session_state.get("_sff_sz_lic") in TRAFFIC_LICENSE_STATUS else SELECT_PLACEHOLDER
+        )
+        if st.session_state.get("_sff_sz_lic") != _lic_now:
+            st.session_state["_sff_sz_lic"] = _lic_now
+    else:
+        st.session_state["_sff_sz_lic"] = SELECT_PLACEHOLDER
+    license_status = st.selectbox("حالة رخصة قيادة القائد", TRAFFIC_LICENSE_STATUS, key="_sff_sz_lic", disabled=is_locked)
 
+    if "_sff_sz_rsn" in st.session_state:
+        _migrated_rsn = migrate_multiselect_value(st.session_state.get("_sff_sz_rsn"), SAIR_SEIZURE_REASONS)
+        if list(st.session_state.get("_sff_sz_rsn") or []) != _migrated_rsn:
+            st.session_state["_sff_sz_rsn"] = _migrated_rsn
     reasons = st.multiselect(
-        "أسباب القبض والحجز النظامي (يمكن اختيار أكثر من سبب)",
-        [
-            "قيادة دراجة آلية بدون لوحات أو رخصة سير",
-            "إزعاج السكان وتعديل العادم (الدبة)",
-            "التفحيط أو الاستعراض المروري وتعريض السلامة للخطر",
-            "طمس أو إخفاء أو نزع لوحات المركبة",
-            "عكس اتجاه السير على طريق عام",
-            "عدم وجود إثبات ملكية للمركبة أو الدراجة",
-            "قيادة مركبة بدون رخصة قيادة",
-            "مركبة مطلوبة / عليها تعميم",
-            "مخالفة اشتراطات السلامة للشاحنات",
-        ],
-        default=["قيادة دراجة آلية بدون لوحات أو رخصة سير"] if "دراجة" in cat else [],
-        key="_sff_sz_rsn", disabled=is_locked,
+        "أسباب القبض والحجز النظامي",
+        SAIR_SEIZURE_REASONS,
+        key="_sff_sz_rsn",
+        disabled=is_locked,
+        placeholder=MULTISELECT_PLACEHOLDER,
     )
 
     t1, t2, t3 = st.columns(3)
     condition = t1.text_input("الحالة الظاهرية والمقتنيات", value="بحالتها الراهنة ولا توجد مقتنيات ثمينة بداخلها", key="_sff_sz_cond", disabled=is_locked)
     tow_info = t2.text_input("واسطة السحب (السطحة / السائق)", value="سطحة الحجز المعتمدة", key="_sff_sz_tow", disabled=is_locked)
-    yard = t3.selectbox("جهة الإيداع والتسليم", ["حجز مرور محافظة العارضة", "شرطة محافظة العارضة", "حجز بلدية محافظة العارضة", "جهة الاختصاص"], key="_sff_sz_yard", disabled=is_locked)
+    yard = _exclusive_select(t3, "جهة الإيداع والتسليم", ["حجز مرور محافظة العارضة", "شرطة محافظة العارضة", "حجز بلدية محافظة العارضة", "جهة الاختصاص"], "_sff_sz_yard", disabled=is_locked)
 
-    rsn_joined = " + ".join(reasons) if reasons else "مخالفة أنظمة المرور الموجبة للحجز"
+    rsn_joined = format_official_choices(reasons) or "لم يُحدد سبب قبض نظامي بعد"
+    plate_shown = plate_status if plate_status != SELECT_PLACEHOLDER else "غير محددة"
+    license_shown = license_status if license_status != SELECT_PLACEHOLDER else "غير محددة"
     auto_det = (
         f"أثناء قيام دورية السير بمهامها الميدانية في ({location}) تم رصد وضبط ({cat}"
         + (f" - {veh_desc}" if veh_desc.strip() else "")
-        + f") وحالة اللوحة ({plate_no or plate_status}) وحالة القائد ({driver_status})؛ "
+        + f") وحالة اللوحة ({plate_no or plate_shown}) وحالة رخصة القيادة ({license_shown}) وحالة القائد ({driver_status})؛ "
         f"وذلك بسبب ({rsn_joined})، وجرى سحبها عبر ({tow_info}) لإيداعها في ({yard}) وفق النظام."
     )
     details = _auto_sync_textarea("تفاصيل واقعة القبض والملاحظات الميدانية", auto_det, "_sff_sz_det", height=80, disabled=is_locked)
@@ -2868,8 +2959,8 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
         "cat": cat, "time": tm, "location": location,
         "veh_desc": veh_desc, "plate_status": plate_status, "plate_no": plate_no, "chassis": chassis,
         "driver_status": driver_status, "driver_name": driver_name, "driver_id": driver_id,
-        "nationality": nat_part.strip(), "phone": _norm_digits(ph_part.strip()),
-        "reasons": reasons, "details": details, "condition": condition,
+        "license_status": license_shown, "nationality": nat_part.strip(), "phone": _norm_digits(ph_part.strip()),
+        "reasons": format_official_choices(reasons), "details": details, "condition": condition,
         "tow_info": tow_info, "yard": yard,
         "off_rank": off_rank, "off_name": off_name, "off_id": off_id, "partner_name": "",
     }
@@ -2879,7 +2970,11 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
         "ref_no": ref_no, "hijri_date": hijri_dt, "location": location,
         "officer_name": off_name, "officer_rank": off_rank, "party_name": driver_name,
         "party_id": driver_id, "plate_no": plate_no, "wa_text": wa_summary,
+        "values": stringify_fields_map(payload),
     }
+    if choice_is_unset(reasons) or choice_is_unset(plate_status) or choice_is_unset(license_status):
+        st.warning("الطباعة والاعتماد يتوقفان حتى تحديد حالة اللوحة وحالة رخصة القيادة وسبب قبض نظامي واحد على الأقل.")
+        return
     _render_archive_and_print_tail(a4_html, sig_blocks, seal_info)
 
 
@@ -2898,7 +2993,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             unsafe_allow_html=True,
         )
         c1, c2, c3, c4 = st.columns(4)
-        camp_title = c1.selectbox("نوع المهمة", ["نقطة تفتيش وضبط مروري", "حملة ضبط الشاحنات", "حملة ضبط الدراجات الآلية", "تغطية ذروة وتنظيم سير"], key="_sff_cp_t", disabled=is_locked)
+        camp_title = _exclusive_select(c1, "نوع المهمة", ["نقطة تفتيش وضبط مروري", "حملة ضبط الشاحنات", "حملة ضبط الدراجات الآلية", "تغطية ذروة وتنظيم سير"], "_sff_cp_t", disabled=is_locked)
         loc = c2.text_input("الموقع / الطريق", value="مدخل محافظة العارضة", key="_sff_cp_loc", disabled=is_locked)
         h_dt = _hijri_date_input(c3, "التاريخ الهجري", def_hijri, "_sff_cp_dt", disabled=is_locked)
         period = c4.text_input("وقت البداية والنهاية", value="16:00 إلى 19:00", key="_sff_cp_per", disabled=is_locked)
@@ -3047,19 +3142,23 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
         h_dt = _hijri_date_input(c1, "التاريخ الهجري", def_hijri, "_sff_rf_dt", disabled=is_locked)
         tm = c2.text_input("الوقت", value=_stable_time_default("rf"), key="_sff_rf_tm", disabled=is_locked)
         loc = c3.text_input("الموقع", value="محافظة العارضة", key="_sff_rf_loc", disabled=is_locked)
-        ref_case = c4.selectbox(
+        ref_case = _exclusive_select(
+            c4,
             "نوع الامتناع",
             [
-                "الامتناع عن إبراز الهوية ورخصتي القيادة والسير",
+                "الامتناع عن إبراز الهوية",
+                "الامتناع عن إبراز رخصة القيادة",
+                "الامتناع عن إبراز رخصة السير",
                 "الامتناع عن تسليم المركبة للسطحة لتنفيذ الحجز",
-                "عرقلة رجل المرور أثناء أداء مهامه / تلفظ",
+                "عرقلة رجل المرور أثناء أداء مهامه",
             ],
-            key="_sff_rf_case", disabled=is_locked,
+            "_sff_rf_case",
+            disabled=is_locked,
         )
         p1, p2, p3 = st.columns(3)
         drv_info = p1.text_input("اسم السائق ورقم الهوية (إن عُرف)", key="_sff_rf_drv", disabled=is_locked)
         veh_plt = p2.text_input("نوع المركبة ورقم اللوحة", key="_sff_rf_vp", disabled=is_locked)
-        action_taken = p3.selectbox("الإجراء المتخذ", ["إحالة لشرطة محافظة العارضة بمحضر رسمي", "طلب مساندة دورية أمنية واستكمال الحجز", "ضبط الحالة وإحالتها لجهة الاختصاص"], key="_sff_rf_act", disabled=is_locked)
+        action_taken = _exclusive_select(p3, "الإجراء المتخذ", ["إحالة لشرطة محافظة العارضة بمحضر رسمي", "طلب مساندة دورية أمنية واستكمال الحجز", "ضبط الحالة وإحالتها لجهة الاختصاص"], "_sff_rf_act", disabled=is_locked)
 
         auto_nar = (
             f"أثناء استيقاف المركبة ({veh_plt or 'الموضحة أعلاه'}) في ({loc}) لوجود مخالفة مرورية، "
@@ -3120,20 +3219,27 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
         h_dt = _hijri_date_input(c1, "التاريخ الهجري", def_hijri, "_sff_hz_dt", disabled=is_locked)
         tm = c2.text_input("وقت الرصد", value=_stable_time_default("hz"), key="_sff_hz_tm", disabled=is_locked)
         road = c3.text_input("الطريق / الموقع الدقيق", value="طريق العارضة العام", key="_sff_hz_rd", disabled=is_locked)
-        hz_type = c4.selectbox(
+        hz_type = _exclusive_select(
+            c4,
             "نوع الخطر المرصود",
             [
-                "تساقط صخور / أتربة على الطريق",
+                "تساقط صخور على الطريق",
+                "تساقط أتربة على الطريق",
                 "حفريات وأعمال طريق بدون وسائل سلامة تحذيرية",
-                "شاحنة / مركبة متعطلة في منحنى أو مسار خطر",
-                "تلف سياج حماية أو لوحات إرشادية أو هبوط أسفلت",
-                "تجمع مياه أمطار / جريان وادي يؤثر على السير",
+                "شاحنة متعطلة في مسار خطر",
+                "مركبة متعطلة في مسار خطر",
+                "تلف سياج حماية على الطريق",
+                "تلف لوحة إرشادية على الطريق",
+                "هبوط أسفلت في الطريق",
+                "تجمع مياه أمطار يؤثر على السير",
+                "جريان وادٍ يؤثر على السير",
             ],
-            key="_sff_hz_tp", disabled=is_locked,
+            "_sff_hz_tp",
+            disabled=is_locked,
         )
         e1, e2, e3, e4 = st.columns(4)
-        impact = e1.selectbox("التأثير على حركة السير", ["إعاقة جزئية مع استمرار الحركة بحذر", "إغلاق مسار واحد", "إغلاق كلي للطريق"], key="_sff_hz_imp", disabled=is_locked)
-        entity = e2.selectbox("الجهة المختصة المبلّغة", ["بلدية محافظة العارضة", "فرع وزارة النقل والخدمات اللوجستية", "الدفاع المدني + العمليات", "المقاول المنفذ للمشروع"], key="_sff_hz_ent", disabled=is_locked)
+        impact = _exclusive_select(e1, "التأثير على حركة السير", ["إعاقة جزئية مع استمرار الحركة بحذر", "إغلاق مسار واحد", "إغلاق كلي للطريق"], "_sff_hz_imp", disabled=is_locked)
+        entity = _exclusive_select(e2, "الجهة المختصة المبلّغة", ["بلدية محافظة العارضة", "فرع وزارة النقل والخدمات اللوجستية", "الدفاع المدني", "غرفة العمليات", "المقاول المنفذ للمشروع"], "_sff_hz_ent", disabled=is_locked)
         off_rank = _rank_selectbox(e3, "رتبة راصد الحالة", def_off_rank, "_sff_hz_or", disabled=is_locked)
         off_name = e4.text_input("اسم راصد الحالة", value=def_off_name, key="_sff_hz_on", disabled=is_locked)
         _remember_officer(off_name, off_rank)
@@ -3174,7 +3280,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
             sigs=sig_blocks, seal_info=seal_info,
         )
         st.session_state["_sff_last_ready_doc"] = {
-            "form_type": "hazard", "title": f"محضر خطر طريق ({hz_type[:24]})",
+            "form_type": "hazard", "title": f"محضر خطر طريق ({str(hz_type or '')[:24]})",
             "ref_no": ref_no, "hijri_date": h_dt, "location": road,
             "officer_name": off_name, "officer_rank": off_rank, "wa_text": wa,
         }
@@ -3307,9 +3413,10 @@ def wrap_sair_entry(orig_fn):
             return orig_fn(*args, **kwargs)
         st.markdown(
             "<style>"
-            "[data-baseweb='popover'], [data-baseweb='menu'], ul[role='listbox']{background:#FFFFFF!important;opacity:1!important;border:2px solid #064E3B!important;border-radius:10px!important;box-shadow:0 6px 18px rgba(6,78,59,0.18)!important;}"
-            "li[role='option'], li[role='option'] *{color:#043927!important;-webkit-text-fill-color:#043927!important;font-weight:700!important;opacity:1!important;}"
+            "[data-baseweb='popover'], [data-baseweb='menu'], ul[role='listbox']{background:#FFFFFF!important;opacity:1!important;border:2px solid #064E3B!important;border-radius:10px!important;box-shadow:0 6px 18px rgba(6,78,59,0.18)!important;direction:rtl!important;text-align:right!important;}"
+            "li[role='option'], li[role='option'] *{color:#111827!important;-webkit-text-fill-color:#111827!important;font-weight:700!important;opacity:1!important;white-space:normal!important;}"
             "li[role='option']:hover, li[role='option'][aria-selected='true']{background-color:#FEF9C3!important;}"
+            "[data-testid='stSelectbox'] [data-baseweb='select'] span,[data-testid='stSelectbox'] [data-baseweb='select'] > div{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;height:auto!important;}"
             "</style>",
             unsafe_allow_html=True,
         )
