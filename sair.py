@@ -294,7 +294,7 @@ SAIR_PHOTO_TOOLS = frozenset({
     "orig_sair", "wrong_v", "hazard", "seizure", "fleeing", "refusal",
     "patrol_breakdown", "patrol_breakdown_acc",
 })
-SAIR_PHOTO_MAX = 4
+SAIR_PHOTO_MAX = 6
 SAIR_SEIZURE_PHOTO_MAX = 6
 SAIR_PHOTO_MAX_PX = 1400
 SAIR_PHOTO_JPEG_Q = 78
@@ -338,9 +338,7 @@ def _fp_dismiss_key(tool_id: str, case_ref: str) -> str:
 
 
 def sair_photo_max_for(tool_id: str = "") -> int:
-    """حد صور المحضر: ست صور لمحضر القبض، وأربع لبقية أدوات السير."""
-    if str(tool_id or "").strip() == "seizure":
-        return SAIR_SEIZURE_PHOTO_MAX
+    """حد صور المحضر الميداني: ست صور لكل أدوات الإرفاق، ومنها محضر القبض والحجز."""
     return SAIR_PHOTO_MAX
 
 
@@ -464,52 +462,14 @@ def field_photos_archive_snapshot() -> dict | None:
 
 
 def field_photos_html_block(photos, *, show: bool, tool_id: str = "") -> str:
-    if not show:
-        return ""
-    tool = str(tool_id or "").strip()
-    photo_max = sair_photo_max_for(tool) if tool else SAIR_PHOTO_MAX
-    imgs: list[str] = []
     try:
-        cleaned = _clean_field_photo_list(photos, max_count=photo_max)
-        seizure_grid = tool == "seizure" and len(cleaned) >= 5
-        for item in cleaned:
-            b64 = item["b64"]
-            if seizure_grid:
-                imgs.append(
-                    '<img class="kh-fp-img kh-fp-sz-cell" alt="مرفق" '
-                    'style="display:block;width:100%;height:62px;max-height:62px;object-fit:contain;'
-                    'background:#F8FAFC;margin:0;padding:1px;border:1px solid #9CA3AF;box-sizing:border-box;" '
-                    f'src="data:image/jpeg;base64,{b64}">'
-                )
-            else:
-                imgs.append(
-                    '<img class="kh-fp-img" alt="مرفق" '
-                    'style="display:inline-block;width:125px;height:84px;object-fit:cover;'
-                    'vertical-align:top;margin:3px;border:1px solid #9CA3AF;" '
-                    f'src="data:image/jpeg;base64,{b64}">'
-                )
+        import sair_field_forms as _sff_photos
+        return _sff_photos.build_sair_field_photos_section_html(
+            list(photos or [])[:6],
+            show=show,
+        )
     except Exception:
         return ""
-    if not imgs:
-        return ""
-    if tool == "seizure" and len(imgs) >= 5:
-        return (
-            '<div class="kh-fp-box kh-fp-sz-32" style="page-break-inside:avoid;break-inside:avoid;'
-            'margin:4px 0 2px 0;text-align:right;">'
-            '<div class="kh-fp-title" style="font-weight:800;font-size:12px;color:#064E3B;margin:0 0 3px 0;">'
-            "📎 المرفقات المصورة المعتمدة في المحضر</div>"
-            '<div class="kh-fp-sz-grid" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));'
-            'gap:4px 6px;width:100%;box-sizing:border-box;">'
-            + "".join(imgs)
-            + "</div></div>"
-        )
-    return (
-        '<div class="kh-fp-box" style="page-break-inside:avoid;break-inside:avoid;margin:6px 0 4px 0;text-align:right;">'
-        '<div class="kh-fp-title" style="font-weight:800;font-size:13px;color:#064E3B;margin:0 0 4px 0;">'
-        "📎 المرفقات المصورة المعتمدة في المحضر</div>"
-        + "".join(imgs)
-        + "</div>"
-    )
 
 
 def field_photos_print_html() -> str:
@@ -575,11 +535,7 @@ def _ingest_field_photo_files(
                 warned_bad = True
     dismissed = {item for item in dismissed if item in batch_shas}
     known = {str(item.get("sha1") or "") for item in photos if isinstance(item, dict)}
-    cap_msg = (
-        "الحد الأقصى ست صور لهذا المحضر."
-        if photo_max >= SAIR_SEIZURE_PHOTO_MAX
-        else "الحد الأقصى أربع صور لهذا المحضر."
-    )
+    cap_msg = "الحد الأقصى ست صور لهذا المحضر."
     for sha, blob in pending:
         if len(photos) >= photo_max:
             if not warned_cap:
@@ -599,7 +555,7 @@ def _ingest_field_photo_files(
             continue
         photos.append({"sha1": sha2, "b64": b64})
         known.add(sha2)
-    return photos[:photo_max], dismissed
+    return photos[:6], dismissed
 
 
 def _upload_batch_token(files) -> str:
@@ -638,16 +594,14 @@ def render_sair_field_photos(tool_id: str, case_ref: str, *, locked: bool = Fals
 
         title = SAIR_PHOTO_TITLES.get(tool_id, SAIR_PHOTO_DEFAULT_TITLE)
         st.markdown(f"##### {title}")
-        st.caption(
-            f"اختياري — حتى {photo_max} صور. تُصحَّح إمالة كاميرا الجوال وتُضغط قبل الحفظ."
-        )
+        st.caption("اختياري — حتى 6 صور. تُصحَّح إمالة كاميرا الجوال وتُضغط قبل الحفظ.")
 
         mu_key = f"sair_fp_mu_{_fp_token(tool_id)}_{_fp_token(ref)}"
         uploaded = None
         if locked:
             st.caption("التوثيق معتمد. الرفع والحذف موقوفان.")
         elif len(photos) >= photo_max:
-            st.caption(f"تم بلوغ الحد الأقصى ({photo_max} صور) لهذا المحضر.")
+            st.caption("تم بلوغ الحد الأقصى (6 صور) لهذا المحضر.")
         elif khafar_file_uploader is not None:
             uploaded = khafar_file_uploader(
                 "📷 تصوير أو اختيار صور",
@@ -1097,8 +1051,9 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     extra_photos_html = ""
     try:
         extra_photos_html = field_photos_html_block(
-            (data or {}).get("field_photos") or [],
+            list((data or {}).get("field_photos") or [])[:6],
             show=bool((data or {}).get("show_field_photos", True)),
+            tool_id="orig_sair",
         )
     except Exception:
         extra_photos_html = ""
@@ -1658,7 +1613,7 @@ def push_sair_to_archive(data: dict, html_doc: str, shift: dict | None = None) -
     fields["photo_left"] = ""
     fields["signature"] = data.get("signature") or ""
     try:
-        saved_photos = _clean_field_photo_list(data.get("field_photos"))
+        saved_photos = _clean_field_photo_list(data.get("field_photos"), max_count=6)[:6]
     except Exception:
         saved_photos = []
     fields["field_photos"] = saved_photos
