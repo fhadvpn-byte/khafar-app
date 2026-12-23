@@ -30,7 +30,7 @@ android {
         applicationId "sa.gov.traffic.alaridah.khafar"
         minSdk 24
         targetSdk 34
-        versionCode 13
+        versionCode 14
         versionName "1.9.2"
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a"
@@ -99,10 +99,14 @@ gradle.taskGraph.whenReady { graph ->
 }
 
 def secuGenJar = file("libs/FDxSDKProFDAndroid.jar")
+def alCameraJar = file("libs/AlCamera.jar")
 def secuGenJniArm64 = file("src/main/jniLibs/arm64-v8a")
 def secuGenJniArm32 = file("src/main/jniLibs/armeabi-v7a")
 if (!secuGenJar.exists()) {
     logger.warn("مكتبة SecuGen غير موجودة: ${secuGenJar}. سيُظهر التطبيق تنبيه UsbManager بدل إسقاطه.")
+}
+if (!alCameraJar.exists()) {
+    logger.warn("مكتبة AlCamera.jar غير موجودة. قارئ Hamster Pro 20 يحتاج com.alcorlink.camera.AlDevManager.")
 }
 if (!secuGenJniArm64.exists() || !secuGenJniArm32.exists()) {
     logger.warn("مجلدات jniLibs الخاصة بـ SecuGen غير مكتملة.")

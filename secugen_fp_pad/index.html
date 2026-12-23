@@ -146,6 +146,7 @@
   var MSG_TIMEOUT_54 = "انتهت المهلة دون استشعار الإصبع — أعد الضغط واطلب من المواطن وضع إصبعه فور إضاءة العدسة";
   var MSG_BUSY_59 = "القارئ مشغول — افصل سلك البصمة وأعد شبكه";
   var MSG_UNREACHABLE = "تعذر الوصول لقارئ SecuGen محلياً. تأكد من تشغيل خدمة SecuGen WebAPI ثم أعد الضغط على زر التقاط البصمة.";
+  var MSG_OPEN_ANDROID_APP = "قارئ SecuGen يعمل داخل تطبيق ميدان الخفر فقط. أغلق المتصفح وافتح التطبيق ثم أعد الضغط على زر التقاط البصمة.";
   var isDisabled = false;
   var busy = false;
   var lastValue = "";
@@ -725,6 +726,9 @@
       var rawImg = null;
       if (androidBridge()) {
         rawImg = captureViaAndroidBridge();
+      } else if (/Android/i.test(String(navigator.userAgent || ""))) {
+        setStatus(MSG_OPEN_ANDROID_APP, "err");
+        return;
       } else {
         rawImg = await captureViaSgifp();
         if (!rawImg) {
