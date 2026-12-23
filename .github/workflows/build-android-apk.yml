@@ -16,6 +16,10 @@ concurrency:
   group: android-apk-build
   cancel-in-progress: true
 
+env:
+  EXPECTED_CERT_SHA256: "74c19ed492fe6af4f0b05cc3c9322abea834da1bd3d29527d8329e4d4a03e9de"
+  MIN_VERSION_CODE: "12"
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -65,16 +69,16 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Prepare release signing
+      - name: Prepare stable release signing
         env:
           SECRET_KEYSTORE_BASE64: ${{ secrets.KHAFAR_KEYSTORE_BASE64 }}
           SECRET_STORE_PASSWORD: ${{ secrets.KHAFAR_STORE_PASSWORD }}
           SECRET_KEY_ALIAS: ${{ secrets.KHAFAR_KEY_ALIAS }}
           SECRET_KEY_PASSWORD: ${{ secrets.KHAFAR_KEY_PASSWORD }}
         run: |
-          set -e
+          set -euo pipefail
           KEYSTORE_PATH="${RUNNER_TEMP}/khafar-release.jks"
-          if [ -n "$SECRET_KEYSTORE_BASE64" ]; then
+          if [ -n "${SECRET_KEYSTORE_BASE64}" ]; then
             echo "$SECRET_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
             STORE_PASS="$SECRET_STORE_PASSWORD"
             KEY_ALIAS="${SECRET_KEY_ALIAS:-khafar}"
@@ -84,18 +88,25 @@ jobs:
               exit 1
             fi
             echo "Using GitHub Secrets keystore from RUNNER_TEMP."
+          elif [ -f android-apk/keystore/khafar-release.jks ]; then
+            cp android-apk/keystore/khafar-release.jks "$KEYSTORE_PATH"
+            STORE_PASS="${KHAFAR_STORE_PASSWORD:-khafarMaydan2026}"
+            KEY_ALIAS="${KHAFAR_KEY_ALIAS:-khafar}"
+            KEY_PASS="${KHAFAR_KEY_PASSWORD:-khafarMaydan2026}"
+            echo "Using repository release keystore with the original signing identity."
           else
-            echo "No signing secrets found; generating ephemeral keystore in RUNNER_TEMP."
-            STORE_PASS="$(openssl rand -hex 16)"
-            KEY_PASS="$STORE_PASS"
-            KEY_ALIAS="khafar"
-            keytool -genkeypair -v \
-              -keystore "$KEYSTORE_PATH" \
-              -alias "$KEY_ALIAS" \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$STORE_PASS" \
-              -keypass "$KEY_PASS" \
-              -dname "CN=Maydan Khafar, OU=Traffic, O=Aridah, L=Jazan, ST=Jazan, C=SA"
+            echo "لا يوجد مفتاح توقيع ثابت. يُمنع توليد مفتاح مؤقت لأنه يكسر تحديث التطبيق على الأجهزة."
+            exit 1
+          fi
+          echo "::add-mask::${STORE_PASS}"
+          echo "::add-mask::${KEY_PASS}"
+          CERT_SHA256="$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$KEY_ALIAS" -storepass "$STORE_PASS" | awk -F'SHA256: ' '/SHA256:/{gsub(/:/,"",$2); print tolower($2); exit}')"
+          echo "Keystore certificate SHA256=${CERT_SHA256}"
+          if [ "$CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "شهادة مفتاح التوقيع لا تطابق هوية الإصدارات السابقة."
+            echo "expected=${EXPECTED_CERT_SHA256}"
+            echo "actual=${CERT_SHA256}"
+            exit 1
           fi
           echo "KHAFAR_KEYSTORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
           echo "KHAFAR_STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
@@ -106,12 +117,33 @@ jobs:
         working-directory: android-apk
         run: gradle assembleRelease --no-daemon
 
-      - name: Copy signed APK to downloads/
+      - name: Copy and verify signed APK
         run: |
+          set -euo pipefail
           mkdir -p downloads
-          SRC=$(ls android-apk/app/build/outputs/apk/release/*.apk | head -n 1)
+          SRC="android-apk/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$SRC" ]; then
+            echo "لم يُنتج app-release.apk الموقّع. الملفات الموجودة:"
+            ls -la android-apk/app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+          if ls android-apk/app/build/outputs/apk/release/*unsigned*.apk >/dev/null 2>&1; then
+            echo "وُجد APK غير موقّع ولن يُرفع."
+            exit 1
+          fi
           cp "$SRC" downloads/Maydan-Khafar-AlAridah.apk
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort | tail -n 1)"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort | tail -n 1)"
+          ZIPALIGN="$(find "$ANDROID_HOME/build-tools" -type f -name zipalign | sort | tail -n 1)"
+          "$APKSIGNER" verify --verbose --print-certs --min-sdk-version 21 downloads/Maydan-Khafar-AlAridah.apk | tee /tmp/apksigner.log
+          grep -q "Verified using v1 scheme (JAR signing): true" /tmp/apksigner.log
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/apksigner.log
+          grep -q "74c19ed492fe6af4f0b05cc3c9322abea834da1bd3d29527d8329e4d4a03e9de" /tmp/apksigner.log
+          "$ZIPALIGN" -c -v 4 downloads/Maydan-Khafar-AlAridah.apk >/tmp/zipalign.log
+          "$AAPT" dump badging downloads/Maydan-Khafar-AlAridah.apk | head -n 20
+          python android-apk/verify_release_apk.py downloads/Maydan-Khafar-AlAridah.apk --min-version-code "$MIN_VERSION_CODE"
           ls -lh downloads/Maydan-Khafar-AlAridah.apk
+          sha256sum downloads/Maydan-Khafar-AlAridah.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -125,7 +157,11 @@ jobs:
         with:
           tag_name: android-apk-latest
           name: android-apk-latest
-          body: "أحدث نسخة موقعة من تطبيق ميدان الخفر للأندرويد (APK)."
+          body: |
+            أحدث نسخة موقعة من تطبيق ميدان الخفر للأندرويد (APK).
+            الحزمة: sa.gov.traffic.alaridah.khafar
+            التوقيع ثابت ومطابق للإصدارات الميدانية السابقة.
+            إذا ظهرت رسالة «التطبيق ليس مثبتاً» بعد نسخ تجريبية يوم 23 ديسمبر 2026، احذف التطبيق القديم ثم ثبّت هذه النسخة.
           files: downloads/Maydan-Khafar-AlAridah.apk
           make_latest: true
           overwrite_files: true
