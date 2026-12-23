@@ -111,6 +111,14 @@
   var MAX_H = 280;
   var MAX_BYTES = 25 * 1024;
   var INK = [13, 71, 161]; // #0D47A1
+  var SGIFP_PRIMARY = "https://localhost:8443/SGIFPCapture";
+  var SGIFP_FALLBACK = "https://localhost:8000/SGIFPCapture";
+  var SGIFP_BODY = "Timeout=10000&Quality=50&templateFormat=ISO";
+  var SGIFP_TIMEOUT_MS = 15000;
+  var WAIT_STATUS = "أضاءت العدسة — اطلب من المواطن وضع إصبعه بثبات الآن...";
+  var MSG_TIMEOUT_54 = "انتهت المهلة دون استشعار الإصبع — أعد الضغط واطلب من المواطن وضع إصبعه فور إضاءة العدسة";
+  var MSG_BUSY_59 = "القارئ مشغول — افصل سلك البصمة وأعد شبكه";
+  var MSG_UNREACHABLE = "تعذر الوصول لقارئ SecuGen محلياً. تأكد من تشغيل خدمة SecuGen WebAPI ثم أعد الضغط على زر التقاط البصمة.";
   var isDisabled = false;
   var busy = false;
   var lastValue = "";
@@ -164,11 +172,17 @@
     reportFrameHeight();
   }
 
+  function makeUserError(message) {
+    var err = new Error(message);
+    err.sgifpUserMessage = message;
+    return err;
+  }
+
   function fetchWithTimeout(url, options, timeoutMs) {
     var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
     var timer = setTimeout(function () {
       if (ctrl) ctrl.abort();
-    }, timeoutMs || 900);
+    }, timeoutMs || 15000);
     var opts = Object.assign({}, options || {});
     if (ctrl) opts.signal = ctrl.signal;
     return fetch(url, opts).finally(function () { clearTimeout(timer); });
@@ -281,11 +295,20 @@
     }
   }
 
+  async function probePortOpen(url) {
+    try {
+      await fetchWithTimeout(url, { method: "GET", mode: "cors", cache: "no-store" }, 900);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   async function captureViaConnectBridge() {
     var ports = [4499, 4498, 4497, 4496, 4495, 4494];
     var base = "";
     for (var i = 0; i < ports.length; i++) {
-      var candidate = "http://127.0.0.1:" + ports[i];
+      var candidate = "http://localhost:" + ports[i];
       setStatus("فحص SecuGen Connect Bridge على :" + ports[i] + " …");
       if (await probeHealth(candidate)) {
         base = candidate;
@@ -307,7 +330,7 @@
       if (!startRes.ok) throw new Error("فشل بدء الجلسة");
       started = true;
 
-      setStatus("ضع الإصبع على القارئ…");
+      setStatus(WAIT_STATUS, "ok");
       var capRes = await fetchWithTimeout(base + "/v1/fingerprint/capture", {
         method: "POST",
         mode: "cors",
@@ -318,10 +341,10 @@
           smartCapture: true,
           touchGate: true,
           blinkLed: true,
-          timeoutMs: 8000,
-          minQuality: 45
+          timeoutMs: 10000,
+          minQuality: 50
         })
-      }, 10000);
+      }, SGIFP_TIMEOUT_MS);
       var payload = await tryJson(capRes);
       if (!capRes.ok) throw new Error("فشل التقاط البصمة");
       var raw = extractImagePayload(payload);
@@ -350,8 +373,10 @@
       "CAPTURE"
     ];
     for (var i = 0; i < ports.length; i++) {
-      var base = "http://127.0.0.1:" + ports[i];
+      var base = "http://localhost:" + ports[i];
       setStatus("فحص SecuGen RD Service على :" + ports[i] + " …");
+      if (!(await probePortOpen(base + "/"))) continue;
+      setStatus(WAIT_STATUS, "ok");
       for (var b = 0; b < bodyVariants.length; b++) {
         try {
           var res = await fetchWithTimeout(base + "/", {
@@ -360,7 +385,7 @@
             cache: "no-store",
             headers: { "Content-Type": "text/plain" },
             body: bodyVariants[b]
-          }, 900);
+          }, SGIFP_TIMEOUT_MS);
           var payload = await tryJson(res);
           if (!payload) continue;
           var err = payload.ErrorCode;
@@ -377,7 +402,7 @@
           cache: "no-store",
           headers: { "Content-Type": "application/json" },
           body: "{}"
-        }, 900);
+        }, SGIFP_TIMEOUT_MS);
         var payload2 = await tryJson(res2);
         var raw2 = extractImagePayload(payload2);
         if (raw2 && (payload2.ErrorCode === undefined || Number(payload2.ErrorCode) === 0)) {
@@ -388,28 +413,37 @@
     return null;
   }
 
+  function bmpDataUrl(raw) {
+    var s = String(raw || "").replace(/\s+/g, "");
+    if (!s) return "";
+    if (s.indexOf("data:image/") === 0) return s;
+    return "data:image/bmp;base64," + s;
+  }
+
   async function captureViaSgifp() {
-    var urls = [
-      "https://127.0.0.1:8443/SGIFPCapture",
-      "http://127.0.0.1:8000/SGIFPCapture"
-    ];
-    var body = "Timeout=10000&Quality=45&licstr=&templateFormat=ISO&imageWSQRate=0.75";
+    var urls = [SGIFP_PRIMARY, SGIFP_FALLBACK];
     for (var i = 0; i < urls.length; i++) {
-      setStatus("فحص SGIFPCapture …");
+      setStatus(WAIT_STATUS, "ok");
       try {
         var res = await fetchWithTimeout(urls[i], {
           method: "POST",
           mode: "cors",
           cache: "no-store",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: body
-        }, 900);
+          body: SGIFP_BODY
+        }, SGIFP_TIMEOUT_MS);
         var payload = await tryJson(res);
         if (!payload) continue;
-        if (payload.ErrorCode !== undefined && Number(payload.ErrorCode) !== 0) continue;
-        var raw = payload.BMPBase64 || extractImagePayload(payload);
-        if (raw) return normalizeRawImage(raw);
-      } catch (e) { /* جرّب الرابط التالي */ }
+        var errCode = (payload.ErrorCode !== undefined) ? Number(payload.ErrorCode) : null;
+        if (errCode === 54) throw makeUserError(MSG_TIMEOUT_54);
+        if (errCode === 59) throw makeUserError(MSG_BUSY_59);
+        if (errCode === 0 && payload.BMPBase64) {
+          return bmpDataUrl(payload.BMPBase64);
+        }
+      } catch (e) {
+        if (e && e.sgifpUserMessage) throw e;
+        /* المنفذ غير متاح — جرّب الاحتياطي ثم منافذ أندرويد */
+      }
     }
     return null;
   }
@@ -417,26 +451,31 @@
   async function runCapturePipeline() {
     if (isDisabled || busy) return;
     setBusy(true);
+    setStatus(WAIT_STATUS, "ok");
     try {
       var rawImg = null;
-      try { rawImg = await captureViaConnectBridge(); } catch (e1) {
-        setStatus("Connect Bridge: " + (e1 && e1.message ? e1.message : e1), "err");
+      rawImg = await captureViaSgifp();
+      if (!rawImg) {
+        try { rawImg = await captureViaConnectBridge(); } catch (e1) {
+          if (e1 && e1.sgifpUserMessage) throw e1;
+        }
       }
       if (!rawImg) {
         try { rawImg = await captureViaRdService(); } catch (e2) { /* تابع */ }
       }
       if (!rawImg) {
-        try { rawImg = await captureViaSgifp(); } catch (e3) { /* تابع */ }
-      }
-      if (!rawImg) {
-        setStatus("تعذر الوصول لقارئ SecuGen محلياً. استخدم زر إدراج الصورة أو ثبّت SecuGen Connect Bridge / RD Service.", "err");
+        setStatus(MSG_UNREACHABLE, "err");
         return;
       }
-      setStatus("تحويل البصمة إلى PNG شفاف رسمي…");
+      setStatus("تحويل البصمة إلى ختم شفاف…", "ok");
       var png = await processToOfficialPng(rawImg);
       commitValue(png);
     } catch (err) {
-      setStatus("فشل الالتقاط: " + (err && err.message ? err.message : err), "err");
+      if (err && err.sgifpUserMessage) {
+        setStatus(err.sgifpUserMessage, "err");
+      } else {
+        setStatus("فشل الالتقاط: " + (err && err.message ? err.message : err), "err");
+      }
     } finally {
       setBusy(false);
     }
@@ -480,6 +519,11 @@
     if (args.label) {
       document.getElementById("padLabel").textContent = String(args.label);
     }
+    if (args.sgifp_primary) SGIFP_PRIMARY = String(args.sgifp_primary);
+    if (args.sgifp_fallback) SGIFP_FALLBACK = String(args.sgifp_fallback);
+    if (args.capture_body) SGIFP_BODY = String(args.capture_body);
+    if (args.browser_timeout_ms) SGIFP_TIMEOUT_MS = Number(args.browser_timeout_ms) || 15000;
+    if (args.wait_status) WAIT_STATUS = String(args.wait_status);
     isDisabled = Boolean(event.data.disabled || args.disabled);
     setBusy(busy);
     if (args.initial_fp && String(args.initial_fp).indexOf("data:image/") === 0 && !lastValue) {
