@@ -18,3 +18,8 @@ manager_signature.png
 khafar_vault_state.json
 .golden_print_lock/
 static/khafar_build.txt
+android-apk/local.properties
+android-apk/.gradle/
+android-apk/app/build/
+android-apk/keystore/*.jks
+android-apk/keystore/*.keystore

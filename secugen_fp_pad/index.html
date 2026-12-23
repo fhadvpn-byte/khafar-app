@@ -650,6 +650,41 @@
     return "data:image/bmp;base64," + s;
   }
 
+  function androidBridge() {
+    var candidates = [];
+    try { candidates.push(window.KhafarAndroid); } catch (e0) { /* الإطار المعزول */ }
+    try { candidates.push(window.parent && window.parent.KhafarAndroid); } catch (e1) { /* تجاهل */ }
+    try { candidates.push(window.top && window.top.KhafarAndroid); } catch (e2) { /* تجاهل */ }
+    for (var i = 0; i < candidates.length; i++) {
+      var bridge = candidates[i];
+      if (bridge && bridge.captureSecuGen) return bridge;
+    }
+    return null;
+  }
+
+  function captureViaAndroidBridge() {
+    var bridge = androidBridge();
+    if (!bridge) return null;
+    setStatus(WAIT_STATUS, "ok");
+    var raw = bridge.captureSecuGen();
+    var payload = null;
+    try {
+      payload = (typeof raw === "string") ? JSON.parse(raw) : raw;
+    } catch (e) {
+      throw makeUserError("تعذر قراءة استجابة قارئ SecuGen من تطبيق الأندرويد.");
+    }
+    if (!payload) {
+      throw makeUserError("لم يُرجع تطبيق الأندرويد نتيجة التقاط البصمة.");
+    }
+    var errCode = (payload.ErrorCode !== undefined) ? Number(payload.ErrorCode) : null;
+    if (errCode === 54) throw makeUserError(MSG_TIMEOUT_54);
+    if (errCode === 59) throw makeUserError(MSG_BUSY_59);
+    if (errCode === 0 && payload.BMPBase64) {
+      return bmpDataUrl(payload.BMPBase64);
+    }
+    throw makeUserError(payload.message || "تعذر التقاط البصمة من قارئ SecuGen عبر تطبيق الأندرويد.");
+  }
+
   async function captureViaSgifp() {
     var urls = [SGIFP_PRIMARY, SGIFP_FALLBACK];
     for (var i = 0; i < urls.length; i++) {
@@ -684,14 +719,18 @@
     setStatus(WAIT_STATUS, "ok");
     try {
       var rawImg = null;
-      rawImg = await captureViaSgifp();
-      if (!rawImg) {
-        try { rawImg = await captureViaConnectBridge(); } catch (e1) {
-          if (e1 && e1.sgifpUserMessage) throw e1;
+      if (androidBridge()) {
+        rawImg = captureViaAndroidBridge();
+      } else {
+        rawImg = await captureViaSgifp();
+        if (!rawImg) {
+          try { rawImg = await captureViaConnectBridge(); } catch (e1) {
+            if (e1 && e1.sgifpUserMessage) throw e1;
+          }
         }
-      }
-      if (!rawImg) {
-        try { rawImg = await captureViaRdService(); } catch (e2) { /* تابع */ }
+        if (!rawImg) {
+          try { rawImg = await captureViaRdService(); } catch (e2) { /* تابع */ }
+        }
       }
       if (!rawImg) {
         setStatus(MSG_UNREACHABLE, "err");

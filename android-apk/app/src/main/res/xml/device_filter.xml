@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- SecuGen U20-AL: vendor 0x1162 (4450), product 0x2370 (9072) -->
+    <usb-device vendor-id="4450" product-id="9072" />
+</resources>
