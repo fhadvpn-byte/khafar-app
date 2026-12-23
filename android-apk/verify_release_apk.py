@@ -266,7 +266,7 @@ def verify_apk(path: Path, *, min_version_code: int) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("apk")
-    parser.add_argument("--min-version-code", type=int, default=14)
+    parser.add_argument("--min-version-code", type=int, default=15)
     args = parser.parse_args()
     verify_apk(Path(args.apk), min_version_code=args.min_version_code)
 
