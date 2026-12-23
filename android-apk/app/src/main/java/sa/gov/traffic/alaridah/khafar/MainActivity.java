@@ -72,7 +72,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
-    private static final String APP_VERSION_NAME = "1.9.2";
+    private static final String APP_VERSION_NAME = "1.9.3";
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_CAMERA_CAPTURE = 1002;
     private static final int REQ_INTERNAL_CAMERA = 1003;
@@ -124,8 +124,8 @@ public class MainActivity extends Activity {
 
         setupWebView();
         try {
+            // لا تُفتح جلسة USB ولا يُهيَّأ القارئ عند فتح التطبيق أو تركيب الكابل.
             secuGenUsbCapture = new SecuGenUsbCapture(this);
-            secuGenUsbCapture.register();
         } catch (Throwable ignored) {
             secuGenUsbCapture = null;
         }
@@ -218,6 +218,11 @@ public class MainActivity extends Activity {
                 } else {
                     handler.cancel();
                 }
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                abortSecuGenSession();
             }
 
             @Override
@@ -1130,6 +1135,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (secuGenUsbCapture == null || !secuGenUsbCapture.isWaitingForUsbPermission()) {
+            abortSecuGenSession();
+        }
         if (webView != null && !keepWebViewAlive) {
             webView.onPause();
             webView.pauseTimers();
@@ -1149,11 +1157,35 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        if (secuGenUsbCapture == null || !secuGenUsbCapture.isWaitingForUsbPermission()) {
+            abortSecuGenSession();
+        }
+        super.onStop();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        // تركيب كابل OTG قد يعيد إظهار التطبيق، ولا يبدأ التقاط البصمة إلا بزر الالتقاط.
+    }
+
+    @Override
     protected void onDestroy() {
+        abortSecuGenSession();
         if (secuGenUsbCapture != null) {
             secuGenUsbCapture.unregister();
         }
         super.onDestroy();
+    }
+
+    private void abortSecuGenSession() {
+        if (secuGenUsbCapture == null) return;
+        try {
+            secuGenUsbCapture.abortPendingSession();
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
@@ -1413,14 +1445,19 @@ public class MainActivity extends Activity {
             try {
                 if (secuGenUsbCapture == null) {
                     secuGenUsbCapture = new SecuGenUsbCapture(MainActivity.this);
-                    secuGenUsbCapture.register();
                 }
                 return secuGenUsbCapture.captureJson();
             } catch (Throwable e) {
+                abortSecuGenSession();
                 return SecuGenUsbCapture.failureJson(
                         "تعذر تشغيل مسار بصمة SecuGen Hamster Pro 20 دون إسقاط التطبيق."
                 );
             }
+        }
+
+        @JavascriptInterface
+        public void cancelSecuGen() {
+            abortSecuGenSession();
         }
 
         @JavascriptInterface
