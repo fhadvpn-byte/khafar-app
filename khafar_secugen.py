@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""مكوّن التقاط بصمة SecuGen HU20 عبر USB OTG على أندرويد — خفيف وبدون polling خلفية."""
+"""مكوّن التقاط بصمة SecuGen HU20 عبر USB OTG — التقاط مباشر عبر WebAPI المحلي."""
 
 from __future__ import annotations
 
@@ -23,6 +23,13 @@ SCANNER_OPTIONS = (
     "Mantra MFS110 (RD Local Service 11100)",
     "ZKTeco Live20R (USB Host)",
 )
+
+# خدمة SecuGen WebAPI المحلية: localhost حصراً لمطابقة شهادة SSL.
+SECUGEN_SGIFP_PRIMARY = "https://localhost:8443/SGIFPCapture"
+SECUGEN_SGIFP_FALLBACK = "https://localhost:8000/SGIFPCapture"
+SECUGEN_CAPTURE_BODY = "Timeout=10000&Quality=50&templateFormat=ISO"
+SECUGEN_BROWSER_TIMEOUT_MS = 15000
+SECUGEN_WAIT_STATUS = "أضاءت العدسة — اطلب من المواطن وضع إصبعه بثبات الآن..."
 
 
 def is_secugen_protocol(model: Optional[str] = None) -> bool:
@@ -123,6 +130,11 @@ def render_secugen_capture(
         label=label,
         disabled=bool(disabled),
         initial_fp=initial_fp,
+        sgifp_primary=SECUGEN_SGIFP_PRIMARY,
+        sgifp_fallback=SECUGEN_SGIFP_FALLBACK,
+        capture_body=SECUGEN_CAPTURE_BODY,
+        browser_timeout_ms=SECUGEN_BROWSER_TIMEOUT_MS,
+        wait_status=SECUGEN_WAIT_STATUS,
         key=f"_sgpad_{state_key}",
         default=None,
         height=height,
