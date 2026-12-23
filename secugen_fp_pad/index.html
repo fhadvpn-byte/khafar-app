@@ -471,7 +471,9 @@
     ctx.imageSmoothingEnabled = true;
     if (ctx.imageSmoothingQuality) ctx.imageSmoothingQuality = "high";
     var fit = Math.min(OUT_W / lastCropped.width, OUT_H / lastCropped.height);
-    var scale = fit * z;
+    // أكبر زر هو 130%، ويبقى الختم كاملاً داخل الإطار بلا قص.
+    var relative = Math.max(0.70, Math.min(1, z / 1.30));
+    var scale = fit * relative;
     var dw = Math.max(1, lastCropped.width * scale);
     var dh = Math.max(1, lastCropped.height * scale);
     var dx = (OUT_W - dw) / 2;

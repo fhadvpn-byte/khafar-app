@@ -226,8 +226,9 @@ final class SecuGenUsbCapture {
 
             SGDeviceInfoParam info = new SGDeviceInfoParam();
             lib.GetDeviceInfo(info);
-            int width = info.imageWidth > 0 ? info.imageWidth : 300;
-            int height = info.imageHeight > 0 ? info.imageHeight : 400;
+            int[] frame = officialFrameSize(device, info.imageWidth, info.imageHeight);
+            int width = frame[0];
+            int height = frame[1];
             byte[] raw = new byte[Math.max(1, width * height)];
             long captured = lib.GetImageEx(raw, CAPTURE_TIMEOUT_MS, CAPTURE_QUALITY);
             if (captured == SGFDxErrorCode.SGFDX_ERROR_TIME_OUT) {
@@ -266,6 +267,22 @@ final class SecuGenUsbCapture {
             lib.Close();
         } catch (Throwable ignored) {
         }
+    }
+
+    static int[] officialFrameSize(UsbDevice device, int reportedWidth, int reportedHeight) {
+        // Hamster Pro 20 / U20-AL official frame is 300x400. Swapped axes shear the ridges.
+        if (device != null && device.getProductId() == PRODUCT_U20_AL) {
+            return new int[] {300, 400};
+        }
+        int width = reportedWidth;
+        int height = reportedHeight;
+        if (width == 400 && height == 300) {
+            width = 300;
+            height = 400;
+        }
+        if (width <= 0) width = 300;
+        if (height <= 0) height = 400;
+        return new int[] {width, height};
     }
 
     static byte[] grayToBmp(byte[] gray, int width, int height) {
