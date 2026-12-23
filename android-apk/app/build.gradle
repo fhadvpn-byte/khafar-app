@@ -2,6 +2,9 @@ plugins {
     id "com.android.application"
 }
 
+// توقيع إصدار ثابت بهوية شهادة الإصدارات الميدانية السابقة.
+// أولوية القيم: متغيرات البيئة ثم خصائص Gradle ثم ملف المفتاح الأصلي في المستودع.
+
 def envOrProp = { String key ->
     def env = System.getenv(key)
     if (env != null && !env.trim().isEmpty()) return env.trim()
@@ -27,8 +30,8 @@ android {
         applicationId "sa.gov.traffic.alaridah.khafar"
         minSdk 24
         targetSdk 34
-        versionCode 11
-        versionName "1.9.1"
+        versionCode 12
+        versionName "1.9.2"
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a"
         }
@@ -41,6 +44,10 @@ android {
 
     signingConfigs {
         release {
+            // v1 مطلوب لتثبيت APK الجانبي على بعض أجهزة Honor/MagicOS
+            enableV1Signing true
+            enableV2Signing true
+            enableV3Signing true
             if (canSignRelease) {
                 storeFile keystoreFile
                 storePassword storePass
@@ -53,9 +60,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            if (canSignRelease) {
-                signingConfig signingConfigs.release
-            }
+            signingConfig signingConfigs.release
         }
         debug {
             if (canSignRelease) {
@@ -75,8 +80,21 @@ android {
             excludes += ["/META-INF/{AL2.0,LGPL2.1}"]
         }
         jniLibs {
+            // استخراج المكتبات الأصلية عند التثبيت لتوافق الأجهزة الأقدم
             useLegacyPackaging true
         }
+    }
+}
+
+gradle.taskGraph.whenReady { graph ->
+    def wantsRelease = graph.allTasks.any { task ->
+        def name = task.name.toLowerCase()
+        name.contains("assemblerelease") || name.contains("bundlerelease") || name.contains("packagerelease")
+    }
+    if (wantsRelease && !canSignRelease) {
+        throw new GradleException(
+            "توقيع إصدار الأندرويد غير مكتمل: يلزم ملف المفتاح وكلمات المرور. يُمنع إنتاج APK غير موقّع أو بمفتاح مؤقت."
+        )
     }
 }
 
