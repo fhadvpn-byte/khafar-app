@@ -2,12 +2,22 @@ plugins {
     id "com.android.application"
 }
 
-// توقيع ثابت عبر keystore/khafar-release.jks
+def envOrProp = { String key ->
+    def env = System.getenv(key)
+    if (env != null && !env.trim().isEmpty()) return env.trim()
+    def prop = findProperty(key)
+    return prop == null ? "" : prop.toString().trim()
+}
 
-def keystoreFile = file("${rootDir}/keystore/khafar-release.jks")
-def storePass = (findProperty("KHAFAR_STORE_PASSWORD") ?: "khafarMaydan2026").toString()
-def keyAliasName = (findProperty("KHAFAR_KEY_ALIAS") ?: "khafar").toString()
-def keyPass = (findProperty("KHAFAR_KEY_PASSWORD") ?: "khafarMaydan2026").toString()
+def keystorePath = envOrProp("KHAFAR_KEYSTORE_FILE")
+if (!keystorePath) {
+    keystorePath = "${rootDir}/keystore/khafar-release.jks"
+}
+def keystoreFile = file(keystorePath)
+def storePass = envOrProp("KHAFAR_STORE_PASSWORD")
+def keyAliasName = envOrProp("KHAFAR_KEY_ALIAS") ?: "khafar"
+def keyPass = envOrProp("KHAFAR_KEY_PASSWORD")
+def canSignRelease = keystoreFile.exists() && storePass && keyPass
 
 android {
     namespace "sa.gov.traffic.alaridah.khafar"
@@ -17,8 +27,11 @@ android {
         applicationId "sa.gov.traffic.alaridah.khafar"
         minSdk 24
         targetSdk 34
-        versionCode 10
-        versionName "1.9.0"
+        versionCode 11
+        versionName "1.9.1"
+        ndk {
+            abiFilters "arm64-v8a", "armeabi-v7a"
+        }
     }
 
     compileOptions {
@@ -28,7 +41,7 @@ android {
 
     signingConfigs {
         release {
-            if (keystoreFile.exists()) {
+            if (canSignRelease) {
                 storeFile keystoreFile
                 storePassword storePass
                 keyAlias keyAliasName
@@ -40,14 +53,20 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            if (keystoreFile.exists()) {
+            if (canSignRelease) {
                 signingConfig signingConfigs.release
             }
         }
         debug {
-            if (keystoreFile.exists()) {
+            if (canSignRelease) {
                 signingConfig signingConfigs.release
             }
+        }
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs = ["src/main/jniLibs"]
         }
     }
 
@@ -55,9 +74,12 @@ android {
         resources {
             excludes += ["/META-INF/{AL2.0,LGPL2.1}"]
         }
+        jniLibs {
+            useLegacyPackaging true
+        }
     }
 }
 
 dependencies {
-    // بدون مكتبات خارجية — Android SDK الأصيل فقط
+    implementation fileTree(dir: "libs", include: ["*.jar"])
 }

@@ -59,31 +59,48 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/tmp/android-licenses.log || true
           "$SDKMANAGER" --install "platform-tools" "platforms;android-34" "build-tools;34.0.0"
           echo "sdk.dir=$ANDROID_HOME" > android-apk/local.properties
-          cat android-apk/local.properties
 
       - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
 
-      - name: Ensure release keystore exists
-        working-directory: android-apk
+      - name: Prepare release signing
+        env:
+          SECRET_KEYSTORE_BASE64: ${{ secrets.KHAFAR_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.KHAFAR_STORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KHAFAR_KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KHAFAR_KEY_PASSWORD }}
         run: |
-          mkdir -p keystore
-          if [ ! -f keystore/khafar-release.jks ]; then
-            echo "Generating permanent release keystore..."
-            keytool -genkeypair -v \
-              -keystore keystore/khafar-release.jks \
-              -alias khafar \
-              -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass khafarMaydan2026 \
-              -keypass khafarMaydan2026 \
-              -dname "CN=Maydan Khafar, OU=Traffic, O=Aridah, L=Jazan, ST=Jazan, C=SA"
-            echo "KEYSTORE_NEW=1" >> "$GITHUB_ENV"
+          set -e
+          KEYSTORE_PATH="${RUNNER_TEMP}/khafar-release.jks"
+          if [ -n "$SECRET_KEYSTORE_BASE64" ]; then
+            echo "$SECRET_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            STORE_PASS="$SECRET_STORE_PASSWORD"
+            KEY_ALIAS="${SECRET_KEY_ALIAS:-khafar}"
+            KEY_PASS="$SECRET_KEY_PASSWORD"
+            if [ -z "$STORE_PASS" ] || [ -z "$KEY_PASS" ]; then
+              echo "KHAFAR_KEYSTORE_BASE64 موجود لكن كلمات مرور التوقيع غير مكتملة في Secrets."
+              exit 1
+            fi
+            echo "Using GitHub Secrets keystore from RUNNER_TEMP."
           else
-            echo "Using existing permanent keystore."
-            echo "KEYSTORE_NEW=0" >> "$GITHUB_ENV"
+            echo "No signing secrets found; generating ephemeral keystore in RUNNER_TEMP."
+            STORE_PASS="$(openssl rand -hex 16)"
+            KEY_PASS="$STORE_PASS"
+            KEY_ALIAS="khafar"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE_PATH" \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=Maydan Khafar, OU=Traffic, O=Aridah, L=Jazan, ST=Jazan, C=SA"
           fi
+          echo "KHAFAR_KEYSTORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "KHAFAR_STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+          echo "KHAFAR_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "KHAFAR_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
 
       - name: Assemble release APK
         working-directory: android-apk
@@ -115,26 +132,19 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Commit APK (and new keystore) to main [skip ci]
+      - name: Commit APK to main [skip ci]
         run: |
           mkdir -p /tmp/khafar-apk-out
           cp downloads/Maydan-Khafar-AlAridah.apk /tmp/khafar-apk-out/
-          if [ "${KEYSTORE_NEW}" = "1" ] && [ -f android-apk/keystore/khafar-release.jks ]; then
-            cp android-apk/keystore/khafar-release.jks /tmp/khafar-apk-out/
-          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin main
-          git reset --hard origin/main
-          mkdir -p downloads android-apk/keystore
+          git checkout -B main origin/main
+          mkdir -p downloads
           cp /tmp/khafar-apk-out/Maydan-Khafar-AlAridah.apk downloads/
           git add downloads/Maydan-Khafar-AlAridah.apk
-          if [ -f /tmp/khafar-apk-out/khafar-release.jks ]; then
-            cp /tmp/khafar-apk-out/khafar-release.jks android-apk/keystore/
-            git add android-apk/keystore/khafar-release.jks
-          fi
           if git diff --cached --quiet; then
-            echo "No APK/keystore changes to commit."
+            echo "No APK changes to commit."
             exit 0
           fi
           git commit -m "chore(android): publish Maydan Khafar APK [skip ci]"
