@@ -123,8 +123,12 @@ public class MainActivity extends Activity {
         btnRetry.setOnClickListener(v -> loadApp());
 
         setupWebView();
-        secuGenUsbCapture = new SecuGenUsbCapture(this);
-        secuGenUsbCapture.register();
+        try {
+            secuGenUsbCapture = new SecuGenUsbCapture(this);
+            secuGenUsbCapture.register();
+        } catch (Throwable ignored) {
+            secuGenUsbCapture = null;
+        }
         loadApp();
     }
 
@@ -1406,11 +1410,17 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String captureSecuGen() {
-            if (secuGenUsbCapture == null) {
-                secuGenUsbCapture = new SecuGenUsbCapture(MainActivity.this);
-                secuGenUsbCapture.register();
+            try {
+                if (secuGenUsbCapture == null) {
+                    secuGenUsbCapture = new SecuGenUsbCapture(MainActivity.this);
+                    secuGenUsbCapture.register();
+                }
+                return secuGenUsbCapture.captureJson();
+            } catch (Throwable e) {
+                return SecuGenUsbCapture.failureJson(
+                        "تعذر تشغيل مسار بصمة SecuGen Hamster Pro 20 دون إسقاط التطبيق."
+                );
             }
-            return secuGenUsbCapture.captureJson();
         }
 
         @JavascriptInterface
