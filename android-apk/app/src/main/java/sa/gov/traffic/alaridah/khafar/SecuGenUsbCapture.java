@@ -41,6 +41,13 @@ final class SecuGenUsbCapture {
     private static final int ERR_PERMISSION = 1003;
     private static final int ERR_SDK_MISSING = 1001;
     private static final int ERR_CAPTURE = 1004;
+    private static final int ERR_ALCOR_MISSING = 1005;
+    private static final String[] REQUIRED_SDK_CLASSES = {
+            "SecuGen.FDxSDKPro.JSGFPLib",
+            "com.alcorlink.alcamsdk.SecuGenDevice",
+            "com.alcorlink.camera.AlDevManager",
+            "com.alcorlink.camera.AlCamNative"
+    };
     private static final long PERMISSION_WAIT_MS = 20000L;
     private static final long CAPTURE_TIMEOUT_MS = 10000L;
     private static final long CAPTURE_QUALITY = 50L;
@@ -91,22 +98,23 @@ final class SecuGenUsbCapture {
         try {
             UsbDevice device = findSecuGenDevice();
             if (device == null) {
-                return result(ERR_NO_DEVICE, "", "لم يُعثر على قارئ SecuGen عبر منفذ OTG. صِل القارئ ثم أعد الضغط على زر التقاط البصمة.");
+                return result(ERR_NO_DEVICE, "", "لم يُعثر على قارئ SecuGen عبر UsbManager ومنفذ OTG. صِل القارئ ثم أعد الضغط على زر التقاط البصمة.");
             }
             if (!ensurePermission(device)) {
-                return result(ERR_PERMISSION, "", "رُفض إذن USB لقارئ SecuGen. وافق على طلب الإذن الظاهر أمامك ثم أعد المحاولة.");
+                return result(ERR_PERMISSION, "", "عُثر على قارئ SecuGen عبر UsbManager، لكن إذن USB رُفض. وافق على الطلب الظاهر ثم أعد المحاولة.");
             }
-            if (!sdkAvailable()) {
-                return result(
-                        ERR_SDK_MISSING,
-                        "",
-                        "تم التعرف على قارئ SecuGen U20-AL ومنح إذن USB، لكن مكتبة FDx SDK غير محمّلة داخل التطبيق."
-                );
+            String missing = missingSdkClass();
+            if (missing != null) {
+                return result(ERR_ALCOR_MISSING, "", missingLibraryMessage(device, missing));
             }
-            return captureWithSdk();
-        } catch (Exception e) {
-            return result(ERR_CAPTURE, "", "تعذر التقاط البصمة من قارئ SecuGen: " + safeMsg(e));
+            return captureWithSdk(device);
+        } catch (Throwable e) {
+            return result(ERR_CAPTURE, "", friendlyFailure(e));
         }
+    }
+
+    static String failureJson(String message) {
+        return result(ERR_CAPTURE, "", message == null ? "تعذر التقاط البصمة من قارئ SecuGen." : message);
     }
 
     private UsbDevice findSecuGenDevice() {
@@ -147,23 +155,68 @@ final class SecuGenUsbCapture {
         return permissionGranted.get() || usbManager.hasPermission(device);
     }
 
-    private boolean sdkAvailable() {
-        try {
-            Class.forName("SecuGen.FDxSDKPro.JSGFPLib");
-            return true;
-        } catch (Throwable ignored) {
-            return false;
+    private String missingSdkClass() {
+        for (String className : REQUIRED_SDK_CLASSES) {
+            try {
+                Class.forName(className);
+            } catch (Throwable ignored) {
+                return className;
+            }
         }
+        return null;
     }
 
-    private String captureWithSdk() {
+    private static String missingLibraryMessage(UsbDevice device, String missingClass) {
+        String reader = "SecuGen Hamster Pro 20";
+        if (device != null) {
+            reader += " (USB " + device.getVendorId() + ":" + device.getProductId() + ")";
+        }
+        return "عُثر على قارئ " + reader + " عبر UsbManager ومُنح إذن USB، لكن مكتبة الكاميرا غير مكتملة داخل التطبيق"
+                + " (" + missingClass + "). تعذر التقاط البصمة دون إسقاط التطبيق.";
+    }
+
+    private static boolean isMissingLibraryError(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof ClassNotFoundException
+                    || current instanceof NoClassDefFoundError
+                    || current instanceof ExceptionInInitializerError
+                    || current instanceof UnsatisfiedLinkError) {
+                return true;
+            }
+            String message = current.getMessage();
+            if (message != null) {
+                String lower = message.toLowerCase();
+                if (lower.contains("failed resolution")
+                        || lower.contains("classnotfound")
+                        || lower.contains("noclassdef")
+                        || lower.contains("aldevmanager")
+                        || lower.contains("aidevmanager")
+                        || lower.contains("alcorlink")
+                        || lower.contains("aicorlink")) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private static String friendlyFailure(Throwable error) {
+        if (isMissingLibraryError(error)) {
+            return "عُثر على قارئ SecuGen عبر UsbManager، لكن مكتبة Alcor المطلوبة لـ Hamster Pro 20 غير محمّلة داخل التطبيق. تعذر التقاط البصمة.";
+        }
+        return "تعذر التقاط البصمة من قارئ SecuGen: " + safeMsg(error);
+    }
+
+    private String captureWithSdk(UsbDevice device) {
         JSGFPLib lib = null;
         try {
             lib = new JSGFPLib(activity, usbManager);
             lib.Open();
             long init = lib.Init(SGFDxDeviceName.SG_DEV_AUTO);
             if (init != SGFDxErrorCode.SGFDX_ERROR_NONE) {
-                return result((int) init, "", "تعذر تهيئة قارئ SecuGen. أعد توصيل السلك ثم حاول مرة أخرى.");
+                return result((int) init, "", "عُثر على قارئ SecuGen عبر UsbManager، لكن تعذرت تهيئته. أعد توصيل السلك ثم حاول مرة أخرى.");
             }
             long opened = lib.OpenDevice(0L);
             if (opened != SGFDxErrorCode.SGFDX_ERROR_NONE) {
@@ -190,7 +243,10 @@ final class SecuGenUsbCapture {
             String b64 = Base64.encodeToString(bmp, Base64.NO_WRAP);
             return result(0, b64, "تم التقاط البصمة.");
         } catch (Throwable e) {
-            return result(ERR_CAPTURE, "", "تعذر تشغيل مكتبة SecuGen: " + safeMsg(e));
+            if (isMissingLibraryError(e)) {
+                return result(ERR_ALCOR_MISSING, "", missingLibraryMessage(device, "com.alcorlink.camera.AlDevManager"));
+            }
+            return result(ERR_CAPTURE, "", friendlyFailure(e));
         } finally {
             closeQuietly(lib);
         }

@@ -146,6 +146,7 @@
   var MSG_TIMEOUT_54 = "انتهت المهلة دون استشعار الإصبع — أعد الضغط واطلب من المواطن وضع إصبعه فور إضاءة العدسة";
   var MSG_BUSY_59 = "القارئ مشغول — افصل سلك البصمة وأعد شبكه";
   var MSG_UNREACHABLE = "تعذر الوصول لقارئ SecuGen محلياً. تأكد من تشغيل خدمة SecuGen WebAPI ثم أعد الضغط على زر التقاط البصمة.";
+  var MSG_OPEN_ANDROID_APP = "قارئ SecuGen يعمل داخل تطبيق ميدان الخفر فقط. أغلق المتصفح وافتح التطبيق ثم أعد الضغط على زر التقاط البصمة.";
   var isDisabled = false;
   var busy = false;
   var lastValue = "";
@@ -682,7 +683,11 @@
     if (errCode === 0 && payload.BMPBase64) {
       return bmpDataUrl(payload.BMPBase64);
     }
-    throw makeUserError(payload.message || "تعذر التقاط البصمة من قارئ SecuGen عبر تطبيق الأندرويد.");
+    var bridgeMsg = String(payload.message || "");
+    if (/failed resolution|classnotfound|noclassdef|aldevmanager|aidevmanager|alcorlink|aicorlink/i.test(bridgeMsg)) {
+      throw makeUserError("عُثر على قارئ SecuGen عبر UsbManager، لكن مكتبة Alcor المطلوبة لـ Hamster Pro 20 غير محمّلة داخل التطبيق. تعذر التقاط البصمة.");
+    }
+    throw makeUserError(bridgeMsg || "تعذر التقاط البصمة من قارئ SecuGen عبر تطبيق الأندرويد.");
   }
 
   async function captureViaSgifp() {
@@ -721,6 +726,9 @@
       var rawImg = null;
       if (androidBridge()) {
         rawImg = captureViaAndroidBridge();
+      } else if (/Android/i.test(String(navigator.userAgent || ""))) {
+        setStatus(MSG_OPEN_ANDROID_APP, "err");
+        return;
       } else {
         rawImg = await captureViaSgifp();
         if (!rawImg) {
