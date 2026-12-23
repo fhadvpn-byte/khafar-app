@@ -25,7 +25,7 @@
       border-radius: 10px;
       background: var(--bg);
       padding: 10px;
-      max-width: 360px;
+      max-width: 390px;
     }
     .title {
       font-size: 13px;
@@ -67,12 +67,29 @@
     }
     .status.ok { color: var(--ok); font-weight: 700; }
     .status.err { color: var(--err); font-weight: 700; }
+    .size-label {
+      flex: 1 1 100%;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink);
+      margin: 2px 0 0;
+    }
+    button.size-btn.active {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: #fff;
+    }
     .preview {
-      width: 110px;
-      height: 140px;
+      width: 170px;
+      height: 210px;
       border: 1px dashed #90caf9;
       border-radius: 8px;
-      background: #fff;
+      background:
+        linear-gradient(45deg, #eef3f8 25%, transparent 25%) 0 0 / 12px 12px,
+        linear-gradient(-45deg, #eef3f8 25%, transparent 25%) 0 6px / 12px 12px,
+        linear-gradient(45deg, transparent 75%, #eef3f8 75%) 6px -6px / 12px 12px,
+        linear-gradient(-45deg, transparent 75%, #eef3f8 75%) -6px 0 / 12px 12px,
+        #fff;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -80,9 +97,10 @@
       margin-top: 4px;
     }
     .preview img {
-      max-width: 100%;
-      max-height: 100%;
+      width: 100%;
+      height: 100%;
       object-fit: contain;
+      image-rendering: auto;
     }
     canvas { display: none; }
   </style>
@@ -99,18 +117,27 @@
       </label>
       <button type="button" id="clearBtn">مسح</button>
     </div>
+    <div class="row" id="sizeRow">
+      <div class="size-label">حجم البصمة:</div>
+      <button type="button" class="size-btn" data-zoom="1" id="zoom100">كبير 100%</button>
+      <button type="button" class="size-btn active" data-zoom="1.15" id="zoom115">أكبر 115%</button>
+      <button type="button" class="size-btn" data-zoom="1.30" id="zoom130">ملء كامل 130%</button>
+    </div>
     <div class="preview"><img id="previewImg" alt="" style="display:none" /></div>
-    <canvas id="workCanvas" width="220" height="280"></canvas>
+    <canvas id="workCanvas" width="360" height="460"></canvas>
+    <canvas id="cropCanvas" width="360" height="460"></canvas>
   </div>
 
 <script>
 (function () {
   "use strict";
 
-  var MAX_W = 220;
-  var MAX_H = 280;
-  var MAX_BYTES = 25 * 1024;
+  var OUT_W = 360;
+  var OUT_H = 460;
+  var CROP_PAD = 5;
+  var MAX_BYTES = 90 * 1024;
   var INK = [13, 71, 161]; // #0D47A1
+  var ZOOM = 1.15;
   var SGIFP_PRIMARY = "https://localhost:8443/SGIFPCapture";
   var SGIFP_FALLBACK = "https://localhost:8000/SGIFPCapture";
   var SGIFP_BODY = "Timeout=10000&Quality=50&templateFormat=ISO";
@@ -122,6 +149,7 @@
   var isDisabled = false;
   var busy = false;
   var lastValue = "";
+  var lastCropped = null;
 
   var statusEl = document.getElementById("status");
   var captureBtn = document.getElementById("captureBtn");
@@ -131,6 +159,9 @@
   var previewImg = document.getElementById("previewImg");
   var canvas = document.getElementById("workCanvas");
   var ctx = canvas.getContext("2d", { willReadFrequently: true });
+  var cropCanvas = document.getElementById("cropCanvas");
+  var cropCtx = cropCanvas.getContext("2d", { willReadFrequently: true });
+  var sizeButtons = Array.prototype.slice.call(document.querySelectorAll(".size-btn"));
 
   function sendToStreamlit(type, data) {
     var msg = Object.assign({ isStreamlitMessage: true, type: type }, data || {});
@@ -148,6 +179,21 @@
     reportFrameHeight();
   }
 
+  function setSizeButtonsEnabled(on) {
+    var enable = !!on && !isDisabled && !busy;
+    for (var i = 0; i < sizeButtons.length; i++) {
+      sizeButtons[i].disabled = !enable;
+    }
+  }
+
+  function syncZoomButtons() {
+    for (var i = 0; i < sizeButtons.length; i++) {
+      var z = Number(sizeButtons[i].getAttribute("data-zoom"));
+      if (Math.abs(z - ZOOM) < 0.001) sizeButtons[i].classList.add("active");
+      else sizeButtons[i].classList.remove("active");
+    }
+  }
+
   function setBusy(on) {
     busy = !!on;
     captureBtn.disabled = isDisabled || busy;
@@ -155,19 +201,22 @@
     fileInput.disabled = isDisabled || busy;
     if (isDisabled || busy) fileLabel.classList.add("disabled");
     else fileLabel.classList.remove("disabled");
+    setSizeButtonsEnabled(!!lastCropped);
   }
 
-  function commitValue(dataUrl) {
+  function commitValue(dataUrl, statusText) {
     lastValue = dataUrl || "";
     if (dataUrl) {
       previewImg.src = dataUrl;
       previewImg.style.display = "block";
-      setStatus("تم التقاط البصمة واعتمادها للوثيقة.", "ok");
+      setStatus(statusText || "تم التقاط البصمة واعتمادها للوثيقة.", "ok");
     } else {
+      lastCropped = null;
       previewImg.removeAttribute("src");
       previewImg.style.display = "none";
       setStatus("تم مسح البصمة.", "");
     }
+    setSizeButtonsEnabled(!!lastCropped);
     sendToStreamlit("streamlit:setComponentValue", { value: dataUrl || "__CLEARED__", dataType: "json" });
     reportFrameHeight();
   }
@@ -222,6 +271,214 @@
     return "data:image/bmp;base64," + s;
   }
 
+  function clampByte(v) {
+    return Math.max(0, Math.min(255, Math.round(v)));
+  }
+
+  function inkIndex(x, y, w) {
+    return ((y * w) + x) * 4;
+  }
+
+  function convertToInkStamp(imageData) {
+    var d = imageData.data;
+    var w = imageData.width;
+    var h = imageData.height;
+    for (var i = 0; i < d.length; i += 4) {
+      var r = d[i], g = d[i + 1], b = d[i + 2];
+      var lum = (0.299 * r + 0.587 * g + 0.114 * b);
+      lum = clampByte(((lum - 128) * 1.42) + 118);
+      if (lum >= 198) {
+        d[i] = 0; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 0;
+        continue;
+      }
+      var strength = Math.max(0, Math.min(1, (198 - lum) / 198));
+      strength = Math.pow(strength, 0.62);
+      var alpha = Math.round(255 * Math.min(1, 0.42 + (strength * 0.72)));
+      if (alpha < 48) {
+        d[i] = 0; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 0;
+        continue;
+      }
+      d[i] = INK[0];
+      d[i + 1] = INK[1];
+      d[i + 2] = INK[2];
+      d[i + 3] = alpha;
+    }
+    dilateInk(imageData);
+    dropIsolatedNoise(imageData);
+    keepLargestBlob(imageData);
+    return imageData;
+  }
+
+  function dilateInk(imageData) {
+    var src = new Uint8ClampedArray(imageData.data);
+    var d = imageData.data;
+    var w = imageData.width;
+    var h = imageData.height;
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var idx = inkIndex(x, y, w);
+        var best = src[idx + 3];
+        for (var oy = -1; oy <= 1; oy++) {
+          for (var ox = -1; ox <= 1; ox++) {
+            if (!ox && !oy) continue;
+            var nx = x + ox, ny = y + oy;
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+            var na = src[inkIndex(nx, ny, w) + 3];
+            if (na > best) best = na;
+          }
+        }
+        if (best >= 48) {
+          d[idx] = INK[0];
+          d[idx + 1] = INK[1];
+          d[idx + 2] = INK[2];
+          d[idx + 3] = Math.max(src[idx + 3], Math.round(best * 0.88));
+        }
+      }
+    }
+  }
+
+  function dropIsolatedNoise(imageData) {
+    var src = new Uint8ClampedArray(imageData.data);
+    var d = imageData.data;
+    var w = imageData.width;
+    var h = imageData.height;
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var idx = inkIndex(x, y, w);
+        if (src[idx + 3] < 40) {
+          d[idx + 3] = 0;
+          continue;
+        }
+        var neighbors = 0;
+        for (var oy = -1; oy <= 1; oy++) {
+          for (var ox = -1; ox <= 1; ox++) {
+            if (!ox && !oy) continue;
+            var nx = x + ox, ny = y + oy;
+            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+            if (src[inkIndex(nx, ny, w) + 3] >= 40) neighbors += 1;
+          }
+        }
+        if (neighbors < 2) {
+          d[idx] = 0; d[idx + 1] = 0; d[idx + 2] = 0; d[idx + 3] = 0;
+        }
+      }
+    }
+  }
+
+  function keepLargestBlob(imageData) {
+    var d = imageData.data;
+    var w = imageData.width;
+    var h = imageData.height;
+    var seen = new Uint8Array(w * h);
+    var best = [];
+    var stackX = [];
+    var stackY = [];
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var start = (y * w) + x;
+        if (seen[start] || d[(start * 4) + 3] < 40) continue;
+        var blob = [];
+        stackX.length = 0;
+        stackY.length = 0;
+        stackX.push(x);
+        stackY.push(y);
+        seen[start] = 1;
+        while (stackX.length) {
+          var cx = stackX.pop();
+          var cy = stackY.pop();
+          blob.push((cy * w) + cx);
+          for (var oy = -1; oy <= 1; oy++) {
+            for (var ox = -1; ox <= 1; ox++) {
+              if (!ox && !oy) continue;
+              var nx = cx + ox, ny = cy + oy;
+              if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+              var ni = (ny * w) + nx;
+              if (seen[ni] || d[(ni * 4) + 3] < 40) continue;
+              seen[ni] = 1;
+              stackX.push(nx);
+              stackY.push(ny);
+            }
+          }
+        }
+        if (blob.length > best.length) best = blob;
+      }
+    }
+    if (!best.length) return;
+    var keep = new Uint8Array(w * h);
+    for (var i = 0; i < best.length; i++) keep[best[i]] = 1;
+    for (var p = 0; p < w * h; p++) {
+      if (!keep[p]) {
+        var idx = p * 4;
+        d[idx] = 0; d[idx + 1] = 0; d[idx + 2] = 0; d[idx + 3] = 0;
+      }
+    }
+  }
+
+  function findInkBounds(imageData) {
+    var d = imageData.data;
+    var w = imageData.width;
+    var h = imageData.height;
+    var rowCount = new Array(h);
+    var colCount = new Array(w);
+    var y, x, i;
+    for (y = 0; y < h; y++) rowCount[y] = 0;
+    for (x = 0; x < w; x++) colCount[x] = 0;
+    for (y = 0; y < h; y++) {
+      for (x = 0; x < w; x++) {
+        if (d[inkIndex(x, y, w) + 3] >= 40) {
+          rowCount[y] += 1;
+          colCount[x] += 1;
+        }
+      }
+    }
+    var minY = 0, maxY = h - 1, minX = 0, maxX = w - 1;
+    while (minY < h && rowCount[minY] < 4) minY += 1;
+    while (maxY > minY && rowCount[maxY] < 4) maxY -= 1;
+    while (minX < w && colCount[minX] < 4) minX += 1;
+    while (maxX > minX && colCount[maxX] < 4) maxX -= 1;
+    if (minY >= h || minX >= w || maxY < minY || maxX < minX) {
+      return { minX: 0, minY: 0, maxX: w - 1, maxY: h - 1 };
+    }
+    return { minX: minX, minY: minY, maxX: maxX, maxY: maxY };
+  }
+
+  function cropStampToCanvas(srcCanvas) {
+    var srcCtx = srcCanvas.getContext("2d", { willReadFrequently: true });
+    var imageData = srcCtx.getImageData(0, 0, srcCanvas.width, srcCanvas.height);
+    var box = findInkBounds(imageData);
+    var pad = Math.max(4, Math.min(6, CROP_PAD));
+    var x0 = Math.max(0, box.minX - pad);
+    var y0 = Math.max(0, box.minY - pad);
+    var x1 = Math.min(srcCanvas.width - 1, box.maxX + pad);
+    var y1 = Math.min(srcCanvas.height - 1, box.maxY + pad);
+    var cw = Math.max(1, x1 - x0 + 1);
+    var ch = Math.max(1, y1 - y0 + 1);
+    cropCanvas.width = cw;
+    cropCanvas.height = ch;
+    cropCtx.clearRect(0, 0, cw, ch);
+    cropCtx.drawImage(srcCanvas, x0, y0, cw, ch, 0, 0, cw, ch);
+    lastCropped = cropCanvas;
+    return cropCanvas;
+  }
+
+  function renderCroppedStamp(zoom) {
+    if (!lastCropped) return "";
+    var z = Number(zoom) || ZOOM || 1.15;
+    canvas.width = OUT_W;
+    canvas.height = OUT_H;
+    ctx.clearRect(0, 0, OUT_W, OUT_H);
+    ctx.imageSmoothingEnabled = true;
+    if (ctx.imageSmoothingQuality) ctx.imageSmoothingQuality = "high";
+    var fit = Math.min(OUT_W / lastCropped.width, OUT_H / lastCropped.height);
+    var scale = fit * z;
+    var dw = Math.max(1, lastCropped.width * scale);
+    var dh = Math.max(1, lastCropped.height * scale);
+    var dx = (OUT_W - dw) / 2;
+    var dy = (OUT_H - dh) / 2;
+    ctx.drawImage(lastCropped, dx, dy, dw, dh);
+    return canvas.toDataURL("image/png");
+  }
+
   function processToOfficialPng(dataUrl) {
     return new Promise(function (resolve, reject) {
       var img = new Image();
@@ -229,53 +486,17 @@
         try {
           var sw = img.naturalWidth || img.width || 1;
           var sh = img.naturalHeight || img.height || 1;
-          var scale = Math.min(MAX_W / sw, MAX_H / sh, 1);
-          var dw = Math.max(1, Math.round(sw * scale));
-          var dh = Math.max(1, Math.round(sh * scale));
-          canvas.width = dw;
-          canvas.height = dh;
-          ctx.clearRect(0, 0, dw, dh);
-          ctx.drawImage(img, 0, 0, dw, dh);
-          var imageData = ctx.getImageData(0, 0, dw, dh);
-          var d = imageData.data;
-          for (var i = 0; i < d.length; i += 4) {
-            var r = d[i], g = d[i + 1], b = d[i + 2];
-            var lum = (0.299 * r + 0.587 * g + 0.114 * b);
-            // خلفية بيضاء/فاتحة -> شفافة تماماً
-            if (lum >= 210) {
-              d[i] = 0; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 0;
-              continue;
-            }
-            // تعزيز تباين خطوط البصمة وتلوينها بالحبر الأزرق الرسمي
-            var strength = Math.max(0, Math.min(1, (210 - lum) / 180));
-            strength = Math.pow(strength, 0.85);
-            d[i] = INK[0];
-            d[i + 1] = INK[1];
-            d[i + 2] = INK[2];
-            d[i + 3] = Math.round(255 * Math.min(1, strength * 1.15));
-          }
-          ctx.putImageData(imageData, 0, 0);
-
-          var quality = 0.92;
-          var out = canvas.toDataURL("image/png");
-          // ضغط خفيف بإعادة رسم أصغر إن تجاوز الحجم
-          var guard = 0;
-          while (out.length > (MAX_BYTES * 1.37) && guard < 4) {
-            var nw = Math.max(120, Math.round(canvas.width * 0.85));
-            var nh = Math.max(150, Math.round(canvas.height * 0.85));
-            var tmp = document.createElement("canvas");
-            tmp.width = nw; tmp.height = nh;
-            var tctx = tmp.getContext("2d");
-            tctx.clearRect(0, 0, nw, nh);
-            tctx.drawImage(canvas, 0, 0, nw, nh);
-            canvas.width = nw; canvas.height = nh;
-            ctx.clearRect(0, 0, nw, nh);
-            ctx.drawImage(tmp, 0, 0);
-            out = canvas.toDataURL("image/png");
-            quality -= 0.05;
-            guard += 1;
-          }
-          resolve(out);
+          var src = document.createElement("canvas");
+          src.width = sw;
+          src.height = sh;
+          var sctx = src.getContext("2d", { willReadFrequently: true });
+          sctx.clearRect(0, 0, sw, sh);
+          sctx.drawImage(img, 0, 0, sw, sh);
+          var imageData = sctx.getImageData(0, 0, sw, sh);
+          convertToInkStamp(imageData);
+          sctx.putImageData(imageData, 0, 0);
+          cropStampToCanvas(src);
+          resolve(renderCroppedStamp(ZOOM));
         } catch (err) {
           reject(err);
         }
@@ -283,6 +504,15 @@
       img.onerror = function () { reject(new Error("تعذر قراءة صورة البصمة")); };
       img.src = dataUrl;
     });
+  }
+
+  function applyZoom(nextZoom, announce) {
+    ZOOM = Number(nextZoom) || 1.15;
+    syncZoomButtons();
+    if (!lastCropped) return;
+    var png = renderCroppedStamp(ZOOM);
+    if (!png) return;
+    commitValue(png, announce || "تم تحديث حجم البصمة دون إعادة التبصيم.");
   }
 
   async function probeHealth(base) {
@@ -507,6 +737,14 @@
     commitValue("");
     setStatus("اضغط الزر لبدء الالتقاط عند الطلب فقط (بدون استهلاك خلفية).");
   });
+  for (var zi = 0; zi < sizeButtons.length; zi++) {
+    sizeButtons[zi].addEventListener("click", function (ev) {
+      if (isDisabled || busy || !lastCropped) return;
+      applyZoom(ev.currentTarget.getAttribute("data-zoom"));
+    });
+  }
+  setSizeButtonsEnabled(false);
+  syncZoomButtons();
   fileInput.addEventListener("change", function () {
     var f = fileInput.files && fileInput.files[0];
     fileInput.value = "";
@@ -524,13 +762,26 @@
     if (args.capture_body) SGIFP_BODY = String(args.capture_body);
     if (args.browser_timeout_ms) SGIFP_TIMEOUT_MS = Number(args.browser_timeout_ms) || 15000;
     if (args.wait_status) WAIT_STATUS = String(args.wait_status);
+    if (args.stamp_w) OUT_W = Math.max(360, Number(args.stamp_w) || 360);
+    if (args.stamp_h) OUT_H = Math.max(460, Number(args.stamp_h) || 460);
+    if (args.crop_pad) CROP_PAD = Math.max(4, Math.min(6, Number(args.crop_pad) || 5));
+    if (args.default_zoom && !lastCropped) ZOOM = Number(args.default_zoom) || 1.15;
     isDisabled = Boolean(event.data.disabled || args.disabled);
     setBusy(busy);
+    syncZoomButtons();
     if (args.initial_fp && String(args.initial_fp).indexOf("data:image/") === 0 && !lastValue) {
       lastValue = String(args.initial_fp);
       previewImg.src = lastValue;
       previewImg.style.display = "block";
       setStatus("بصمة محفوظة مسبقاً.", "ok");
+      processToOfficialPng(lastValue).then(function (png) {
+        lastValue = png;
+        previewImg.src = png;
+        setSizeButtonsEnabled(true);
+        reportFrameHeight();
+      }).catch(function () {
+        setSizeButtonsEnabled(false);
+      });
     }
     reportFrameHeight();
   });

@@ -30,6 +30,11 @@ SECUGEN_SGIFP_FALLBACK = "https://localhost:8000/SGIFPCapture"
 SECUGEN_CAPTURE_BODY = "Timeout=10000&Quality=50&templateFormat=ISO"
 SECUGEN_BROWSER_TIMEOUT_MS = 15000
 SECUGEN_WAIT_STATUS = "أضاءت العدسة — اطلب من المواطن وضع إصبعه بثبات الآن..."
+SECUGEN_STAMP_W = 360
+SECUGEN_STAMP_H = 460
+SECUGEN_CROP_PAD = 5
+SECUGEN_DEFAULT_ZOOM = 1.15
+SECUGEN_PAD_HEIGHT = 440
 
 
 def is_secugen_protocol(model: Optional[str] = None) -> bool:
@@ -108,7 +113,7 @@ def render_secugen_capture(
     *,
     key: str,
     label: str = "بصمة SecuGen OTG",
-    height: int = 260,
+    height: int = SECUGEN_PAD_HEIGHT,
     disabled: bool = False,
     initial_b64: str = "",
 ) -> str:
@@ -135,6 +140,10 @@ def render_secugen_capture(
         capture_body=SECUGEN_CAPTURE_BODY,
         browser_timeout_ms=SECUGEN_BROWSER_TIMEOUT_MS,
         wait_status=SECUGEN_WAIT_STATUS,
+        stamp_w=SECUGEN_STAMP_W,
+        stamp_h=SECUGEN_STAMP_H,
+        crop_pad=SECUGEN_CROP_PAD,
+        default_zoom=SECUGEN_DEFAULT_ZOOM,
         key=f"_sgpad_{state_key}",
         default=None,
         height=height,
@@ -152,7 +161,7 @@ def render_secugen_capture(
         st.session_state[state_key] = b64
         # معاينة سريعة خفيفة
         try:
-            st.image(base64.b64decode(b64), caption=label, width=90)
+            st.image(base64.b64decode(b64), caption=label, width=170)
         except Exception:
             pass
         return b64
