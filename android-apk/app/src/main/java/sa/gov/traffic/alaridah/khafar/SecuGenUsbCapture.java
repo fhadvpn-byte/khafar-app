@@ -7,12 +7,17 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbDeviceConnection;
+import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
 import android.os.Build;
+import android.os.SystemClock;
 import android.util.Base64;
 
 import org.json.JSONObject;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.HashMap;
@@ -52,11 +57,19 @@ final class SecuGenUsbCapture {
     private static final long CAPTURE_TIMEOUT_MS = 10000L;
     private static final long CAPTURE_QUALITY = 50L;
 
+    private static final int ERR_CANCELLED = 1006;
+    private static final long CAMERA_CLOSE_WAIT_MS = 2500L;
+
     private final Activity activity;
     private final UsbManager usbManager;
     private final AtomicBoolean permissionGranted = new AtomicBoolean(false);
+    private final Object sessionLock = new Object();
     private CountDownLatch permissionLatch;
     private boolean receiverRegistered;
+    private volatile boolean abortRequested;
+    private JSGFPLib activeLib;
+    private UsbDevice activeDevice;
+    private Object activeAlcorCamera;
 
     private final BroadcastReceiver permissionReceiver = new BroadcastReceiver() {
         @Override
@@ -94,13 +107,35 @@ final class SecuGenUsbCapture {
         receiverRegistered = false;
     }
 
+    boolean isWaitingForUsbPermission() {
+        CountDownLatch latch = permissionLatch;
+        return latch != null && latch.getCount() > 0 && !abortRequested;
+    }
+
+    void abortPendingSession() {
+        abortRequested = true;
+        CountDownLatch latch = permissionLatch;
+        if (latch != null) latch.countDown();
+        synchronized (sessionLock) {
+            closeSessionLocked();
+        }
+    }
+
     String captureJson() {
+        abortRequested = false;
+        register();
         try {
             UsbDevice device = findSecuGenDevice();
             if (device == null) {
                 return result(ERR_NO_DEVICE, "", "لم يُعثر على قارئ SecuGen عبر UsbManager ومنفذ OTG. صِل القارئ ثم أعد الضغط على زر التقاط البصمة.");
             }
+            if (abortRequested) {
+                return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+            }
             if (!ensurePermission(device)) {
+                if (abortRequested) {
+                    return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+                }
                 return result(ERR_PERMISSION, "", "عُثر على قارئ SecuGen عبر UsbManager، لكن إذن USB رُفض. وافق على الطلب الظاهر ثم أعد المحاولة.");
             }
             String missing = missingSdkClass();
@@ -110,6 +145,11 @@ final class SecuGenUsbCapture {
             return captureWithSdk(device);
         } catch (Throwable e) {
             return result(ERR_CAPTURE, "", friendlyFailure(e));
+        } finally {
+            synchronized (sessionLock) {
+                closeSessionLocked();
+            }
+            unregister();
         }
     }
 
@@ -212,13 +252,24 @@ final class SecuGenUsbCapture {
     private String captureWithSdk(UsbDevice device) {
         JSGFPLib lib = null;
         try {
+            if (abortRequested) {
+                return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+            }
             lib = new JSGFPLib(activity, usbManager);
+            rememberSession(lib, device);
             lib.Open();
             long init = lib.Init(SGFDxDeviceName.SG_DEV_AUTO);
+            if (abortRequested) {
+                return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+            }
             if (init != SGFDxErrorCode.SGFDX_ERROR_NONE) {
                 return result((int) init, "", "عُثر على قارئ SecuGen عبر UsbManager، لكن تعذرت تهيئته. أعد توصيل السلك ثم حاول مرة أخرى.");
             }
             long opened = lib.OpenDevice(0L);
+            rememberSession(lib, device);
+            if (abortRequested) {
+                return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+            }
             if (opened != SGFDxErrorCode.SGFDX_ERROR_NONE) {
                 return result((int) opened, "", "تعذر فتح قارئ SecuGen بعد منح إذن USB.");
             }
@@ -231,6 +282,9 @@ final class SecuGenUsbCapture {
             int height = frame[1];
             byte[] raw = new byte[Math.max(1, width * height)];
             long captured = lib.GetImageEx(raw, CAPTURE_TIMEOUT_MS, CAPTURE_QUALITY);
+            if (abortRequested) {
+                return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+            }
             if (captured == SGFDxErrorCode.SGFDX_ERROR_TIME_OUT) {
                 return result(54, "", "انتهت المهلة دون استشعار الإصبع — أعد الضغط واطلب من المواطن وضع إصبعه فور إضاءة العدسة");
             }
@@ -249,22 +303,157 @@ final class SecuGenUsbCapture {
             }
             return result(ERR_CAPTURE, "", friendlyFailure(e));
         } finally {
-            closeQuietly(lib);
+            synchronized (sessionLock) {
+                closeSessionLocked();
+            }
         }
     }
 
-    private void closeQuietly(JSGFPLib lib) {
-        if (lib == null) return;
+    private void rememberSession(JSGFPLib lib, UsbDevice device) {
+        synchronized (sessionLock) {
+            activeLib = lib;
+            activeDevice = device;
+            activeAlcorCamera = findAlcorCamera(lib);
+        }
+    }
+
+    private void closeSessionLocked() {
+        JSGFPLib lib = activeLib;
+        UsbDevice device = activeDevice;
+        Object camera = activeAlcorCamera;
+        activeLib = null;
+        activeDevice = null;
+        activeAlcorCamera = null;
+        if (lib != null) {
+            try {
+                lib.SetLedOn(false);
+            } catch (Throwable ignored) {
+            }
+            try {
+                lib.CloseDevice();
+            } catch (Throwable ignored) {
+            }
+            try {
+                lib.Close();
+            } catch (Throwable ignored) {
+            }
+        }
+        stopAlcorCamera(camera);
+        releaseUsbCompletely(device);
+        stopAlcorUsbWatcher();
+    }
+
+    private Object findAlcorCamera(JSGFPLib lib) {
+        if (lib == null) return null;
         try {
-            lib.SetLedOn(false);
+            Field sensorField = lib.getClass().getDeclaredField("m_Sensor");
+            sensorField.setAccessible(true);
+            Object sensor = sensorField.get(lib);
+            if (sensor == null) return null;
+            Class<?> type = sensor.getClass();
+            while (type != null) {
+                try {
+                    Field cameraField = type.getDeclaredField("m_au3826");
+                    cameraField.setAccessible(true);
+                    return cameraField.get(sensor);
+                } catch (NoSuchFieldException ignored) {
+                    type = type.getSuperclass();
+                }
+            }
         } catch (Throwable ignored) {
         }
+        return null;
+    }
+
+    private void stopAlcorCamera(Object camera) {
+        if (camera == null) return;
+        invokeQuietly(camera, "LedOff");
+        invokeQuietly(camera, "SGstopFramePollingThread");
+        invokeQuietly(camera, "stopFramePollingThread");
+        invokeQuietly(camera, "SGstopCamera");
+        invokeQuietly(camera, "stopCamera");
+        invokeQuietly(camera, "closeUSB");
+        long deadline = SystemClock.elapsedRealtime() + CAMERA_CLOSE_WAIT_MS;
+        while (SystemClock.elapsedRealtime() < deadline && alcorCameraOpen(camera)) {
+            try {
+                Thread.sleep(40L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        invokeQuietly(camera, "LedOff");
+        invokeQuietly(camera, "closeUSB");
+    }
+
+    private boolean alcorCameraOpen(Object camera) {
         try {
-            lib.CloseDevice();
+            Method method = camera.getClass().getMethod("isOpened");
+            Object opened = method.invoke(camera);
+            return opened instanceof Boolean && (Boolean) opened;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void releaseUsbCompletely(UsbDevice device) {
+        UsbDeviceConnection connection = sdkUsbConnection();
+        if (connection != null) {
+            if (device != null) {
+                for (int i = 0; i < device.getInterfaceCount(); i++) {
+                    UsbInterface usbInterface = device.getInterface(i);
+                    try {
+                        connection.releaseInterface(usbInterface);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            try {
+                connection.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        clearSdkUsbConnection();
+    }
+
+    private UsbDeviceConnection sdkUsbConnection() {
+        try {
+            Class<?> type = Class.forName("SecuGen.Driver.SGUsbInterface");
+            Object iface = type.getDeclaredConstructor().newInstance();
+            Method getter = type.getMethod("getConnection");
+            Object connection = getter.invoke(iface);
+            return connection instanceof UsbDeviceConnection ? (UsbDeviceConnection) connection : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void clearSdkUsbConnection() {
+        try {
+            Class<?> type = Class.forName("SecuGen.Driver.SGUsbInterface");
+            Object iface = type.getDeclaredConstructor().newInstance();
+            Method setter = type.getMethod("setConnection", UsbDeviceConnection.class);
+            setter.invoke(iface, new Object[] {null});
         } catch (Throwable ignored) {
         }
+    }
+
+    private void stopAlcorUsbWatcher() {
         try {
-            lib.Close();
+            Class<?> type = Class.forName("com.alcorlink.camera.AlDevManager");
+            Field instanceField = type.getDeclaredField("a");
+            instanceField.setAccessible(true);
+            Object manager = instanceField.get(null);
+            if (manager == null) return;
+            type.getMethod("unregister").invoke(manager);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void invokeQuietly(Object target, String methodName) {
+        try {
+            Method method = target.getClass().getMethod(methodName);
+            method.invoke(target);
         } catch (Throwable ignored) {
         }
     }
