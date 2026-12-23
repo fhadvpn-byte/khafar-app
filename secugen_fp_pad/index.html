@@ -319,7 +319,8 @@
 
   function convertToInkStamp(imageData) {
     if (looksLikeExistingStamp(imageData)) {
-      return restoreExistingStamp(imageData);
+      restoreExistingStamp(imageData);
+      return cleanExistingStamp(imageData);
     }
     var d = imageData.data;
     var samples = [];
@@ -334,11 +335,12 @@
     for (var p = 0, li = 0; p < d.length; p += 4, li++) {
       lum[li] = d[p + 3] < 20 ? 255 : luminanceAt(d, p);
     }
+    var finger = buildFingerMask(lum, w, h, background);
     var radius = 6;
     for (var y = 0; y < h; y++) {
       for (var x = 0; x < w; x++) {
         var idx = inkIndex(x, y, w);
-        if (d[idx + 3] < 20) {
+        if (d[idx + 3] < 20 || !finger[(y * w) + x]) {
           d[idx] = 0; d[idx + 1] = 0; d[idx + 2] = 0; d[idx + 3] = 0;
           continue;
         }
@@ -356,7 +358,7 @@
         }
         var local = count ? (sum / count) : background;
         var pixel = lum[(y * w) + x];
-        if (pixel >= background - 8 || pixel > local - 7) {
+        if (pixel >= background - 16 || pixel > local - 11) {
           d[idx] = 0; d[idx + 1] = 0; d[idx + 2] = 0; d[idx + 3] = 0;
           continue;
         }
@@ -373,38 +375,134 @@
         d[idx + 3] = alpha;
       }
     }
-    dilateInk(imageData);
     dropIsolatedNoise(imageData);
-    dropSmallBlobs(imageData, 18);
+    dropSmallBlobs(imageData, 36);
     return imageData;
   }
 
-  function dilateInk(imageData) {
-    var src = new Uint8ClampedArray(imageData.data);
+  function morphMask(mask, w, h, radius, wantAll) {
+    var out = new Uint8Array(w * h);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var seen = 0;
+        var total = 0;
+        var hit = 0;
+        for (var oy = -radius; oy <= radius; oy++) {
+          var ny = y + oy;
+          if (ny < 0 || ny >= h) continue;
+          for (var ox = -radius; ox <= radius; ox++) {
+            var nx = x + ox;
+            if (nx < 0 || nx >= w) continue;
+            total += 1;
+            if (mask[(ny * w) + nx]) hit += 1;
+          }
+        }
+        if (wantAll) out[(y * w) + x] = hit === total ? 1 : 0;
+        else out[(y * w) + x] = hit > 0 ? 1 : 0;
+        seen = total;
+      }
+    }
+    return out;
+  }
+
+  function keepLargestMask(mask, w, h) {
+    var seen = new Uint8Array(w * h);
+    var best = [];
+    var stackX = [];
+    var stackY = [];
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var start = (y * w) + x;
+        if (seen[start] || !mask[start]) continue;
+        var blob = [];
+        stackX.length = 0;
+        stackY.length = 0;
+        stackX.push(x);
+        stackY.push(y);
+        seen[start] = 1;
+        while (stackX.length) {
+          var cx = stackX.pop();
+          var cy = stackY.pop();
+          blob.push((cy * w) + cx);
+          for (var oy = -1; oy <= 1; oy++) {
+            for (var ox = -1; ox <= 1; ox++) {
+              if (!ox && !oy) continue;
+              var nx = cx + ox, ny = cy + oy;
+              if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+              var ni = (ny * w) + nx;
+              if (seen[ni] || !mask[ni]) continue;
+              seen[ni] = 1;
+              stackX.push(nx);
+              stackY.push(ny);
+            }
+          }
+        }
+        if (blob.length > best.length) best = blob;
+      }
+    }
+    var out = new Uint8Array(w * h);
+    for (var i = 0; i < best.length; i++) out[best[i]] = 1;
+    return out;
+  }
+
+  function cleanExistingStamp(imageData) {
     var d = imageData.data;
     var w = imageData.width;
     var h = imageData.height;
+    var ink = new Uint8Array(w * h);
     for (var y = 0; y < h; y++) {
       for (var x = 0; x < w; x++) {
-        var idx = inkIndex(x, y, w);
-        var best = src[idx + 3];
-        for (var oy = -1; oy <= 1; oy++) {
-          for (var ox = -1; ox <= 1; ox++) {
-            if (!ox && !oy) continue;
-            var nx = x + ox, ny = y + oy;
-            if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-            var na = src[inkIndex(nx, ny, w) + 3];
-            if (na > best) best = na;
-          }
-        }
-        if (best >= 48) {
-          d[idx] = INK[0];
-          d[idx + 1] = INK[1];
-          d[idx + 2] = INK[2];
-          d[idx + 3] = Math.max(src[idx + 3], Math.round(best * 0.88));
-        }
+        ink[(y * w) + x] = d[inkIndex(x, y, w) + 3] >= 40 ? 1 : 0;
       }
     }
+    var region = morphMask(ink, w, h, 7, false);
+    region = keepLargestMask(region, w, h);
+    region = morphMask(region, w, h, 3, true);
+    for (var p = 0; p < ink.length; p++) {
+      if (!region[p]) {
+        var idx = p * 4;
+        d[idx] = 0; d[idx + 1] = 0; d[idx + 2] = 0; d[idx + 3] = 0;
+      }
+    }
+    dropIsolatedNoise(imageData);
+    dropSmallBlobs(imageData, 36);
+    return imageData;
+  }
+
+  function buildFingerMask(lum, w, h, background) {
+    var smooth = new Float32Array(w * h);
+    var radius = 4;
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var sum = 0;
+        var count = 0;
+        for (var oy = -radius; oy <= radius; oy++) {
+          var ny = y + oy;
+          if (ny < 0 || ny >= h) continue;
+          for (var ox = -radius; ox <= radius; ox++) {
+            var nx = x + ox;
+            if (nx < 0 || nx >= w) continue;
+            sum += lum[(ny * w) + nx];
+            count += 1;
+          }
+        }
+        smooth[(y * w) + x] = count ? (sum / count) : background;
+      }
+    }
+    var mask = new Uint8Array(w * h);
+    var cut = background - 18;
+    for (var i = 0; i < mask.length; i++) mask[i] = smooth[i] < cut ? 1 : 0;
+    mask = morphMask(mask, w, h, 1, false);
+    mask = morphMask(mask, w, h, 1, true);
+    mask = keepLargestMask(mask, w, h);
+    mask = morphMask(mask, w, h, 4, true);
+    var kept = 0;
+    for (var k = 0; k < mask.length; k++) kept += mask[k];
+    if (kept < (w * h) * 0.04) {
+      mask = new Uint8Array(w * h);
+      for (var f = 0; f < mask.length; f++) mask[f] = 1;
+    }
+    return mask;
   }
 
   function dropIsolatedNoise(imageData) {
