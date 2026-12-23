@@ -132,12 +132,47 @@
 (function () {
   "use strict";
 
-  var OUT_W = 360;
-  var OUT_H = 460;
-  var CROP_PAD = 5;
+  /*
+   * تحذير قفل معالجة البصمة:
+   * هذه الثوابت هي قيم الختم المعتمدة التي أبقت خطوط الإصبع الزرقاء كاملة ونظيفة.
+   * يُمنع تعديل عتبة الحبر (Threshold) أو قص الحواف أو التباين أو نصف قطر المقارنة
+   * أو أحجام العرض 100% / 115% / 130% في أي تعديل لاحق.
+   */
+  var STAMP_W_LOCK = 360;
+  var STAMP_H_LOCK = 460;
+  var CROP_PAD_LOCK = 5;
+  var ZOOM_100_LOCK = 1;
+  var ZOOM_115_LOCK = 1.15;
+  var ZOOM_130_LOCK = 1.30;
+  var INK_BACKGROUND_PERCENTILE_LOCK = 0.78;
+  var INK_SAMPLE_STEP_LOCK = 16;
+  var INK_LOCAL_RADIUS_LOCK = 6;
+  var INK_BACKGROUND_MARGIN_LOCK = 8;
+  var INK_LOCAL_MARGIN_LOCK = 7;
+  var INK_STRENGTH_GAMMA_LOCK = 0.62;
+  var INK_ALPHA_BASE_LOCK = 0.42;
+  var INK_ALPHA_GAIN_LOCK = 0.72;
+  var INK_ALPHA_MIN_LOCK = 48;
+  var INK_DILATE_MIN_LOCK = 48;
+  var INK_DILATE_KEEP_LOCK = 0.88;
+  var INK_PIXEL_MIN_LOCK = 40;
+  var INK_NOISE_NEIGHBORS_LOCK = 2;
+  var INK_SMALL_BLOB_LOCK = 18;
+  var INK_TRIM_MIN_COUNT_LOCK = 80;
+  var INK_TRIM_CUT_RATIO_LOCK = 0.16;
+  var INK_TRIM_CUT_MIN_LOCK = 8;
+  var INK_TRIM_GAP_LOCK = 3;
+  var INK_TRIM_EXPAND_RATIO_LOCK = 0.32;
+  var INK_TRIM_EXPAND_MIN_LOCK = 4;
+  var INK_TRIM_MARGIN_LOCK = 3;
+  var INK_TRIM_MIN_SPAN_LOCK = 0.28;
+  var INK_TRIM_KEEP_RATIO_LOCK = 0.74;
+  var OUT_W = STAMP_W_LOCK;
+  var OUT_H = STAMP_H_LOCK;
+  var CROP_PAD = CROP_PAD_LOCK;
   var MAX_BYTES = 90 * 1024;
   var INK = [13, 71, 161]; // #0D47A1
-  var ZOOM = 1.15;
+  var ZOOM = ZOOM_115_LOCK;
   var SGIFP_PRIMARY = "https://localhost:8443/SGIFPCapture";
   var SGIFP_FALLBACK = "https://localhost:8000/SGIFPCapture";
   var SGIFP_BODY = "Timeout=10000&Quality=50&templateFormat=ISO";
@@ -306,7 +341,7 @@
   function restoreExistingStamp(imageData) {
     var d = imageData.data;
     for (var i = 0; i < d.length; i += 4) {
-      if (d[i + 3] < 40) {
+      if (d[i + 3] < INK_PIXEL_MIN_LOCK) {
         d[i] = 0; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 0;
         continue;
       }
@@ -324,18 +359,18 @@
     }
     var d = imageData.data;
     var samples = [];
-    for (var s = 0; s < d.length; s += 16) {
+    for (var s = 0; s < d.length; s += INK_SAMPLE_STEP_LOCK) {
       if (d[s + 3] < 20) continue;
       samples.push(luminanceAt(d, s));
     }
-    var background = percentileLum(samples, 0.78);
+    var background = percentileLum(samples, INK_BACKGROUND_PERCENTILE_LOCK);
     var w = imageData.width;
     var h = imageData.height;
     var lum = new Float32Array(w * h);
     for (var p = 0, li = 0; p < d.length; p += 4, li++) {
       lum[li] = d[p + 3] < 20 ? 255 : luminanceAt(d, p);
     }
-    var radius = 6;
+    var radius = INK_LOCAL_RADIUS_LOCK;
     for (var y = 0; y < h; y++) {
       for (var x = 0; x < w; x++) {
         var idx = inkIndex(x, y, w);
@@ -357,14 +392,14 @@
         }
         var local = count ? (sum / count) : background;
         var pixel = lum[(y * w) + x];
-        if (pixel >= background - 8 || pixel > local - 7) {
+        if (pixel >= background - INK_BACKGROUND_MARGIN_LOCK || pixel > local - INK_LOCAL_MARGIN_LOCK) {
           d[idx] = 0; d[idx + 1] = 0; d[idx + 2] = 0; d[idx + 3] = 0;
           continue;
         }
         var strength = Math.max(0, Math.min(1, (local - pixel) / Math.max(1, local)));
-        strength = Math.pow(strength, 0.62);
-        var alpha = Math.round(255 * Math.min(1, 0.42 + (strength * 0.72)));
-        if (alpha < 48) {
+        strength = Math.pow(strength, INK_STRENGTH_GAMMA_LOCK);
+        var alpha = Math.round(255 * Math.min(1, INK_ALPHA_BASE_LOCK + (strength * INK_ALPHA_GAIN_LOCK)));
+        if (alpha < INK_ALPHA_MIN_LOCK) {
           d[idx] = 0; d[idx + 1] = 0; d[idx + 2] = 0; d[idx + 3] = 0;
           continue;
         }
@@ -376,7 +411,7 @@
     }
     dilateInk(imageData);
     dropIsolatedNoise(imageData);
-    dropSmallBlobs(imageData, 18);
+    dropSmallBlobs(imageData, INK_SMALL_BLOB_LOCK);
     return trimSparseBorderInk(imageData);
   }
 
@@ -398,11 +433,11 @@
             if (na > best) best = na;
           }
         }
-        if (best >= 48) {
+        if (best >= INK_DILATE_MIN_LOCK) {
           d[idx] = INK[0];
           d[idx + 1] = INK[1];
           d[idx + 2] = INK[2];
-          d[idx + 3] = Math.max(src[idx + 3], Math.round(best * 0.88));
+          d[idx + 3] = Math.max(src[idx + 3], Math.round(best * INK_DILATE_KEEP_LOCK));
         }
       }
     }
@@ -444,8 +479,8 @@
 
   function expandInkSpan(counts, start, end) {
     var n = counts.length;
-    while (start > 0 && counts[start - 1] >= Math.max(4, Math.round(counts[start] * 0.32))) start -= 1;
-    while (end < n - 1 && counts[end + 1] >= Math.max(4, Math.round(counts[end] * 0.32))) end += 1;
+    while (start > 0 && counts[start - 1] >= Math.max(INK_TRIM_EXPAND_MIN_LOCK, Math.round(counts[start] * INK_TRIM_EXPAND_RATIO_LOCK))) start -= 1;
+    while (end < n - 1 && counts[end + 1] >= Math.max(INK_TRIM_EXPAND_MIN_LOCK, Math.round(counts[end] * INK_TRIM_EXPAND_RATIO_LOCK))) end += 1;
     return { start: start, end: end };
   }
 
@@ -461,36 +496,36 @@
     var inkCount = 0;
     for (y = 0; y < h; y++) {
       for (x = 0; x < w; x++) {
-        if (d[inkIndex(x, y, w) + 3] >= 40) {
+        if (d[inkIndex(x, y, w) + 3] >= INK_PIXEL_MIN_LOCK) {
           rows[y] += 1;
           cols[x] += 1;
           inkCount += 1;
         }
       }
     }
-    if (inkCount < 80) return imageData;
+    if (inkCount < INK_TRIM_MIN_COUNT_LOCK) return imageData;
     var maxRow = 0;
     var maxCol = 0;
     for (y = 0; y < h; y++) if (rows[y] > maxRow) maxRow = rows[y];
     for (x = 0; x < w; x++) if (cols[x] > maxCol) maxCol = cols[x];
     // خط الحساس الجانبي كثيف لكنه منفصل عن جسم البصمة، لذلك نأخذ أكبر نطاق متصل لا أول عمود كثيف من الحافة.
-    var rowSpan = densestInkSpan(rows, Math.max(8, Math.round(maxRow * 0.16)), 3);
-    var colSpan = densestInkSpan(cols, Math.max(8, Math.round(maxCol * 0.16)), 3);
+    var rowSpan = densestInkSpan(rows, Math.max(INK_TRIM_CUT_MIN_LOCK, Math.round(maxRow * INK_TRIM_CUT_RATIO_LOCK)), INK_TRIM_GAP_LOCK);
+    var colSpan = densestInkSpan(cols, Math.max(INK_TRIM_CUT_MIN_LOCK, Math.round(maxCol * INK_TRIM_CUT_RATIO_LOCK)), INK_TRIM_GAP_LOCK);
     if (rowSpan.end <= rowSpan.start || colSpan.end <= colSpan.start) return imageData;
     rowSpan = expandInkSpan(rows, rowSpan.start, rowSpan.end);
     colSpan = expandInkSpan(cols, colSpan.start, colSpan.end);
-    var minY = Math.max(0, rowSpan.start - 3);
-    var maxY = Math.min(h - 1, rowSpan.end + 3);
-    var minX = Math.max(0, colSpan.start - 3);
-    var maxX = Math.min(w - 1, colSpan.end + 3);
-    if ((maxX - minX) < w * 0.28 || (maxY - minY) < h * 0.28) return imageData;
+    var minY = Math.max(0, rowSpan.start - INK_TRIM_MARGIN_LOCK);
+    var maxY = Math.min(h - 1, rowSpan.end + INK_TRIM_MARGIN_LOCK);
+    var minX = Math.max(0, colSpan.start - INK_TRIM_MARGIN_LOCK);
+    var maxX = Math.min(w - 1, colSpan.end + INK_TRIM_MARGIN_LOCK);
+    if ((maxX - minX) < w * INK_TRIM_MIN_SPAN_LOCK || (maxY - minY) < h * INK_TRIM_MIN_SPAN_LOCK) return imageData;
     var kept = 0;
     for (y = minY; y <= maxY; y++) {
       for (x = minX; x <= maxX; x++) {
-        if (d[inkIndex(x, y, w) + 3] >= 40) kept += 1;
+        if (d[inkIndex(x, y, w) + 3] >= INK_PIXEL_MIN_LOCK) kept += 1;
       }
     }
-    if (kept < inkCount * 0.74) return imageData;
+    if (kept < inkCount * INK_TRIM_KEEP_RATIO_LOCK) return imageData;
     for (y = 0; y < h; y++) {
       for (x = 0; x < w; x++) {
         if (x < minX || x > maxX || y < minY || y > maxY) {
@@ -499,7 +534,7 @@
         }
       }
     }
-    dropSmallBlobs(imageData, 18);
+    dropSmallBlobs(imageData, INK_SMALL_BLOB_LOCK);
     return imageData;
   }
 
@@ -511,7 +546,7 @@
     for (var y = 0; y < h; y++) {
       for (var x = 0; x < w; x++) {
         var idx = inkIndex(x, y, w);
-        if (src[idx + 3] < 40) {
+        if (src[idx + 3] < INK_PIXEL_MIN_LOCK) {
           d[idx + 3] = 0;
           continue;
         }
@@ -521,10 +556,10 @@
             if (!ox && !oy) continue;
             var nx = x + ox, ny = y + oy;
             if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-            if (src[inkIndex(nx, ny, w) + 3] >= 40) neighbors += 1;
+            if (src[inkIndex(nx, ny, w) + 3] >= INK_PIXEL_MIN_LOCK) neighbors += 1;
           }
         }
-        if (neighbors < 2) {
+        if (neighbors < INK_NOISE_NEIGHBORS_LOCK) {
           d[idx] = 0; d[idx + 1] = 0; d[idx + 2] = 0; d[idx + 3] = 0;
         }
       }
@@ -538,11 +573,11 @@
     var seen = new Uint8Array(w * h);
     var stackX = [];
     var stackY = [];
-    var minSize = Math.max(8, minPixels || 18);
+    var minSize = Math.max(8, minPixels || INK_SMALL_BLOB_LOCK);
     for (var y = 0; y < h; y++) {
       for (var x = 0; x < w; x++) {
         var start = (y * w) + x;
-        if (seen[start] || d[(start * 4) + 3] < 40) continue;
+        if (seen[start] || d[(start * 4) + 3] < INK_PIXEL_MIN_LOCK) continue;
         var blob = [];
         stackX.length = 0;
         stackY.length = 0;
@@ -559,7 +594,7 @@
               var nx = cx + ox, ny = cy + oy;
               if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
               var ni = (ny * w) + nx;
-              if (seen[ni] || d[(ni * 4) + 3] < 40) continue;
+              if (seen[ni] || d[(ni * 4) + 3] < INK_PIXEL_MIN_LOCK) continue;
               seen[ni] = 1;
               stackX.push(nx);
               stackY.push(ny);
@@ -586,7 +621,7 @@
     for (x = 0; x < w; x++) colCount[x] = 0;
     for (y = 0; y < h; y++) {
       for (x = 0; x < w; x++) {
-        if (d[inkIndex(x, y, w) + 3] >= 40) {
+        if (d[inkIndex(x, y, w) + 3] >= INK_PIXEL_MIN_LOCK) {
           rowCount[y] += 1;
           colCount[x] += 1;
         }
@@ -624,7 +659,7 @@
 
   function renderCroppedStamp(zoom) {
     if (!lastCropped) return "";
-    var z = Number(zoom) || ZOOM || 1.15;
+    var z = lockedZoom(zoom);
     canvas.width = OUT_W;
     canvas.height = OUT_H;
     ctx.clearRect(0, 0, OUT_W, OUT_H);
@@ -632,7 +667,7 @@
     if (ctx.imageSmoothingQuality) ctx.imageSmoothingQuality = "high";
     var fit = Math.min(OUT_W / lastCropped.width, OUT_H / lastCropped.height);
     // أكبر زر هو 130%، ويبقى الختم كاملاً داخل الإطار بلا قص.
-    var relative = Math.max(0.70, Math.min(1, z / 1.30));
+    var relative = Math.max(0.70, Math.min(1, z / ZOOM_130_LOCK));
     var scale = fit * relative;
     var dw = Math.max(1, lastCropped.width * scale);
     var dh = Math.max(1, lastCropped.height * scale);
@@ -669,8 +704,15 @@
     });
   }
 
+  function lockedZoom(value) {
+    var z = Number(value);
+    if (Math.abs(z - ZOOM_100_LOCK) < 0.001) return ZOOM_100_LOCK;
+    if (Math.abs(z - ZOOM_130_LOCK) < 0.001) return ZOOM_130_LOCK;
+    return ZOOM_115_LOCK;
+  }
+
   function applyZoom(nextZoom, announce) {
-    ZOOM = Number(nextZoom) || 1.15;
+    ZOOM = lockedZoom(nextZoom);
     syncZoomButtons();
     if (!lastCropped) return;
     var png = renderCroppedStamp(ZOOM);
@@ -825,6 +867,11 @@
     return null;
   }
 
+  function bridgeCancelMessage(payload) {
+    var message = payload && payload.message ? String(payload.message) : "";
+    return message || "أُلغي التقاط البصمة وأُغلق القارئ.";
+  }
+
   function captureViaAndroidBridge() {
     var bridge = androidBridge();
     if (!bridge) return null;
@@ -842,6 +889,7 @@
     var errCode = (payload.ErrorCode !== undefined) ? Number(payload.ErrorCode) : null;
     if (errCode === 54) throw makeUserError(MSG_TIMEOUT_54);
     if (errCode === 59) throw makeUserError(MSG_BUSY_59);
+    if (errCode === 1006) throw makeUserError(bridgeCancelMessage(payload));
     if (errCode === 0 && payload.BMPBase64) {
       return bmpDataUrl(payload.BMPBase64);
     }
@@ -971,10 +1019,10 @@
     if (args.capture_body) SGIFP_BODY = String(args.capture_body);
     if (args.browser_timeout_ms) SGIFP_TIMEOUT_MS = Number(args.browser_timeout_ms) || 15000;
     if (args.wait_status) WAIT_STATUS = String(args.wait_status);
-    if (args.stamp_w) OUT_W = Math.max(360, Number(args.stamp_w) || 360);
-    if (args.stamp_h) OUT_H = Math.max(460, Number(args.stamp_h) || 460);
-    if (args.crop_pad) CROP_PAD = Math.max(4, Math.min(6, Number(args.crop_pad) || 5));
-    if (args.default_zoom && !lastCropped) ZOOM = Number(args.default_zoom) || 1.15;
+    OUT_W = STAMP_W_LOCK;
+    OUT_H = STAMP_H_LOCK;
+    CROP_PAD = CROP_PAD_LOCK;
+    if (!lastCropped) ZOOM = ZOOM_115_LOCK;
     isDisabled = Boolean(event.data.disabled || args.disabled);
     setBusy(busy);
     syncZoomButtons();
@@ -994,6 +1042,15 @@
     }
     reportFrameHeight();
   });
+
+  function cancelAndroidCapture() {
+    var bridge = androidBridge();
+    if (!bridge || !bridge.cancelSecuGen) return;
+    try { bridge.cancelSecuGen(); } catch (e) { /* إغلاق الجلسة عند مغادرة الصفحة */ }
+  }
+
+  window.addEventListener("pagehide", cancelAndroidCapture);
+  window.addEventListener("beforeunload", cancelAndroidCapture);
 
   sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
   setTimeout(reportFrameHeight, 40);

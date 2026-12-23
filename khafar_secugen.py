@@ -30,6 +30,7 @@ SECUGEN_SGIFP_FALLBACK = "https://localhost:8000/SGIFPCapture"
 SECUGEN_CAPTURE_BODY = "Timeout=10000&Quality=50&templateFormat=ISO"
 SECUGEN_BROWSER_TIMEOUT_MS = 15000
 SECUGEN_WAIT_STATUS = "أضاءت العدسة — اطلب من المواطن وضع إصبعه بثبات الآن..."
+# قيم عرض الختم مقفلة مع ثوابت secugen_fp_pad/index.html. يُمنع تعديل 100% / 115% / 130% أو قص الحواف.
 SECUGEN_STAMP_W = 360
 SECUGEN_STAMP_H = 460
 SECUGEN_CROP_PAD = 5
