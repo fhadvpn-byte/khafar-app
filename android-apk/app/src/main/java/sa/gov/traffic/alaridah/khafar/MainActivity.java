@@ -78,7 +78,11 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
-    private static final String APP_VERSION_NAME = "1.9.7";
+    private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
+    private static final String APP_VERSION_NAME = "1.9.8";
+    private static final String APK_USER_AGENT_MARK = "KhafarAndroidAPK";
+    private static final long SPLASH_POLL_MS = 200L;
+    private static final long SPLASH_MAX_MS = 12000L;
     private static final int SECUGEN_VENDOR_ID = 0x1162;
     private static final String SECUGEN_READER_NAME = "SecuGen Hamster Pro 20 (Type-C OTG)";
     private static final int REQ_FILE_CHOOSER = 1001;
@@ -97,7 +101,9 @@ public class MainActivity extends Activity {
     private ValueAnimator splashFillAnimator;
     private long splashShownAt;
     private boolean splashHidePosted;
+    private boolean splashProbeRunning;
     private final Runnable splashHideTick = this::maybeHideSplash;
+    private final Runnable splashProbeTick = this::probeSplashReady;
     private GeolocationPermissions.Callback pendingGeoCallback;
     private String pendingGeoOrigin;
     private ValueCallback<Uri[]> mUploadCallback;
@@ -144,7 +150,7 @@ public class MainActivity extends Activity {
         splashFill = findViewById(R.id.splashFill);
         applySplashTypefaces();
         Button btnRetry = findViewById(R.id.btnRetry);
-        btnRetry.setOnClickListener(v -> loadApp());
+        btnRetry.setOnClickListener(v -> loadApp(true));
 
         setupWebView();
         try {
@@ -203,6 +209,14 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(true);
         s.setAllowContentAccess(true);
+        try {
+            String currentUa = s.getUserAgentString();
+            if (currentUa == null) currentUa = "";
+            if (!currentUa.contains(APK_USER_AGENT_MARK)) {
+                s.setUserAgentString((currentUa + " " + APK_USER_AGENT_MARK).trim());
+            }
+        } catch (Exception ignored) {
+        }
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -257,7 +271,7 @@ public class MainActivity extends Activity {
                 publishSecuGenUsbState(true);
                 if (url != null && !url.startsWith("about:")) {
                     splashPageFinished = true;
-                    maybeHideSplash();
+                    startSplashProbe();
                 }
             }
 
@@ -285,7 +299,6 @@ public class MainActivity extends Activity {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
                 splashProgress = newProgress;
-                maybeHideSplash();
             }
 
             @Override
@@ -628,14 +641,23 @@ public class MainActivity extends Activity {
     }
 
     private void loadApp() {
+        loadApp(false);
+    }
+
+    private void loadApp(boolean forceReload) {
         if (!isOnline()) {
             showOffline(true);
             hideSplashNow();
             return;
         }
         showOffline(false);
+        if (webView == null) return;
+        // لا يُعاد تحميل الرابط في onResume أو عند أحداث USB. التحميل مرة واحدة عند غياب الرابط.
+        if (!forceReload && webView.getUrl() != null) {
+            return;
+        }
         showSplash();
-        webView.loadUrl(APP_URL);
+        webView.loadUrl(APP_LOAD_URL);
     }
 
     private void showOffline(boolean show) {
@@ -671,7 +693,9 @@ public class MainActivity extends Activity {
         splashProgress = 0;
         splashPanel.animate().cancel();
         splashPanel.removeCallbacks(splashHideTick);
+        splashPanel.removeCallbacks(splashProbeTick);
         splashHidePosted = false;
+        splashProbeRunning = false;
         splashShownAt = SystemClock.uptimeMillis();
         splashPanel.setAlpha(1f);
         splashPanel.setVisibility(View.VISIBLE);
@@ -732,19 +756,58 @@ public class MainActivity extends Activity {
         return from + (to - from) * clamped;
     }
 
-    private void maybeHideSplash() {
-        if (splashHidden || splashPanel == null) return;
-        if (!splashPageFinished) return;
-        long wait = 4200L - (SystemClock.uptimeMillis() - splashShownAt);
-        if (wait > 0) {
-            if (!splashHidePosted) {
-                splashHidePosted = true;
-                splashPanel.postDelayed(splashHideTick, wait);
-            }
+    private void startSplashProbe() {
+        if (splashHidden || splashPanel == null || splashProbeRunning) return;
+        splashProbeRunning = true;
+        splashPanel.removeCallbacks(splashProbeTick);
+        splashPanel.post(splashProbeTick);
+    }
+
+    private void probeSplashReady() {
+        if (splashHidden || splashPanel == null) {
+            splashProbeRunning = false;
             return;
         }
+        long elapsed = SystemClock.uptimeMillis() - splashShownAt;
+        if (elapsed >= SPLASH_MAX_MS) {
+            maybeHideSplash();
+            return;
+        }
+        if (webView == null) {
+            splashPanel.postDelayed(splashProbeTick, SPLASH_POLL_MS);
+            return;
+        }
+        webView.evaluateJavascript(
+                "(function(){try{"
+                        + "var d=document;"
+                        + "var header=d.querySelector('.khafar-top-header,.header-ui-title');"
+                        + "return header?'1':'0';"
+                        + "}catch(e){return '0';}})();",
+                value -> {
+                    if (splashHidden) {
+                        splashProbeRunning = false;
+                        return;
+                    }
+                    if ("\"1\"".equals(value) || "1".equals(value)) {
+                        maybeHideSplash();
+                        return;
+                    }
+                    if (splashPanel != null && !splashHidden) {
+                        splashPanel.postDelayed(splashProbeTick, SPLASH_POLL_MS);
+                    } else {
+                        splashProbeRunning = false;
+                    }
+                }
+        );
+    }
+
+    private void maybeHideSplash() {
+        if (splashHidden || splashPanel == null) return;
         splashHidden = true;
         splashHidePosted = false;
+        splashProbeRunning = false;
+        splashPanel.removeCallbacks(splashHideTick);
+        splashPanel.removeCallbacks(splashProbeTick);
         splashPanel.animate()
                 .alpha(0f)
                 .setDuration(600)
@@ -763,7 +826,9 @@ public class MainActivity extends Activity {
         if (splashPanel == null) return;
         splashHidden = true;
         splashHidePosted = false;
+        splashProbeRunning = false;
         splashPanel.removeCallbacks(splashHideTick);
+        splashPanel.removeCallbacks(splashProbeTick);
         splashPanel.animate().cancel();
         splashPanel.setVisibility(View.GONE);
         splashPanel.setAlpha(1f);
@@ -1207,7 +1272,12 @@ public class MainActivity extends Activity {
         unregisterUsbWatch();
         abortSecuGenSession();
         if (secuGenUsbCapture != null) {
+            try {
+                secuGenUsbCapture.releaseSdk();
+            } catch (Throwable ignored) {
+            }
             secuGenUsbCapture.unregister();
+            secuGenUsbCapture = null;
         }
         super.onDestroy();
     }
@@ -1563,16 +1633,19 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String captureSecuGen() {
-            try {
-                if (secuGenUsbCapture == null) {
-                    secuGenUsbCapture = new SecuGenUsbCapture(MainActivity.this);
+            synchronized (MainActivity.this) {
+                try {
+                    if (secuGenUsbCapture == null) {
+                        secuGenUsbCapture = new SecuGenUsbCapture(MainActivity.this);
+                    }
+                    return secuGenUsbCapture.captureJson();
+                } catch (Throwable e) {
+                    abortSecuGenSession();
+                    String detail = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                    return SecuGenUsbCapture.failureJson(
+                            "تعذر تشغيل مسار بصمة SecuGen Hamster Pro 20: " + detail
+                    );
                 }
-                return secuGenUsbCapture.captureJson();
-            } catch (Throwable e) {
-                abortSecuGenSession();
-                return SecuGenUsbCapture.failureJson(
-                        "تعذر تشغيل مسار بصمة SecuGen Hamster Pro 20 دون إسقاط التطبيق."
-                );
             }
         }
 

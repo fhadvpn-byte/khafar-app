@@ -55,9 +55,11 @@ final class SecuGenUsbCapture {
     private static final long CAMERA_CLOSE_WAIT_MS = 2500L;
 
     private final Activity activity;
+    private final Context sdkContext;
     private final UsbManager usbManager;
     private final AtomicBoolean permissionGranted = new AtomicBoolean(false);
     private final Object sessionLock = new Object();
+    private final Object captureLock = new Object();
     private CountDownLatch permissionLatch;
     private boolean receiverRegistered;
     private volatile boolean abortRequested;
@@ -78,6 +80,7 @@ final class SecuGenUsbCapture {
 
     SecuGenUsbCapture(Activity activity) {
         this.activity = activity;
+        this.sdkContext = new KhafarSdkContext(activity.getApplicationContext());
         this.usbManager = (UsbManager) activity.getSystemService(Context.USB_SERVICE);
     }
 
@@ -116,30 +119,39 @@ final class SecuGenUsbCapture {
     }
 
     String captureJson() {
-        abortRequested = false;
-        register();
-        try {
-            UsbDevice device = findSecuGenDevice();
-            if (device == null) {
-                return result(ERR_NO_DEVICE, "", "لم يُعثر على قارئ SecuGen عبر UsbManager ومنفذ OTG. صِل القارئ ثم أعد الضغط على زر التقاط البصمة.");
-            }
-            if (abortRequested) {
-                return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
-            }
-            if (!ensurePermission(device)) {
+        synchronized (captureLock) {
+            abortRequested = false;
+            register();
+            try {
+                UsbDevice device = findSecuGenDevice();
+                if (device == null) {
+                    return result(ERR_NO_DEVICE, "", "لم يُعثر على قارئ SecuGen عبر UsbManager ومنفذ OTG. صِل القارئ ثم أعد الضغط على زر التقاط البصمة.");
+                }
                 if (abortRequested) {
                     return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
                 }
-                return result(ERR_PERMISSION, "", "عُثر على قارئ SecuGen عبر UsbManager، لكن إذن USB رُفض. وافق على الطلب الظاهر ثم أعد المحاولة.");
+                if (!ensurePermission(device)) {
+                    if (abortRequested) {
+                        return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+                    }
+                    return result(ERR_PERMISSION, "", "عُثر على قارئ SecuGen عبر UsbManager، لكن إذن USB رُفض. وافق على الطلب الظاهر ثم أعد المحاولة.");
+                }
+                return captureWithSdk(device);
+            } catch (Throwable e) {
+                return result(ERR_CAPTURE, "", friendlyFailure(e));
+            } finally {
+                synchronized (sessionLock) {
+                    closeSessionLocked();
+                }
+                unregister();
             }
-            return captureWithSdk(device);
-        } catch (Throwable e) {
-            return result(ERR_CAPTURE, "", friendlyFailure(e));
-        } finally {
-            synchronized (sessionLock) {
-                closeSessionLocked();
-            }
-            unregister();
+        }
+    }
+
+    void releaseSdk() {
+        abortPendingSession();
+        synchronized (sessionLock) {
+            closeSessionLocked();
         }
     }
 
@@ -197,27 +209,11 @@ final class SecuGenUsbCapture {
                 + " (" + missingClass + "). تعذر التقاط البصمة دون إسقاط التطبيق.";
     }
 
-    private static boolean isMissingLibraryError(Throwable error) {
+    private static boolean isClassNotFound(Throwable error) {
         Throwable current = error;
         while (current != null) {
-            if (current instanceof ClassNotFoundException
-                    || current instanceof NoClassDefFoundError
-                    || current instanceof ExceptionInInitializerError
-                    || current instanceof UnsatisfiedLinkError) {
+            if (current instanceof ClassNotFoundException) {
                 return true;
-            }
-            String message = current.getMessage();
-            if (message != null) {
-                String lower = message.toLowerCase();
-                if (lower.contains("failed resolution")
-                        || lower.contains("classnotfound")
-                        || lower.contains("noclassdef")
-                        || lower.contains("aldevmanager")
-                        || lower.contains("aidevmanager")
-                        || lower.contains("alcorlink")
-                        || lower.contains("aicorlink")) {
-                    return true;
-                }
             }
             current = current.getCause();
         }
@@ -225,69 +221,142 @@ final class SecuGenUsbCapture {
     }
 
     private static String friendlyFailure(Throwable error) {
-        if (isMissingLibraryError(error)) {
+        if (isClassNotFound(error)) {
             return "عُثر على قارئ SecuGen عبر UsbManager، لكن مكتبة Alcor المطلوبة لـ Hamster Pro 20 غير محمّلة داخل التطبيق. تعذر التقاط البصمة.";
         }
-        return "تعذر التقاط البصمة من قارئ SecuGen: " + safeMsg(error);
+        return "تعذر التقاط البصمة من قارئ SecuGen: " + diagnosticMsg(error);
     }
 
     private String captureWithSdk(UsbDevice device) {
+        synchronized (sessionLock) {
+            try {
+                if (abortRequested) {
+                    return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+                }
+                OpenAttempt opened = openSdkWithRecovery(device);
+                if (opened.cancelled) {
+                    return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+                }
+                if (!opened.ok) {
+                    return result(opened.errorCode, "", opened.message);
+                }
+                JSGFPLib lib = opened.lib;
+                lib.SetLedOn(true);
+
+                SGDeviceInfoParam info = new SGDeviceInfoParam();
+                lib.GetDeviceInfo(info);
+                int[] frame = officialFrameSize(device, info.imageWidth, info.imageHeight);
+                int width = frame[0];
+                int height = frame[1];
+                byte[] raw = new byte[Math.max(1, width * height)];
+                long captured = lib.GetImageEx(raw, CAPTURE_TIMEOUT_MS, CAPTURE_QUALITY);
+                if (abortRequested) {
+                    return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+                }
+                if (captured == SGFDxErrorCode.SGFDX_ERROR_TIME_OUT) {
+                    return result(54, "", "انتهت المهلة دون استشعار الإصبع — أعد الضغط واطلب من المواطن وضع إصبعه فور إضاءة العدسة");
+                }
+                if (captured == SGFDxErrorCode.SGFDX_ERROR_DEV_ALREADY_OPEN) {
+                    return result(59, "", "القارئ مشغول — افصل سلك البصمة وأعد شبكه");
+                }
+                if (captured != SGFDxErrorCode.SGFDX_ERROR_NONE) {
+                    return result((int) captured, "", "فشل التقاط صورة البصمة من قارئ SecuGen.");
+                }
+                byte[] bmp = grayToBmp(raw, width, height);
+                String b64 = Base64.encodeToString(bmp, Base64.NO_WRAP);
+                return result(0, b64, "تم التقاط البصمة.");
+            } catch (Throwable e) {
+                if (isClassNotFound(e)) {
+                    return result(ERR_ALCOR_MISSING, "", missingLibraryMessage(device, "com.alcorlink.camera.AlDevManager"));
+                }
+                return result(ERR_CAPTURE, "", friendlyFailure(e));
+            } finally {
+                closeSessionLocked();
+            }
+        }
+    }
+
+    private OpenAttempt openSdkWithRecovery(UsbDevice device) {
+        OpenAttempt first = openSdkOnce(device);
+        if (first.ok || first.cancelled) {
+            return first;
+        }
+        closeSessionLocked();
+        try {
+            Thread.sleep(150L);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (abortRequested) {
+            return OpenAttempt.cancelled();
+        }
+        return openSdkOnce(device);
+    }
+
+    private OpenAttempt openSdkOnce(UsbDevice device) {
         JSGFPLib lib = null;
         try {
-            if (abortRequested) {
-                return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
-            }
-            lib = new JSGFPLib(activity, usbManager);
+            lib = new JSGFPLib(sdkContext, usbManager);
             rememberSession(lib, device);
             lib.Open();
             long init = lib.Init(SGFDxDeviceName.SG_DEV_AUTO);
             if (abortRequested) {
-                return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+                return OpenAttempt.cancelled();
             }
             if (init != SGFDxErrorCode.SGFDX_ERROR_NONE) {
-                return result((int) init, "", "عُثر على قارئ SecuGen عبر UsbManager، لكن تعذرت تهيئته. أعد توصيل السلك ثم حاول مرة أخرى.");
+                return OpenAttempt.failed(
+                        (int) init,
+                        "عُثر على قارئ SecuGen عبر UsbManager، لكن تعذرت تهيئته (رمز " + init + "). أعد توصيل السلك ثم حاول مرة أخرى."
+                );
             }
             long opened = lib.OpenDevice(0L);
             rememberSession(lib, device);
             if (abortRequested) {
-                return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+                return OpenAttempt.cancelled();
             }
             if (opened != SGFDxErrorCode.SGFDX_ERROR_NONE) {
-                return result((int) opened, "", "تعذر فتح قارئ SecuGen بعد منح إذن USB.");
+                return OpenAttempt.failed(
+                        (int) opened,
+                        "تعذر فتح قارئ SecuGen بعد منح إذن USB (رمز " + opened + ")."
+                );
             }
-            lib.SetLedOn(true);
-
-            SGDeviceInfoParam info = new SGDeviceInfoParam();
-            lib.GetDeviceInfo(info);
-            int[] frame = officialFrameSize(device, info.imageWidth, info.imageHeight);
-            int width = frame[0];
-            int height = frame[1];
-            byte[] raw = new byte[Math.max(1, width * height)];
-            long captured = lib.GetImageEx(raw, CAPTURE_TIMEOUT_MS, CAPTURE_QUALITY);
-            if (abortRequested) {
-                return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
-            }
-            if (captured == SGFDxErrorCode.SGFDX_ERROR_TIME_OUT) {
-                return result(54, "", "انتهت المهلة دون استشعار الإصبع — أعد الضغط واطلب من المواطن وضع إصبعه فور إضاءة العدسة");
-            }
-            if (captured == SGFDxErrorCode.SGFDX_ERROR_DEV_ALREADY_OPEN) {
-                return result(59, "", "القارئ مشغول — افصل سلك البصمة وأعد شبكه");
-            }
-            if (captured != SGFDxErrorCode.SGFDX_ERROR_NONE) {
-                return result((int) captured, "", "فشل التقاط صورة البصمة من قارئ SecuGen.");
-            }
-            byte[] bmp = grayToBmp(raw, width, height);
-            String b64 = Base64.encodeToString(bmp, Base64.NO_WRAP);
-            return result(0, b64, "تم التقاط البصمة.");
+            return OpenAttempt.ok(lib);
         } catch (Throwable e) {
-            if (isMissingLibraryError(e)) {
-                return result(ERR_ALCOR_MISSING, "", missingLibraryMessage(device, "com.alcorlink.camera.AlDevManager"));
+            if (isClassNotFound(e)) {
+                return OpenAttempt.failed(
+                        ERR_ALCOR_MISSING,
+                        missingLibraryMessage(device, "com.alcorlink.camera.AlDevManager")
+                );
             }
-            return result(ERR_CAPTURE, "", friendlyFailure(e));
-        } finally {
-            synchronized (sessionLock) {
-                closeSessionLocked();
-            }
+            return OpenAttempt.failed(ERR_CAPTURE, friendlyFailure(e));
+        }
+    }
+
+    private static final class OpenAttempt {
+        final boolean ok;
+        final boolean cancelled;
+        final JSGFPLib lib;
+        final int errorCode;
+        final String message;
+
+        private OpenAttempt(boolean ok, boolean cancelled, JSGFPLib lib, int errorCode, String message) {
+            this.ok = ok;
+            this.cancelled = cancelled;
+            this.lib = lib;
+            this.errorCode = errorCode;
+            this.message = message;
+        }
+
+        static OpenAttempt ok(JSGFPLib lib) {
+            return new OpenAttempt(true, false, lib, 0, "");
+        }
+
+        static OpenAttempt cancelled() {
+            return new OpenAttempt(false, true, null, ERR_CANCELLED, "");
+        }
+
+        static OpenAttempt failed(int errorCode, String message) {
+            return new OpenAttempt(false, false, null, errorCode, message);
         }
     }
 
@@ -515,5 +584,13 @@ final class SecuGenUsbCapture {
         if (e == null) return "";
         String msg = e.getMessage();
         return msg == null ? e.getClass().getSimpleName() : msg;
+    }
+
+    private static String diagnosticMsg(Throwable e) {
+        if (e == null) return "";
+        String name = e.getClass().getSimpleName();
+        String msg = e.getMessage();
+        if (msg == null || msg.trim().isEmpty()) return name;
+        return name + ": " + msg;
     }
 }

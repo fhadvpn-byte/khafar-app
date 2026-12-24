@@ -10,12 +10,19 @@
 <body>
 <script>
 (function () {
-  var STAMP_KEY = "khafar_usb_bridge_stamp";
   var last = null;
-  try {
-    var stored = window.sessionStorage.getItem(STAMP_KEY);
-    if (stored === "1" || stored === "0") last = stored === "1";
-  } catch (e) {}
+
+  function rootWindow() {
+    try { return window.top || window; } catch (e) { return window; }
+  }
+
+  function lastSentConnected() {
+    try {
+      var stored = rootWindow().__khafarLastUsbConnected;
+      if (stored === true || stored === false) return stored;
+    } catch (e) {}
+    return last;
+  }
 
   function send(type, data) {
     var msg = Object.assign({ isStreamlitMessage: true, type: type }, data || {});
@@ -68,9 +75,13 @@
   function publish(connected) {
     if (connected === null || connected === undefined) return;
     var next = !!connected;
-    if (last === next) return;
+    var prev = lastSentConnected();
+    if (prev === next) {
+      last = next;
+      return;
+    }
     last = next;
-    try { window.sessionStorage.setItem(STAMP_KEY, next ? "1" : "0"); } catch (e) {}
+    try { rootWindow().__khafarLastUsbConnected = next; } catch (e) {}
     setValue({ connected: next, stamp: next ? "1" : "0" });
   }
 
