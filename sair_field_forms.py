@@ -972,7 +972,11 @@ def render_accidents_style_signatures_section(
 
     with lc1:
         if not is_locked:
-            if st.button(" اعتماد التوثيق وقفل الحقول والتواقيع", type="primary", use_container_width=True, key=f"_sff_lockbtn_{form_id}"):
+            sair_lock_clicked = st.button(" اعتماد التوثيق وقفل الحقول والتواقيع", type="primary", use_container_width=True, key=f"_sff_lockbtn_{form_id}")
+            sair_batch_approve = bool(
+                khafar_secugen.consume_batch_approve("اعتماد التوثيق وقفل الحقول والتواقيع")
+            )
+            if sair_lock_clicked or sair_batch_approve:
                 _gaps = _sair_choice_gaps(form_id)
                 if _gaps:
                     st.error("حدد الخيار بدقة قبل الاعتماد والطباعة: " + "، ".join(_gaps))

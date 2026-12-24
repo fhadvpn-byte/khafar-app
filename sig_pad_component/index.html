@@ -261,14 +261,27 @@
     return "khafar_draft_sig_" + String(formId || "doc") + "_" + String(padId || "party");
   }
   function persistDraft(dataUrl) {
-    try { sessionStorage.setItem(draftKey(), dataUrl || ""); } catch (e) {}
-    try { if (window.parent) window.parent.sessionStorage.setItem(draftKey(), dataUrl || ""); } catch (e2) {}
+    var packed = JSON.stringify({
+      kind: "sig",
+      action: dataUrl ? "save" : "clear",
+      data_url: dataUrl || "__CLEARED__",
+      pad_id: padId,
+      form_id: formId
+    });
+    try { sessionStorage.setItem(draftKey(), packed); } catch (e) {}
+    try { if (window.parent) window.parent.sessionStorage.setItem(draftKey(), packed); } catch (e2) {}
   }
   function readDraft() {
     var v = "";
     try { v = sessionStorage.getItem(draftKey()) || ""; } catch (e) {}
     if (!v) {
       try { v = (window.parent && window.parent.sessionStorage.getItem(draftKey())) || ""; } catch (e2) {}
+    }
+    if (v && v.charAt(0) === "{") {
+      try {
+        var parsed = JSON.parse(v);
+        v = parsed && parsed.action === "clear" ? "" : String((parsed && parsed.data_url) || "");
+      } catch (e3) {}
     }
     return v;
   }
@@ -399,6 +412,7 @@
 
   function registerSlot() {
     var slot = {
+      iframe: window.frameElement || null,
       pending: pendingCommit || clearedLocal,
       kind: "sig",
       getPayload: function () {

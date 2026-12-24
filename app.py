@@ -5925,12 +5925,18 @@ def apply_khafar_sig_batch(payload) -> None:
     """ادمج دفعة التواقيع والبصمات المحلية في session_state دون إسقاطها عند نقص حقل لاحق."""
     if not isinstance(payload, dict):
         return
-    stamp = str(payload.get("stamp") or "")
+    stamp = str(payload.get("nonce") or payload.get("stamp") or "")
     if stamp and st.session_state.get("_khafar_sig_batch_stamp") == stamp:
         return
     if stamp:
         st.session_state["_khafar_sig_batch_stamp"] = stamp
+    approve_action = str(payload.get("approve_action") or "").strip()
+    if approve_action:
+        st.session_state["_khafar_batch_approve_action"] = approve_action
+        st.session_state["_khafar_batch_approve_nonce"] = stamp or str(payload.get("nonce") or "")
     items = payload.get("items") or []
+    if isinstance(items, dict):
+        items = list(items.values())
     if not isinstance(items, list):
         return
     for item in items:
@@ -6001,6 +6007,10 @@ def sync_khafar_sig_batch() -> None:
     if result is None:
         return
     apply_khafar_sig_batch(result)
+
+
+def consume_batch_approve(*needles: str) -> bool:
+    return khafar_secugen.consume_batch_approve(*needles)
 
 
 def collect_signatures_map(rec: dict | None = None, *, include_session: bool = True) -> dict:
@@ -13970,6 +13980,13 @@ if st.session_state.get("_hw_usb_connected") is None:
         st.session_state["_hw_usb_connected"] = bool(
             st.session_state.get("_kh_usb_secugen_connected", False)
         )
+if bool(st.session_state.get("_hw_usb_connected")):
+    if str(st.session_state.get("scanner_model") or "").strip() != khafar_secugen.SECUGEN_PROTO:
+        try:
+            khafar_secugen.save_scanner_model(db_connect, khafar_secugen.SECUGEN_PROTO)
+        except Exception:
+            st.session_state.scanner_model = khafar_secugen.SECUGEN_PROTO
+            st.session_state["settings_scanner_model_select"] = khafar_secugen.SECUGEN_PROTO
 scanner_short = khafar_secugen.scanner_badge_label()
 try:
     sync_khafar_sig_batch()
@@ -16092,23 +16109,32 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 if auth_radio_key in st.session_state and st.session_state.get(auth_radio_key) not in auth_opts:
                     st.session_state.pop(auth_radio_key, None)
                 fingerprint_opt = next((opt for opt in auth_opts if "بصمة منفذ الشحن" in str(opt)), None)
+                _usb_connected_now = bool(st.session_state.get("_hw_usb_connected", False))
+                _usb_just_connected = _usb_connected_now and not bool(
+                    st.session_state.get("_hw_usb_auth_seen_connected", False)
+                )
+                st.session_state["_hw_usb_auth_seen_connected"] = _usb_connected_now
+                _manual_live_key = f"_khafar_auth_manual_live_{fid}"
                 if (
                     fingerprint_opt
-                    and (
-                        khafar_secugen.is_secugen_protocol()
-                        or bool(st.session_state.get("_hw_usb_connected", False))
-                    )
-                    and auth_radio_key not in st.session_state
+                    and _usb_connected_now
                     and not effective_locked
                     and not (form_def.get("allow_absence") and driver_is_absent(current_values))
+                    and (_usb_just_connected or auth_radio_key not in st.session_state)
                 ):
                     st.session_state[auth_radio_key] = fingerprint_opt
+                    if _usb_just_connected:
+                        st.session_state.pop(_manual_live_key, None)
                 chosen_auth = st.radio(
                     "وسيلة التوثيق المعتمدة:",
                     auth_opts,
                     key=auth_radio_key,
                     disabled=effective_locked,
                 )
+                if _usb_connected_now and "توقيع حي" in str(chosen_auth or ""):
+                    st.session_state[_manual_live_key] = True
+                elif "بصمة منفذ الشحن" in str(chosen_auth or ""):
+                    st.session_state.pop(_manual_live_key, None)
 
                 _fingerprint_auth_selected = "بصمة منفذ الشحن" in str(chosen_auth or "")
                 _use_secugen_citizen = _fingerprint_auth_selected and not effective_locked
@@ -16157,7 +16183,13 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         btn_lbl = "✅ اعتماد صيغة الإحالة وقفل الحقول النصية"
                     else:
                         btn_lbl = "🧬 اعتماد التوثيق وقفل الحقول النصية"
-                    if st.button(btn_lbl, type="primary", use_container_width=True):
+                    approve_clicked = st.button(btn_lbl, type="primary", use_container_width=True)
+                    batch_approve_triggered = consume_batch_approve(
+                        "اعتماد التوثيق",
+                        "اعتماد الخطاب",
+                        "اعتماد صيغة",
+                    )
+                    if approve_clicked or batch_approve_triggered:
                         sync_attachments_to_session()
                         _choice_gaps = required_choice_errors(form_def.get("fields") or [], current_values, fid)
                         if _choice_gaps:
@@ -16391,7 +16423,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 if med_ref_missing:
                     st.warning("⚠️ لا يمكن اعتماد الوثيقة الطبية أو إصدار معاينة A4 قبل إدخال الرقم المرجعي من (تنسيق).")
                 elif not st.session_state.officer_approved:
-                    if st.button("🛡️ اعتماد الوثيقة وإصدار رمز التحقق QR", type="primary", use_container_width=True, disabled=not st.session_state.citizen_locked):
+                    officer_approve_clicked = st.button("🛡️ اعتماد الوثيقة وإصدار رمز التحقق QR", type="primary", use_container_width=True, disabled=not st.session_state.citizen_locked)
+                    if officer_approve_clicked or consume_batch_approve("اعتماد الوثيقة"):
                         officer_label = (st.session_state.get(officer_name_key) or "").strip() or unit_display
                         st.session_state.officer_full_override = officer_label
                         st.session_state.duty_auth_mode = chosen_duty_auth
@@ -17057,7 +17090,8 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                         payload = raw_b64[:250000]
                     if payload:
                         st.session_state["_duty_sig_draft"] = payload
-            if st.button("💾 اعتماد وحفظ التوقيع في جهازي", type="primary", use_container_width=True, key="duty_sig_save_btn"):
+            duty_save_clicked = st.button("💾 اعتماد وحفظ التوقيع في جهازي", type="primary", use_container_width=True, key="duty_sig_save_btn")
+            if duty_save_clicked or consume_batch_approve("اعتماد وحفظ التوقيع"):
                 payload = str(st.session_state.get("_duty_sig_draft") or "").strip()
                 if not payload:
                     st.warning("ارسم التوقيع على اللوحة أولاً ثم ارفع إصبعك، ثم اضغط حفظ.")
