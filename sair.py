@@ -1994,6 +1994,7 @@ def _handle_sig_pad(shift: dict | None = None) -> None:
         saved=saved,
         ls_key="khafar_sair_officer_sig",
         pad_id="sair_officer",
+        form_id="sair",
         accent="#0038A8",
     )
     if val is None or val == "":

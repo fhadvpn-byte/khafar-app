@@ -15,16 +15,18 @@ def sig_pad(
     saved: str = "",
     ls_key: str = "khafar_duty_sig",
     pad_id: str = "officer",
+    form_id: str = "doc",
     accent: str = "#0044cc",
     default=None,
 ):
-    """لوحة توقيع ثنائية الاتجاه: حفظ تلقائي بعد رفع الإصبع، أو '__CLEARED__' عند المسح."""
+    """لوحة توقيع محلية: الرسم يُحفظ في المتصفح، والإرسال لبايثون يتم عند زر الاعتماد فقط."""
     return _sig_pad(
         title=title,
         subtitle=subtitle or "",
         saved=saved or "",
         ls_key=ls_key,
         pad_id=pad_id,
+        form_id=form_id or "doc",
         accent=accent,
         key=key,
         default=default,
