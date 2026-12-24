@@ -189,13 +189,21 @@
   var lastComponentSent = "";
   var initPoll = null;
   var capturePoll = null;
-  var FP_READY_MSG = "✓ البصمة جاهزة — اضغط اعتماد بالأسفل";
+  var FP_READY_MSG = "✅ البصمة جاهزة";
 
   function send(type, data) {
     var msg = Object.assign({ isStreamlitMessage: true, type: type }, data || {});
     try { window.parent.postMessage(msg, "*"); } catch (e) {}
   }
-  function setReady() { send("streamlit:componentReady", { apiVersion: 1 }); }
+  function setReady() {
+    try {
+      if (window.Streamlit && typeof Streamlit.setComponentReady === "function") {
+        Streamlit.setComponentReady();
+        return;
+      }
+    } catch (eReady) {}
+    send("streamlit:componentReady", { apiVersion: 1 });
+  }
   function setHeight() {
     var card = document.querySelector("#padCard");
     if (!card) return;
@@ -203,10 +211,23 @@
     if (h < 1) h = allowFingerprint ? FRAME_H_FP : FRAME_H;
     if (Math.abs(h - lastSentHeight) <= 4) return;
     lastSentHeight = h;
+    try {
+      if (window.Streamlit && typeof Streamlit.setFrameHeight === "function") {
+        Streamlit.setFrameHeight(h);
+        heightSent = true;
+        return;
+      }
+    } catch (eH) {}
     send("streamlit:setFrameHeight", { height: h });
     heightSent = true;
   }
   function setValue(value) {
+    try {
+      if (window.Streamlit && typeof Streamlit.setComponentValue === "function") {
+        Streamlit.setComponentValue(value);
+        return;
+      }
+    } catch (eVal) {}
     send("streamlit:setComponentValue", { value: value, dataType: "json" });
   }
   function currentScale() {
@@ -816,6 +837,16 @@
     if (!data || data.type !== "streamlit:render") return;
     applyArgs(data.args || {});
   });
+  function bindStreamlitRender() {
+    try {
+      if (window.Streamlit && Streamlit.events && Streamlit.RENDER_EVENT) {
+        Streamlit.events.addEventListener(Streamlit.RENDER_EVENT, function (event) {
+          applyArgs((event && event.detail && event.detail.args) || {});
+        });
+      }
+    } catch (eRender) {}
+  }
+  bindStreamlitRender();
 
   function androidBridge() {
     try {
@@ -948,7 +979,7 @@
       fpImageUrl = inkUrl;
       setFingerprintLock(true);
       restoreFromUrl(inkUrl, function () {
-        persistDraft(inkUrl);
+        persistLocal(inkUrl);
         pendingCommit = true;
         clearedLocal = false;
         statusEl.className = "badge saved";
