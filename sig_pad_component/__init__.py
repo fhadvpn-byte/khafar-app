@@ -55,4 +55,31 @@ def sig_pad(
         except (TypeError, ValueError):
             payload["zoom"] = 1.15
     # key معامل خاص في Streamlit، ويُمرَّر مرة واحدة فقط حتى لا يحدث multiple values.
-    return _sig_pad(key=component_key, **payload)
+    try:
+        return _sig_pad(key=component_key, **payload)
+    except Exception as exc:
+        # أظهر سبب الانهيار الفعلي بدل رسالة Streamlit المحجوبة، ثم أعد المحاولة بالمعاملات الأساسية.
+        try:
+            import streamlit as st
+            st.error(f"sig_pad {type(exc).__name__}: {exc}")
+        except Exception:
+            pass
+        legacy = {
+            "title": payload["title"],
+            "subtitle": payload["subtitle"],
+            "saved": payload["saved"],
+            "ls_key": payload["ls_key"],
+            "pad_id": payload["pad_id"],
+            "form_id": payload["form_id"],
+            "accent": payload["accent"],
+            "default": payload["default"],
+        }
+        try:
+            return _sig_pad(key=component_key, **legacy)
+        except Exception as legacy_exc:
+            try:
+                import streamlit as st
+                st.error(f"sig_pad retry {type(legacy_exc).__name__}: {legacy_exc}")
+            except Exception:
+                pass
+            return None
