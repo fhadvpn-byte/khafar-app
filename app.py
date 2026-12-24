@@ -7354,6 +7354,10 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
     except Exception:
         pass
     try:
+        count_records_db.clear()
+    except Exception:
+        pass
+    try:
         khafar_stats.log_document_certified(rec)
     except Exception:
         pass
@@ -7908,22 +7912,27 @@ def get_record_by_id(rec_id: int) -> dict | None:
         conn.close()
 
 
+@st.cache_data(ttl=15, show_spinner=False)
 def count_records_db() -> int:
-    """عدّ سجلات الأرشيف المعروضة، مع استبعاد شواهد الحذف."""
+    """عدّ خفيف لزر الأرشيف دون تحميل صفوف السجلات أو الصور."""
     conn = db_connect()
     try:
         try:
-            deleted_index = khafar_cloud_vault._deleted_index_from_conn(conn)
+            khafar_cloud_vault._ensure_deleted_ids(conn)
+            row = conn.execute(
+                """
+                SELECT COUNT(*) FROM records r
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM deleted_ids d
+                    WHERE (COALESCE(d.doc_no, '') != '' AND d.doc_no = r.doc_no)
+                       OR (COALESCE(d.verify_hash, '') != '' AND d.verify_hash = r.verify_hash)
+                )
+                """
+            ).fetchone()
+            return int((row[0] if row else 0) or 0)
         except Exception:
-            deleted_index = {"docs": set(), "ids": set(), "vhs": set()}
-        rows = conn.execute("SELECT id, doc_no, verify_hash FROM records").fetchall()
-        total = 0
-        for row in rows:
-            item = {"id": row[0], "doc_no": row[1], "verify_hash": row[2]}
-            if khafar_cloud_vault._row_is_deleted(item, deleted_index):
-                continue
-            total += 1
-        return total
+            row = conn.execute("SELECT COUNT(*) FROM records").fetchone()
+            return int((row[0] if row else 0) or 0)
     finally:
         conn.close()
 
@@ -8041,6 +8050,10 @@ def delete_record_db(rec_id: int | str, device_hash: str = "", *, force: bool = 
         return False
     try:
         search_records_db.clear()
+    except Exception:
+        pass
+    try:
+        count_records_db.clear()
     except Exception:
         pass
     try:
@@ -14046,10 +14059,6 @@ header_logo_widget = (
     )
 )
 
-try:
-    khafar_secugen.sync_usb_scanner_protocol(db_connect)
-except Exception:
-    pass
 # غياب قيمة جسر USB عند الرسم لا يُعامل كفصل للقارئ.
 if st.session_state.get("_hw_usb_connected") is None:
     _cached_usb = st.session_state.get(khafar_secugen.USB_WATCH_KEY)
@@ -14061,7 +14070,8 @@ if st.session_state.get("_hw_usb_connected") is None:
         st.session_state["_hw_usb_connected"] = bool(
             st.session_state.get("_kh_usb_secugen_connected", False)
         )
-if _running_inside_android_apk() or bool(st.session_state.get("_hw_usb_connected")):
+# آلية الزرين المحليين (تشغيل البصمة / التقاط) تغني عن جسر USB المتكرر عند كل رسم.
+if _running_inside_android_apk():
     if str(st.session_state.get("scanner_model") or "").strip() != khafar_secugen.SECUGEN_PROTO:
         try:
             khafar_secugen.save_scanner_model(db_connect, khafar_secugen.SECUGEN_PROTO)
@@ -14069,10 +14079,29 @@ if _running_inside_android_apk() or bool(st.session_state.get("_hw_usb_connected
             st.session_state.scanner_model = khafar_secugen.SECUGEN_PROTO
             st.session_state["settings_scanner_model_select"] = khafar_secugen.SECUGEN_PROTO
 scanner_short = khafar_secugen.scanner_badge_label()
-try:
-    sync_khafar_sig_batch()
-except Exception:
-    pass
+_nav_now = str(st.session_state.get("nav_tab") or "")
+_gate_now = str(st.session_state.get("field_forms_gate") or "")
+_cat_now = str(st.session_state.get("forms_category_tab") or "")
+_on_settings = _nav_now == "الإعدادات والبصمة"
+_settings_needs_sig = _on_settings and (
+    str(st.session_state.get("settings_main") or "sign") == "sign"
+    or bool(st.session_state.get("_settings_fp_test_open"))
+)
+_sig_batch_needed = (
+    bool(st.session_state.get("opened_form_id"))
+    or _gate_now == "السير"
+    or (
+        _nav_now == "النماذج الميدانية"
+        and not st.session_state.get("opened_form_id")
+        and ("السير" in _cat_now or CATEGORY_TAB_MAP.get(_cat_now) == "السير")
+    )
+    or _settings_needs_sig
+)
+if _sig_batch_needed:
+    try:
+        sync_khafar_sig_batch()
+    except Exception:
+        pass
 
 
 def form_short_hint(subtitle: str, max_words: int = 3) -> str:
@@ -17642,6 +17671,10 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                         raw = b""
                 try:
                     search_records_db.clear()
+                except Exception:
+                    pass
+                try:
+                    count_records_db.clear()
                 except Exception:
                     pass
                 gc.collect()
