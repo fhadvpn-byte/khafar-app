@@ -10,19 +10,11 @@
 <body>
 <script>
 (function () {
-  var last = null;
-
-  function rootWindow() {
-    try { return window.top || window; } catch (e) { return window; }
-  }
-
-  function lastSentConnected() {
-    try {
-      var stored = rootWindow().__khafarLastUsbConnected;
-      if (stored === true || stored === false) return stored;
-    } catch (e) {}
-    return last;
-  }
+  var knownConnected = false;
+  var falseStreak = 0;
+  var lastFalseAt = 0;
+  var DISCONNECT_GAP_MS = 1500;
+  var DISCONNECT_STREAK = 3;
 
   function send(type, data) {
     var msg = Object.assign({ isStreamlitMessage: true, type: type }, data || {});
@@ -75,14 +67,37 @@
   function publish(connected) {
     if (connected === null || connected === undefined) return;
     var next = !!connected;
-    var prev = lastSentConnected();
-    if (prev === next) {
-      last = next;
+    if (next) {
+      falseStreak = 0;
+      lastFalseAt = 0;
+      if (!knownConnected) {
+        knownConnected = true;
+        setValue({ connected: true, stamp: "1" });
+      }
       return;
     }
-    last = next;
-    try { rootWindow().__khafarLastUsbConnected = next; } catch (e) {}
-    setValue({ connected: next, stamp: next ? "1" : "0" });
+    if (!knownConnected) {
+      falseStreak = 0;
+      lastFalseAt = 0;
+      return;
+    }
+    var now = Date.now();
+    if (falseStreak === 0) {
+      falseStreak = 1;
+      lastFalseAt = now;
+      return;
+    }
+    if ((now - lastFalseAt) < DISCONNECT_GAP_MS) {
+      return;
+    }
+    falseStreak += 1;
+    lastFalseAt = now;
+    if (falseStreak >= DISCONNECT_STREAK) {
+      knownConnected = false;
+      falseStreak = 0;
+      lastFalseAt = 0;
+      setValue({ connected: false, stamp: "0" });
+    }
   }
 
   function screenActive() {
@@ -109,7 +124,21 @@
     }
   }
 
-  window.addEventListener("message", onUsbMessage);
+  window.addEventListener("message", function (event) {
+    if (event && event.data && event.data.type === "streamlit:render") {
+      var args = event.data.args || {};
+      if (typeof args.known_connected !== "undefined") {
+        knownConnected = !!args.known_connected;
+        if (knownConnected) {
+          falseStreak = 0;
+          lastFalseAt = 0;
+        }
+      }
+      setHeight();
+      return;
+    }
+    onUsbMessage(event);
+  });
   window.addEventListener("khafar-secugen-usb", onUsbMessage);
   window.addEventListener("focus", probe);
   document.addEventListener("visibilitychange", probe);
@@ -126,7 +155,7 @@
   probe();
   setTimeout(probe, 250);
   setTimeout(probe, 900);
-  setInterval(probe, 3000);
+  setInterval(probe, 1500);
 })();
 </script>
 </body>

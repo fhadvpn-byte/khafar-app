@@ -13875,6 +13875,17 @@ try:
     khafar_secugen.sync_usb_scanner_protocol(db_connect)
 except Exception:
     pass
+# غياب قيمة جسر USB عند الرسم لا يُعامل كفصل للقارئ.
+if st.session_state.get("_hw_usb_connected") is None:
+    _cached_usb = st.session_state.get(khafar_secugen.USB_WATCH_KEY)
+    if isinstance(_cached_usb, dict) and "connected" in _cached_usb:
+        st.session_state["_hw_usb_connected"] = bool(_cached_usb.get("connected"))
+    elif isinstance(_cached_usb, bool):
+        st.session_state["_hw_usb_connected"] = bool(_cached_usb)
+    else:
+        st.session_state["_hw_usb_connected"] = bool(
+            st.session_state.get("_kh_usb_secugen_connected", False)
+        )
 scanner_short = khafar_secugen.scanner_badge_label()
 
 
@@ -15994,7 +16005,10 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 fingerprint_opt = next((opt for opt in auth_opts if "بصمة منفذ الشحن" in str(opt)), None)
                 if (
                     fingerprint_opt
-                    and khafar_secugen.is_secugen_protocol()
+                    and (
+                        khafar_secugen.is_secugen_protocol()
+                        or bool(st.session_state.get("_hw_usb_connected", False))
+                    )
                     and auth_radio_key not in st.session_state
                     and not effective_locked
                     and not (form_def.get("allow_absence") and driver_is_absent(current_values))
@@ -16007,13 +16021,10 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     disabled=effective_locked,
                 )
 
-                _use_secugen_citizen = (
-                    ("بصمة منفذ الشحن" in str(chosen_auth or ""))
-                    and khafar_secugen.is_secugen_protocol()
-                    and not effective_locked
-                )
+                _fingerprint_auth_selected = "بصمة منفذ الشحن" in str(chosen_auth or "")
+                _use_secugen_citizen = _fingerprint_auth_selected and not effective_locked
                 _sg_citizen_ready = True
-                if _use_secugen_citizen:
+                if _fingerprint_auth_selected:
                     st.info("قارئ SecuGen نشط — التقط بصمة كل طرف عبر OTG قبل الاعتماد (بدون سحب بطارية بالخلفية).")
                     _party_signers_live = _waiver_signers(fid, current_values)
                     if _party_signers_live:
@@ -16089,7 +16100,11 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             if "بصمة منفذ الشحن" in chosen_auth:
                                 party_signers = _waiver_signers(fid, current_values)
                                 party_stamps = {}
-                                if khafar_secugen.is_secugen_protocol():
+                                if (
+                                    khafar_secugen.is_secugen_protocol()
+                                    or bool(st.session_state.get("_hw_usb_connected", False))
+                                    or _fingerprint_auth_selected
+                                ):
                                     if party_signers:
                                         for signer in party_signers:
                                             pad = signer["pad"]
@@ -16216,18 +16231,18 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         key=f"officer_auth_radio_{_auth_sk}",
                         disabled=st.session_state.officer_approved or not st.session_state.citizen_locked or med_ref_missing,
                     )
-                    if (
-                        ("بصمة" in str(chosen_officer_auth or ""))
-                        and khafar_secugen.is_secugen_protocol()
-                        and not st.session_state.officer_approved
-                    ):
+                    if "بصمة" in str(chosen_officer_auth or ""):
                         st.info("التقط بصمة المناوب عبر SecuGen OTG قبل اعتماد الوثيقة.")
                         st.session_state["_sg_active_error_slot"] = f"officer_{_auth_sk}"
                         khafar_secugen.render_secugen_capture(
                             key=f"_sg_officer_fp_{_auth_sk}",
                             label="بصمة مستلم الخفر المناوب (SecuGen OTG)",
                             height=270,
-                            disabled=not st.session_state.citizen_locked or med_ref_missing,
+                            disabled=(
+                                st.session_state.officer_approved
+                                or not st.session_state.citizen_locked
+                                or med_ref_missing
+                            ),
                         )
 
                 _form_sk = _stable_form_session_key()
@@ -16302,7 +16317,11 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         else:
                             st.session_state.officer_auth_mode = chosen_officer_auth
                             if "بصمة" in chosen_officer_auth:
-                                if khafar_secugen.is_secugen_protocol():
+                                if (
+                                    khafar_secugen.is_secugen_protocol()
+                                    or bool(st.session_state.get("_hw_usb_connected", False))
+                                    or ("بصمة" in str(chosen_officer_auth or ""))
+                                ):
                                     _sg_off = str(st.session_state.get(f"_sg_officer_fp_{_auth_sk}") or "").strip()
                                     if not _sg_off:
                                         st.error("التقط بصمة SecuGen للمناوب قبل اعتماد الوثيقة.")
