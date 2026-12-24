@@ -96,6 +96,9 @@ def _khafar_stamp_module_mtime(mod_name: str) -> None:
 
 
 # قبل الاستيراد: إن بقيت النسخة القديمة في sys.modules بعد تحديث GitHub فأعد تحميلها.
+_khafar_ensure_fresh_module("sig_pad_component")
+import sig_pad_component as _sig_pad_module
+_khafar_stamp_module_mtime("sig_pad_component")
 _khafar_ensure_fresh_module("sair")
 _khafar_ensure_fresh_module("sair_field_forms")
 from sair import (
@@ -180,39 +183,22 @@ try:
     _khafar_theme.apply_theme()
 except Exception:
     pass
-from sig_pad_component import sig_pad as _sig_pad_component
-
-
-def _sig_pad_runtime_signature() -> str:
-    try:
-        import inspect
-        import sys
-        path = inspect.getfile(_sig_pad_component)
-        return (
-            f"{getattr(_sig_pad_component, '__module__', '?')} {inspect.signature(_sig_pad_component)} "
-            f"file={path} sys0={sys.path[0] if sys.path else ''}"
-        )
-    except Exception as exc:
-        return f"signature-unavailable: {exc}"
+_khafar_ensure_fresh_module("sig_pad_component")
+import sig_pad_component as _sig_pad_module
+_sig_pad_component = _sig_pad_module.sig_pad
+_khafar_stamp_module_mtime("sig_pad_component")
+try:
+    import sair as _sair_sig_mod
+    _sair_sig_mod.sig_pad = _sig_pad_component
+except Exception:
+    pass
 
 
 def sig_pad(*args, **kwargs):
-    """استدعِ لوحة التوقيع دون إسقاط الصفحة إذا رفضت بيئة التشغيل أحد المعاملات."""
-    try:
-        return _sig_pad_component(*args, **kwargs)
-    except TypeError as exc:
-        st.error(f"تعذر فتح لوحة التوقيع: {exc}")
-        st.caption(_sig_pad_runtime_signature())
-        legacy = dict(kwargs)
-        legacy.pop("state_key", None)
-        legacy.pop("allow_fingerprint", None)
-        legacy.pop("auth_kind", None)
-        legacy.pop("zoom", None)
-        try:
-            return _sig_pad_component(*args, **legacy)
-        except Exception as retry_exc:
-            st.error(f"تعذر فتح لوحة التوقيع: {retry_exc}")
-            return None
+    """استدعِ لوحة التوقيع بعد إعادة تحميل الوحدة إذا بقيت نسخة قديمة في الذاكرة."""
+    _khafar_ensure_fresh_module("sig_pad_component")
+    import sig_pad_component as _fresh_sig_pad_module
+    return _fresh_sig_pad_module.sig_pad(*args, **kwargs)
 
 
 from mobile_uploader import khafar_file_uploader

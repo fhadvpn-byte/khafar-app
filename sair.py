@@ -25,7 +25,10 @@ def _js_embed(value: str) -> str:
     return json.dumps(value if value is not None else "", ensure_ascii=False).replace("</", "<\\/")
 
 try:
-    from sig_pad_component import sig_pad
+    import importlib
+    import sig_pad_component as _sig_pad_module
+    _sig_pad_module = importlib.reload(_sig_pad_module)
+    sig_pad = _sig_pad_module.sig_pad
 except Exception:  # pragma: no cover
     sig_pad = None
 
