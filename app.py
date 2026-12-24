@@ -17278,6 +17278,24 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
         with c_usb1:
             if st.button("🔄 تحديث ربط منفذ الشحن", type="primary", use_container_width=True):
                 khafar_secugen.save_scanner_model(db_connect, selected_hw)
+                st.html(
+                    """
+<script>
+(function () {
+  function bridge() {
+    try { if (window.KhafarAndroid && window.KhafarAndroid.resetUsbPort) return window.KhafarAndroid; } catch (e0) {}
+    try { if (window.parent && window.parent.KhafarAndroid && window.parent.KhafarAndroid.resetUsbPort) return window.parent.KhafarAndroid; } catch (e1) {}
+    try { if (window.top && window.top.KhafarAndroid && window.top.KhafarAndroid.resetUsbPort) return window.top.KhafarAndroid; } catch (e2) {}
+    return null;
+  }
+  var host = bridge();
+  if (!host) return;
+  try { host.resetUsbPort(); } catch (eReset) {}
+})();
+</script>
+""",
+                    unsafe_allow_javascript=True,
+                )
                 st.success(f"تم ضبط البروتوكول النشط على: {selected_hw}")
                 safe_rerun()
         with c_usb2:
