@@ -472,28 +472,145 @@ def load_daily_summary(g_date: str) -> dict:
     return json.loads(row[0]) if row else {}
 
 
-def list_accidents(g_date: str) -> list[dict]:
+_TAK_DIGIT_MAP = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
+def normalize_tak_number(value) -> str:
+    """حوّل الأرقام العربية والهندية إلى إنجليزية ثم أزل الفراغات."""
+    return str(value or "").strip().translate(_TAK_DIGIT_MAP)
+
+
+def _clean_daily_row(row: dict | None) -> dict:
+    out = dict(row or {})
+    out.pop("_id", None)
+    out.pop("id", None)
+    for key in ("incident_no", "road_no", "violation_no"):
+        if key in out:
+            out[key] = normalize_tak_number(out.get(key))
+    return out
+
+
+def _accident_dedupe_key(row: dict) -> str:
+    incident_no = normalize_tak_number((row or {}).get("incident_no"))
+    if incident_no:
+        return "inc:" + incident_no
+    payload = _clean_daily_row(row)
+    return "row:" + json.dumps(payload, ensure_ascii=False, sort_keys=True)
+
+
+def _violation_dedupe_keys(row: dict) -> tuple[str, str]:
+    violation_no = normalize_tak_number((row or {}).get("violation_no"))
+    triple = "|".join(
+        (
+            normalize_tak_number((row or {}).get("incident_no")),
+            violation_no,
+            str((row or {}).get("violation_type") or "").strip(),
+        )
+    )
+    return (("vno:" + violation_no) if violation_no else ""), ("triple:" + triple)
+
+
+def deduplicate_rows(rows: list[dict] | None, *, kind: str) -> list[dict]:
+    """أبقِ أول ظهور لكل سجل، واحذف النسخ المكررة مع الحفاظ على ترتيبها الأصلي."""
+    kept: list[dict] = []
+    seen: set[str] = set()
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        if kind == "violation":
+            keys = [key for key in _violation_dedupe_keys(row) if key and not key.endswith(":")]
+            if any(key in seen for key in keys):
+                continue
+            seen.update(keys)
+        else:
+            key = _accident_dedupe_key(row)
+            if key in seen:
+                continue
+            seen.add(key)
+        kept.append(row)
+    return kept
+
+
+def _load_daily_rows(table: str, g_date: str) -> list[dict]:
     conn = sqlite3.connect(TAKMEEL_DB)
     rows = conn.execute(
-        "SELECT id, row_json FROM accidents_daily WHERE g_date=? ORDER BY id", (g_date,)
+        f"SELECT id, row_json FROM {table} WHERE g_date=? ORDER BY id",
+        (g_date,),
     ).fetchall()
     conn.close()
     out = []
     for rid, payload in rows:
-        item = json.loads(payload)
+        try:
+            item = json.loads(payload)
+        except Exception:
+            continue
+        if not isinstance(item, dict):
+            continue
         item["_id"] = rid
         out.append(item)
     return out
 
 
-def add_accident(g_date: str, row: dict) -> None:
+def _purge_duplicate_daily_rows(table: str, g_date: str, kind: str) -> list[dict]:
+    """احذف النسخ المكررة من قاعدة اليوم وأبقِ السجل الأصلي صاحب أصغر معرّف."""
+    rows = _load_daily_rows(table, g_date)
+    kept = deduplicate_rows(rows, kind=kind)
+    keep_ids = {int(row["_id"]) for row in kept if row.get("_id") is not None}
+    drop_ids = [int(row["_id"]) for row in rows if row.get("_id") is not None and int(row["_id"]) not in keep_ids]
+    if drop_ids:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.executemany(f"DELETE FROM {table} WHERE id=?", [(rid,) for rid in drop_ids])
+        conn.commit()
+        conn.close()
+    return kept
+
+
+def _accident_number_taken(g_date: str, incident_no: str, *, exclude_id: int | None = None) -> bool:
+    needle = normalize_tak_number(incident_no)
+    if not needle:
+        return False
+    for row in _load_daily_rows("accidents_daily", g_date):
+        if exclude_id is not None and int(row.get("_id") or 0) == int(exclude_id):
+            continue
+        if normalize_tak_number(row.get("incident_no")) == needle:
+            return True
+    return False
+
+
+def _violation_conflict(g_date: str, row: dict, *, exclude_id: int | None = None) -> str:
+    violation_no = normalize_tak_number(row.get("violation_no"))
+    triple = _violation_dedupe_keys(row)[1]
+    for existing in _load_daily_rows("violations_daily", g_date):
+        if exclude_id is not None and int(existing.get("_id") or 0) == int(exclude_id):
+            continue
+        existing_no = normalize_tak_number(existing.get("violation_no"))
+        if violation_no and existing_no == violation_no:
+            return f"رقم المخالفة {violation_no} مسجّل مسبقاً، ولم يُضف سطر مكرر."
+        if _violation_dedupe_keys(existing)[1] == triple:
+            return "هذا السطر مطابق لمخالفة محفوظة مسبقاً، ولم يُضف سطر مكرر."
+    return ""
+
+
+def list_accidents(g_date: str) -> list[dict]:
+    return _purge_duplicate_daily_rows("accidents_daily", g_date, "accident")
+
+
+def add_accident(g_date: str, row: dict) -> tuple[bool, str]:
+    clean = _clean_daily_row(row)
+    incident_no = normalize_tak_number(clean.get("incident_no"))
+    clean["incident_no"] = incident_no
+    if not incident_no:
+        return False, "أدخل رقم الحادث قبل الحفظ."
+    if _accident_number_taken(g_date, incident_no):
+        return False, f"رقم الحادث {incident_no} مسجّل مسبقاً في هذا البيان، ولم يُضف سطر مكرر."
     conn = sqlite3.connect(TAKMEEL_DB)
     conn.execute(
         "INSERT INTO accidents_daily(g_date, row_json, created_at) VALUES(?,?,?)",
-        (g_date, json.dumps(row, ensure_ascii=False), _now()),
+        (g_date, json.dumps(clean, ensure_ascii=False), _now()),
     )
     conn.commit()
     conn.close()
+    return True, ""
 
 
 def delete_accident(row_id: int) -> None:
@@ -503,38 +620,51 @@ def delete_accident(row_id: int) -> None:
     conn.close()
 
 
-def update_accident(row_id: int, row: dict) -> None:
+def update_accident(row_id: int, row: dict) -> tuple[bool, str]:
+    clean = _clean_daily_row(row)
+    incident_no = normalize_tak_number(clean.get("incident_no"))
+    clean["incident_no"] = incident_no
+    if not incident_no:
+        return False, "أدخل رقم الحادث قبل حفظ التعديل."
+    conn = sqlite3.connect(TAKMEEL_DB)
+    found = conn.execute("SELECT g_date FROM accidents_daily WHERE id=?", (row_id,)).fetchone()
+    conn.close()
+    if not found:
+        return False, "تعذر العثور على سجل الحادث الأصلي."
+    if _accident_number_taken(str(found[0]), incident_no, exclude_id=int(row_id)):
+        return False, f"رقم الحادث {incident_no} مستخدم في سطر آخر من هذا البيان."
     conn = sqlite3.connect(TAKMEEL_DB)
     conn.execute(
         "UPDATE accidents_daily SET row_json=? WHERE id=?",
-        (json.dumps(row, ensure_ascii=False), row_id),
+        (json.dumps(clean, ensure_ascii=False), row_id),
     )
     conn.commit()
     conn.close()
+    return True, ""
 
 
 def list_violations(g_date: str) -> list[dict]:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    rows = conn.execute(
-        "SELECT id, row_json FROM violations_daily WHERE g_date=? ORDER BY id", (g_date,)
-    ).fetchall()
-    conn.close()
-    out = []
-    for rid, payload in rows:
-        item = json.loads(payload)
-        item["_id"] = rid
-        out.append(item)
-    return out
+    return _purge_duplicate_daily_rows("violations_daily", g_date, "violation")
 
 
-def add_violation(g_date: str, row: dict) -> None:
+def add_violation(g_date: str, row: dict) -> tuple[bool, str]:
+    clean = _clean_daily_row(row)
+    violation_no = normalize_tak_number(clean.get("violation_no"))
+    clean["violation_no"] = violation_no
+    clean["incident_no"] = normalize_tak_number(clean.get("incident_no"))
+    if not violation_no:
+        return False, "أدخل رقم المخالفة قبل الحفظ."
+    conflict = _violation_conflict(g_date, clean)
+    if conflict:
+        return False, conflict
     conn = sqlite3.connect(TAKMEEL_DB)
     conn.execute(
         "INSERT INTO violations_daily(g_date, row_json, created_at) VALUES(?,?,?)",
-        (g_date, json.dumps(row, ensure_ascii=False), _now()),
+        (g_date, json.dumps(clean, ensure_ascii=False), _now()),
     )
     conn.commit()
     conn.close()
+    return True, ""
 
 
 def delete_violation(row_id: int) -> None:
@@ -544,14 +674,29 @@ def delete_violation(row_id: int) -> None:
     conn.close()
 
 
-def update_violation(row_id: int, row: dict) -> None:
+def update_violation(row_id: int, row: dict) -> tuple[bool, str]:
+    clean = _clean_daily_row(row)
+    violation_no = normalize_tak_number(clean.get("violation_no"))
+    clean["violation_no"] = violation_no
+    clean["incident_no"] = normalize_tak_number(clean.get("incident_no"))
+    if not violation_no:
+        return False, "أدخل رقم المخالفة قبل حفظ التعديل."
+    conn = sqlite3.connect(TAKMEEL_DB)
+    found = conn.execute("SELECT g_date FROM violations_daily WHERE id=?", (row_id,)).fetchone()
+    conn.close()
+    if not found:
+        return False, "تعذر العثور على سجل المخالفة الأصلي."
+    conflict = _violation_conflict(str(found[0]), clean, exclude_id=int(row_id))
+    if conflict:
+        return False, conflict
     conn = sqlite3.connect(TAKMEEL_DB)
     conn.execute(
         "UPDATE violations_daily SET row_json=? WHERE id=?",
-        (json.dumps(row, ensure_ascii=False), row_id),
+        (json.dumps(clean, ensure_ascii=False), row_id),
     )
     conn.commit()
     conn.close()
+    return True, ""
 
 
 def upsert_injured_from_daily(month_key: str, source_day: str, injured_list: list[dict]) -> None:
@@ -1981,6 +2126,12 @@ def render_daily_incidents(logo_b64: str, shift: dict) -> None:
     render_backup_controls(dates["month_key"])
 
 
+def _clear_widget_prefix(prefix: str) -> None:
+    for key in list(st.session_state.keys()):
+        if str(key).startswith(prefix):
+            st.session_state.pop(key, None)
+
+
 def _accident_form_fields(prefix: str, seed: dict | None = None) -> dict:
     seed = seed or {}
     a, b, c = st.columns(3)
@@ -2083,8 +2234,11 @@ def render_accidents_daily(logo_b64: str, shift: dict) -> None:
     g_date = dates["g_iso"]
     if hijri_manual != str(saved_meta.get("hijri_acc") or ""):
         _save_day_meta_fields(g_date, hijri_acc=hijri_manual)
-    rows = list_accidents(g_date)
+    rows = deduplicate_rows(list_accidents(g_date), kind="accident")
     st.caption(f"{dates['weekday_ar']} | {dates['g_display']} م | {dates['h_display']} هـ — المحفوظ: {len(rows)}")
+    flash = st.session_state.pop("_tak_acc_flash", None)
+    if flash:
+        st.warning(str(flash))
 
     edit_id = st.session_state.get(f"edit_acc_{g_date}")
     edit_row = next((r for r in rows if r.get("_id") == edit_id), None) if edit_id else None
@@ -2095,17 +2249,27 @@ def render_accidents_daily(logo_b64: str, shift: dict) -> None:
         c1, c2 = st.columns(2)
         with c1:
             if st.button("💾 حفظ التعديل", use_container_width=True, key=f"acc_edit_save_{edit_id}"):
-                update_accident(edit_id, data)
+                ok, msg = update_accident(edit_id, data)
+                if not ok:
+                    st.session_state["_tak_acc_flash"] = msg
+                    st.rerun()
                 st.session_state.pop(f"edit_acc_{g_date}", None)
+                _clear_widget_prefix(f"acc_edit_{edit_id}")
                 st.rerun()
         with c2:
             if st.button("إلغاء التعديل", use_container_width=True, key=f"acc_edit_cancel_{edit_id}"):
                 st.session_state.pop(f"edit_acc_{g_date}", None)
                 st.rerun()
     else:
-        data = _accident_form_fields("acc_add")
-        if st.button("➕ إضافة وحفظ فوري", use_container_width=True, key="acc_add_save"):
-            add_accident(g_date, data)
+        add_nonce = int(st.session_state.get(f"acc_add_nonce_{g_date}") or 0)
+        data = _accident_form_fields(f"acc_add_{g_date}_{add_nonce}")
+        if st.button("➕ إضافة وحفظ فوري", use_container_width=True, key=f"acc_add_save_{g_date}_{add_nonce}"):
+            ok, msg = add_accident(g_date, data)
+            if not ok:
+                st.session_state["_tak_acc_flash"] = msg
+                st.rerun()
+            _clear_widget_prefix(f"acc_add_{g_date}_{add_nonce}")
+            st.session_state[f"acc_add_nonce_{g_date}"] = add_nonce + 1
             st.rerun()
 
     for r in rows:
@@ -2140,6 +2304,7 @@ def render_accidents_daily(logo_b64: str, shift: dict) -> None:
         acc_phone=phone,
         hijri_acc=hijri_manual,
     )
+    rows = deduplicate_rows(rows, kind="accident")
     a4_acc = build_accidents_a4(rows, dates, prepared_by, phone, logo_b64)
     from khafar_pdf import render_pdf_action_bar
     render_pdf_action_bar(a4_acc, file_name=f"حوادث_{g_date}.pdf", key_prefix="tak_acc")
@@ -2207,8 +2372,11 @@ def render_violations_daily(logo_b64: str, shift: dict) -> None:
     g_date = dates["g_iso"]
     if hijri_manual != str(saved_meta.get("hijri_viol") or ""):
         _save_day_meta_fields(g_date, hijri_viol=hijri_manual)
-    rows = list_violations(g_date)
+    rows = deduplicate_rows(list_violations(g_date), kind="violation")
     st.caption(f"{dates['weekday_ar']} | {dates['g_display']} م | {dates['h_display']} هـ — المحفوظ: {len(rows)}")
+    flash = st.session_state.pop("_tak_viol_flash", None)
+    if flash:
+        st.warning(str(flash))
 
     edit_id = st.session_state.get(f"edit_viol_{g_date}")
     edit_row = next((r for r in rows if r.get("_id") == edit_id), None) if edit_id else None
@@ -2219,18 +2387,28 @@ def render_violations_daily(logo_b64: str, shift: dict) -> None:
             c1, c2 = st.columns(2)
             with c1:
                 if st.form_submit_button("💾 حفظ التعديل", use_container_width=True):
-                    update_violation(edit_id, data)
+                    ok, msg = update_violation(edit_id, data)
+                    if not ok:
+                        st.session_state["_tak_viol_flash"] = msg
+                        st.rerun()
                     st.session_state.pop(f"edit_viol_{g_date}", None)
+                    _clear_widget_prefix(f"viol_edit_{edit_id}")
                     st.rerun()
             with c2:
                 if st.form_submit_button("إلغاء التعديل", use_container_width=True):
                     st.session_state.pop(f"edit_viol_{g_date}", None)
                     st.rerun()
     else:
-        with st.form("viol_add_form", clear_on_submit=True):
-            data = _violation_form_fields("viol_add")
+        add_nonce = int(st.session_state.get(f"viol_add_nonce_{g_date}") or 0)
+        with st.form(f"viol_add_form_{g_date}_{add_nonce}", clear_on_submit=True):
+            data = _violation_form_fields(f"viol_add_{g_date}_{add_nonce}")
             if st.form_submit_button("➕ إضافة وحفظ فوري", use_container_width=True):
-                add_violation(g_date, data)
+                ok, msg = add_violation(g_date, data)
+                if not ok:
+                    st.session_state["_tak_viol_flash"] = msg
+                    st.rerun()
+                _clear_widget_prefix(f"viol_add_{g_date}_{add_nonce}")
+                st.session_state[f"viol_add_nonce_{g_date}"] = add_nonce + 1
                 st.rerun()
 
     for r in rows:
@@ -2265,6 +2443,7 @@ def render_violations_daily(logo_b64: str, shift: dict) -> None:
         viol_phone=phone,
         hijri_viol=hijri_manual,
     )
+    rows = deduplicate_rows(rows, kind="violation")
     a4_viol = build_violations_a4(rows, dates, prepared_by, phone, logo_b64)
     from khafar_pdf import render_pdf_action_bar
     render_pdf_action_bar(a4_viol, file_name=f"مخالفات_{g_date}.pdf", key_prefix="tak_viol")

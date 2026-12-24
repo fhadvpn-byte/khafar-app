@@ -345,7 +345,7 @@ def _import_takmeel_sidecar(payload: dict) -> bool:
                         [data[c] for c in cols],
                     )
                 else:
-                    # Dedup soft content rows by JSON body + date when possible.
+                    # امنع إعادة إدراج نفس رقم الحادث أو رقم المخالفة حتى لو اختلف نص JSON.
                     if tbl in ("accidents_daily", "violations_daily") and data.get("g_date") and data.get("row_json"):
                         hit = conn.execute(
                             f"SELECT id FROM {tbl} WHERE g_date=? AND row_json=? LIMIT 1",
@@ -353,6 +353,30 @@ def _import_takmeel_sidecar(payload: dict) -> bool:
                         ).fetchone()
                         if hit:
                             continue
+                        try:
+                            incoming = json.loads(data.get("row_json") or "{}")
+                        except Exception:
+                            incoming = {}
+                        if isinstance(incoming, dict):
+                            digit_map = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+                            raw_no = incoming.get("incident_no") if tbl == "accidents_daily" else incoming.get("violation_no")
+                            incoming_no = str(raw_no or "").strip().translate(digit_map)
+                            if incoming_no:
+                                for exist_id, exist_json in conn.execute(
+                                    f"SELECT id, row_json FROM {tbl} WHERE g_date=?",
+                                    (data.get("g_date"),),
+                                ).fetchall():
+                                    try:
+                                        exist_row = json.loads(exist_json or "{}")
+                                    except Exception:
+                                        exist_row = {}
+                                    exist_raw = exist_row.get("incident_no") if tbl == "accidents_daily" else exist_row.get("violation_no")
+                                    exist_no = str(exist_raw or "").strip().translate(digit_map)
+                                    if exist_no and exist_no == incoming_no:
+                                        hit = (exist_id,)
+                                        break
+                                if hit:
+                                    continue
                     if tbl == "injured_cases":
                         hit = conn.execute(
                             "SELECT id FROM injured_cases WHERE month_key=? AND IFNULL(incident_no,'')=? "
