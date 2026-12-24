@@ -6097,6 +6097,11 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
         state_key_event = str(event.get("state_key") or "").strip()
         if state_key_event:
             st.session_state[state_key_event] = payload
+        if form_id_event and pad_id not in ("officer", "duty", "manager", "officer_personal", "sair_officer"):
+            try:
+                st.session_state[khafar_secugen.party_capture_state_key(form_id_event, pad_id)] = payload
+            except Exception:
+                pass
         if form_id_event:
             st.session_state[f"_khafar_auth_kind_{form_id_event}_{pad_id}"] = (
                 "fingerprint" if is_fp else "signature"

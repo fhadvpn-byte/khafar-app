@@ -129,6 +129,10 @@
     touch-action: none;
     cursor: crosshair;
   }
+  canvas.fp-locked {
+    touch-action: pan-y;
+    cursor: default;
+  }
   @media only screen and (max-width: 820px) {
     html, body {
       width: 100%;
@@ -242,7 +246,52 @@
     var stamp = payload.mode + "|" + payload.scale + "|" + payload.image;
     if (stamp === lastComponentSent) return;
     lastComponentSent = stamp;
+    try {
+      if (window.Streamlit && typeof Streamlit.setComponentValue === "function") {
+        Streamlit.setComponentValue(payload);
+        return;
+      }
+    } catch (eVal) {}
     sendToStreamlit("streamlit:setComponentValue", { value: payload, dataType: "json" });
+  }
+  function setFingerprintLock(locked) {
+    if (locked) canvas.classList.add("fp-locked");
+    else canvas.classList.remove("fp-locked");
+  }
+  function blueInkFingerprint(url, done) {
+    if (!url) { done(url); return; }
+    var img = new Image();
+    img.onload = function () {
+      try {
+        var w = Math.max(1, img.naturalWidth || img.width || 1);
+        var h = Math.max(1, img.naturalHeight || img.height || 1);
+        var off = document.createElement("canvas");
+        off.width = w;
+        off.height = h;
+        var octx = off.getContext("2d", { willReadFrequently: true });
+        octx.drawImage(img, 0, 0, w, h);
+        var pix = octx.getImageData(0, 0, w, h);
+        var data = pix.data;
+        var lightCut = 208;
+        for (var i = 0; i < data.length; i += 4) {
+          var alpha = data[i + 3];
+          if (alpha < 16) { data[i + 3] = 0; continue; }
+          var lum = (data[i] * 0.299) + (data[i + 1] * 0.587) + (data[i + 2] * 0.114);
+          if (lum >= lightCut) {
+            data[i] = 0; data[i + 1] = 0; data[i + 2] = 0; data[i + 3] = 0;
+            continue;
+          }
+          var ink = (lightCut - lum) / lightCut;
+          var soft = Math.max(0, Math.min(1, ink * 1.18));
+          data[i] = 0; data[i + 1] = 56; data[i + 2] = 168;
+          data[i + 3] = Math.round(soft * 255);
+        }
+        octx.putImageData(pix, 0, 0);
+        done(off.toDataURL("image/png"));
+      } catch (eInk) { done(url); }
+    };
+    img.onerror = function () { done(url); };
+    img.src = url;
   }
 
   var canvas = document.getElementById("sigCanvas");
@@ -341,7 +390,7 @@
   }
 
   function startStroke(e) {
-    if (isDisabled) return;
+    if (isDisabled || authKind === "fingerprint") return;
     if (e.cancelable) e.preventDefault();
     if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
     if (!initializedSize) setupCanvasSize(false);
@@ -499,6 +548,7 @@
     clearDraft();
     authKind = "signature";
     fpImageUrl = "";
+    setFingerprintLock(false);
     updateUIState("بانتظار التوقيع", false);
     registerSlot();
     publishComponent("", "cleared");
@@ -569,18 +619,25 @@
     lastClearToken = args.clear_token || "init";
 
     var draft = readDraft();
+    var initialUrl = String(args.initial_image || args.initial_sig || "");
     if (draft && draft.indexOf("data:image/") === 0) {
       if (!hasInk) drawDataUrlOnCanvas(draft);
       pendingCommit = true;
       clearedLocal = false;
       updateUIState(READY_MSG, true);
-    } else if (!hasInk && args.initial_sig && args.initial_sig.indexOf("data:image/") === 0) {
-      drawDataUrlOnCanvas(args.initial_sig);
+    } else if (!hasInk && initialUrl.indexOf("data:image/") === 0) {
+      drawDataUrlOnCanvas(initialUrl);
       if (String(args.auth_kind || "") === "fingerprint") {
         authKind = "fingerprint";
-        fpImageUrl = args.initial_sig;
-        updateUIState("✓ البصمة جاهزة — اضغط اعتماد بالأسفل", true);
+        fpImageUrl = initialUrl;
+        setFingerprintLock(true);
+        updateUIState("✅ البصمة جاهزة", true);
       }
+    } else if (hasInk && String(args.auth_kind || "") === "fingerprint") {
+      authKind = "fingerprint";
+      fpImageUrl = fpImageUrl || initialUrl;
+      setFingerprintLock(true);
+      updateUIState("✅ البصمة جاهزة", true);
     } else if (hasInk && isDisabled) {
       updateUIState(" مقفل ومعتمد", true);
     }
@@ -700,22 +757,37 @@
         capBtn.disabled = false;
       }
       if (status === "SUCCESS" && payload && payload.BMPBase64) {
-        authKind = "fingerprint";
-        fpImageUrl = imageDataUrl(payload.BMPBase64);
-        drawDataUrlOnCanvas(fpImageUrl);
-        persistDraft(fpImageUrl);
-        pendingCommit = true;
-        clearedLocal = false;
-        updateUIState("✓ البصمة جاهزة — اضغط اعتماد بالأسفل", true);
-        registerSlot();
-        publishComponent(fpImageUrl, "fingerprint");
+        blueInkFingerprint(imageDataUrl(payload.BMPBase64), function (inkUrl) {
+          authKind = "fingerprint";
+          fpImageUrl = inkUrl;
+          setFingerprintLock(true);
+          drawDataUrlOnCanvas(fpImageUrl);
+          persistDraft(fpImageUrl);
+          pendingCommit = true;
+          clearedLocal = false;
+          updateUIState("✅ البصمة جاهزة", true);
+          registerSlot();
+          publishComponent(fpImageUrl, "fingerprint");
+        });
         return;
       }
       updateUIState((payload && payload.message) ? String(payload.message) : "تعذر التقاط البصمة.", false);
     }, 180);
   }
 
-  sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
+  try {
+    if (window.Streamlit && Streamlit.events && Streamlit.RENDER_EVENT) {
+      Streamlit.events.addEventListener(Streamlit.RENDER_EVENT, function (event) {
+        window.dispatchEvent(new MessageEvent("message", { data: { type: "streamlit:render", args: (event && event.detail && event.detail.args) || {}, disabled: event && event.detail && event.detail.disabled } }));
+      });
+    }
+  } catch (eRender) {}
+  try {
+    if (window.Streamlit && typeof Streamlit.setComponentReady === "function") Streamlit.setComponentReady();
+    else sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
+  } catch (eReady) {
+    sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
+  }
   setTimeout(function() {
     if (!initializedSize) setupCanvasSize(false);
     reportFrameHeight();

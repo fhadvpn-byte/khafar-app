@@ -46,7 +46,7 @@ _OFFICER_NAME_KEYS = ['sair_officer_name', 'duty_officer_name', 'officer_name', 
 _OFFICER_RANK_KEYS = ['sair_officer_rank', 'duty_officer_rank', 'officer_rank']
 
 try:
-    _sair_sig_pad = components.declare_component("sair_sig_pad_v2", path=str(_SIG_PAD_DIR))
+    _sair_sig_pad = components.declare_component("sair_sig_pad_v3", path=str(_SIG_PAD_DIR))
 except Exception:
     _sair_sig_pad = None
 
@@ -842,14 +842,17 @@ def render_accidents_style_signatures_section(
             if mode in (_AUTH_LIVE, _AUTH_FP):
                 saved_for_role = _load_reusable_signature(role_save_tag)
                 if callable(_sair_sig_pad):
+                    _saved_sair_uri = current_uri if current_uri.startswith("data:image/") else ""
                     pad_val = _sair_sig_pad(
                         label=f"{role_title}  وقّع هنا بالإصبع أو الماوس",
-                        initial_sig=current_uri if current_uri.startswith("data:image/") else "",
+                        initial_sig=_saved_sair_uri,
+                        initial_image=_saved_sair_uri,
                         disabled=is_locked,
                         clear_token=str(st.session_state.get(clr_tok_key) or "t0"),
                         draft_form=str(form_id),
                         draft_party=str(sig_uri_key),
                         allow_fingerprint=("officer" not in str(role_save_tag)),
+                        auth_kind="fingerprint" if isinstance(st.session_state.get(fp_meta_key), dict) else "signature",
                         key=f"_sff_pad_{slot_id}",
                         default=None,
                     )
@@ -873,7 +876,9 @@ def render_accidents_style_signatures_section(
                         if pad_val != current_uri:
                             st.session_state[sig_uri_key] = pad_val
                             current_uri = pad_val
-                        if pad_mode == "fingerprint":
+                        if pad_mode == "fingerprint" or (
+                            mode == _AUTH_FP and isinstance(st.session_state.get(fp_meta_key), dict)
+                        ):
                             st.session_state[fp_meta_key] = {
                                 "uri": pad_val,
                                 "code": hashlib.sha1(pad_val[:48].encode("utf-8")).hexdigest()[:8].upper(),

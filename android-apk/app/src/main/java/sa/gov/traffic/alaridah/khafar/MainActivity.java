@@ -81,7 +81,7 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
     private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
-    private static final String APP_VERSION_NAME = "1.9.15";
+    private static final String APP_VERSION_NAME = "1.9.16";
     private static final long WEB_CACHE_LIMIT_BYTES = 15L * 1024L * 1024L;
     private static final long WHITE_SCREEN_GUARD_MS = 10000L;
     private static final String APK_USER_AGENT_MARK = "KhafarAndroidAPK";
@@ -786,7 +786,7 @@ public class MainActivity extends Activity {
         if (webView == null || whiteScreenRecovered) return;
         try {
             webView.evaluateJavascript(
-                    "(function(){try{function textOf(doc){try{return String((doc.body&&(doc.body.innerText||doc.body.textContent))||'');}catch(e){return '';}}var t=textOf(document);var ifs=document.querySelectorAll('iframe');for(var i=0;i<ifs.length;i++){try{t+=textOf(ifs[i].contentDocument);}catch(e){}}t=t.replace(/\\s+/g,'');return t.length<8?'1':'0';}catch(e){return '1';}})()",
+                    "(function(){try{function blank(doc){try{return !doc||doc.body==null||String(doc.body.innerText||'').trim().length===0;}catch(e){return false;}}if(document.body==null||String(document.body.innerText||'').trim().length===0)return '1';var ifs=document.querySelectorAll('iframe');for(var i=0;i<ifs.length;i++){try{if(blank(ifs[i].contentDocument))return '1';}catch(e2){}}return '0';}catch(e){return '1';}})()",
                     value -> {
                         if (whiteScreenRecovered || webView == null) return;
                         if (value == null || !value.contains("1")) return;
