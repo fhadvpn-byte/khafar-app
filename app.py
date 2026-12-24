@@ -186,7 +186,12 @@ from sig_pad_component import sig_pad as _sig_pad_component
 def _sig_pad_runtime_signature() -> str:
     try:
         import inspect
-        return f"{getattr(_sig_pad_component, '__module__', '?')} {inspect.signature(_sig_pad_component)}"
+        import sys
+        path = inspect.getfile(_sig_pad_component)
+        return (
+            f"{getattr(_sig_pad_component, '__module__', '?')} {inspect.signature(_sig_pad_component)} "
+            f"file={path} sys0={sys.path[0] if sys.path else ''}"
+        )
     except Exception as exc:
         return f"signature-unavailable: {exc}"
 
