@@ -27,7 +27,7 @@ import android.net.http.SslError;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
-import android.os.HandlerThread;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.widget.ImageView;
 import android.os.CancellationSignal;
@@ -81,10 +81,10 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
     private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
-    private static final String APP_VERSION_NAME = "1.9.11";
+    private static final String APP_VERSION_NAME = "1.9.12";
     private static final String APK_USER_AGENT_MARK = "KhafarAndroidAPK";
     private static final long SPLASH_POLL_MS = 200L;
-    private static final long SPLASH_MAX_MS = 12000L;
+    private static final long SPLASH_MAX_MS = 20000L;
     private static final int SECUGEN_VENDOR_ID = 0x1162;
     private static final String SECUGEN_READER_NAME = "SecuGen Hamster Pro 20 (Type-C OTG)";
     private static final int REQ_FILE_CHOOSER = 1001;
@@ -116,9 +116,9 @@ public class MainActivity extends Activity {
     private long lastDirectCameraAt;
     private boolean keepWebViewAlive;
     private SecuGenUsbCapture secuGenUsbCapture;
-    private HandlerThread secuGenThread;
-    private Handler secugenHandler;
+    private Handler mainHandler;
     private volatile boolean isCapturing;
+    private volatile boolean isDeviceReady;
     private volatile String captureResultJson = SecuGenUsbCapture.idleJson();
     private boolean usbWatchRegistered;
     private Boolean lastUsbConnected;
@@ -127,12 +127,15 @@ public class MainActivity extends Activity {
         public void onReceive(Context context, Intent intent) {
             if (intent == null) return;
             String action = intent.getAction();
-            if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)
-                    || UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+            if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
                 publishSecuGenUsbState(false);
+                scheduleSecuGenWarmup();
                 if (webView != null) {
                     webView.postDelayed(() -> publishSecuGenUsbState(false), 280);
                 }
+            } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                closeSecuGenSession("usb-detached");
+                publishSecuGenUsbState(true);
             }
         }
     };
@@ -159,23 +162,44 @@ public class MainActivity extends Activity {
         btnRetry.setOnClickListener(v -> loadApp(true));
 
         setupWebView();
-        startSecuGenThread();
+        mainHandler = new Handler(Looper.getMainLooper());
         try {
-            // لا تُفتح جلسة USB ولا يُهيَّأ القارئ عند فتح التطبيق أو تركيب الكابل.
-            secuGenUsbCapture = new SecuGenUsbCapture(this);
+            secuGenUsbCapture = new SecuGenUsbCapture(this, mainHandler);
             secuGenUsbCapture.register();
         } catch (Throwable ignored) {
             secuGenUsbCapture = null;
         }
         registerUsbWatch();
+        scheduleSecuGenWarmup();
         loadApp();
     }
 
-    private void startSecuGenThread() {
-        if (secuGenThread != null && secugenHandler != null) return;
-        secuGenThread = new HandlerThread("SecuGenThread");
-        secuGenThread.start();
-        secugenHandler = new Handler(secuGenThread.getLooper());
+    @Override
+    public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            // AlCamera.jar يسجّل مستقبل USB بالنداء ذي المعاملين، وRECEIVER_EXPORTED يسمح بإشاراته الضمنية.
+            return super.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+        }
+        return super.registerReceiver(receiver, filter);
+    }
+
+    @Override
+    public Intent registerReceiver(
+            BroadcastReceiver receiver,
+            IntentFilter filter,
+            String broadcastPermission,
+            Handler scheduler
+    ) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return super.registerReceiver(
+                    receiver,
+                    filter,
+                    broadcastPermission,
+                    scheduler,
+                    Context.RECEIVER_EXPORTED
+            );
+        }
+        return super.registerReceiver(receiver, filter, broadcastPermission, scheduler);
     }
 
     private void maybeShowVersionToast() {
@@ -283,6 +307,7 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 injectPdfBridge();
                 injectCameraBridge();
+                injectApkChromeCss();
                 publishSecuGenUsbState(true);
                 if (url != null && !url.startsWith("about:")) {
                     splashPageFinished = true;
@@ -794,9 +819,12 @@ public class MainActivity extends Activity {
         }
         webView.evaluateJavascript(
                 "(function(){try{"
-                        + "var d=document;"
-                        + "var header=d.querySelector('.khafar-top-header,.header-ui-title');"
-                        + "return header?'1':'0';"
+                        + "function textOf(doc){try{return String((doc.body&& (doc.body.innerText||doc.body.textContent))||'');}catch(e){return '';}}"
+                        + "function ready(doc){var t=textOf(doc);return t.indexOf('منظومة ميدان الخفر')>=0||t.indexOf('اختر الوحدة')>=0;}"
+                        + "if(ready(document))return '1';"
+                        + "var ifs=document.querySelectorAll('iframe');"
+                        + "for(var i=0;i<ifs.length;i++){try{if(ifs[i].contentDocument&&ready(ifs[i].contentDocument))return '1';}catch(e){}}"
+                        + "return '0';"
                         + "}catch(e){return '0';}})();",
                 value -> {
                     if (splashHidden) {
@@ -1256,7 +1284,9 @@ public class MainActivity extends Activity {
             webView.resumeTimers();
             injectPdfBridge();
             injectCameraBridge();
+            injectApkChromeCss();
             publishSecuGenUsbState(true);
+            scheduleSecuGenWarmup();
         }
     }
 
@@ -1266,6 +1296,7 @@ public class MainActivity extends Activity {
         setIntent(intent);
         // إبقاء النشاط الحالي دون إعادة تحميل الرابط أو إظهار شاشة التهيئة الخضراء.
         publishSecuGenUsbState(true);
+        scheduleSecuGenWarmup();
         if (webView != null) {
             webView.postDelayed(() -> publishSecuGenUsbState(true), 280);
         }
@@ -1280,13 +1311,14 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         unregisterUsbWatch();
         requestSecuGenAbort();
+        closeSecuGenSession("destroy");
         if (secuGenUsbCapture != null) {
             try {
                 secuGenUsbCapture.unregister();
             } catch (Throwable ignored) {
             }
+            secuGenUsbCapture = null;
         }
-        postSecuGenCloseAndQuit();
         super.onDestroy();
     }
 
@@ -1298,30 +1330,46 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void postSecuGenCloseAndQuit() {
+    private void closeSecuGenSession(String reason) {
+        isDeviceReady = false;
         final SecuGenUsbCapture capture = secuGenUsbCapture;
-        final Handler handler = secugenHandler;
-        final HandlerThread thread = secuGenThread;
-        secuGenUsbCapture = null;
-        secugenHandler = null;
-        secuGenThread = null;
         Runnable closer = () -> {
             try {
-                if (capture != null) {
-                    capture.closeSessionOnSdkThread();
-                }
-            } catch (Throwable ignored) {
-            }
-            try {
-                if (thread != null) thread.quitSafely();
+                if (capture != null) capture.closeSessionOnMain();
             } catch (Throwable ignored) {
             }
         };
-        if (handler != null) {
-            handler.post(closer);
+        if (mainHandler != null && Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(closer);
         } else {
             closer.run();
         }
+    }
+
+    private void scheduleSecuGenWarmup() {
+        if (secuGenUsbCapture == null || mainHandler == null) return;
+        mainHandler.post(() -> {
+            try {
+                secuGenUsbCapture.scheduleWarmup(new SecuGenUsbCapture.WarmupListener() {
+                    @Override
+                    public void onPermissionNeeded() {
+                        isDeviceReady = false;
+                    }
+
+                    @Override
+                    public void onReady() {
+                        isDeviceReady = true;
+                    }
+
+                    @Override
+                    public void onFailed(String message) {
+                        isDeviceReady = false;
+                    }
+                });
+            } catch (Throwable ignored) {
+                isDeviceReady = false;
+            }
+        });
     }
 
     @Override
@@ -1576,53 +1624,60 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    private void injectApkChromeCss() {
+        if (webView == null) return;
+        String js =
+                "(function(){"
+                        + "try{"
+                        + "var id='khafar-apk-chrome';"
+                        + "if(!document.getElementById(id)){"
+                        + "var s=document.createElement('style');s.id=id;"
+                        + "s.textContent='header,[data-testid=\"stHeader\"],[data-testid=\"stToolbar\"],footer,[data-testid=\"stDecoration\"],.stApp > header{display:none!important;visibility:hidden!important;height:0!important;min-height:0!important;}';"
+                        + "(document.head||document.documentElement).appendChild(s);"
+                        + "}"
+                        + "var nodes=document.querySelectorAll('a,span,div,footer');"
+                        + "for(var i=0;i<nodes.length;i++){"
+                        + "var t=String(nodes[i].textContent||'');"
+                        + "if(t.indexOf('Hosted with Streamlit')>=0){nodes[i].style.setProperty('display','none','important');}"
+                        + "}"
+                        + "}catch(e){}"
+                        + "})();";
+        try {
+            webView.evaluateJavascript(js, null);
+        } catch (Exception ignored) {
+        }
+    }
+
     private String startCaptureAsyncInternal() {
         try {
             if (isCapturing) {
                 return "STARTED";
             }
             if (secuGenUsbCapture == null) {
-                secuGenUsbCapture = new SecuGenUsbCapture(MainActivity.this);
+                if (mainHandler == null) mainHandler = new Handler(Looper.getMainLooper());
+                secuGenUsbCapture = new SecuGenUsbCapture(MainActivity.this, mainHandler);
                 secuGenUsbCapture.register();
             }
-            if (secugenHandler == null) {
-                startSecuGenThread();
-            }
             UsbDevice device = secuGenUsbCapture.findSecuGenDevice();
-            if (device == null) {
+            if (device == null && !secuGenUsbCapture.isDeviceReady()) {
                 captureResultJson = SecuGenUsbCapture.failureJson(
                         "لم يُعثر على قارئ SecuGen عبر منفذ الشحن. صِل القارئ ثم أعد المحاولة."
                 );
                 return "STARTED";
             }
-            UsbManager usbManager = secuGenUsbCapture.usbManager();
-            if (usbManager == null || !usbManager.hasPermission(device)) {
+            if (device != null && !secuGenUsbCapture.hasUsbPermission(device)) {
                 secuGenUsbCapture.requestUsbPermission(device);
                 captureResultJson = SecuGenUsbCapture.needPermissionJson();
                 return "NEED_PERMISSION";
             }
             isCapturing = true;
-            captureResultJson = SecuGenUsbCapture.capturingJson();
+            captureResultJson = SecuGenUsbCapture.idleJson();
             secuGenUsbCapture.clearAbort();
             final SecuGenUsbCapture capture = secuGenUsbCapture;
-            secugenHandler.post(() -> {
-                String result;
-                try {
-                    result = capture.captureOnSdkThread();
-                } catch (Throwable t) {
-                    String detail = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
-                    result = SecuGenUsbCapture.failureJson(
-                            "تعذر تشغيل مسار بصمة SecuGen Hamster Pro 20: " + detail
-                    );
-                    try {
-                        capture.closeSessionOnSdkThread();
-                    } catch (Throwable ignored) {
-                    }
-                }
-                captureResultJson = result == null ? SecuGenUsbCapture.failureJson("لم تُرجع نتيجة الالتقاط.") : result;
-                isCapturing = false;
-                publishSecuGenUsbState(true);
-            });
+            if (!capture.isDeviceReady()) {
+                scheduleSecuGenWarmup();
+            }
+            new Thread(() -> runCaptureAfterReady(capture), "khafar-secugen-read").start();
             return "STARTED";
         } catch (Throwable t) {
             isCapturing = false;
@@ -1631,6 +1686,66 @@ public class MainActivity extends Activity {
                     "تعذر بدء التقاط البصمة: " + detail
             );
             return "STARTED";
+        }
+    }
+
+    private void runCaptureAfterReady(SecuGenUsbCapture capture) {
+        try {
+            long deadline = SystemClock.uptimeMillis() + 1500L;
+            while (!capture.isDeviceReady() && SystemClock.uptimeMillis() < deadline) {
+                if (!capture.isWarmupRunning()) {
+                    scheduleSecuGenWarmup();
+                }
+                try {
+                    Thread.sleep(50L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            if (!capture.isDeviceReady()) {
+                captureResultJson = SecuGenUsbCapture.failureJson(
+                        "تعذر فتح عدسة SecuGen (" + capture.lastOpenDiagnostic() + ")."
+                );
+                return;
+            }
+            final boolean[] ledOn = {false};
+            final boolean[] ledDone = {false};
+            final Object ledLock = new Object();
+            mainHandler.post(() -> {
+                synchronized (ledLock) {
+                    ledOn[0] = capture.turnLedOn();
+                    ledDone[0] = true;
+                    ledLock.notifyAll();
+                }
+            });
+            synchronized (ledLock) {
+                long ledDeadline = SystemClock.uptimeMillis() + 800L;
+                while (!ledDone[0] && SystemClock.uptimeMillis() < ledDeadline) {
+                    ledLock.wait(80L);
+                }
+            }
+            if (!ledOn[0]) {
+                captureResultJson = SecuGenUsbCapture.failureJson(
+                        "تعذر تشغيل إضاءة العدسة (" + capture.lastOpenDiagnostic() + ")."
+                );
+                return;
+            }
+            captureResultJson = SecuGenUsbCapture.capturingJson();
+            String result = capture.readFingerprint();
+            mainHandler.post(capture::turnLedOff);
+            captureResultJson = result == null
+                    ? SecuGenUsbCapture.failureJson("لم تُرجع نتيجة الالتقاط.")
+                    : result;
+        } catch (Throwable t) {
+            String detail = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
+            captureResultJson = SecuGenUsbCapture.failureJson(
+                    "تعذر قراءة البصمة (" + capture.lastOpenDiagnostic() + "): " + detail
+            );
+            if (mainHandler != null) mainHandler.post(capture::turnLedOff);
+        } finally {
+            isCapturing = false;
+            publishSecuGenUsbState(true);
         }
     }
 
@@ -1743,7 +1858,7 @@ public class MainActivity extends Activity {
             if ("NEED_PERMISSION".equals(started)) {
                 return getCaptureResultJson();
             }
-            long deadline = SystemClock.uptimeMillis() + 5000L;
+            long deadline = SystemClock.uptimeMillis() + 12000L;
             while (SystemClock.uptimeMillis() < deadline) {
                 String json = getCaptureResultJson();
                 try {
