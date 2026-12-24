@@ -10,7 +10,12 @@
 <body>
 <script>
 (function () {
+  var STAMP_KEY = "khafar_usb_bridge_stamp";
   var last = null;
+  try {
+    var stored = window.sessionStorage.getItem(STAMP_KEY);
+    if (stored === "1" || stored === "0") last = stored === "1";
+  } catch (e) {}
 
   function send(type, data) {
     var msg = Object.assign({ isStreamlitMessage: true, type: type }, data || {});
@@ -20,19 +25,43 @@
   function setHeight() { send("streamlit:setFrameHeight", { height: 0 }); }
   function setValue(value) { send("streamlit:setComponentValue", { value: value, dataType: "json" }); }
 
-  function bridge() {
+  function hostWindows() {
     var wins = [];
-    try { wins.push(window.parent); } catch (e) {}
-    try { if (window.top) wins.push(window.top); } catch (e) {}
+    try { if (window.parent) wins.push(window.parent); } catch (e) {}
+    try { if (window.top && wins.indexOf(window.top) < 0) wins.push(window.top); } catch (e) {}
     try { wins.push(window); } catch (e) {}
+    return wins;
+  }
+
+  function bridge() {
+    var wins = hostWindows();
     for (var i = 0; i < wins.length; i++) {
       try {
-        var w = wins[i];
-        if (w && w.KhafarAndroid && typeof w.KhafarAndroid.isSecuGenConnected === "function") {
-          return w.KhafarAndroid;
+        var b = wins[i] && wins[i].KhafarAndroid;
+        if (!b) continue;
+        if (typeof b.getSecuGenUsbState === "function" || typeof b.isSecuGenConnected === "function") {
+          return b;
         }
       } catch (e) {}
     }
+    return null;
+  }
+
+  function readBridge() {
+    var b = bridge();
+    if (!b) return null;
+    try {
+      if (typeof b.getSecuGenUsbState === "function") {
+        var raw = b.getSecuGenUsbState();
+        var parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (parsed && typeof parsed === "object" && "connected" in parsed) {
+          return !!parsed.connected;
+        }
+      }
+    } catch (e) {}
+    try {
+      if (typeof b.isSecuGenConnected === "function") return !!b.isSecuGenConnected();
+    } catch (e) {}
     return null;
   }
 
@@ -41,30 +70,52 @@
     var next = !!connected;
     if (last === next) return;
     last = next;
+    try { window.sessionStorage.setItem(STAMP_KEY, next ? "1" : "0"); } catch (e) {}
     setValue({ connected: next, stamp: next ? "1" : "0" });
   }
 
-  function readBridge() {
-    var b = bridge();
-    if (!b) return null;
-    try { return !!b.isSecuGenConnected(); } catch (e) { return null; }
+  function screenActive() {
+    try {
+      if (window.parent && window.parent.document) return !window.parent.document.hidden;
+    } catch (e) {}
+    return !document.hidden;
   }
 
-  window.addEventListener("message", function (ev) {
-    var data = ev && ev.data ? ev.data : null;
-    if (!data || data.type !== "KHAFAR_USB_STATUS") return;
-    publish(!!data.connected);
-  });
-
-  function boot() {
-    setReady();
-    setHeight();
+  function probe() {
+    if (!screenActive()) return;
     publish(readBridge());
   }
 
-  boot();
-  setTimeout(boot, 250);
-  setTimeout(function () { publish(readBridge()); }, 900);
+  function onUsbMessage(ev) {
+    var data = ev && ev.data ? ev.data : null;
+    if (data && data.type === "KHAFAR_USB_STATUS") {
+      publish(!!data.connected);
+      return;
+    }
+    var detail = ev && ev.detail ? ev.detail : null;
+    if (detail && typeof detail === "object" && "connected" in detail) {
+      publish(!!detail.connected);
+    }
+  }
+
+  window.addEventListener("message", onUsbMessage);
+  window.addEventListener("khafar-secugen-usb", onUsbMessage);
+  window.addEventListener("focus", probe);
+  document.addEventListener("visibilitychange", probe);
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.addEventListener("focus", probe);
+      window.parent.addEventListener("khafar-secugen-usb", onUsbMessage);
+      window.parent.document.addEventListener("visibilitychange", probe);
+    }
+  } catch (e) {}
+
+  setReady();
+  setHeight();
+  probe();
+  setTimeout(probe, 250);
+  setTimeout(probe, 900);
+  setInterval(probe, 3000);
 })();
 </script>
 </body>

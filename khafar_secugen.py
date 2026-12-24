@@ -112,7 +112,7 @@ _usb_bridge = components.declare_component("khafar_usb_bridge", path=_USB_BRIDGE
 
 
 def sync_usb_scanner_protocol(db_connect: Callable) -> None:
-    """ارصد حالة قارئ SecuGen من جذر التطبيق وحدّث البروتوكول قبل الشارة والإعدادات."""
+    """ارصد قارئ SecuGen من جذر التطبيق عبر جسر النسخة المثبتة، قبل الشارة والإعدادات."""
     cached = st.session_state.get(USB_WATCH_KEY)
     if isinstance(cached, dict):
         apply_usb_scanner_protocol(db_connect, cached)
