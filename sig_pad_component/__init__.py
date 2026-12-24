@@ -57,13 +57,8 @@ def sig_pad(
     # key معامل خاص في Streamlit، ويُمرَّر مرة واحدة فقط حتى لا يحدث multiple values.
     try:
         return _sig_pad(key=component_key, **payload)
-    except Exception as exc:
-        # أظهر سبب الانهيار الفعلي بدل رسالة Streamlit المحجوبة، ثم أعد المحاولة بالمعاملات الأساسية.
-        try:
-            import streamlit as st
-            st.error(f"sig_pad {type(exc).__name__}: {exc}")
-        except Exception:
-            pass
+    except TypeError:
+        # أعد المحاولة بالمعاملات التي كانت اللوحة تقبلها قبل وضع زرّي البصمة.
         legacy = {
             "title": payload["title"],
             "subtitle": payload["subtitle"],
@@ -74,12 +69,4 @@ def sig_pad(
             "accent": payload["accent"],
             "default": payload["default"],
         }
-        try:
-            return _sig_pad(key=component_key, **legacy)
-        except Exception as legacy_exc:
-            try:
-                import streamlit as st
-                st.error(f"sig_pad retry {type(legacy_exc).__name__}: {legacy_exc}")
-            except Exception:
-                pass
-            return None
+        return _sig_pad(key=component_key, **legacy)

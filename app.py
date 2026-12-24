@@ -180,7 +180,27 @@ try:
     _khafar_theme.apply_theme()
 except Exception:
     pass
-from sig_pad_component import sig_pad
+from sig_pad_component import sig_pad as _sig_pad_component
+
+
+def sig_pad(*args, **kwargs):
+    """استدعِ لوحة التوقيع دون إسقاط الصفحة إذا رفضت بيئة التشغيل أحد المعاملات."""
+    try:
+        return _sig_pad_component(*args, **kwargs)
+    except TypeError as exc:
+        st.error(f"تعذر فتح لوحة التوقيع: {exc}")
+        legacy = dict(kwargs)
+        legacy.pop("state_key", None)
+        legacy.pop("allow_fingerprint", None)
+        legacy.pop("auth_kind", None)
+        legacy.pop("zoom", None)
+        try:
+            return _sig_pad_component(*args, **legacy)
+        except Exception as retry_exc:
+            st.error(f"تعذر فتح لوحة التوقيع: {retry_exc}")
+            return None
+
+
 from mobile_uploader import khafar_file_uploader
 from khafar_device_sync import device_sync
 from khafar_gps_bridge import gps_bridge
