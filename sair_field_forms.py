@@ -877,7 +877,10 @@ def render_accidents_style_signatures_section(
 
             elif mode == _AUTH_FP:
                 fp_saved = st.session_state.get(fp_meta_key)
-                if khafar_secugen.is_secugen_protocol():
+                if (
+                    khafar_secugen.is_secugen_protocol()
+                    or bool(st.session_state.get("_hw_usb_connected", False))
+                ):
                     st.info("قارئ SecuGen نشط — التقاط عند الطلب عبر OTG بدون سحب بطارية بالخلفية.")
                     _sg_state_key = f"_sff_sg_raw_{slot_id}"
                     if isinstance(fp_saved, dict) and fp_saved.get("uri") and not st.session_state.get(_sg_state_key):
