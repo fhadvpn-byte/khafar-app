@@ -30,8 +30,8 @@ android {
         applicationId "sa.gov.traffic.alaridah.khafar"
         minSdk 24
         targetSdk 34
-        versionCode 18
-        versionName "1.9.5"
+        versionCode 19
+        versionName "1.9.6"
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a"
         }
@@ -60,6 +60,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
             signingConfig signingConfigs.release
         }
         debug {
@@ -102,14 +103,15 @@ def secuGenJar = file("libs/FDxSDKProFDAndroid.jar")
 def alCameraJar = file("libs/AlCamera.jar")
 def secuGenJniArm64 = file("src/main/jniLibs/arm64-v8a")
 def secuGenJniArm32 = file("src/main/jniLibs/armeabi-v7a")
-if (!secuGenJar.exists()) {
-    logger.warn("مكتبة SecuGen غير موجودة: ${secuGenJar}. سيُظهر التطبيق تنبيه UsbManager بدل إسقاطه.")
+def missingSecuGenLibs = []
+if (!secuGenJar.exists()) missingSecuGenLibs << secuGenJar
+if (!alCameraJar.exists()) missingSecuGenLibs << alCameraJar
+["libAlCamera.so", "libjnisgfplib.so"].each { soName ->
+    if (!file("${secuGenJniArm64}/${soName}").exists()) missingSecuGenLibs << file("${secuGenJniArm64}/${soName}")
+    if (!file("${secuGenJniArm32}/${soName}").exists()) missingSecuGenLibs << file("${secuGenJniArm32}/${soName}")
 }
-if (!alCameraJar.exists()) {
-    logger.warn("مكتبة AlCamera.jar غير موجودة. قارئ Hamster Pro 20 يحتاج com.alcorlink.camera.AlDevManager.")
-}
-if (!secuGenJniArm64.exists() || !secuGenJniArm32.exists()) {
-    logger.warn("مجلدات jniLibs الخاصة بـ SecuGen غير مكتملة.")
+if (!missingSecuGenLibs.isEmpty()) {
+    throw new GradleException("مكتبات SecuGen/Alcor ناقصة ولن يُبنى APK بدونها: ${missingSecuGenLibs}")
 }
 
 dependencies {

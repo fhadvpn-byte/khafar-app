@@ -222,6 +222,8 @@ def verify_apk(path: Path, *, min_version_code: int) -> None:
                 raise SystemExit(f"عنصر ناقص داخل APK: {required}")
         v1 = [n for n in names if n.startswith("META-INF/") and n.endswith((".RSA", ".DSA", ".EC"))]
         abis = sorted({n.split("/")[1] for n in names if n.startswith("lib/") and n.count("/") >= 2})
+        dex = b"".join(zf.read(n) for n in names if n.startswith("classes") and n.endswith(".dex"))
+        native_libs = {n for n in names if n.endswith(".so")}
     info = parse_manifest(data)
     cert, schemes = signing_cert_sha256(data)
     print(f"file={path}")
@@ -253,6 +255,17 @@ def verify_apk(path: Path, *, min_version_code: int) -> None:
         errors.append("توقيع APK v2 مفقود")
     if not v1:
         errors.append("توقيع JAR v1 مفقود؛ بعض أجهزة Honor ترفض التثبيت بدونه")
+    required_types = (
+        b"Lcom/alcorlink/camera/AlDevManager;",
+        b"LSecuGen/FDxSDKPro/JSGFPLib;",
+    )
+    for marker in required_types:
+        if marker not in dex:
+            errors.append(f"الكلاس مفقود من classes.dex: {marker.decode('ascii')}")
+    for abi in ("arm64-v8a", "armeabi-v7a"):
+        so_name = f"lib/{abi}/libAlCamera.so"
+        if so_name not in native_libs:
+            errors.append(f"المكتبة الأصلية مفقودة: {so_name}")
     if cert != EXPECTED_CERT_SHA256:
         errors.append(
             "شهادة التوقيع لا تطابق إصدارات ميدان الخفر السابقة: "

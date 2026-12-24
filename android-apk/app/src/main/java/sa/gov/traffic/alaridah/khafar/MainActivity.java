@@ -78,7 +78,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
-    private static final String APP_VERSION_NAME = "1.9.5";
+    private static final String APP_VERSION_NAME = "1.9.6";
     private static final int SECUGEN_VENDOR_ID = 0x1162;
     private static final String SECUGEN_READER_NAME = "SecuGen Hamster Pro 20 (Type-C OTG)";
     private static final int REQ_FILE_CHOOSER = 1001;
@@ -1549,6 +1549,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public boolean isSecuGenConnected() {
+            // فحص VendorId فقط. لا يفتح JSGFPLib ولا يهيّئ مكتبة Alcor.
             return isSecuGenPresent();
         }
 
