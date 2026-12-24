@@ -81,7 +81,7 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
     private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
-    private static final String APP_VERSION_NAME = "1.9.12";
+    private static final String APP_VERSION_NAME = "1.9.13";
     private static final String APK_USER_AGENT_MARK = "KhafarAndroidAPK";
     private static final long SPLASH_POLL_MS = 200L;
     private static final long SPLASH_MAX_MS = 20000L;
@@ -129,7 +129,7 @@ public class MainActivity extends Activity {
             String action = intent.getAction();
             if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
                 publishSecuGenUsbState(false);
-                scheduleSecuGenWarmup();
+                prepareSecuGenUsb();
                 if (webView != null) {
                     webView.postDelayed(() -> publishSecuGenUsbState(false), 280);
                 }
@@ -170,7 +170,7 @@ public class MainActivity extends Activity {
             secuGenUsbCapture = null;
         }
         registerUsbWatch();
-        scheduleSecuGenWarmup();
+        prepareSecuGenUsb();
         loadApp();
     }
 
@@ -1286,7 +1286,7 @@ public class MainActivity extends Activity {
             injectCameraBridge();
             injectApkChromeCss();
             publishSecuGenUsbState(true);
-            scheduleSecuGenWarmup();
+            prepareSecuGenUsb();
         }
     }
 
@@ -1296,7 +1296,7 @@ public class MainActivity extends Activity {
         setIntent(intent);
         // إبقاء النشاط الحالي دون إعادة تحميل الرابط أو إظهار شاشة التهيئة الخضراء.
         publishSecuGenUsbState(true);
-        scheduleSecuGenWarmup();
+        prepareSecuGenUsb();
         if (webView != null) {
             webView.postDelayed(() -> publishSecuGenUsbState(true), 280);
         }
@@ -1346,11 +1346,11 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void scheduleSecuGenWarmup() {
+    private void prepareSecuGenUsb() {
         if (secuGenUsbCapture == null || mainHandler == null) return;
         mainHandler.post(() -> {
             try {
-                secuGenUsbCapture.scheduleWarmup(new SecuGenUsbCapture.WarmupListener() {
+                secuGenUsbCapture.prepareUsbOnly(new SecuGenUsbCapture.WarmupListener() {
                     @Override
                     public void onPermissionNeeded() {
                         isDeviceReady = false;
@@ -1358,7 +1358,7 @@ public class MainActivity extends Activity {
 
                     @Override
                     public void onReady() {
-                        isDeviceReady = true;
+                        // الإذن متاح، والعدسة تُفتح عند ضغط زر الالتقاط فقط.
                     }
 
                     @Override
@@ -1674,9 +1674,7 @@ public class MainActivity extends Activity {
             captureResultJson = SecuGenUsbCapture.idleJson();
             secuGenUsbCapture.clearAbort();
             final SecuGenUsbCapture capture = secuGenUsbCapture;
-            if (!capture.isDeviceReady()) {
-                scheduleSecuGenWarmup();
-            }
+            capture.openLensForCapture(null);
             new Thread(() -> runCaptureAfterReady(capture), "khafar-secugen-read").start();
             return "STARTED";
         } catch (Throwable t) {
@@ -1691,11 +1689,8 @@ public class MainActivity extends Activity {
 
     private void runCaptureAfterReady(SecuGenUsbCapture capture) {
         try {
-            long deadline = SystemClock.uptimeMillis() + 1500L;
-            while (!capture.isDeviceReady() && SystemClock.uptimeMillis() < deadline) {
-                if (!capture.isWarmupRunning()) {
-                    scheduleSecuGenWarmup();
-                }
+            long deadline = SystemClock.uptimeMillis() + 2500L;
+            while (!capture.isDeviceReady() && capture.isWarmupRunning() && SystemClock.uptimeMillis() < deadline) {
                 try {
                     Thread.sleep(50L);
                 } catch (InterruptedException interrupted) {
@@ -1707,33 +1702,12 @@ public class MainActivity extends Activity {
                 captureResultJson = SecuGenUsbCapture.failureJson(
                         "تعذر فتح عدسة SecuGen (" + capture.lastOpenDiagnostic() + ")."
                 );
-                return;
-            }
-            final boolean[] ledOn = {false};
-            final boolean[] ledDone = {false};
-            final Object ledLock = new Object();
-            mainHandler.post(() -> {
-                synchronized (ledLock) {
-                    ledOn[0] = capture.turnLedOn();
-                    ledDone[0] = true;
-                    ledLock.notifyAll();
-                }
-            });
-            synchronized (ledLock) {
-                long ledDeadline = SystemClock.uptimeMillis() + 800L;
-                while (!ledDone[0] && SystemClock.uptimeMillis() < ledDeadline) {
-                    ledLock.wait(80L);
-                }
-            }
-            if (!ledOn[0]) {
-                captureResultJson = SecuGenUsbCapture.failureJson(
-                        "تعذر تشغيل إضاءة العدسة (" + capture.lastOpenDiagnostic() + ")."
-                );
+                mainHandler.post(capture::standbyAfterCapture);
                 return;
             }
             captureResultJson = SecuGenUsbCapture.capturingJson();
             String result = capture.readFingerprint();
-            mainHandler.post(capture::turnLedOff);
+            mainHandler.post(capture::standbyAfterCapture);
             captureResultJson = result == null
                     ? SecuGenUsbCapture.failureJson("لم تُرجع نتيجة الالتقاط.")
                     : result;
@@ -1742,7 +1716,7 @@ public class MainActivity extends Activity {
             captureResultJson = SecuGenUsbCapture.failureJson(
                     "تعذر قراءة البصمة (" + capture.lastOpenDiagnostic() + "): " + detail
             );
-            if (mainHandler != null) mainHandler.post(capture::turnLedOff);
+            if (mainHandler != null) mainHandler.post(capture::standbyAfterCapture);
         } finally {
             isCapturing = false;
             publishSecuGenUsbState(true);
