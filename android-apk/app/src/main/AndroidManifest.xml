@@ -19,7 +19,7 @@
         android:name="android.hardware.usb.host"
         android:required="false" />
 
-    <!-- رؤية تطبيق الكاميرا على أندرويد 11–15 (targetSdk 34) -->
+    <!-- رؤية تطبيق الكاميرا على أندرويد 11–15 (targetSdk 33) -->
     <queries>
         <intent>
             <action android:name="android.media.action.IMAGE_CAPTURE" />

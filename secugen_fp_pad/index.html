@@ -924,6 +924,7 @@
     var s = String(raw || "").replace(/\s+/g, "");
     if (!s) return "";
     if (s.indexOf("data:image/") === 0) return s;
+    if (s.indexOf("iVBOR") === 0) return "data:image/png;base64," + s;
     return "data:image/bmp;base64," + s;
   }
 
@@ -934,7 +935,7 @@
     try { candidates.push(window.top && window.top.KhafarAndroid); } catch (e2) { /* تجاهل */ }
     for (var i = 0; i < candidates.length; i++) {
       var bridge = candidates[i];
-      if (bridge && (bridge.startCaptureAsync || bridge.captureSecuGen)) return bridge;
+      if (bridge && (bridge.initFingerprintReaderAsync || bridge.startCaptureAsync || bridge.captureSecuGen)) return bridge;
     }
     return null;
   }
@@ -984,46 +985,81 @@
       var raw = bridge.captureSecuGen();
       return Promise.resolve(imageFromSuccessPayload(parseCapturePayload(raw)));
     }
-    var started = "";
-    try {
-      started = String(bridge.startCaptureAsync() || "");
-    } catch (eStart) {
-      return Promise.reject(makeUserError("تعذر بدء التقاط البصمة من تطبيق الأندرويد."));
-    }
-    if (started === "NEED_PERMISSION") {
-      return Promise.reject(makeUserError("يلزم منح إذن USB لقارئ SecuGen ثم إعادة الضغط على زر الالتقاط."));
-    }
     return new Promise(function (resolve, reject) {
-      var tries = 0;
-      var timer = setInterval(function () {
-        tries += 1;
+      function beginCapture() {
+        var started = "";
+        try {
+          started = String(bridge.startCaptureAsync() || "");
+        } catch (eStart) {
+          reject(makeUserError("تعذر بدء التقاط البصمة من تطبيق الأندرويد."));
+          return;
+        }
+        if (started === "NEED_PERMISSION") {
+          reject(makeUserError("يلزم منح إذن USB لقارئ SecuGen ثم إعادة الضغط على زر الالتقاط."));
+          return;
+        }
+        if (started === "NOT_READY") {
+          reject(makeUserError("اضغط تشغيل البصمة أولاً"));
+          return;
+        }
+        pollCapture();
+      }
+      function pollInit(tries) {
         var payload = null;
-        try {
-          payload = parseCapturePayload(bridge.getCaptureResultJson());
-        } catch (ePoll) {
-          clearInterval(timer);
-          reject(ePoll);
-          return;
-        }
+        try { payload = parseCapturePayload(bridge.getReaderInitStatusJson()); } catch (eInit) { payload = null; }
         var status = payload ? String(payload.status || "") : "";
-        if (status === "CAPTURING") {
-          captureBtn.textContent = ledText;
-          setStatus(ledText, "ok");
-        }
-        if (status === "CAPTURING" || status === "IDLE" || !status) {
-          if (tries > 80) {
-            clearInterval(timer);
-            reject(makeUserError(MSG_TIMEOUT_54));
-          }
+        if (status === "READY") {
+          beginCapture();
           return;
         }
-        clearInterval(timer);
-        try {
-          resolve(imageFromSuccessPayload(payload));
-        } catch (eDone) {
-          reject(eDone);
+        if (status === "NO_DEVICE" || status === "ERROR") {
+          reject(makeUserError((payload && payload.message) || "تعذر تشغيل البصمة."));
+          return;
         }
-      }, 160);
+        if (tries > 80) {
+          reject(makeUserError("تعذر تشغيل البصمة خلال المهلة."));
+          return;
+        }
+        setTimeout(function () { pollInit(tries + 1); }, 250);
+      }
+      if (typeof bridge.initFingerprintReaderAsync === "function" && typeof bridge.getReaderInitStatusJson === "function") {
+        try { bridge.initFingerprintReaderAsync(); } catch (eStartInit) {}
+        pollInit(0);
+      } else {
+        beginCapture();
+      }
+      function pollCapture() {
+        var tries = 0;
+        var timer = setInterval(function () {
+          tries += 1;
+          var payload = null;
+          try {
+            payload = parseCapturePayload(bridge.getCaptureResultJson());
+          } catch (ePoll) {
+            clearInterval(timer);
+            reject(ePoll);
+            return;
+          }
+          var status = payload ? String(payload.status || "") : "";
+          if (status === "CAPTURING") {
+            captureBtn.textContent = ledText;
+            setStatus(ledText, "ok");
+          }
+          if (status === "CAPTURING" || status === "IDLE" || status === "NOT_READY" || !status) {
+            if (tries > 80) {
+              clearInterval(timer);
+              reject(makeUserError(MSG_TIMEOUT_54));
+            }
+            return;
+          }
+          clearInterval(timer);
+          try {
+            resolve(imageFromSuccessPayload(payload));
+          } catch (eDone) {
+            reject(eDone);
+          }
+        }, 160);
+      }
     });
   }
 

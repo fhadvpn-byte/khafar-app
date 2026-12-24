@@ -22,7 +22,10 @@
   }
   function setReady() { send("streamlit:componentReady", { apiVersion: 1 }); }
   function setHeight() { send("streamlit:setFrameHeight", { height: 0 }); }
-  function setValue(value) { send("streamlit:setComponentValue", { value: value, dataType: "json" }); }
+  function setValue(value) {
+    // لا تُرسل حالة USB إلى Streamlit حتى لا يُعاد رسم الصفحة ويُهدم إطار التوقيع.
+    void value;
+  }
 
   function hostWindows() {
     var wins = [];

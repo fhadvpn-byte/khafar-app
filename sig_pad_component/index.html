@@ -9,7 +9,7 @@
       margin: 0 !important;
       padding: 0 !important;
       height: 310px !important;
-      max-height: 310px !important;
+      max-height: 460px !important;
       min-height: 0 !important;
       overflow: hidden !important;
       background: transparent !important;
@@ -23,7 +23,7 @@
       padding: 8px 10px 10px;
       margin: 2px;
       box-sizing: border-box;
-      height: 306px;
+      min-height: 306px;
       overflow: hidden;
     }
     .title {
@@ -71,7 +71,9 @@
     }
     .actions {
       display: flex;
+      flex-wrap: wrap;
       justify-content: center;
+      gap: 6px;
       margin-top: 8px;
     }
     button {
@@ -88,6 +90,31 @@
       width: 100%;
       max-width: 420px;
     }
+    button.size-btn {
+      width: auto;
+      min-width: 72px;
+      max-width: none;
+      padding: 8px 10px;
+      min-height: 36px;
+      font-size: 12px;
+    }
+    button.size-btn.active {
+      background: #0038A8;
+      border-color: #93c5fd;
+    }
+    button.fp-btn {
+      width: auto;
+      flex: 1 1 46%;
+      max-width: none;
+      font-size: 13px;
+      padding: 10px 8px;
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    #fpTools { display: none; width: 100%; }
+    #fpTools.on { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
   </style>
 </head>
 <body>
@@ -98,6 +125,13 @@
     <canvas id="pad" width="900" height="220" tabindex="-1"></canvas>
     <div class="actions">
       <button type="button" id="btnClear">🧹 مسح التوقيع</button>
+      <button type="button" class="size-btn" data-zoom="1" id="zoom100">100%</button>
+      <button type="button" class="size-btn active" data-zoom="1.15" id="zoom115">115%</button>
+      <button type="button" class="size-btn" data-zoom="1.30" id="zoom130">130%</button>
+      <div id="fpTools">
+        <button type="button" class="fp-btn" id="btnFpPower">🔌 تشغيل البصمة</button>
+        <button type="button" class="fp-btn" id="btnFpCapture" disabled>👆 التقاط البصمة</button>
+      </div>
     </div>
   </div>
   <script>
@@ -107,6 +141,7 @@
   var CANVAS_W = 900;
   var CANVAS_H = 220;
   var FRAME_H = 310;
+  var FRAME_H_FP = 430;
   var DEBOUNCE_MS = 0;
   var CROP_PAD = 12;
   var canvas = document.getElementById("pad");
@@ -130,6 +165,14 @@
   var lastSentFp = "";
   var heightSent = false;
   var justCleared = false;
+  var allowFingerprint = false;
+  var stateKey = "";
+  var authKind = "signature";
+  var zoomLevel = 1.15;
+  var fpImageUrl = "";
+  var initPoll = null;
+  var capturePoll = null;
+  var FP_READY_MSG = "✓ البصمة جاهزة — اضغط اعتماد بالأسفل";
 
   function send(type, data) {
     var msg = Object.assign({ isStreamlitMessage: true, type: type }, data || {});
@@ -137,9 +180,13 @@
   }
   function setReady() { send("streamlit:componentReady", { apiVersion: 1 }); }
   function setHeight() {
-    if (heightSent) return;
+    var h = allowFingerprint ? FRAME_H_FP : FRAME_H;
+    send("streamlit:setFrameHeight", { height: h });
     heightSent = true;
-    send("streamlit:setFrameHeight", { height: FRAME_H });
+    try {
+      document.documentElement.style.height = h + "px";
+      document.body.style.height = h + "px";
+    } catch (e) {}
   }
   function setValue(value) {
     send("streamlit:setComponentValue", { value: value, dataType: "json" });
@@ -217,6 +264,8 @@
     cancelAutoSave();
     drawing = true;
     hasInk = true;
+    authKind = "signature";
+    fpImageUrl = "";
     lastX = pt.x; lastY = pt.y; midX = pt.x; midY = pt.y;
     setStatus("signing");
     var lw = strokeWidth();
@@ -262,27 +311,45 @@
   }
   function persistDraft(dataUrl) {
     var packed = JSON.stringify({
-      kind: "sig",
+      kind: authKind === "fingerprint" ? "fp" : "sig",
       action: dataUrl ? "save" : "clear",
       data_url: dataUrl || "__CLEARED__",
+      value: dataUrl || "__CLEARED__",
       pad_id: padId,
-      form_id: formId
+      form_id: formId,
+      state_key: stateKey || "",
+      auth_kind: authKind,
+      zoom: zoomLevel
     });
     try { sessionStorage.setItem(draftKey(), packed); } catch (e) {}
     try { if (window.parent) window.parent.sessionStorage.setItem(draftKey(), packed); } catch (e2) {}
+    try {
+      var alias = "khafar_draft_sig_" + String(stateKey || (formId + "_" + padId));
+      if (alias !== draftKey()) {
+        sessionStorage.setItem(alias, packed);
+        if (window.parent) window.parent.sessionStorage.setItem(alias, packed);
+      }
+    } catch (e3) {}
   }
-  function readDraft() {
+  function readDraftRecord() {
     var v = "";
     try { v = sessionStorage.getItem(draftKey()) || ""; } catch (e) {}
     if (!v) {
       try { v = (window.parent && window.parent.sessionStorage.getItem(draftKey())) || ""; } catch (e2) {}
     }
     if (v && v.charAt(0) === "{") {
-      try {
-        var parsed = JSON.parse(v);
-        v = parsed && parsed.action === "clear" ? "" : String((parsed && parsed.data_url) || "");
-      } catch (e3) {}
+      try { return JSON.parse(v); } catch (e3) {}
     }
+    return null;
+  }
+  function readDraft() {
+    var parsed = readDraftRecord();
+    if (parsed) {
+      if (parsed.action === "clear") return "";
+      return String(parsed.data_url || parsed.value || "");
+    }
+    var v = "";
+    try { v = sessionStorage.getItem(draftKey()) || ""; } catch (e) {}
     return v;
   }
   function clearDraft() {
@@ -418,22 +485,30 @@
       getPayload: function () {
         if (clearedLocal) {
           return {
-            kind: "sig",
+            kind: authKind === "fingerprint" ? "fp" : "sig",
             action: "clear",
             data_url: "__CLEARED__",
+            value: "__CLEARED__",
             pad_id: padId,
             form_id: formId,
+            state_key: stateKey || "",
+            auth_kind: authKind,
+            zoom: zoomLevel,
             ts: Date.now()
           };
         }
-        var dataUrl = exportPng() || readDraft();
+        var dataUrl = (authKind === "fingerprint" && fpImageUrl) ? fpImageUrl : (exportPng() || readDraft());
         if (!dataUrl) return null;
         return {
-          kind: "sig",
+          kind: authKind === "fingerprint" ? "fp" : "sig",
           action: "save",
           data_url: dataUrl,
+          value: dataUrl,
           pad_id: padId,
           form_id: formId,
+          state_key: stateKey || "",
+          auth_kind: authKind === "fingerprint" ? "fingerprint" : "signature",
+          zoom: zoomLevel,
           ts: Date.now(),
           fp: inkFingerprint()
         };
@@ -459,6 +534,8 @@
     var fp = inkFingerprint();
     var dataUrl = exportPng();
     if (!dataUrl) return;
+    authKind = "signature";
+    fpImageUrl = "";
     persistLocal(dataUrl);
     lastSentFp = fp;
     pendingCommit = true;
@@ -553,6 +630,8 @@
     justCleared = true;
     pendingCommit = true;
     clearedLocal = true;
+    authKind = "signature";
+    fpImageUrl = "";
     clearLocal();
     setStatus("ready");
     registerSlot();
@@ -565,6 +644,11 @@
     if (args.ls_key) lsKey = String(args.ls_key);
     if (args.pad_id) padId = String(args.pad_id);
     if (args.form_id) formId = String(args.form_id);
+    if (args.state_key) stateKey = String(args.state_key);
+    allowFingerprint = !!args.allow_fingerprint;
+    var fpTools = document.getElementById("fpTools");
+    if (fpTools) fpTools.className = allowFingerprint ? "on" : "";
+    setHeight();
     if (args.accent) {
       document.documentElement.style.setProperty("--accent", String(args.accent));
     }
@@ -579,12 +663,23 @@
       registerSlot();
       return;
     }
+    var draftRec = readDraftRecord();
     var draft = readDraft();
     if (draft) {
+      if (draftRec && draftRec.zoom) zoomLevel = Number(draftRec.zoom) || zoomLevel;
+      if (draftRec && (draftRec.auth_kind === "fingerprint" || draftRec.kind === "fp")) {
+        authKind = "fingerprint";
+        fpImageUrl = draft;
+        statusEl.className = "badge saved";
+        statusEl.textContent = FP_READY_MSG;
+      } else {
+        authKind = "signature";
+      }
       if (!hasInk && !canvasHasInk()) restoreFromUrl(draft);
       pendingCommit = true;
       clearedLocal = false;
-      setStatus("saved");
+      if (authKind !== "fingerprint") setStatus("saved");
+      applyZoomButtons();
       registerSlot();
       return;
     }
@@ -612,6 +707,164 @@
     var data = ev.data || {};
     if (!data || data.type !== "streamlit:render") return;
     applyArgs(data.args || {});
+  });
+
+  function androidBridge() {
+    var wins = [];
+    try { wins.push(window); } catch (e0) {}
+    try { if (window.parent) wins.push(window.parent); } catch (e1) {}
+    try { if (window.top) wins.push(window.top); } catch (e2) {}
+    for (var i = 0; i < wins.length; i++) {
+      try {
+        var b = wins[i] && wins[i].KhafarAndroid;
+        if (b && (b.initFingerprintReaderAsync || b.startCaptureAsync)) return b;
+      } catch (e3) {}
+    }
+    return null;
+  }
+
+  function parseJson(raw) {
+    try { return typeof raw === "string" ? JSON.parse(raw) : raw; } catch (e) { return null; }
+  }
+
+  function imageDataUrl(raw) {
+    var s = String(raw || "").replace(/\s+/g, "");
+    if (!s) return "";
+    if (s.indexOf("data:image/") === 0) return s;
+    if (s.indexOf("iVBOR") === 0) return "data:image/png;base64," + s;
+    return "data:image/bmp;base64," + s;
+  }
+
+  function applyZoomButtons() {
+    var ids = [["zoom100", 1], ["zoom115", 1.15], ["zoom130", 1.30]];
+    for (var i = 0; i < ids.length; i++) {
+      var btn = document.getElementById(ids[i][0]);
+      if (!btn) continue;
+      btn.className = Math.abs(zoomLevel - ids[i][1]) < 0.001 ? "size-btn active" : "size-btn";
+    }
+    canvas.style.transformOrigin = "center center";
+    canvas.style.transform = "scale(" + (zoomLevel / 1.15) + ")";
+  }
+
+  function setZoom(z) {
+    zoomLevel = z;
+    applyZoomButtons();
+    if (fpImageUrl || hasInk || canvasHasInk()) {
+      persistDraft(fpImageUrl || exportPng() || readDraft());
+      pendingCommit = true;
+      registerSlot();
+    }
+  }
+
+  function showFingerprint(url) {
+    authKind = "fingerprint";
+    fpImageUrl = url;
+    restoreFromUrl(url, function () {
+      persistDraft(url);
+      pendingCommit = true;
+      clearedLocal = false;
+      statusEl.className = "badge saved";
+      statusEl.textContent = FP_READY_MSG;
+      registerSlot();
+    });
+  }
+
+  var btnPower = document.getElementById("btnFpPower");
+  var btnCapture = document.getElementById("btnFpCapture");
+  if (btnPower) btnPower.onclick = function () {
+    var bridge = androidBridge();
+    if (!bridge || typeof bridge.initFingerprintReaderAsync !== "function") {
+      statusEl.className = "badge";
+      statusEl.textContent = "تشغيل البصمة متاح داخل تطبيق الأندرويد بعد توصيل القارئ.";
+      return;
+    }
+    btnPower.textContent = "⏳ جاري التشغيل...";
+    btnCapture.disabled = true;
+    var started = null;
+    try { started = parseJson(bridge.initFingerprintReaderAsync()); } catch (e) { started = null; }
+    if (initPoll) clearInterval(initPoll);
+    var tries = 0;
+    initPoll = setInterval(function () {
+      tries += 1;
+      var payload = started;
+      try {
+        if (typeof bridge.getReaderInitStatusJson === "function") {
+          payload = parseJson(bridge.getReaderInitStatusJson()) || payload;
+        }
+      } catch (e2) {}
+      var status = payload ? String(payload.status || "") : "";
+      var message = payload && payload.message ? String(payload.message) : "";
+      if (status === "READY") {
+        clearInterval(initPoll);
+        initPoll = null;
+        btnPower.textContent = "✅ البصمة جاهزة";
+        btnCapture.disabled = false;
+        statusEl.className = "badge ready";
+        statusEl.textContent = message || "البصمة جاهزة";
+        return;
+      }
+      if (status === "NO_DEVICE" || status === "ERROR" || status === "WAITING_PERMISSION") {
+        statusEl.className = "badge";
+        statusEl.textContent = message || status;
+        if (status !== "WAITING_PERMISSION") {
+          clearInterval(initPoll);
+          initPoll = null;
+          btnPower.textContent = "🔌 تشغيل البصمة";
+        }
+      }
+      if (tries > 80) {
+        clearInterval(initPoll);
+        initPoll = null;
+        btnPower.textContent = "🔌 تشغيل البصمة";
+      }
+    }, 250);
+  };
+  if (btnCapture) btnCapture.onclick = function () {
+    var bridge = androidBridge();
+    if (!bridge || typeof bridge.startCaptureAsync !== "function") {
+      statusEl.textContent = "اضغط تشغيل البصمة أولاً";
+      return;
+    }
+    btnCapture.textContent = "🟢 ضع الإبهام على العدسة...";
+    btnCapture.disabled = true;
+    var started = "";
+    try { started = String(bridge.startCaptureAsync() || ""); } catch (e) { started = ""; }
+    if (started === "NOT_READY") {
+      btnCapture.textContent = "👆 التقاط البصمة";
+      statusEl.textContent = "اضغط تشغيل البصمة أولاً";
+      return;
+    }
+    if (capturePoll) clearInterval(capturePoll);
+    var tries = 0;
+    capturePoll = setInterval(function () {
+      tries += 1;
+      var payload = null;
+      try { payload = parseJson(bridge.getCaptureResultJson()); } catch (e2) { payload = null; }
+      var status = payload ? String(payload.status || "") : "";
+      if (status === "CAPTURING" || status === "IDLE" || !status) {
+        if (tries < 80) return;
+      }
+      clearInterval(capturePoll);
+      capturePoll = null;
+      btnCapture.textContent = "👆 التقاط البصمة";
+      btnCapture.disabled = false;
+      if (status === "SUCCESS" && payload && payload.BMPBase64) {
+        showFingerprint(imageDataUrl(payload.BMPBase64));
+        return;
+      }
+      if (status === "NOT_READY") {
+        btnCapture.disabled = true;
+        statusEl.textContent = "اضغط تشغيل البصمة أولاً";
+        return;
+      }
+      statusEl.className = "badge";
+      statusEl.textContent = (payload && payload.message) ? String(payload.message) : "تعذر التقاط البصمة.";
+    }, 180);
+  };
+  ["zoom100", "zoom115", "zoom130"].forEach(function (id) {
+    var btn = document.getElementById(id);
+    if (!btn) return;
+    btn.onclick = function () { setZoom(Number(btn.getAttribute("data-zoom") || "1.15")); };
   });
 
   setReady();
