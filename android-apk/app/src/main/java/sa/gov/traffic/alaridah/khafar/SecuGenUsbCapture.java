@@ -59,6 +59,7 @@ final class SecuGenUsbCapture {
     private volatile boolean abortRequested;
     private volatile boolean deviceReady;
     private volatile boolean warmupRunning;
+    private volatile boolean isPermissionRequestPending;
     private JSGFPLib sgfplib;
     private UsbDevice activeDevice;
     private int imageWidth = 300;
@@ -72,8 +73,9 @@ final class SecuGenUsbCapture {
         public void onReceive(Context context, Intent intent) {
             if (intent == null || !ACTION_USB_PERMISSION.equals(intent.getAction())) return;
             boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
-            if (granted) {
-                scheduleWarmup(warmupListener);
+            isPermissionRequestPending = false;
+            if (granted && warmupListener != null) {
+                warmupListener.onReady();
             }
         }
     };
@@ -152,6 +154,8 @@ final class SecuGenUsbCapture {
 
     void requestUsbPermission(UsbDevice device) {
         if (usbManager == null || device == null) return;
+        if (isPermissionRequestPending) return;
+        isPermissionRequestPending = true;
         activity.runOnUiThread(() -> {
             try {
                 int flags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -163,18 +167,14 @@ final class SecuGenUsbCapture {
                 PendingIntent pi = PendingIntent.getBroadcast(activity, 0, intent, flags);
                 usbManager.requestPermission(device, pi);
             } catch (Exception ignored) {
+                isPermissionRequestPending = false;
             }
         });
     }
 
-    /** يُستدعى على MainLooper فقط. لا يستخدم Thread.sleep. */
-    void scheduleWarmup(WarmupListener listener) {
+    /** رصد الجهاز وطلب الإذن فقط. لا يفتح العدسة. */
+    void prepareUsbOnly(WarmupListener listener) {
         warmupListener = listener;
-        if (deviceReady && sgfplib != null) {
-            if (listener != null) listener.onReady();
-            return;
-        }
-        if (warmupRunning) return;
         UsbDevice device = findSecuGenDevice();
         if (device == null) {
             if (listener != null) listener.onFailed("لم يُعثر على قارئ SecuGen عبر منفذ الشحن.");
@@ -185,12 +185,18 @@ final class SecuGenUsbCapture {
             if (listener != null) listener.onPermissionNeeded();
             return;
         }
-        warmupRunning = true;
-        activeDevice = device;
-        mainHandler.post(() -> beginInitOnMain(0));
+        if (listener != null) listener.onReady();
     }
 
-    private void beginInitOnMain(int attempt) {
+    /** فتح العدسة عند الطلب على MainLooper، مع محاولة تعافٍ واحدة. */
+    void openLensForCapture(WarmupListener listener) {
+        warmupListener = listener;
+        if (warmupRunning) return;
+        warmupRunning = true;
+        mainHandler.post(() -> openLensAttempt(false));
+    }
+
+    private void openLensAttempt(boolean recovered) {
         try {
             UsbDevice device = findSecuGenDevice();
             if (device == null) {
@@ -212,11 +218,34 @@ final class SecuGenUsbCapture {
                 }
                 lastInitCode = sgfplib.Init(SGFDxDeviceName.SG_DEV_AUTO);
                 if (lastInitCode != SGFDxErrorCode.SGFDX_ERROR_NONE) {
+                    if (!recovered) {
+                        recoverLensThenRetry();
+                        return;
+                    }
                     failWarmup("تعذرت تهيئة قارئ SecuGen (" + lastOpenDiagnostic() + ").");
                     return;
                 }
+                mainHandler.postDelayed(() -> finishOpenAfterInit(recovered), recovered ? 400L : 350L);
+                return;
+            }
+            finishOpenAfterInit(recovered);
+        } catch (Throwable t) {
+            if (!recovered) {
+                recoverLensThenRetry();
+                return;
+            }
+            failWarmup("تعذر فتح عدسة SecuGen (" + lastOpenDiagnostic() + "): " + diagnosticMsg(t));
+        }
+    }
+
+    private void finishOpenAfterInit(boolean recovered) {
+        try {
+            if (sgfplib == null) {
+                failWarmup("تعذر فتح عدسة SecuGen (" + lastOpenDiagnostic() + ").");
+                return;
             }
             lastOpenCode = sgfplib.OpenDevice(0L);
+            boolean ledOk = false;
             if (lastOpenCode == SGFDxErrorCode.SGFDX_ERROR_NONE) {
                 SGDeviceInfoParam info = new SGDeviceInfoParam();
                 try {
@@ -226,27 +255,46 @@ final class SecuGenUsbCapture {
                 if (info.imageWidth > 0 && info.imageHeight > 0) {
                     imageWidth = info.imageWidth;
                     imageHeight = info.imageHeight;
-                } else {
-                    imageWidth = 300;
-                    imageHeight = 400;
                 }
                 try {
-                    sgfplib.SetLedOn(false);
+                    sgfplib.SetLedOn(true);
+                    ledOk = true;
                 } catch (Throwable ignored) {
+                    ledOk = false;
                 }
+            }
+            if (lastOpenCode == SGFDxErrorCode.SGFDX_ERROR_NONE && ledOk) {
                 deviceReady = true;
                 warmupRunning = false;
                 if (warmupListener != null) warmupListener.onReady();
                 return;
             }
-            if (attempt + 1 < OPEN_ATTEMPTS) {
-                mainHandler.postDelayed(() -> beginInitOnMain(attempt + 1), OPEN_RETRY_MS);
+            if (!recovered) {
+                recoverLensThenRetry();
                 return;
             }
             failWarmup("تعذر فتح عدسة SecuGen (" + lastOpenDiagnostic() + ").");
         } catch (Throwable t) {
+            if (!recovered) {
+                recoverLensThenRetry();
+                return;
+            }
             failWarmup("تعذر فتح عدسة SecuGen (" + lastOpenDiagnostic() + "): " + diagnosticMsg(t));
         }
+    }
+
+    private void recoverLensThenRetry() {
+        try {
+            if (sgfplib != null) {
+                try { sgfplib.SetLedOn(false); } catch (Throwable ignored) {}
+                try { sgfplib.CloseDevice(); } catch (Throwable ignored) {}
+                try { sgfplib.Close(); } catch (Throwable ignored) {}
+            }
+        } catch (Throwable ignored) {
+        }
+        sgfplib = null;
+        deviceReady = false;
+        mainHandler.postDelayed(() -> openLensAttempt(true), 400L);
     }
 
     private void failWarmup(String message) {
@@ -270,6 +318,20 @@ final class SecuGenUsbCapture {
         if (sgfplib == null) return;
         try {
             sgfplib.SetLedOn(false);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** بعد اللقطة: أطفئ العدسة وأغلق الجهاز فقط، مع الإبقاء على sgfplib. */
+    void standbyAfterCapture() {
+        deviceReady = false;
+        if (sgfplib == null) return;
+        try {
+            sgfplib.SetLedOn(false);
+        } catch (Throwable ignored) {
+        }
+        try {
+            sgfplib.CloseDevice();
         } catch (Throwable ignored) {
         }
     }

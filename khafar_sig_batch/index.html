@@ -16,31 +16,75 @@
   function setHeight() { send("streamlit:setFrameHeight", { height: 0 }); }
   function setValue(value) { send("streamlit:setComponentValue", { value: value, dataType: "json" }); }
 
-  function roots() {
-    var out = [];
-    try { if (window.parent) out.push(window.parent); } catch (e) {}
-    try { if (window.top && out.indexOf(window.top) < 0) out.push(window.top); } catch (e2) {}
-    return out;
+  function hostWindow() {
+    try { return window.parent || window; } catch (e) { return window; }
   }
 
   function registry() {
-    var host = null;
-    try { host = window.parent || window; } catch (e) { host = window; }
+    var host = hostWindow();
     if (!host.__khafarSigRegistry) host.__khafarSigRegistry = {};
     return host.__khafarSigRegistry;
   }
 
-  function pendingItems() {
+  function batchFrameConnected() {
+    try {
+      var frame = window.frameElement;
+      return !!(frame && frame.isConnected);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function purgeDisconnected() {
     var reg = registry();
-    var items = [];
+    Object.keys(reg).forEach(function (key) {
+      var entry = reg[key];
+      if (!entry || !entry.iframe || !entry.iframe.isConnected) {
+        try { delete reg[key]; } catch (e) {}
+      }
+    });
+  }
+
+  function readStore(store, key) {
+    try { return store.getItem(key) || ""; } catch (e) { return ""; }
+  }
+
+  function draftFallback(key) {
+    var raw = "";
+    try { raw = readStore(hostWindow().sessionStorage, key); } catch (e) {}
+    if (!raw) raw = readStore(window.sessionStorage, key);
+    if (!raw) return null;
+    if (raw.charAt(0) === "{") {
+      try { return JSON.parse(raw); } catch (e2) { return null; }
+    }
+    return null;
+  }
+
+  function collectItems() {
+    purgeDisconnected();
+    var reg = registry();
+    var items = {};
     Object.keys(reg).forEach(function (key) {
       var slot = reg[key];
-      if (!slot || !slot.pending || typeof slot.getPayload !== "function") return;
+      if (!slot || typeof slot.getPayload !== "function") return;
       try {
         var payload = slot.getPayload();
-        if (payload) items.push(payload);
+        if (payload) items[key] = payload;
       } catch (e) {}
     });
+    function scan(store) {
+      if (!store) return;
+      try {
+        for (var i = 0; i < store.length; i++) {
+          var key = store.key(i);
+          if (!key || key.indexOf("khafar_draft_sig_") !== 0 || items[key]) continue;
+          var payload = draftFallback(key);
+          if (payload) items[key] = payload;
+        }
+      } catch (e) {}
+    }
+    try { scan(hostWindow().sessionStorage); } catch (e2) {}
+    scan(window.sessionStorage);
     return items;
   }
 
@@ -51,110 +95,56 @@
   function isCommitButton(btn) {
     var text = buttonLabel(btn);
     if (!text) return false;
-    return /اعتماد|حفظ واعتماد|حفظ التوقيع|حفظ كتوقيع|حفظ الاسم/.test(text);
+    return /اعتماد التوثيق|اعتماد الخطاب|اعتماد صيغة|اعتماد التوقيع|اعتماد وحفظ التوقيع|اعتماد الوثيقة|اعتماد التوثيق وقفل الحقول والتواقيع/.test(text);
   }
 
-  function findButtonByLabel(label) {
-    var docs = [];
-    roots().forEach(function (w) {
-      try { if (w && w.document) docs.push(w.document); } catch (e) {}
-    });
-    try { docs.push(document); } catch (e2) {}
-    for (var d = 0; d < docs.length; d++) {
-      var buttons = docs[d].querySelectorAll("button");
-      for (var i = 0; i < buttons.length; i++) {
-        if (buttonLabel(buttons[i]) === label) return buttons[i];
-      }
-    }
-    return null;
-  }
-
-  function armResumeWatch(label) {
-    var host = window.parent || window;
-    try {
-      if (host.__khafarResumeTimer) clearInterval(host.__khafarResumeTimer);
-    } catch (e) {}
-    var started = Date.now();
-    var sawRunning = false;
-    host.__khafarResumeTimer = setInterval(function () {
-      var status = null;
-      try { status = host.document.querySelector('[data-testid="stStatusWidget"]'); } catch (e2) {}
-      if (status) sawRunning = true;
-      var elapsed = Date.now() - started;
-      if ((sawRunning && !status && elapsed > 350) || elapsed > 1600) {
-        clearInterval(host.__khafarResumeTimer);
-        host.__khafarResumeTimer = null;
-        resumeApproveIfNeeded();
-      }
-    }, 100);
-  }
-
-  function flushAndResume(label) {
-    var items = pendingItems();
-    try { window.parent.sessionStorage.setItem("khafar_approve_resume", label || ""); } catch (e) {}
-    try { window.sessionStorage.setItem("khafar_approve_resume", label || ""); } catch (e2) {}
+  function sendBatch(approveAction, items) {
+    if (!batchFrameConnected()) return false;
+    var keys = Object.keys(items || {});
+    if (!keys.length) return false;
     setValue({
-      stamp: String(Date.now()),
-      items: items
+      items: items,
+      approve_action: String(approveAction || ""),
+      nonce: Date.now()
     });
-    armResumeWatch(label);
-  }
-
-  function resumeApproveIfNeeded() {
-    var label = "";
-    try { label = window.parent.sessionStorage.getItem("khafar_approve_resume") || ""; } catch (e) {}
-    if (!label) {
-      try { label = window.sessionStorage.getItem("khafar_approve_resume") || ""; } catch (e2) {}
-    }
-    if (!label) return;
-    try { window.parent.sessionStorage.removeItem("khafar_approve_resume"); } catch (e3) {}
-    try { window.sessionStorage.removeItem("khafar_approve_resume"); } catch (e4) {}
-    var tries = 0;
-    var timer = setInterval(function () {
-      tries += 1;
-      var btn = findButtonByLabel(label);
-      if (btn) {
-        clearInterval(timer);
-        try { window.parent.__khafarSigFlushArmed = true; } catch (e5) {}
-        try { btn.click(); } catch (e6) {}
-        setTimeout(function () {
-          try { window.parent.__khafarSigFlushArmed = false; } catch (e7) {}
-        }, 800);
-        return;
-      }
-      if (tries > 25) clearInterval(timer);
-    }, 120);
+    return true;
   }
 
   function onParentClick(ev) {
     var btn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
     if (!btn || !isCommitButton(btn)) return;
+    var items = {};
+    try { items = collectItems(); } catch (e) { return; }
+    if (!Object.keys(items).length) return;
+    var sent = false;
+    try { sent = sendBatch(buttonLabel(btn), items); } catch (e2) { sent = false; }
+    if (!sent) return;
     try {
-      if (window.parent.__khafarSigFlushArmed) return;
-    } catch (e) {}
-    var items = pendingItems();
-    if (!items.length) return;
-    ev.preventDefault();
-    ev.stopPropagation();
-    if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
-    flushAndResume(buttonLabel(btn));
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+    } catch (e3) {}
   }
 
   function installHook() {
-    roots().forEach(function (w) {
-      try {
-        if (!w || w.__khafarSigApproveHooked) return;
-        w.__khafarSigApproveHooked = true;
-        w.document.addEventListener("click", onParentClick, true);
-      } catch (e) {}
-    });
+    var host = hostWindow();
+    try {
+      if (!host || host.__khafarSigApproveHooked) return;
+      host.__khafarSigApproveHooked = true;
+      host.document.addEventListener("click", onParentClick, true);
+    } catch (e) {}
+    try {
+      if (window.top && window.top !== host && !window.top.__khafarSigApproveHooked) {
+        window.top.__khafarSigApproveHooked = true;
+        window.top.document.addEventListener("click", onParentClick, true);
+      }
+    } catch (e2) {}
   }
 
   window.addEventListener("message", function (ev) {
     var data = ev && ev.data ? ev.data : null;
     if (data && data.type === "streamlit:render") {
       installHook();
-      resumeApproveIfNeeded();
       return;
     }
     if (data && data.type === "KHAFAR_SIG_BATCH" && data.payload) {
@@ -165,9 +155,7 @@
   setReady();
   setHeight();
   installHook();
-  resumeApproveIfNeeded();
   setTimeout(installHook, 300);
-  setTimeout(resumeApproveIfNeeded, 400);
 })();
 </script>
 </body>
