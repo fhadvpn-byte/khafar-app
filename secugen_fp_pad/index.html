@@ -935,7 +935,7 @@
     try { candidates.push(window.top && window.top.KhafarAndroid); } catch (e2) { /* تجاهل */ }
     for (var i = 0; i < candidates.length; i++) {
       var bridge = candidates[i];
-      if (bridge && (bridge.initFingerprintReaderAsync || bridge.startCaptureAsync || bridge.captureSecuGen)) return bridge;
+      if (bridge && (bridge.initSecuGenReader || bridge.initFingerprintReaderAsync || bridge.startCaptureAsync || bridge.captureSecuGen)) return bridge;
     }
     return null;
   }
@@ -1022,8 +1022,11 @@
         }
         setTimeout(function () { pollInit(tries + 1); }, 250);
       }
-      if (typeof bridge.initFingerprintReaderAsync === "function" && typeof bridge.getReaderInitStatusJson === "function") {
-        try { bridge.initFingerprintReaderAsync(); } catch (eStartInit) {}
+      if ((typeof bridge.initSecuGenReader === "function" || typeof bridge.initFingerprintReaderAsync === "function") && typeof bridge.getReaderInitStatusJson === "function") {
+        try {
+          if (typeof bridge.initSecuGenReader === "function") bridge.initSecuGenReader();
+          else bridge.initFingerprintReaderAsync();
+        } catch (eStartInit) {}
         pollInit(0);
       } else {
         beginCapture();
