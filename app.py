@@ -5297,9 +5297,15 @@ def _manager_pin() -> str:
     return str(pin or "4411").strip() or "4411"
 
 
+@st.cache_resource(show_spinner=False)
+def _cached_sqlite_path(path: str) -> str:
+    """ثبّت مسار قاعدة البيانات بين دورات الصفحة دون فتح اتصال مشترك."""
+    return str(path)
+
+
 def db_connect(db_path: str | None = None):
     """اتصال SQLite موحّد وآمن مع مهلة انتظار ومنع تعارض الخيوط."""
-    path = str(db_path or DB_PATH)
+    path = _cached_sqlite_path(str(db_path or DB_PATH))
     conn = sqlite3.connect(path, timeout=30.0, check_same_thread=False)
     try:
         conn.execute("PRAGMA busy_timeout = 30000")
@@ -8614,6 +8620,41 @@ def inject_party_sig_storage_cleanup(nonce: str | None = None) -> None:
   try {{ wipe(window.parent.localStorage); }} catch (e3) {{}}
   try {{ wipe(window.parent.sessionStorage); }} catch (e4) {{}}
 }})();
+</script></body></html>""",
+        height=0,
+    )
+
+
+def purge_closed_form_runtime(*, clear_form_media: bool = True, clear_pdf_keys: bool = True) -> None:
+    """امسح مسودات التوقيع المؤقتة وكاش PDF للنموذج المغلق، مع الإبقاء على توقيع المناوب."""
+    for key in list(st.session_state.keys()):
+        sk = str(key)
+        if clear_pdf_keys and (
+            sk.startswith("_kh_pdf_bar_") or sk.startswith("_kh_pdf_prep_btn_") or sk.startswith("_kh_show_a4_prev_")
+        ):
+            st.session_state.pop(key, None)
+        elif clear_form_media and sk in {"attachments", "attachment_b64", "_a4_preview_html", "_last_pdf_bytes"}:
+            st.session_state.pop(key, None)
+    components.html(
+        """<!DOCTYPE html><html><body><script>
+(function () {
+  function wipe(store) {
+    if (!store) return;
+    try {
+      var kill = [];
+      for (var i = 0; i < store.length; i++) {
+        var k = store.key(i);
+        if (!k) continue;
+        if (k.indexOf("khafar_draft_sig_") === 0 && k.indexOf("khafar_draft_sig_settings_") !== 0) kill.push(k);
+      }
+      for (var j = 0; j < kill.length; j++) {
+        try { store.removeItem(kill[j]); } catch (e) {}
+      }
+    } catch (e2) {}
+  }
+  wipe(window.sessionStorage);
+  try { wipe(window.parent.sessionStorage); } catch (e3) {}
+})();
 </script></body></html>""",
         height=0,
     )
@@ -15083,6 +15124,7 @@ for idx, (tab_key, tab_label) in enumerate(nav_items):
             if tab_key != "النماذج الميدانية":
                 st.session_state.opened_form_id = None
                 rotate_doc_sig_nonce(clear_party_sigs=True)
+                purge_closed_form_runtime()
             safe_rerun()
 
 def _plain_html_text(fragment: str) -> str:
@@ -15356,6 +15398,7 @@ def _compress_retro_paper(uploaded) -> tuple[str, str]:
 if st.session_state.nav_tab == "النماذج الميدانية":
 
     if st.session_state.opened_form_id is None:
+        purge_closed_form_runtime()
         _gate = str(st.session_state.get("field_forms_gate") or "")
         if _gate not in ("الحوادث", "السير"):
             _cat_now = str(st.session_state.get("forms_category_tab") or "")
@@ -15435,6 +15478,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 if st.button("↩️ العودة للنماذج", use_container_width=True, key="tak_back"):
                     st.session_state.opened_form_id = None
                     rotate_doc_sig_nonce(clear_party_sigs=True)
+                    purge_closed_form_runtime()
                     safe_rerun()
             with top_bar2:
                 st.markdown(
@@ -15457,6 +15501,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 if st.button("↩️ العودة للنماذج", use_container_width=True, key="pb_acc_back"):
                     st.session_state.opened_form_id = None
                     rotate_doc_sig_nonce(clear_party_sigs=True)
+                    purge_closed_form_runtime()
                     safe_rerun()
             with top_bar2:
                 st.markdown(
@@ -15480,6 +15525,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 if st.button("↩️ العودة للنماذج", key="body_release_acc_back", width="stretch"):
                     st.session_state.opened_form_id = None
                     rotate_doc_sig_nonce(clear_party_sigs=True)
+                    purge_closed_form_runtime()
                     safe_rerun()
             with top_bar2:
                 st.markdown(
@@ -15501,6 +15547,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 if st.button("↩️ العودة للنماذج", key="review_decl_acc_back", width="stretch"):
                     st.session_state.opened_form_id = None
                     rotate_doc_sig_nonce(clear_party_sigs=True)
+                    purge_closed_form_runtime()
                     safe_rerun()
             with top_bar2:
                 st.markdown(
@@ -15571,6 +15618,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         st.session_state.nav_tab = "الإعدادات والبصمة"
                         st.session_state.settings_main = "sign"
                         st.session_state.opened_form_id = None
+                        purge_closed_form_runtime()
                         safe_rerun()
 
             top_bar1, top_bar2, top_bar3, top_bar4 = st.columns([1.15, 1.25, 1.2, 1.4])
@@ -15578,6 +15626,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 if st.button("↩️ العودة للنماذج", use_container_width=True):
                     st.session_state.opened_form_id = None
                     rotate_doc_sig_nonce(clear_party_sigs=True)
+                    purge_closed_form_runtime()
                     safe_rerun()
             with top_bar4:
                 if st.button(
@@ -17097,15 +17146,14 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         st.toast(f"✅ تم تحديث الوثيقة ({ref_number}) في الأرشيف الرسمي!")
                         safe_rerun()
 
-                from khafar_pdf import render_pdf_action_bar
-                render_pdf_action_bar(
+                if _just_saved_ok:
+                    purge_closed_form_runtime(clear_form_media=False, clear_pdf_keys=False)
+                from khafar_pdf_gate import render_deferred_pdf_and_preview
+                render_deferred_pdf_and_preview(
                     a4_html,
                     file_name=f"{ref_number or 'محضر_رسمي'}.pdf",
                     key_prefix="acc_live",
                 )
-                preview_h = 920
-                # تشغيل سكربت المعاينة/الطباعة داخل components.html فقط — دون st.markdown
-                components.html(a4_html, height=preview_h, scrolling=True)
 
 
 # =====================================================================
@@ -17312,11 +17360,12 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                 if st.checkbox("عرض معاينة الوثيقة الرسمية (A4)", key=f"chk_prev_{r['id']}"):
                     st.session_state["_arch_active_prev"] = f"chk_prev_{r['id']}"
                     _full_prev, arch_html = _prepare_archive_a4(r)
-                    from khafar_pdf import render_pdf_action_bar
-                    render_pdf_action_bar(
+                    from khafar_pdf_gate import render_deferred_pdf_and_preview
+                    render_deferred_pdf_and_preview(
                         arch_html,
                         file_name=f"{_full_prev.get('doc_no') or r.get('doc_no') or 'محضر'}.pdf",
                         key_prefix=f"arch_{r['id']}",
+                        show_preview=False,
                     )
                     components.html(arch_html, height=920, scrolling=True)
 
