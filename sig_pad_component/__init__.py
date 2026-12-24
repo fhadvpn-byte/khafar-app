@@ -17,6 +17,8 @@ def sig_pad(
     form_id: str = "doc",
     accent: str = "#0044cc",
     default=None,
+    allow_fingerprint: bool = False,
+    state_key: str = "",
     **_ignored_kwargs,
 ):
     """لوحة توقيع محلية: الرسم يُحفظ في المتصفح، والإرسال لبايثون يتم عند زر الاعتماد فقط."""
@@ -30,6 +32,8 @@ def sig_pad(
         pad_id=pad_id,
         form_id=form_id or "doc",
         accent=accent,
+        allow_fingerprint=bool(allow_fingerprint),
+        state_key=state_key or "",
         key=key,
         default=default,
     )

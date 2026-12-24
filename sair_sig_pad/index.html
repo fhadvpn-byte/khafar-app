@@ -212,6 +212,11 @@
       <button type="button" class="ink-btn" id="inkBlack" title="حبر أسود رسمي" style="background:#111827;" onclick="setInk('#111827', 'black')"></button>
       <button type="button" class="act-btn" id="applyBtn" onclick="commitNow()"> اعتماد</button>
       <button type="button" class="act-btn clear-btn" id="clearBtn" onclick="clearPad()"> مسح</button>
+      <button type="button" class="act-btn" id="zoom100" onclick="setPadZoom(1)">100%</button>
+      <button type="button" class="act-btn" id="zoom115" onclick="setPadZoom(1.15)">115%</button>
+      <button type="button" class="act-btn" id="zoom130" onclick="setPadZoom(1.30)">130%</button>
+      <button type="button" class="act-btn" id="btnFpPower" style="display:none" onclick="startFpPower()">🔌 تشغيل البصمة</button>
+      <button type="button" class="act-btn" id="btnFpCapture" style="display:none" disabled onclick="startFpCapture()">👆 التقاط البصمة</button>
     </div>
   </div>
   <div class="canvas-box" id="canvasBox">
@@ -245,6 +250,12 @@
   var pendingCommit = false;
   var clearedLocal = false;
   var READY_MSG = "✓ التوقيع جاهز — يُعتمد عند ضغط زر الاعتماد بالأسفل";
+  var allowFingerprint = false;
+  var authKind = "signature";
+  var zoomLevel = 1.15;
+  var fpImageUrl = "";
+  var initPoll = null;
+  var capturePoll = null;
   var initializedSize = false;
   var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
@@ -398,9 +409,12 @@
       kind: "sair_sig",
       action: url ? "save" : "clear",
       data_url: url || "__CLEARED__",
+      value: url || "__CLEARED__",
       pad_id: draftParty,
       form_id: draftForm,
-      state_key: draftParty
+      state_key: draftParty,
+      auth_kind: authKind,
+      zoom: zoomLevel
     });
     try { sessionStorage.setItem(draftKey(), packed); } catch (e) {}
     try { if (window.parent) window.parent.sessionStorage.setItem(draftKey(), packed); } catch (e2) {}
@@ -434,7 +448,7 @@
         }
         var url = exportCroppedPNG() || readDraft();
         if (!url) return null;
-        return { kind: "sair_sig", action: "save", data_url: url, pad_id: draftParty, form_id: draftForm, state_key: draftParty };
+        return { kind: "sair_sig", action: "save", data_url: url, value: url, pad_id: draftParty, form_id: draftForm, state_key: draftParty, auth_kind: authKind, zoom: zoomLevel };
       }
     };
     try {
@@ -514,6 +528,11 @@
     }
     if (args.draft_form) draftForm = String(args.draft_form);
     if (args.draft_party) draftParty = String(args.draft_party);
+    allowFingerprint = !!args.allow_fingerprint;
+    var fpPower = document.getElementById("btnFpPower");
+    var fpCapture = document.getElementById("btnFpCapture");
+    if (fpPower) fpPower.style.display = allowFingerprint ? "" : "none";
+    if (fpCapture) fpCapture.style.display = allowFingerprint ? "" : "none";
 
     isDisabled = Boolean(event.data.disabled || args.disabled);
     document.getElementById("clearBtn").disabled = isDisabled;
@@ -547,6 +566,126 @@
 
     reportFrameHeight();
   });
+
+  function androidBridge() {
+    var wins = [];
+    try { wins.push(window); } catch (e0) {}
+    try { if (window.parent) wins.push(window.parent); } catch (e1) {}
+    try { if (window.top) wins.push(window.top); } catch (e2) {}
+    for (var i = 0; i < wins.length; i++) {
+      try {
+        var b = wins[i] && wins[i].KhafarAndroid;
+        if (b && (b.initFingerprintReaderAsync || b.startCaptureAsync)) return b;
+      } catch (e3) {}
+    }
+    return null;
+  }
+  function parseJson(raw) {
+    try { return typeof raw === "string" ? JSON.parse(raw) : raw; } catch (e) { return null; }
+  }
+  function imageDataUrl(raw) {
+    var s = String(raw || "").replace(/\s+/g, "");
+    if (!s) return "";
+    if (s.indexOf("data:image/") === 0) return s;
+    if (s.indexOf("iVBOR") === 0) return "data:image/png;base64," + s;
+    return "data:image/bmp;base64," + s;
+  }
+  function setPadZoom(z) {
+    zoomLevel = Number(z) || 1.15;
+    var box = document.getElementById("canvasBox");
+    if (box) box.style.transform = "scale(" + (zoomLevel / 1.15) + ")";
+    if (fpImageUrl || hasInk) {
+      persistDraft(fpImageUrl || exportCroppedPNG() || readDraft());
+      pendingCommit = true;
+      registerSlot();
+    }
+  }
+  function startFpPower() {
+    var bridge = androidBridge();
+    var powerBtn = document.getElementById("btnFpPower");
+    var capBtn = document.getElementById("btnFpCapture");
+    if (!bridge || typeof bridge.initFingerprintReaderAsync !== "function") {
+      updateUIState("تشغيل البصمة متاح داخل تطبيق الأندرويد", false);
+      return;
+    }
+    if (powerBtn) powerBtn.textContent = "⏳ جاري التشغيل...";
+    if (capBtn) capBtn.disabled = true;
+    try { bridge.initFingerprintReaderAsync(); } catch (e) {}
+    if (initPoll) clearInterval(initPoll);
+    var tries = 0;
+    initPoll = setInterval(function () {
+      tries += 1;
+      var payload = null;
+      try { payload = parseJson(bridge.getReaderInitStatusJson()); } catch (e2) {}
+      var status = payload ? String(payload.status || "") : "";
+      var message = payload && payload.message ? String(payload.message) : "";
+      if (status === "READY") {
+        clearInterval(initPoll);
+        initPoll = null;
+        if (powerBtn) powerBtn.textContent = "✅ البصمة جاهزة";
+        if (capBtn) capBtn.disabled = false;
+        updateUIState(message || "البصمة جاهزة", false);
+        return;
+      }
+      if (message) updateUIState(message, false);
+      if ((status === "NO_DEVICE" || status === "ERROR" || tries > 80) && status !== "WAITING_PERMISSION") {
+        clearInterval(initPoll);
+        initPoll = null;
+        if (powerBtn) powerBtn.textContent = "🔌 تشغيل البصمة";
+      }
+    }, 250);
+  }
+  function startFpCapture() {
+    var bridge = androidBridge();
+    var capBtn = document.getElementById("btnFpCapture");
+    if (!bridge || typeof bridge.startCaptureAsync !== "function") {
+      updateUIState("اضغط تشغيل البصمة أولاً", false);
+      return;
+    }
+    if (capBtn) {
+      capBtn.textContent = "🟢 ضع الإبهام على العدسة...";
+      capBtn.disabled = true;
+    }
+    var started = "";
+    try { started = String(bridge.startCaptureAsync() || ""); } catch (e) {}
+    if (started === "NOT_READY") {
+      if (capBtn) {
+        capBtn.textContent = "👆 التقاط البصمة";
+        capBtn.disabled = true;
+      }
+      updateUIState("اضغط تشغيل البصمة أولاً", false);
+      return;
+    }
+    if (capturePoll) clearInterval(capturePoll);
+    var tries = 0;
+    capturePoll = setInterval(function () {
+      tries += 1;
+      var payload = null;
+      try { payload = parseJson(bridge.getCaptureResultJson()); } catch (e2) {}
+      var status = payload ? String(payload.status || "") : "";
+      if (status === "CAPTURING" || status === "IDLE" || !status) {
+        if (tries < 80) return;
+      }
+      clearInterval(capturePoll);
+      capturePoll = null;
+      if (capBtn) {
+        capBtn.textContent = "👆 التقاط البصمة";
+        capBtn.disabled = false;
+      }
+      if (status === "SUCCESS" && payload && payload.BMPBase64) {
+        authKind = "fingerprint";
+        fpImageUrl = imageDataUrl(payload.BMPBase64);
+        drawDataUrlOnCanvas(fpImageUrl);
+        persistDraft(fpImageUrl);
+        pendingCommit = true;
+        clearedLocal = false;
+        updateUIState("✓ البصمة جاهزة — اضغط اعتماد بالأسفل", true);
+        registerSlot();
+        return;
+      }
+      updateUIState((payload && payload.message) ? String(payload.message) : "تعذر التقاط البصمة.", false);
+    }, 180);
+  }
 
   sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
   setTimeout(function() {
