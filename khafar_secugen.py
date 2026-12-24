@@ -14,7 +14,10 @@ _SECUGEN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "secugen
 _fp_pad = components.declare_component("secugen_fp_pad", path=_SECUGEN_DIR)
 
 SECUGEN_PROTO = "SecuGen Hamster Pro 20 (Type-C OTG)"
+SECUGEN_BADGE = "SecuGen Hamster Pro 20"
 SIM_PROTO = "وضع المحاكاة متصل (معزول العتاد)"
+USB_WATCH_KEY = "khafar_secugen_usb_watch"
+_USB_STATE_GUARD = "_kh_usb_secugen_connected"
 SCANNER_META_KEY = "scanner_model"
 DEFAULT_SCANNER_MODEL = SIM_PROTO
 SCANNER_OPTIONS = (
@@ -41,6 +44,151 @@ SECUGEN_PAD_HEIGHT = 440
 def is_secugen_protocol(model: Optional[str] = None) -> bool:
     val = (model if model is not None else st.session_state.get("scanner_model", DEFAULT_SCANNER_MODEL))
     return str(val or "").strip() == SECUGEN_PROTO
+
+
+def scanner_badge_label(model: Optional[str] = None) -> str:
+    """نص شارة القارئ في الترويسة دون تغيير شكل الشارة."""
+    val = str(
+        model if model is not None else st.session_state.get("scanner_model", DEFAULT_SCANNER_MODEL) or ""
+    ).strip()
+    if val == SECUGEN_PROTO:
+        return SECUGEN_BADGE
+    short = (val or "محاكاة").replace(SIM_PROTO, "محاكاة")
+    if len(short) > 28:
+        short = short[:26] + "…"
+    return short
+
+
+def _normalize_usb_payload(raw) -> Optional[dict]:
+    if raw is None:
+        return None
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return None
+        try:
+            import json
+
+            raw = json.loads(text)
+        except Exception:
+            return None
+    if not isinstance(raw, dict) or "connected" not in raw:
+        return None
+    connected = bool(raw.get("connected"))
+    return {
+        "connected": connected,
+        "name": SECUGEN_PROTO if connected else "",
+    }
+
+
+def apply_usb_scanner_protocol(db_connect: Callable, usb_payload) -> bool:
+    """حوّل بروتوكول القارئ عند تغيّر حالة USB فقط، دون مسح حقول النماذج."""
+    payload = _normalize_usb_payload(usb_payload)
+    if payload is None:
+        return False
+    connected = bool(payload["connected"])
+    prev = st.session_state.get(_USB_STATE_GUARD, None)
+    current = str(st.session_state.get("scanner_model") or "").strip() or DEFAULT_SCANNER_MODEL
+    if current not in SCANNER_OPTIONS:
+        current = DEFAULT_SCANNER_MODEL
+    if connected:
+        target = SECUGEN_PROTO
+    elif current == SECUGEN_PROTO:
+        target = SIM_PROTO
+    else:
+        target = current
+    if prev is connected and current == target:
+        return False
+    st.session_state[_USB_STATE_GUARD] = connected
+    if current == target:
+        return False
+    save_scanner_model(db_connect, target)
+    st.session_state["settings_scanner_model_select"] = target
+    return True
+
+
+_USB_WATCH_HTML = "<div id='khafar-usb-watch' hidden></div>"
+_USB_WATCH_JS = """
+export default function (component) {
+  const { setStateValue } = component
+
+  function findBridge() {
+    const wins = []
+    try { wins.push(window) } catch (e) {}
+    try { if (window.parent && window.parent !== window) wins.push(window.parent) } catch (e) {}
+    try { if (window.top) wins.push(window.top) } catch (e) {}
+    for (const w of wins) {
+      try {
+        if (w && w.KhafarAndroid && typeof w.KhafarAndroid.getSecuGenUsbState === "function") {
+          return w.KhafarAndroid
+        }
+      } catch (e) {}
+    }
+    return null
+  }
+
+  function readState() {
+    const bridge = findBridge()
+    if (!bridge) return null
+    try {
+      const raw = bridge.getSecuGenUsbState()
+      const parsed = typeof raw === "string" ? JSON.parse(raw) : raw
+      if (!parsed || typeof parsed !== "object") return null
+      return { connected: !!parsed.connected, name: String(parsed.name || "") }
+    } catch (e) {
+      return null
+    }
+  }
+
+  function emit(state) {
+    if (!state) return
+    const stamp = state.connected ? "1" : "0"
+    if (window.__khafarUsbStamp === stamp) return
+    window.__khafarUsbStamp = stamp
+    setStateValue("usb", {
+      connected: !!state.connected,
+      name: state.connected ? "SecuGen Hamster Pro 20 (Type-C OTG)" : "",
+      stamp: stamp,
+    })
+  }
+
+  emit(readState())
+  if (!window.__khafarUsbWatchBound) {
+    window.__khafarUsbWatchBound = true
+    window.addEventListener("khafar-secugen-usb", function (ev) {
+      const detail = ev && ev.detail ? ev.detail : null
+      if (detail && typeof detail === "object") {
+        emit({ connected: !!detail.connected, name: String(detail.name || "") })
+      } else {
+        emit(readState())
+      }
+    })
+  }
+}
+"""
+
+_USB_WATCH_COMPONENT = st.components.v2.component(
+    "khafar_secugen_usb_watch",
+    html=_USB_WATCH_HTML,
+    js=_USB_WATCH_JS,
+)
+
+
+def sync_usb_scanner_protocol(db_connect: Callable) -> None:
+    """ارصد حالة قارئ SecuGen وحدّث البروتوكول قبل رسم الشارة وصندوق الإعدادات."""
+    cached = st.session_state.get(USB_WATCH_KEY)
+    if isinstance(cached, dict):
+        apply_usb_scanner_protocol(db_connect, cached.get("usb"))
+    result = _USB_WATCH_COMPONENT(
+        key=USB_WATCH_KEY,
+        height=0,
+        default={"usb": None},
+        on_usb_change=lambda: None,
+    )
+    usb = getattr(result, "usb", None)
+    if usb is None and isinstance(cached, dict):
+        usb = cached.get("usb")
+    apply_usb_scanner_protocol(db_connect, usb)
 
 
 def load_scanner_model(db_connect: Callable):

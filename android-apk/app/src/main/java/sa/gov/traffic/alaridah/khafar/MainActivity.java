@@ -6,12 +6,17 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.ContentValues;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -67,12 +72,15 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
-    private static final String APP_VERSION_NAME = "1.9.3";
+    private static final String APP_VERSION_NAME = "1.9.4";
+    private static final int SECUGEN_VENDOR_ID = 0x1162;
+    private static final String SECUGEN_READER_NAME = "SecuGen Hamster Pro 20 (Type-C OTG)";
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_CAMERA_CAPTURE = 1002;
     private static final int REQ_INTERNAL_CAMERA = 1003;
@@ -100,6 +108,22 @@ public class MainActivity extends Activity {
     private long lastDirectCameraAt;
     private boolean keepWebViewAlive;
     private SecuGenUsbCapture secuGenUsbCapture;
+    private boolean usbWatchRegistered;
+    private Boolean lastUsbConnected;
+    private final BroadcastReceiver usbWatchReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String action = intent.getAction();
+            if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)
+                    || UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                publishSecuGenUsbState(false);
+                if (webView != null) {
+                    webView.postDelayed(() -> publishSecuGenUsbState(false), 280);
+                }
+            }
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -129,6 +153,7 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
             secuGenUsbCapture = null;
         }
+        registerUsbWatch();
         loadApp();
     }
 
@@ -229,6 +254,7 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 injectPdfBridge();
                 injectCameraBridge();
+                publishSecuGenUsbState(true);
                 if (url != null && !url.startsWith("about:")) {
                     splashPageFinished = true;
                     maybeHideSplash();
@@ -1153,6 +1179,18 @@ public class MainActivity extends Activity {
             webView.resumeTimers();
             injectPdfBridge();
             injectCameraBridge();
+            publishSecuGenUsbState(true);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        // تركيب كابل OTG قد يعيد إظهار التطبيق، ولا يبدأ التقاط البصمة إلا بزر الالتقاط.
+        publishSecuGenUsbState(true);
+        if (webView != null) {
+            webView.postDelayed(() -> publishSecuGenUsbState(true), 280);
         }
     }
 
@@ -1165,14 +1203,8 @@ public class MainActivity extends Activity {
     }
 
     @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
-        // تركيب كابل OTG قد يعيد إظهار التطبيق، ولا يبدأ التقاط البصمة إلا بزر الالتقاط.
-    }
-
-    @Override
     protected void onDestroy() {
+        unregisterUsbWatch();
         abortSecuGenSession();
         if (secuGenUsbCapture != null) {
             secuGenUsbCapture.unregister();
@@ -1397,6 +1429,77 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    private void registerUsbWatch() {
+        if (usbWatchRegistered) return;
+        try {
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
+            filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(usbWatchReceiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(usbWatchReceiver, filter);
+            }
+            usbWatchRegistered = true;
+        } catch (Exception ignored) {
+            usbWatchRegistered = false;
+        }
+    }
+
+    private void unregisterUsbWatch() {
+        if (!usbWatchRegistered) return;
+        try {
+            unregisterReceiver(usbWatchReceiver);
+        } catch (Exception ignored) {
+        }
+        usbWatchRegistered = false;
+    }
+
+    private boolean isSecuGenPresent() {
+        try {
+            UsbManager usbManager = (UsbManager) getSystemService(Context.USB_SERVICE);
+            if (usbManager == null) return false;
+            HashMap<String, UsbDevice> devices = usbManager.getDeviceList();
+            if (devices == null || devices.isEmpty()) return false;
+            for (UsbDevice device : devices.values()) {
+                if (device != null && device.getVendorId() == SECUGEN_VENDOR_ID) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private static String jsonQuote(String s) {
+        if (s == null) return "\"\"";
+        return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "") + "\"";
+    }
+
+    private void publishSecuGenUsbState(boolean force) {
+        final boolean connected = isSecuGenPresent();
+        if (!force && lastUsbConnected != null && lastUsbConnected.booleanValue() == connected) {
+            return;
+        }
+        lastUsbConnected = connected;
+        if (webView == null) return;
+        final String name = connected ? SECUGEN_READER_NAME : "";
+        final String js =
+                "(function(){"
+                        + "var d={connected:" + (connected ? "true" : "false") + ",name:" + jsonStr(name) + "};"
+                        + "function push(w){try{if(!w)return;w.__khafarSecuGenUsb=d;"
+                        + "w.dispatchEvent(new CustomEvent('khafar-secugen-usb',{detail:d}));}catch(e){}}"
+                        + "push(window);"
+                        + "try{if(window.top&&window.top!==window)push(window.top);}catch(e){}"
+                        + "})();";
+        runOnUiThread(() -> {
+            try {
+                if (webView != null) webView.evaluateJavascript(js, null);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
     public class KhafarAndroidBridge {
         @JavascriptInterface
         public void onPdfBase64(String b64Data, String fileName, String actionMode) {
@@ -1438,6 +1541,14 @@ public class MainActivity extends Activity {
                 pendingJsCamera = true;
                 launchCameraCapture(true);
             });
+        }
+
+        @JavascriptInterface
+        public String getSecuGenUsbState() {
+            boolean connected = isSecuGenPresent();
+            String name = connected ? SECUGEN_READER_NAME : "";
+            return "{\"connected\":" + (connected ? "true" : "false")
+                    + ",\"name\":" + jsonQuote(name) + "}";
         }
 
         @JavascriptInterface

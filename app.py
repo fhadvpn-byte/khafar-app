@@ -13442,9 +13442,11 @@ header_logo_widget = (
     )
 )
 
-scanner_short = (st.session_state.scanner_model or "محاكاة").replace("وضع المحاكاة متصل (معزول العتاد)", "محاكاة")
-if len(scanner_short) > 28:
-    scanner_short = scanner_short[:26] + "…"
+try:
+    khafar_secugen.sync_usb_scanner_protocol(db_connect)
+except Exception:
+    pass
+scanner_short = khafar_secugen.scanner_badge_label()
 
 
 def form_short_hint(subtitle: str, max_words: int = 3) -> str:
