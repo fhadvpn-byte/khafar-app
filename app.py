@@ -32,7 +32,7 @@ import khafar_box_fix
 import khafar_preview_studio as _kps
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 from abu_arish_impound import ABU_ARISH_IMPOUND_TEMPLATE
 from khafar_choice_rules import (
     ABSENT_DRIVER_SIGNATURE,
@@ -5615,6 +5615,131 @@ def _signature_needs_ink_repair(raw_b64: str) -> bool:
         return False
 
 
+def _manager_sig_is_light_background(r: int, g: int, b: int, a: int) -> bool:
+    """خلفية بيضاء أو رمادية خفيفة تُفرَّغ إلى شفافية."""
+    if a < 18:
+        return True
+    mx = max(r, g, b)
+    mn = min(r, g, b)
+    if mn >= 228 and (mx - mn) <= 24:
+        return True
+    if mn >= 208 and (mx - mn) <= 16:
+        return True
+    return False
+
+
+def _manager_sig_ink_bbox(img: Image.Image):
+    return img.split()[-1].point(lambda v: 255 if v >= 28 else 0).getbbox()
+
+
+def enhance_manager_signature_b64(raw_b64: str, max_w: int = 720, max_h: int = 280) -> str:
+    """قصّ توقيع رئيس/مدير الحوادث وتحسين حبره مع الإبقاء على لونه الأصلي."""
+    payload = strip_signature_data_url(raw_b64)
+    if not payload:
+        return ""
+    if _signature_is_solid_blue_blob(payload):
+        return ""
+    try:
+        img = Image.open(io.BytesIO(base64.b64decode(payload)))
+        img = ImageOps.exif_transpose(img).convert("RGBA")
+        w, h = img.size
+        if w < 2 or h < 2:
+            return ""
+        src = img.load()
+        out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+        dst = out.load()
+        ink_count = 0
+        ink_rgb = []
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = src[x, y]
+                if _manager_sig_is_light_background(r, g, b, a):
+                    continue
+                dark = (255 - min(r, g, b)) / 255.0
+                # كثافة أوضح مع الإبقاء على لون الحبر الأصلي كما هو
+                na = max(a, min(255, int(round(a + (255 - a) * (0.35 + 0.45 * dark)))))
+                if na < 28:
+                    continue
+                dst[x, y] = (r, g, b, na)
+                ink_count += 1
+                if na >= 180:
+                    ink_rgb.append((r, g, b))
+        if ink_count <= 0:
+            return ""
+        bbox = _manager_sig_ink_bbox(out)
+        if not bbox:
+            return ""
+        margin = 4
+        already_tight = (
+            bbox[0] <= margin + 1
+            and bbox[1] <= margin + 1
+            and (w - bbox[2]) <= margin + 1
+            and (h - bbox[3]) <= margin + 1
+        )
+        # التوقيع المعالج مسبقاً لا يُعاد تكبيره حتى لا يتغير عند كل تحميل
+        if already_tight and w >= 200 and h >= 120:
+            return payload
+        left = max(0, bbox[0] - margin)
+        top = max(0, bbox[1] - margin)
+        right = min(w, bbox[2] + margin)
+        bottom = min(h, bbox[3] + margin)
+        out = out.crop((left, top, right, bottom))
+        if out.size[0] < 420 or out.size[1] < 160:
+            scale = min(3.0, 420 / max(out.size[0], 1), 180 / max(out.size[1], 1))
+            if scale > 1.05:
+                out = out.resize(
+                    (max(1, int(round(out.size[0] * scale))), max(1, int(round(out.size[1] * scale)))),
+                    Image.Resampling.LANCZOS,
+                )
+        # تنعيم الحواف فقط، ثم إعادة لون الحبر الأصلي حتى لا يبهت عند التكبير
+        alpha = out.getchannel("A").filter(ImageFilter.GaussianBlur(radius=0.6))
+        if ink_rgb:
+            ink_rgb.sort()
+            mid = ink_rgb[len(ink_rgb) // 2]
+        else:
+            mid = (0, 56, 168)
+        solid = Image.new("RGBA", out.size, (mid[0], mid[1], mid[2], 0))
+        solid.putalpha(alpha)
+        out = solid
+        px = out.load()
+        ow, oh = out.size
+        for y in range(oh):
+            for x in range(ow):
+                r, g, b, a = px[x, y]
+                if a < 22:
+                    px[x, y] = (255, 255, 255, 0)
+                elif a < 255:
+                    px[x, y] = (mid[0], mid[1], mid[2], a)
+        bbox = _manager_sig_ink_bbox(out)
+        if bbox:
+            left = max(0, bbox[0] - margin)
+            top = max(0, bbox[1] - margin)
+            right = min(out.size[0], bbox[2] + margin)
+            bottom = min(out.size[1], bbox[3] + margin)
+            out = out.crop((left, top, right, bottom))
+            bbox = _manager_sig_ink_bbox(out)
+        if bbox:
+            pad_l = max(0, margin - bbox[0])
+            pad_t = max(0, margin - bbox[1])
+            pad_r = max(0, margin - (out.size[0] - bbox[2]))
+            pad_b = max(0, margin - (out.size[1] - bbox[3]))
+            if pad_l or pad_t or pad_r or pad_b:
+                padded = Image.new(
+                    "RGBA",
+                    (out.size[0] + pad_l + pad_r, out.size[1] + pad_t + pad_b),
+                    (255, 255, 255, 0),
+                )
+                padded.paste(out, (pad_l, pad_t), out)
+                out = padded
+        if out.size[0] > max_w or out.size[1] > max_h:
+            out.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        out.save(buf, format="PNG", optimize=True)
+        return base64.b64encode(buf.getvalue()).decode("utf-8")
+    except Exception:
+        return ""
+
+
 def strip_signature_data_url(raw: str) -> str:
     text = str(raw or "").strip()
     if text.startswith("data:") and "," in text:
@@ -6017,10 +6142,10 @@ def get_manager_signature_settings() -> dict:
             pass
         st.session_state.pop("manager_stamp_b64", None)
     elif raw_sig:
-        cleaned_now = make_ink_transparent_b64(raw_sig, max_w=520, max_h=200)
+        cleaned_now = enhance_manager_signature_b64(raw_sig)
         if cleaned_now:
             out["manager_sig_b64"] = cleaned_now
-            if _signature_needs_ink_repair(raw_sig):
+            if cleaned_now != strip_signature_data_url(raw_sig):
                 try:
                     save_manager_signature_settings(
                         out.get("manager_name", ""),
@@ -6099,7 +6224,7 @@ def save_manager_signature_settings(
     auto_insert: bool = True,
     write_backup: bool = True,
 ) -> dict:
-    cleaned_sig = make_ink_transparent_b64(manager_sig_b64, max_w=520, max_h=200) if manager_sig_b64 else ""
+    cleaned_sig = enhance_manager_signature_b64(manager_sig_b64) if manager_sig_b64 else ""
     if manager_sig_b64 and not cleaned_sig:
         cleaned_sig = strip_signature_data_url(manager_sig_b64)[:350000]
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -13139,14 +13264,85 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
 # --- BEGIN_KHAFAR_UNIT_SIG_BOOST ---
 _KH_UNIT_SIG_PREVIEW_TAG = '<script id="kh-unit-head-sig-v2">(function(){  function khafarSafeScaleUnitSig() {\n    try {\n      function normAr(s) {\n        return String(s || \'\')\n          .replace(/[\\u064B-\\u065F\\u0670\\u0640]/g, \'\')\n          .replace(/\\u0629/g, \'\\u0647\')\n          .replace(/[\\u0622\\u0623\\u0625]/g, \'\\u0627\')\n          .replace(/\\s+/g, \' \')\n          .trim();\n      }\n      var KW_UNIT1 = \'\\u0648\\u062d\\u062f\\u0647 \\u0627\\u0644\\u062d\\u0648\\u0627\\u062f\\u062b\';\n      var KW_UNIT2 = \'\\u0645\\u062f\\u064a\\u0631 \\u0627\\u0644\\u062d\\u0648\\u0627\\u062f\\u062b\';\n      var KW_UNIT3 = \'\\u0631\\u0626\\u064a\\u0633 \\u0648\\u062d\\u062f\\u0647 \\u0627\\u0644\\u062d\\u0648\\u0627\\u062f\\u062b\';\n      var KW_BADGE1 = \'\\u0645\\u0635\\u0627\\u062f\\u0642\';\n      var KW_BADGE2 = \'\\u0645\\u0639\\u062a\\u0645\\u062f\';\n      var KW_DUTY = \'\\u0645\\u0633\\u062a\\u0644\\u0645 \\u0627\\u0644\\u062e\\u0641\\u0631\';\n      var KW_PARTY = \'\\u062a\\u0648\\u0642\\u064a\\u0639 \\u0627\\u0644\\u0637\\u0631\\u0641\';\n      var KW_BAIL = \'\\u062a\\u0648\\u0642\\u064a\\u0639 \\u0627\\u0644\\u0643\\u0641\\u064a\\u0644\';\n      var KW_RECV = \'\\u062a\\u0648\\u0642\\u064a\\u0639 \\u0627\\u0644\\u0645\\u0633\\u062a\\u0644\\u0645\';\n\n      function isTooBroad(el) {\n        if (!el || el === document.body || el === document.documentElement) return true;\n        var id = String(el.id || \'\').toLowerCase();\n        if (id === \'a4sheet\' || id === \'a4pageframe\' || id === \'a4previewviewport\') return true;\n        var t = normAr(el.textContent);\n        if (t.indexOf(KW_DUTY) !== -1 || t.indexOf(KW_PARTY) !== -1 || t.indexOf(KW_BAIL) !== -1 || t.indexOf(KW_RECV) !== -1) {\n          return true;\n        }\n        return false;\n      }\n\n      function findVisibleSig(container) {\n        if (!container || !container.querySelectorAll) return null;\n        var els = container.querySelectorAll(\'svg, img\');\n        for (var i = 0; i < els.length; i++) {\n          var el = els[i];\n          var cs = window.getComputedStyle(el);\n          if (cs.display === \'none\' || cs.visibility === \'hidden\' || parseFloat(cs.opacity) === 0) continue;\n          if (el.tagName.toLowerCase() === \'img\') {\n            var s = String(el.getAttribute(\'src\') || el.src || \'\').trim();\n            if (!s || s === \'None\' || s === \'null\' || s === \'undefined\' || s.length < 24) continue;\n          }\n          var r = el.getBoundingClientRect();\n          if (r.width >= 6 && r.height >= 6) return el;\n        }\n        var bgEls = container.querySelectorAll(\'div, span\');\n        for (var j = 0; j < bgEls.length; j++) {\n          var bel = bgEls[j];\n          var bcs = window.getComputedStyle(bel);\n          if (bcs.backgroundImage && bcs.backgroundImage.indexOf(\'url(\') !== -1) {\n            var br = bel.getBoundingClientRect();\n            if (br.width >= 6 && br.height >= 6) return bel;\n          }\n        }\n        return null;\n      }\n\n      var allNodes = document.querySelectorAll(\'div, span, td, th, strong, b, p\');\n      var boxes = [];\n      for (var i = 0; i < allNodes.length; i++) {\n        var nd = allNodes[i];\n        if (nd.children && nd.children.length > 2) continue;\n        var txt = normAr(nd.textContent);\n        if (!txt || txt.length > 140) continue;\n        if (\n          txt.indexOf(KW_UNIT1) !== -1 ||\n          txt.indexOf(KW_UNIT2) !== -1 ||\n          txt.indexOf(KW_UNIT3) !== -1 ||\n          (txt.indexOf(KW_BADGE1) !== -1 && txt.indexOf(KW_BADGE2) !== -1)\n        ) {\n          var cur = nd.parentElement;\n          while (cur && !isTooBroad(cur)) {\n            if (findVisibleSig(cur)) {\n              if (boxes.indexOf(cur) === -1) boxes.push(cur);\n              break;\n            }\n            cur = cur.parentElement;\n          }\n        }\n      }\n\n      boxes.forEach(function(box) {\n        var sigEl = findVisibleSig(box);\n        if (!sigEl) return;\n\n        if (!sigEl.hasAttribute(\'data-kh-orig-tf\')) {\n          var initTf = window.getComputedStyle(sigEl).transform;\n          sigEl.setAttribute(\'data-kh-orig-tf\', (initTf && initTf !== \'none\') ? initTf : \'\');\n        }\n        var prevScale = parseFloat(sigEl.getAttribute(\'data-kh-scale\') || \'1\') || 1;\n        var sigRect = sigEl.getBoundingClientRect();\n        var boxRect = box.getBoundingClientRect();\n        var baseH = sigRect.height / prevScale;\n        var baseW = sigRect.width / prevScale;\n        if (baseH < 4 || baseW < 4) return;\n\n        // ???? ???? ?????? ???? ??? ????? ??????? ???? ?? ????? ?? ????\n        var topLimitY = boxRect.top + Math.min(44, boxRect.height * 0.30);\n        var textEls = box.querySelectorAll(\'div, span, p, strong, b, td, th\');\n        for (var k = 0; k < textEls.length; k++) {\n          var te = textEls[k];\n          if (te === sigEl || te.contains(sigEl) || sigEl.contains(te)) continue;\n          if (te.children && te.children.length > 2) continue;\n          var tt = normAr(te.textContent);\n          if (!tt) continue;\n          if (tt.indexOf(KW_BADGE1) !== -1 || tt.indexOf(\'\\u0627\\u0644\\u062a\\u0648\\u0642\\u064a\\u0639\') !== -1) continue;\n          var tr = te.getBoundingClientRect();\n          if (tr.height > 4 && tr.bottom <= sigRect.bottom - 6 && tr.bottom > topLimitY) {\n            topLimitY = tr.bottom;\n          }\n        }\n\n        // ?????? ??? ??? ???? ???? (????? ?????? ?????) ????? ?????? ???? ???????\n        var hasSeparateBadge = false;\n        for (var m = 0; m < textEls.length; m++) {\n          var be = textEls[m];\n          if (sigEl.contains(be)) continue;\n          var bt = normAr(be.textContent);\n          if (bt.indexOf(KW_BADGE1) !== -1 || bt.indexOf(KW_BADGE2) !== -1) {\n            hasSeparateBadge = true;\n            break;\n          }\n        }\n\n        var availH = Math.max(baseH * 1.35, sigRect.bottom - (topLimitY + 4));\n        var maxScaleH = availH / baseH;\n        var maxScaleW = (boxRect.width * 0.82) / baseW;\n        var desiredScale = hasSeparateBadge ? 1.85 : 1.55;\n        var finalScale = Math.min(desiredScale, maxScaleH, maxScaleW);\n        if (finalScale < 1.30) finalScale = 1.30;\n\n        var origTf = sigEl.getAttribute(\'data-kh-orig-tf\') || \'\';\n        var composedTf = (origTf ? origTf + \' \' : \'\') + \'scale(\' + finalScale.toFixed(2) + \')\';\n\n        sigEl.setAttribute(\'data-kh-scale\', finalScale.toFixed(2));\n        sigEl.style.setProperty(\'transform-origin\', \'center bottom\', \'important\');\n        sigEl.style.setProperty(\'transform\', composedTf, \'important\');\n\n        var p = sigEl.parentElement;\n        while (p && p !== box) {\n          p.style.setProperty(\'overflow\', \'visible\', \'important\');\n          p = p.parentElement;\n        }\n        box.style.setProperty(\'overflow\', \'visible\', \'important\');\n      });\n    } catch (e) {}\n  }\nfunction _r(){khafarSafeScaleUnitSig();}document.addEventListener(\'DOMContentLoaded\',_r);window.addEventListener(\'load\',_r);setTimeout(_r,180);setTimeout(_r,650);})();</script>'
 
+_KH_MANAGER_SIG_FIT_TAG = """<style id="kh-manager-sig-fit">
+#a4Sheet img#slot_duty,
+#a4Sheet img#slot_duty.sig-slot-img,
+img#slot_duty.sig-slot-img {
+  max-width: 95% !important;
+  width: auto !important;
+  height: auto !important;
+  max-height: 58px !important;
+  object-fit: contain !important;
+  object-position: center center !important;
+  display: block !important;
+  margin: 2px auto 0 auto !important;
+  transform: none !important;
+}
+.a4-tier-dense img#slot_duty,
+.a4-dense-print img#slot_duty,
+table.sig-tbl-tox img#slot_duty {
+  max-height: 42px !important;
+  max-width: 95% !important;
+}
+#a4Sheet .sig-cell:has(img#slot_duty[src^="data:image"]) .sig-approved-badge,
+#a4Sheet td:has(img#slot_duty[src^="data:image"]) .sig-approved-badge,
+#a4Sheet .sig-cell:has(img#slot_duty[src^="data:image"]) .tox-auth-seal,
+#a4Sheet td:has(img#slot_duty[src^="data:image"]) .tox-auth-seal {
+  display: none !important;
+}
+@media print {
+  #a4Sheet img#slot_duty,
+  #a4Sheet img#slot_duty.sig-slot-img {
+    max-width: 95% !important;
+    max-height: 58px !important;
+    height: auto !important;
+    object-fit: contain !important;
+    transform: none !important;
+  }
+  .a4-tier-dense img#slot_duty,
+  .a4-dense-print img#slot_duty,
+  table.sig-tbl-tox img#slot_duty {
+    max-height: 42px !important;
+  }
+}
+</style>
+<script id="kh-manager-sig-fit-js">(function(){
+  function fitManagerSig(){
+    try {
+      var img = document.querySelector('img#slot_duty');
+      if (!img) return;
+      var src = String(img.getAttribute('src') || img.src || '');
+      if (src.indexOf('data:image') !== 0) return;
+      img.style.setProperty('transform', 'none', 'important');
+      img.style.setProperty('max-width', '95%', 'important');
+      img.style.setProperty('object-fit', 'contain', 'important');
+      img.style.setProperty('margin-left', 'auto', 'important');
+      img.style.setProperty('margin-right', 'auto', 'important');
+      var cell = img.closest('td, .sig-cell, .tox-auth-body') || img.parentElement;
+      if (!cell) return;
+      cell.querySelectorAll('.sig-approved-badge, .tox-auth-seal').forEach(function(el){
+        el.style.setProperty('display', 'none', 'important');
+      });
+    } catch (e) {}
+  }
+  fitManagerSig();
+  document.addEventListener('DOMContentLoaded', fitManagerSig);
+  window.addEventListener('load', fitManagerSig);
+  setTimeout(fitManagerSig, 180);
+  setTimeout(fitManagerSig, 700);
+})();</script>"""
+
+
 def _khafar_inject_unit_sig_boost(_html_val):
     if not isinstance(_html_val, str) or not _html_val:
         return _html_val
     import re as _re
     _html_val = _re.sub(r'<script\b[^>]*id=["\x27]kh-unit-head-sig-(?:boost|v2)["\x27][^>]*>[\s\S]*?</script\s*>', '', _html_val, flags=_re.IGNORECASE)
+    _html_val = _re.sub(r'<style\b[^>]*id=["\x27]kh-manager-sig-fit["\x27][^>]*>[\s\S]*?</style\s*>', '', _html_val, flags=_re.IGNORECASE)
+    _html_val = _re.sub(r'<script\b[^>]*id=["\x27]kh-manager-sig-fit-js["\x27][^>]*>[\s\S]*?</script\s*>', '', _html_val, flags=_re.IGNORECASE)
     if _re.search(r'</body\s*>', _html_val, flags=_re.IGNORECASE):
-        return _re.sub(r'</body\s*>', lambda _: _KH_UNIT_SIG_PREVIEW_TAG + '\n</body>', _html_val, count=1, flags=_re.IGNORECASE)
-    return _html_val + _KH_UNIT_SIG_PREVIEW_TAG
+        return _re.sub(r'</body\s*>', lambda _: _KH_MANAGER_SIG_FIT_TAG + '\n</body>', _html_val, count=1, flags=_re.IGNORECASE)
+    return _html_val + _KH_MANAGER_SIG_FIT_TAG
 _orig_kh_build_official_a4_html = build_official_a4_html
 def build_official_a4_html(*args, **kwargs):
     return _khafar_inject_unit_sig_boost(_orig_kh_build_official_a4_html(*args, **kwargs))
@@ -16743,7 +16939,7 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                         st.image(
                             base64.b64decode(saved_sig),
                             caption=f"معاينة التوقيع المعتمد — {mgr_now.get('display_name') or DEFAULT_MANAGER_TITLE}",
-                            width=280,
+                            width=360,
                         )
                     except Exception:
                         st.caption("تعذّر عرض معاينة التوقيع المحفوظ.")
