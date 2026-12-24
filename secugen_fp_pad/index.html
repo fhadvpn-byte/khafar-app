@@ -186,6 +186,12 @@
   var busy = false;
   var lastValue = "";
   var lastCropped = null;
+  var draftForm = "doc";
+  var draftParty = "party";
+  var stateKey = "";
+  var pendingCommit = false;
+  var clearedLocal = false;
+  var READY_FP_MSG = "✓ البصمة جاهزة — تُعتمد عند ضغط زر الاعتماد بالأسفل";
 
   var statusEl = document.getElementById("status");
   var errorSlot = "";
@@ -247,21 +253,74 @@
     setSizeButtonsEnabled(!!lastCropped);
   }
 
-  function commitValue(dataUrl, statusText) {
+  function draftKey() {
+    return "khafar_draft_sig_" + String(draftForm || "doc") + "_" + String(draftParty || "party");
+  }
+  function persistDraft(dataUrl) {
+    try { sessionStorage.setItem(draftKey(), dataUrl || ""); } catch (e) {}
+    try { if (window.parent) window.parent.sessionStorage.setItem(draftKey(), dataUrl || ""); } catch (e2) {}
+  }
+  function readDraft() {
+    var v = "";
+    try { v = sessionStorage.getItem(draftKey()) || ""; } catch (e) {}
+    if (!v) {
+      try { v = (window.parent && window.parent.sessionStorage.getItem(draftKey())) || ""; } catch (e2) {}
+    }
+    return v;
+  }
+  function clearDraft() {
+    try { sessionStorage.removeItem(draftKey()); } catch (e) {}
+    try { if (window.parent) window.parent.sessionStorage.removeItem(draftKey()); } catch (e2) {}
+  }
+  function registerSlot() {
+    var slot = {
+      pending: pendingCommit || clearedLocal,
+      kind: "fp",
+      getPayload: function () {
+        if (clearedLocal) {
+          return { kind: "fp", action: "clear", value: "__CLEARED__", state_key: stateKey, form_id: draftForm, party: draftParty };
+        }
+        var value = lastValue || readDraft();
+        if (!value) return null;
+        return { kind: "fp", action: "save", value: value, state_key: stateKey, form_id: draftForm, party: draftParty };
+      }
+    };
+    try {
+      var host = window.parent || window;
+      if (!host.__khafarSigRegistry) host.__khafarSigRegistry = {};
+      host.__khafarSigRegistry[draftKey()] = slot;
+    } catch (e) {}
+    try {
+      if (window.top) {
+        if (!window.top.__khafarSigRegistry) window.top.__khafarSigRegistry = {};
+        window.top.__khafarSigRegistry[draftKey()] = slot;
+      }
+    } catch (e2) {}
+  }
+  function showLocalStamp(dataUrl, statusText) {
     lastValue = dataUrl || "";
     if (dataUrl) {
       previewImg.src = dataUrl;
       previewImg.style.display = "block";
-      setStatus(statusText || "تم التقاط البصمة واعتمادها للوثيقة.", "ok");
+      persistDraft(dataUrl);
+      pendingCommit = true;
+      clearedLocal = false;
+      setStatus(statusText || READY_FP_MSG, "ok");
     } else {
       lastCropped = null;
       previewImg.removeAttribute("src");
       previewImg.style.display = "none";
+      clearDraft();
+      pendingCommit = true;
+      clearedLocal = true;
       setStatus("تم مسح البصمة.", "");
     }
     setSizeButtonsEnabled(!!lastCropped);
-    sendToStreamlit("streamlit:setComponentValue", { value: dataUrl || "__CLEARED__", dataType: "json" });
+    registerSlot();
     reportFrameHeight();
+  }
+  function commitValue(dataUrl, statusText) {
+    showLocalStamp(dataUrl, statusText);
   }
 
   function makeUserError(message) {
@@ -724,7 +783,7 @@
     if (!lastCropped) return;
     var png = renderCroppedStamp(ZOOM);
     if (!png) return;
-    commitValue(png, announce || "تم تحديث حجم البصمة دون إعادة التبصيم.");
+    showLocalStamp(png, announce || READY_FP_MSG);
   }
 
   async function probeHealth(base) {
@@ -1072,6 +1131,9 @@
     if (!event.data || event.data.type !== "streamlit:render") return;
     var args = event.data.args || {};
     if (args.error_slot) errorSlot = String(args.error_slot);
+    if (args.draft_form) draftForm = String(args.draft_form);
+    if (args.draft_party) draftParty = String(args.draft_party);
+    if (args.state_key) stateKey = String(args.state_key);
     if (args.label) {
       document.getElementById("padLabel").textContent = String(args.label);
     }
@@ -1087,7 +1149,16 @@
     isDisabled = Boolean(event.data.disabled || args.disabled);
     setBusy(busy);
     syncZoomButtons();
-    if (args.initial_fp && String(args.initial_fp).indexOf("data:image/") === 0 && !lastValue) {
+    var draft = readDraft();
+    if (draft && draft.indexOf("data:image/") === 0) {
+      lastValue = draft;
+      previewImg.src = draft;
+      previewImg.style.display = "block";
+      pendingCommit = true;
+      clearedLocal = false;
+      setStatus(READY_FP_MSG, "ok");
+      setSizeButtonsEnabled(true);
+    } else if (args.initial_fp && String(args.initial_fp).indexOf("data:image/") === 0 && !lastValue) {
       lastValue = String(args.initial_fp);
       previewImg.src = lastValue;
       previewImg.style.display = "block";
@@ -1101,6 +1172,7 @@
         setSizeButtonsEnabled(false);
       });
     }
+    registerSlot();
     reportFrameHeight();
   });
 

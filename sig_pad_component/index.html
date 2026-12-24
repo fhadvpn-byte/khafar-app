@@ -120,6 +120,10 @@
   var hasInk = false;
   var lsKey = "khafar_duty_sig";
   var padId = "officer";
+  var formId = "doc";
+  var pendingCommit = false;
+  var clearedLocal = false;
+  var READY_MSG = "✓ التوقيع جاهز — يُعتمد عند ضغط زر الاعتماد بالأسفل";
   var restoring = false;
   var lastSavedArg = "";
   var saveTimer = null;
@@ -144,7 +148,7 @@
   function setStatus(kind) {
     statusEl.className = "badge " + (kind || "ready");
     if (kind === "signing") statusEl.textContent = "✍️ جاري التوقيع...";
-    else if (kind === "saved") statusEl.textContent = "✅ تم اعتماد وحفظ التوقيع تلقائياً";
+    else if (kind === "saved") statusEl.textContent = READY_MSG;
     else if (isDocScopedKey(lsKey) && !isOfficialPadId(padId)) statusEl.textContent = "✍️ بانتظار التوقيع...";
     else statusEl.textContent = "جاهزة للتوقيع الجديد";
   }
@@ -253,7 +257,27 @@
   function isOfficialPadId(id) {
     return id === "officer" || id === "duty" || id === "manager";
   }
+  function draftKey() {
+    return "khafar_draft_sig_" + String(formId || "doc") + "_" + String(padId || "party");
+  }
+  function persistDraft(dataUrl) {
+    try { sessionStorage.setItem(draftKey(), dataUrl || ""); } catch (e) {}
+    try { if (window.parent) window.parent.sessionStorage.setItem(draftKey(), dataUrl || ""); } catch (e2) {}
+  }
+  function readDraft() {
+    var v = "";
+    try { v = sessionStorage.getItem(draftKey()) || ""; } catch (e) {}
+    if (!v) {
+      try { v = (window.parent && window.parent.sessionStorage.getItem(draftKey())) || ""; } catch (e2) {}
+    }
+    return v;
+  }
+  function clearDraft() {
+    try { sessionStorage.removeItem(draftKey()); } catch (e) {}
+    try { if (window.parent) window.parent.sessionStorage.removeItem(draftKey()); } catch (e2) {}
+  }
   function persistLocal(dataUrl) {
+    persistDraft(dataUrl);
     var raw = "";
     if (dataUrl && dataUrl.indexOf(",") !== -1) raw = dataUrl.split(",")[1] || "";
     if (isDocScopedKey(lsKey)) {
@@ -265,6 +289,7 @@
     try { if (padId) localStorage.setItem("pad_" + padId, dataUrl || ""); } catch (e) {}
   }
   function clearLocal() {
+    clearDraft();
     if (isDocScopedKey(lsKey)) {
       try { if (lsKey) sessionStorage.removeItem(lsKey); } catch (e) {}
       try { if (lsKey) localStorage.removeItem(lsKey); } catch (e2) {}
@@ -372,24 +397,60 @@
     return out.toDataURL("image/png");
   }
 
+  function registerSlot() {
+    var slot = {
+      pending: pendingCommit || clearedLocal,
+      kind: "sig",
+      getPayload: function () {
+        if (clearedLocal) {
+          return {
+            kind: "sig",
+            action: "clear",
+            data_url: "__CLEARED__",
+            pad_id: padId,
+            form_id: formId,
+            ts: Date.now()
+          };
+        }
+        var dataUrl = exportPng() || readDraft();
+        if (!dataUrl) return null;
+        return {
+          kind: "sig",
+          action: "save",
+          data_url: dataUrl,
+          pad_id: padId,
+          form_id: formId,
+          ts: Date.now(),
+          fp: inkFingerprint()
+        };
+      }
+    };
+    try {
+      var host = window.parent || window;
+      if (!host.__khafarSigRegistry) host.__khafarSigRegistry = {};
+      host.__khafarSigRegistry[draftKey()] = slot;
+    } catch (e) {}
+    try {
+      if (window.top) {
+        if (!window.top.__khafarSigRegistry) window.top.__khafarSigRegistry = {};
+        window.top.__khafarSigRegistry[draftKey()] = slot;
+      }
+    } catch (e2) {}
+  }
+
   function commitAutoSave() {
     saveTimer = null;
     if (drawing || restoring) return;
     if (!hasInk && !canvasHasInk()) return;
     var fp = inkFingerprint();
-    if (fp && fp === lastSentFp) return;
     var dataUrl = exportPng();
     if (!dataUrl) return;
     persistLocal(dataUrl);
     lastSentFp = fp;
+    pendingCommit = true;
+    clearedLocal = false;
     setStatus("saved");
-    setValue({
-      action: "save",
-      data_url: dataUrl,
-      pad_id: padId,
-      ts: Date.now(),
-      fp: fp
-    });
+    registerSlot();
   }
 
   function onTouchStart(ev) {
@@ -476,9 +537,11 @@
     lastSentFp = "";
     lastSavedArg = "";
     justCleared = true;
+    pendingCommit = true;
+    clearedLocal = true;
     clearLocal();
     setStatus("ready");
-    setValue("__CLEARED__");
+    registerSlot();
   };
 
   function applyArgs(args) {
@@ -487,6 +550,7 @@
     if (args.subtitle !== undefined) subEl.textContent = String(args.subtitle || "");
     if (args.ls_key) lsKey = String(args.ls_key);
     if (args.pad_id) padId = String(args.pad_id);
+    if (args.form_id) formId = String(args.form_id);
     if (args.accent) {
       document.documentElement.style.setProperty("--accent", String(args.accent));
     }
@@ -498,9 +562,22 @@
     }
     if (justCleared) {
       if (!saved) justCleared = false;
+      registerSlot();
       return;
     }
-    if (hasInk || canvasHasInk()) return;
+    var draft = readDraft();
+    if (draft) {
+      if (!hasInk && !canvasHasInk()) restoreFromUrl(draft);
+      pendingCommit = true;
+      clearedLocal = false;
+      setStatus("saved");
+      registerSlot();
+      return;
+    }
+    if (hasInk || canvasHasInk()) {
+      registerSlot();
+      return;
+    }
     if (saved && saved !== lastSavedArg) {
       lastSavedArg = saved;
       restoreFromUrl(saved);
@@ -509,10 +586,12 @@
     /* لا تستعد توقيع طرف قديم من التخزين إذا لم يمرّر بايثون saved للوثيقة الحالية */
     if (isDocScopedKey(lsKey) && !saved) {
       setStatus("ready");
+      registerSlot();
       return;
     }
     var local = readLocal();
     if (local) restoreFromUrl(local);
+    registerSlot();
   }
 
   window.addEventListener("message", function (ev) {
@@ -523,6 +602,7 @@
 
   setReady();
   setHeight();
+  registerSlot();
 })();
   </script>
 </body>
