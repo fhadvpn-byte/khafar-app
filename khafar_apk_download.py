@@ -494,8 +494,6 @@ def render_apk_download_card(*, key_prefix: str = "settings_apk") -> None:
         ),
         unsafe_allow_html=True,
     )
-    st.markdown(f"[صفحة GitHub Releases]({releases_url})")
-    st.markdown(f"[صفحة GitHub Actions لبناء الأندرويد]({actions_url})")
 
     if direct:
         st.caption("ثبّت الحزمة على الجوال ثم افتح المنظومة مباشرة. الرابط يعمل من متصفح الكمبيوتر والجوال وواتساب.")

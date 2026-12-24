@@ -16725,10 +16725,6 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
             khafar_apk_download.render_apk_download_card(key_prefix="settings_prog_apk")
         except Exception as _apk_ui_exc:
             st.warning(f"تعذر تجهيز زر تحميل APK: {_apk_ui_exc}")
-            st.markdown("[صفحة GitHub Releases](https://github.com/fhadvpn-byte/khafar-app/releases)")
-            st.markdown(
-                "[صفحة GitHub Actions لبناء الأندرويد](https://github.com/fhadvpn-byte/khafar-app/actions/workflows/build-android-apk.yml)"
-            )
 
         if _prog == "cloud":
             try:
