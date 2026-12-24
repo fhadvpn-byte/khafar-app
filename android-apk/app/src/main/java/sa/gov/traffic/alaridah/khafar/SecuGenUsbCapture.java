@@ -196,9 +196,11 @@ final class SecuGenUsbCapture {
     }
 
     private String missingSdkClass() {
+        ClassLoader loader = SecuGenUsbCapture.class.getClassLoader();
         for (String className : REQUIRED_SDK_CLASSES) {
             try {
-                Class.forName(className);
+                // false: لا تُهيّئ JSGFPLib ولا Alcor ولا تُحمّل المكتبة الأصلية قبل زر الالتقاط.
+                Class.forName(className, false, loader);
             } catch (Throwable ignored) {
                 return className;
             }

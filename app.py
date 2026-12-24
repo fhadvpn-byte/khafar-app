@@ -13995,6 +13995,7 @@ def apply_last_incident_meta(fid: str, form_def: dict | None = None) -> int:
 
 def open_form_from_catalog(fid: str):
     st.session_state.opened_form_id = fid
+    khafar_secugen.clear_capture_errors()
     reset_doc_state()
     safe_rerun()
 
@@ -14967,6 +14968,9 @@ if st.session_state.nav_tab == "النماذج الميدانية":
 
     else:
         fid = st.session_state.opened_form_id
+        if st.session_state.get("_sg_error_form_seen") != fid:
+            khafar_secugen.clear_capture_errors()
+            st.session_state["_sg_error_form_seen"] = fid
         form_def = TRAFFIC_FORMS[fid]
         if form_def.get("category") == "تكميل":
             if st.session_state.pop("_recall_flash_ok", None):
@@ -15979,22 +15983,31 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         for _sg_signer in _party_signers_live:
                             _sg_pad = _sg_signer["pad"]
                             _sg_label = str(_sg_signer.get("label") or _sg_signer.get("name") or _sg_pad)
-                            _sg_key = f"_sg_party_fp_{fid}_{_sg_pad}"
+                            _sg_slot = khafar_secugen.party_capture_slot(_sg_pad)
+                            _sg_key = khafar_secugen.party_capture_state_key(fid, _sg_pad)
+                            st.session_state["_sg_active_error_slot"] = f"{fid}_{_sg_slot}"
                             _sg_val = khafar_secugen.render_secugen_capture(
                                 key=_sg_key,
                                 label=f"بصمة الطرف: {_sg_label}",
                                 height=270,
                                 disabled=effective_locked,
                             )
+                            _sg_err = str(st.session_state.get(khafar_secugen.party_capture_error_key(fid, _sg_pad)) or "").strip()
+                            if _sg_err:
+                                st.error(_sg_err)
                             if not _sg_val:
                                 _sg_citizen_ready = False
                     else:
+                        st.session_state["_sg_active_error_slot"] = f"{fid}_party_1"
                         _sg_val = khafar_secugen.render_secugen_capture(
-                            key=f"_sg_citizen_fp_{fid}",
+                            key=khafar_secugen.party_capture_state_key(fid, "party_1"),
                             label="بصمة الطرف المعني (SecuGen OTG)",
                             height=270,
                             disabled=effective_locked,
                         )
+                        _sg_err = str(st.session_state.get(khafar_secugen.party_capture_error_key(fid, "party_1")) or "").strip()
+                        if _sg_err:
+                            st.error(_sg_err)
                         if not _sg_val:
                             _sg_citizen_ready = False
 
@@ -16044,13 +16057,13 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                         for signer in party_signers:
                                             pad = signer["pad"]
                                             party_stamps[pad] = str(
-                                                st.session_state.get(f"_sg_party_fp_{fid}_{pad}") or ""
+                                                st.session_state.get(khafar_secugen.party_capture_state_key(fid, pad)) or ""
                                             ).strip()
                                         st.session_state.party_stamps = party_stamps
                                         st.session_state.citizen_stamp_b64 = party_stamps.get(party_signers[0]["pad"], "")
                                     else:
                                         st.session_state.citizen_stamp_b64 = str(
-                                            st.session_state.get(f"_sg_citizen_fp_{fid}") or ""
+                                            st.session_state.get(khafar_secugen.party_capture_state_key(fid, "party_1")) or ""
                                         ).strip()
                                         st.session_state.party_stamps = {}
                                 elif party_signers:
@@ -16172,6 +16185,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         and not st.session_state.officer_approved
                     ):
                         st.info("التقط بصمة المناوب عبر SecuGen OTG قبل اعتماد الوثيقة.")
+                        st.session_state["_sg_active_error_slot"] = f"officer_{_auth_sk}"
                         khafar_secugen.render_secugen_capture(
                             key=f"_sg_officer_fp_{_auth_sk}",
                             label="بصمة مستلم الخفر المناوب (SecuGen OTG)",

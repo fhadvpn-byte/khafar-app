@@ -183,6 +183,30 @@ def save_scanner_model(db_connect: Callable, model: str) -> str:
     return val
 
 
+def party_capture_slot(pad: str) -> str:
+    """مفتاح مستقل لكل طرف حتى لا تنتقل رسالة أو نتيجة التقاط بين الخانات."""
+    key = str(pad or "").strip().lower()
+    if key in ("p1", "citizen", "party_1", "1"):
+        return "party_1"
+    if key in ("p2", "party_2", "2"):
+        return "party_2"
+    return f"party_{key or 'unknown'}"
+
+
+def party_capture_state_key(form_id: str, pad: str) -> str:
+    return f"_sg_party_fp_{form_id}_{party_capture_slot(pad)}"
+
+
+def party_capture_error_key(form_id: str, pad: str) -> str:
+    return f"secugen_fp_error_{form_id}_{party_capture_slot(pad)}"
+
+
+def clear_capture_errors() -> None:
+    for key in list(st.session_state.keys()):
+        if str(key).startswith("secugen_fp_error_"):
+            del st.session_state[key]
+
+
 def _strip_data_url(value) -> str:
     raw = str(value or "").strip()
     if not raw or raw in ("__CLEARED__", "None", "null"):
@@ -217,10 +241,12 @@ def render_secugen_capture(
         else:
             initial_fp = f"data:image/png;base64,{prev}"
 
+    error_slot = str(st.session_state.get("_sg_active_error_slot") or state_key)
     result = _fp_pad(
         label=label,
         disabled=bool(disabled),
         initial_fp=initial_fp,
+        error_slot=error_slot,
         sgifp_primary=SECUGEN_SGIFP_PRIMARY,
         sgifp_fallback=SECUGEN_SGIFP_FALLBACK,
         capture_body=SECUGEN_CAPTURE_BODY,
@@ -238,13 +264,21 @@ def render_secugen_capture(
     if result is None:
         return _strip_data_url(prev)
 
+    if isinstance(result, str) and result.startswith("__FP_ERROR__:"):
+        parts = result.split(":", 2)
+        message = parts[2] if len(parts) > 2 else "تعذر التقاط البصمة."
+        st.session_state[f"secugen_fp_error_{error_slot}"] = message
+        return _strip_data_url(prev)
+
     if result == "__CLEARED__":
         st.session_state[state_key] = ""
+        st.session_state.pop(f"secugen_fp_error_{error_slot}", None)
         return ""
 
     b64 = _strip_data_url(result)
     if b64:
         st.session_state[state_key] = b64
+        st.session_state.pop(f"secugen_fp_error_{error_slot}", None)
         # معاينة سريعة خفيفة
         try:
             st.image(base64.b64decode(b64), caption=label, width=170)
