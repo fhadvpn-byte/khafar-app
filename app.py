@@ -1071,6 +1071,16 @@ img[src*="avatars.githubusercontent.com"] {
     border: none !important;
     overflow: hidden !important;
 }
+.stApp [data-testid="stHtml"]:has(> script),
+.stApp [data-testid="stElementContainer"]:has([data-testid="stHtml"] > script):not(:has(canvas)):not(:has(iframe:not([height="0"]))) {
+    display: none !important;
+    height: 0 !important;
+    min-height: 0 !important;
+    max-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+}
 .stApp textarea[placeholder*="DUTY_SIG_BRIDGE"],
 .stApp div[data-testid="stTextArea"]:has(textarea[placeholder*="DUTY_SIG_BRIDGE"]) {
     height: 0 !important;
