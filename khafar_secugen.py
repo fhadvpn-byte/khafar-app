@@ -17,6 +17,7 @@ SECUGEN_PROTO = "SecuGen Hamster Pro 20 (Type-C OTG)"
 SECUGEN_BADGE = "SecuGen Hamster Pro 20"
 SIM_PROTO = "وضع المحاكاة متصل (معزول العتاد)"
 USB_WATCH_KEY = "khafar_secugen_usb_watch"
+HW_USB_CONNECTED_KEY = "_hw_usb_connected"
 _USB_STATE_GUARD = "_kh_usb_secugen_connected"
 SCANNER_META_KEY = "scanner_model"
 DEFAULT_SCANNER_MODEL = SIM_PROTO
@@ -111,20 +112,41 @@ _USB_BRIDGE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "khaf
 _usb_bridge = components.declare_component("khafar_usb_bridge", path=_USB_BRIDGE_DIR)
 
 
+def _store_hw_usb_connected(connected: bool) -> None:
+    st.session_state[HW_USB_CONNECTED_KEY] = bool(connected)
+    st.session_state[_USB_STATE_GUARD] = bool(connected)
+
+
 def sync_usb_scanner_protocol(db_connect: Callable) -> None:
     """ارصد قارئ SecuGen من جذر التطبيق عبر جسر النسخة المثبتة، قبل الشارة والإعدادات."""
+    known_connected = bool(st.session_state.get(HW_USB_CONNECTED_KEY, False))
     cached = st.session_state.get(USB_WATCH_KEY)
     if isinstance(cached, dict):
         apply_usb_scanner_protocol(db_connect, cached)
     elif isinstance(cached, bool):
         apply_usb_scanner_protocol(db_connect, {"connected": cached})
-    result = _usb_bridge(key=USB_WATCH_KEY, default=None, height=0)
+    elif known_connected:
+        apply_usb_scanner_protocol(db_connect, {"connected": True})
+    result = _usb_bridge(
+        known_connected=known_connected,
+        key=USB_WATCH_KEY,
+        default=None,
+        height=0,
+    )
+    # القيمة الابتدائية None عند التنقل أو الرسم لا تُحوَّل إلى فصل القارئ.
+    if result is None:
+        if HW_USB_CONNECTED_KEY not in st.session_state:
+            st.session_state[HW_USB_CONNECTED_KEY] = known_connected
+        return
     if isinstance(result, dict):
         st.session_state[USB_WATCH_KEY] = result
+        if "connected" in result:
+            _store_hw_usb_connected(bool(result.get("connected")))
         apply_usb_scanner_protocol(db_connect, result)
     elif isinstance(result, bool):
         payload = {"connected": result}
         st.session_state[USB_WATCH_KEY] = payload
+        _store_hw_usb_connected(result)
         apply_usb_scanner_protocol(db_connect, payload)
 
 
