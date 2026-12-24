@@ -5921,6 +5921,88 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
     st.session_state.party_stamps = party
 
 
+def apply_khafar_sig_batch(payload) -> None:
+    """ادمج دفعة التواقيع والبصمات المحلية في session_state دون إسقاطها عند نقص حقل لاحق."""
+    if not isinstance(payload, dict):
+        return
+    stamp = str(payload.get("stamp") or "")
+    if stamp and st.session_state.get("_khafar_sig_batch_stamp") == stamp:
+        return
+    if stamp:
+        st.session_state["_khafar_sig_batch_stamp"] = stamp
+    items = payload.get("items") or []
+    if not isinstance(items, list):
+        return
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        kind = str(item.get("kind") or "")
+        action = str(item.get("action") or "")
+        if kind == "fp":
+            state_key = str(item.get("state_key") or "").strip()
+            if not state_key:
+                continue
+            if action == "clear" or str(item.get("value") or "") == "__CLEARED__":
+                st.session_state[state_key] = ""
+            else:
+                b64 = khafar_secugen._strip_data_url(item.get("value") or "")
+                if b64:
+                    st.session_state[state_key] = b64
+            continue
+        if kind == "sair_sig":
+            state_key = str(item.get("state_key") or "").strip()
+            if not state_key:
+                continue
+            if action == "clear" or str(item.get("data_url") or "") == "__CLEARED__":
+                st.session_state[state_key] = ""
+            else:
+                data_url = str(item.get("data_url") or "").strip()
+                if data_url.startswith("data:image/"):
+                    st.session_state[state_key] = data_url
+            continue
+        pad_id = str(item.get("pad_id") or "").strip()
+        event = {
+            "action": action or "save",
+            "data_url": item.get("data_url") or "",
+            "pad_id": pad_id,
+            "ts": item.get("ts") or stamp,
+        }
+        if pad_id == "officer_personal":
+            if action == "clear" or str(event["data_url"]) == "__CLEARED__":
+                st.session_state["_duty_sig_draft"] = ""
+            else:
+                raw_b64 = strip_signature_data_url(event["data_url"])
+                compressed = compress_signature_b64(raw_b64) if raw_b64 else ""
+                st.session_state["_duty_sig_draft"] = compressed or raw_b64
+            continue
+        if pad_id == "manager":
+            if action == "clear" or str(event["data_url"]) == "__CLEARED__":
+                st.session_state["_khafar_manager_sig_batch_clear"] = True
+            else:
+                st.session_state["_khafar_manager_sig_batch"] = strip_signature_data_url(event["data_url"])
+            continue
+        if pad_id == "sair_officer":
+            if action == "clear" or str(event["data_url"]) == "__CLEARED__":
+                st.session_state["sair_officer_sig_b64"] = ""
+            else:
+                raw_b64 = strip_signature_data_url(event["data_url"])
+                if raw_b64:
+                    st.session_state["sair_officer_sig_b64"] = raw_b64[:80000]
+            continue
+        _apply_sig_pad_event_to_session(pad_id, event)
+
+
+def sync_khafar_sig_batch() -> None:
+    """استقبل دفعة التواقيع/البصمات عند زر الاعتماد، مع الإبقاء على آخر قيم محفوظة."""
+    try:
+        result = khafar_secugen._sig_batch(key="khafar_sig_batch", default=None, height=0)
+    except Exception:
+        return
+    if result is None:
+        return
+    apply_khafar_sig_batch(result)
+
+
 def collect_signatures_map(rec: dict | None = None, *, include_session: bool = True) -> dict:
     """يجمع كل تواقيع الأطراف من السجل و/أو session_state كقاموس pad_id → Base64."""
     out: dict[str, str] = {}
@@ -6048,7 +6130,7 @@ def render_document_sig_pads(
         return collect_signatures_map()
 
     st.markdown("#### ✍️ تواقيع الأطراف (تُحفظ في الأرشيف مع ورقة A4)")
-    st.caption("ارسم بالإصبع أو القلم ثم ارفع يدك — يُعتمد التوقيع ويُحفظ تلقائياً. زر «🧹 مسح التوقيع» يفرّغ الخانة.")
+    st.caption("ارسم بالإصبع أو القلم — يبقى التوقيع داخل الخانة دون تحديث الصفحة، ويُعتمد عند ضغط زر الاعتماد بالأسفل.")
     inject_party_sig_storage_cleanup()
     live = dict(st.session_state.get("live_sig_pads") or {})
     party = dict(st.session_state.get("party_stamps") or {})
@@ -6081,6 +6163,7 @@ def render_document_sig_pads(
             saved=saved,
             ls_key=f"khafar_doc_sig::{nonce}::{form_id}::{pad}",
             pad_id=pad,
+            form_id=form_id,
             accent="#0038A8",
         )
         ev = consume_sig_pad_result(val, kind=f"doc_{form_id}_{pad}_{nonce}")
@@ -8202,6 +8285,7 @@ def inject_party_sig_storage_cleanup(nonce: str | None = None) -> None:
       return k.indexOf("khafar_doc_sig::" + NONCE + "::") !== 0;
     }}
     if (k.indexOf("khafar_doc_sig_") === 0) return true;
+    if (k.indexOf("khafar_draft_sig_") === 0 && k.indexOf("khafar_draft_sig_settings_") !== 0) return true;
     if (/^pad_(citizen|p\\d+|guarantor|bailed|receiver|agent|observer)/.test(k)) return true;
     return false;
   }}
@@ -13887,6 +13971,10 @@ if st.session_state.get("_hw_usb_connected") is None:
             st.session_state.get("_kh_usb_secugen_connected", False)
         )
 scanner_short = khafar_secugen.scanner_badge_label()
+try:
+    sync_khafar_sig_batch()
+except Exception:
+    pass
 
 
 def form_short_hint(subtitle: str, max_words: int = 3) -> str:
@@ -15103,6 +15191,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
         else:
             ensure_doc_sig_nonce()
             inject_party_sig_storage_cleanup()
+            st.session_state["_khafar_draft_form"] = str(fid)
             # قيم ابتدائية آمنة قبل أي استخدام (النماذج بلا رقم مرجعي لا تدخل بلوك المزامنة)
             is_med_form = form_def.get("category") == "إحالة طبية"
             _typed_ref = ""
@@ -16952,6 +17041,7 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                 saved="",
                 ls_key=DUTY_SIG_LS_KEY,
                 pad_id="officer_personal",
+                form_id="settings",
                 accent="#0038A8",
             )
             officer_pad_event = consume_sig_pad_result(officer_pad_val, kind="officer_personal")
@@ -17136,10 +17226,11 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                 mgr_pad_val = sig_pad(
                     key="manager_settings_sig_pad",
                     title="توقيع مدير وحدة الحوادث (إصبع أو قلم — حبر أزرق رسمي #0038A8)",
-                    subtitle="ارسم ثم ارفع الإصبع أو القلم — يُعتمد التوقيع بعد الرمز فقط.",
+                    subtitle="ارسم ثم ارفع الإصبع أو القلم — يُعتمد التوقيع عند ضغط زر الحفظ.",
                     saved=mgr_saved_now,
                     ls_key="khafar_manager_sig",
                     pad_id="manager",
+                    form_id="settings",
                     accent="#c9a227",
                 )
                 mgr_pad_event = consume_sig_pad_result(mgr_pad_val, kind="manager")
@@ -17169,6 +17260,25 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                                 st.error(f"تعذّر اعتماد توقيع اللوحة: {exc}")
                         else:
                             st.warning("تعذّر قراءة التوقيع المرسوم — أعد الرسم على اللوحة.")
+                _mgr_batch = str(st.session_state.pop("_khafar_manager_sig_batch", "") or "").strip()
+                if st.session_state.pop("_khafar_manager_sig_batch_clear", False):
+                    mgr_now = save_manager_signature_settings(
+                        mgr_name,
+                        mgr_title or DEFAULT_MANAGER_TITLE,
+                        "",
+                        auto_insert=bool(mgr_auto),
+                    )
+                elif _mgr_batch:
+                    try:
+                        saved = ingest_manager_signature_bytes(
+                            base64.b64decode(_mgr_batch),
+                            mgr_name,
+                            mgr_title or DEFAULT_MANAGER_TITLE,
+                            auto_insert=bool(mgr_auto),
+                        )
+                        mgr_now = saved
+                    except Exception as exc:
+                        st.error(f"تعذّر اعتماد توقيع اللوحة: {exc}")
 
                 st.markdown("##### ثانياً: أو ارفع ملفاً لاعتماده فوراً لجميع الأفراد")
                 mgr_upload = khafar_file_uploader(

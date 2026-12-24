@@ -81,7 +81,7 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
     private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
-    private static final String APP_VERSION_NAME = "1.9.10";
+    private static final String APP_VERSION_NAME = "1.9.11";
     private static final String APK_USER_AGENT_MARK = "KhafarAndroidAPK";
     private static final long SPLASH_POLL_MS = 200L;
     private static final long SPLASH_MAX_MS = 12000L;

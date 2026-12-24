@@ -240,6 +240,11 @@
   var midPt = null;
   var syncTimer = null;
   var lastClearToken = null;
+  var draftForm = "sair";
+  var draftParty = "party";
+  var pendingCommit = false;
+  var clearedLocal = false;
+  var READY_MSG = "✓ التوقيع جاهز — يُعتمد عند ضغط زر الاعتماد بالأسفل";
   var initializedSize = false;
   var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
@@ -350,7 +355,7 @@
     isDrawing = false;
     padCard.classList.remove("drawing");
     if (syncTimer) clearTimeout(syncTimer);
-    syncTimer = setTimeout(commitNow, 1100);
+    saveLocalDraft();
   }
 
   function exportCroppedPNG() {
@@ -385,14 +390,57 @@
     return tmp.toDataURL("image/png");
   }
 
-  function commitNow() {
+  function draftKey() {
+    return "khafar_draft_sig_" + String(draftForm || "sair") + "_" + String(draftParty || "party");
+  }
+  function persistDraft(url) {
+    try { sessionStorage.setItem(draftKey(), url || ""); } catch (e) {}
+    try { if (window.parent) window.parent.sessionStorage.setItem(draftKey(), url || ""); } catch (e2) {}
+  }
+  function readDraft() {
+    var v = "";
+    try { v = sessionStorage.getItem(draftKey()) || ""; } catch (e) {}
+    if (!v) {
+      try { v = (window.parent && window.parent.sessionStorage.getItem(draftKey())) || ""; } catch (e2) {}
+    }
+    return v;
+  }
+  function clearDraft() {
+    try { sessionStorage.removeItem(draftKey()); } catch (e) {}
+    try { if (window.parent) window.parent.sessionStorage.removeItem(draftKey()); } catch (e2) {}
+  }
+  function registerSlot() {
+    var slot = {
+      pending: pendingCommit || clearedLocal,
+      kind: "sig",
+      getPayload: function () {
+        if (clearedLocal) {
+          return { kind: "sig", action: "clear", data_url: "__CLEARED__", pad_id: draftParty, form_id: draftForm, state_key: draftParty };
+        }
+        var url = exportCroppedPNG() || readDraft();
+        if (!url) return null;
+        return { kind: "sair_sig", action: "save", data_url: url, pad_id: draftParty, form_id: draftForm, state_key: draftParty };
+      }
+    };
+    try {
+      var host = window.parent || window;
+      if (!host.__khafarSigRegistry) host.__khafarSigRegistry = {};
+      host.__khafarSigRegistry[draftKey()] = slot;
+    } catch (e) {}
+  }
+  function saveLocalDraft() {
     if (syncTimer) { clearTimeout(syncTimer); syncTimer = null; }
     if (!hasInk) return;
     var url = exportCroppedPNG();
-    if (url) {
-      updateUIState(" معتمد في المطبوع", true);
-      sendToStreamlit("streamlit:setComponentValue", { value: url, dataType: "json" });
-    }
+    if (!url) return;
+    persistDraft(url);
+    pendingCommit = true;
+    clearedLocal = false;
+    updateUIState(READY_MSG, true);
+    registerSlot();
+  }
+  function commitNow() {
+    saveLocalDraft();
   }
 
   function clearPad() {
@@ -403,8 +451,11 @@
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.restore();
     hasInk = false;
+    pendingCommit = true;
+    clearedLocal = true;
+    clearDraft();
     updateUIState("بانتظار التوقيع", false);
-    sendToStreamlit("streamlit:setComponentValue", { value: "__CLEARED__", dataType: "json" });
+    registerSlot();
   }
 
   function drawDataUrlOnCanvas(url) {
@@ -446,6 +497,8 @@
     if (args.label) {
       document.getElementById("padLabel").textContent = " " + args.label;
     }
+    if (args.draft_form) draftForm = String(args.draft_form);
+    if (args.draft_party) draftParty = String(args.draft_party);
 
     isDisabled = Boolean(event.data.disabled || args.disabled);
     document.getElementById("clearBtn").disabled = isDisabled;
@@ -464,11 +517,18 @@
     }
     lastClearToken = args.clear_token || "init";
 
-    if (!hasInk && args.initial_sig && args.initial_sig.indexOf("data:image/") === 0) {
+    var draft = readDraft();
+    if (draft && draft.indexOf("data:image/") === 0) {
+      if (!hasInk) drawDataUrlOnCanvas(draft);
+      pendingCommit = true;
+      clearedLocal = false;
+      updateUIState(READY_MSG, true);
+    } else if (!hasInk && args.initial_sig && args.initial_sig.indexOf("data:image/") === 0) {
       drawDataUrlOnCanvas(args.initial_sig);
     } else if (hasInk && isDisabled) {
       updateUIState(" مقفل ومعتمد", true);
     }
+    registerSlot();
 
     reportFrameHeight();
   });

@@ -762,6 +762,7 @@ def render_accidents_style_signatures_section(
     lock_key = f"_sff_locked_{form_id}"
     seal_key = f"_sff_seal_{form_id}"
     is_locked = bool(st.session_state.get(lock_key, False))
+    st.session_state["_khafar_draft_form"] = str(form_id)
     if form_id in ("wrong_v", "hazard", "seizure", "fleeing", "refusal"):
         try:
             render_sff_field_photos(form_id, ref_no, locked=is_locked)
@@ -846,6 +847,8 @@ def render_accidents_style_signatures_section(
                         initial_sig=current_uri if current_uri.startswith("data:image/png") else "",
                         disabled=is_locked,
                         clear_token=str(st.session_state.get(clr_tok_key) or "t0"),
+                        draft_form=str(form_id),
+                        draft_party=str(sig_uri_key),
                         key=f"_sff_pad_{slot_id}",
                         default=None,
                     )

@@ -110,6 +110,8 @@ def apply_usb_scanner_protocol(db_connect: Callable, usb_payload) -> bool:
 
 _USB_BRIDGE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "khafar_usb_bridge")
 _usb_bridge = components.declare_component("khafar_usb_bridge", path=_USB_BRIDGE_DIR)
+_SIG_BATCH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "khafar_sig_batch")
+_sig_batch = components.declare_component("khafar_sig_batch", path=_SIG_BATCH_DIR)
 
 
 def _store_hw_usb_connected(connected: bool) -> None:
@@ -278,6 +280,9 @@ def render_secugen_capture(
         stamp_h=SECUGEN_STAMP_H,
         crop_pad=SECUGEN_CROP_PAD,
         default_zoom=SECUGEN_DEFAULT_ZOOM,
+        draft_form=str(st.session_state.get("_khafar_draft_form") or "doc"),
+        draft_party=state_key,
+        state_key=state_key,
         key=f"_sgpad_{state_key}",
         default=None,
         height=height,
