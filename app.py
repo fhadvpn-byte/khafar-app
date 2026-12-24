@@ -183,12 +183,21 @@ except Exception:
 from sig_pad_component import sig_pad as _sig_pad_component
 
 
+def _sig_pad_runtime_signature() -> str:
+    try:
+        import inspect
+        return f"{getattr(_sig_pad_component, '__module__', '?')} {inspect.signature(_sig_pad_component)}"
+    except Exception as exc:
+        return f"signature-unavailable: {exc}"
+
+
 def sig_pad(*args, **kwargs):
     """استدعِ لوحة التوقيع دون إسقاط الصفحة إذا رفضت بيئة التشغيل أحد المعاملات."""
     try:
         return _sig_pad_component(*args, **kwargs)
     except TypeError as exc:
         st.error(f"تعذر فتح لوحة التوقيع: {exc}")
+        st.caption(_sig_pad_runtime_signature())
         legacy = dict(kwargs)
         legacy.pop("state_key", None)
         legacy.pop("allow_fingerprint", None)
