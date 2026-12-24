@@ -2402,9 +2402,10 @@ def _clear_gated_pdf_bar_state(key_prefix: str) -> None:
     st.session_state.pop(f"_kh_pdf_bar_lock_fp_{prefix}", None)
 
 
-def _gated_pdf_bytes_ready(a4_html: str) -> bool:
+@st.cache_data(max_entries=8, ttl=120, show_spinner=False)
+def _gated_pdf_bytes_ready(html_digest: str, a4_html: str) -> bool:
     html = str(a4_html or "")
-    if not html.strip():
+    if not html.strip() or not html_digest:
         return False
     try:
         from khafar_pdf import find_pdf_browser, get_or_build_pdf
@@ -2435,14 +2436,10 @@ def render_gated_pdf_action_bar(
         st.session_state.pop(fp_key, None)
         st.session_state.pop(lock_fp_key, None)
 
-    if locked and html.strip() and str(st.session_state.get(lock_fp_key) or "") != fp:
-        st.session_state[ready_key] = True
-        st.session_state[fp_key] = fp
-        st.session_state[lock_fp_key] = fp
-
+    # التوليد يتم فقط بعد زر التجهيز، حتى بعد قفل المحضر، حتى لا يُعاد بناء PDF في كل Rerun.
     ready = bool(st.session_state.get(ready_key)) and str(st.session_state.get(fp_key) or "") == fp
     if ready:
-        if _gated_pdf_bytes_ready(html):
+        if _gated_pdf_bytes_ready(fp, html):
             from khafar_pdf import render_pdf_action_bar
             render_pdf_action_bar(
                 html,

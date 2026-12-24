@@ -14,7 +14,6 @@ from pathlib import Path
 
 import streamlit as st
 import streamlit.components.v1 as components
-from PIL import Image, ImageOps
 
 from khafar_print_portal import KHAFAR_PRINT_PORTAL_CSS
 import khafar_preview_studio as _kps
@@ -353,6 +352,8 @@ def rotate_photo_b64_clockwise(b64: str) -> str:
     raw = base64.b64decode(payload, validate=False)
     if not raw or raw[:5] == b"%PDF-" or raw[:4] == b"%PDF":
         return ""
+    from PIL import Image, ImageOps
+
     img = Image.open(io.BytesIO(raw))
     img = ImageOps.exif_transpose(img)
     img = img.transpose(Image.Transpose.ROTATE_270)
@@ -2250,12 +2251,7 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
         "</div>",
         unsafe_allow_html=True,
     )
-    from khafar_pdf import render_pdf_action_bar
-    render_pdf_action_bar(
-        a4_html,
-        file_name=f"SAIR-{str(data.get('case_no') or 'محضر').strip()}.pdf",
-        key_prefix="sair_orig",
-    )
+    from khafar_pdf_gate import render_deferred_pdf_and_preview
     case_no = str(data.get("case_no") or "").strip()
     _has_real_sair_data = bool(
         str(data.get("location") or "").strip()
@@ -2299,7 +2295,11 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
             key="sair_dl_html",
         )
 
-    components.html(a4_html, height=920, scrolling=True)
+    render_deferred_pdf_and_preview(
+        a4_html,
+        file_name=f"SAIR-{str(data.get('case_no') or 'محضر').strip()}.pdf",
+        key_prefix="sair_orig",
+    )
 
 # === KHAFAR_SAIR_SUITE_HOOK ===
 try:

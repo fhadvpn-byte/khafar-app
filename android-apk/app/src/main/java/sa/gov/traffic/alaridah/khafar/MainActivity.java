@@ -82,6 +82,8 @@ public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
     private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
     private static final String APP_VERSION_NAME = "1.9.15";
+    private static final long WEB_CACHE_LIMIT_BYTES = 15L * 1024L * 1024L;
+    private static final long WHITE_SCREEN_GUARD_MS = 10000L;
     private static final String APK_USER_AGENT_MARK = "KhafarAndroidAPK";
     private static final long SPLASH_POLL_MS = 120L;
     private static final long SPLASH_MAX_MS = 8000L;
@@ -106,6 +108,8 @@ public class MainActivity extends Activity {
     private long splashShownAt;
     private boolean splashHidePosted;
     private boolean splashProbeRunning;
+    private boolean whiteScreenRecovered;
+    private final Runnable whiteScreenGuard = this::recoverBlankPageIfNeeded;
     private final Runnable splashHideTick = this::maybeHideSplash;
     private final Runnable splashProbeTick = this::probeSplashReady;
     private GeolocationPermissions.Callback pendingGeoCallback;
@@ -160,6 +164,7 @@ public class MainActivity extends Activity {
         maybeRequestLocationPermissionOnFirstOpen();
 
         webView = findViewById(R.id.webView);
+        maybeCleanWebCacheOnLaunch();
         offlinePanel = findViewById(R.id.offlinePanel);
         splashPanel = findViewById(R.id.splashPanel);
         splashFill = findViewById(R.id.splashFill);
@@ -702,6 +707,108 @@ public class MainActivity extends Activity {
         }
         showSplash();
         webView.loadUrl(APP_LOAD_URL);
+        scheduleWhiteScreenGuard();
+    }
+
+    private void maybeCleanWebCacheOnLaunch() {
+        if (webView == null) return;
+        try {
+            SharedPreferences sp = getSharedPreferences("khafar_app", MODE_PRIVATE);
+            int currentCode = 0;
+            try {
+                android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    currentCode = (int) info.getLongVersionCode();
+                } else {
+                    currentCode = info.versionCode;
+                }
+            } catch (Exception ignored) {
+            }
+            int savedCode = sp.getInt("installed_version_code", -1);
+            boolean updated = savedCode != currentCode;
+            File dataDir = new File(getApplicationInfo().dataDir);
+            long cacheBytes = directorySize(getCacheDir())
+                    + directorySize(new File(dataDir, "app_webview/Cache"))
+                    + directorySize(new File(dataDir, "app_webview/Code Cache"));
+            boolean oversized = cacheBytes > WEB_CACHE_LIMIT_BYTES;
+            if (updated || oversized) {
+                // clearCache لا يمس localStorage الخاص بتوقيع المناوب.
+                webView.clearCache(true);
+                clearDirectoryContents(getCacheDir());
+            }
+            if (updated) {
+                sp.edit().putInt("installed_version_code", currentCode).apply();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private long directorySize(File dir) {
+        if (dir == null || !dir.exists()) return 0L;
+        if (dir.isFile()) return dir.length();
+        long total = 0L;
+        File[] children = dir.listFiles();
+        if (children == null) return 0L;
+        for (File child : children) {
+            total += directorySize(child);
+        }
+        return total;
+    }
+
+    private void clearDirectoryContents(File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            deleteRecursively(child);
+        }
+    }
+
+    private void deleteRecursively(File file) {
+        if (file == null || !file.exists()) return;
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) {
+                for (File child : children) deleteRecursively(child);
+            }
+        }
+        //noinspection ResultOfMethodCallIgnored
+        file.delete();
+    }
+
+    private void scheduleWhiteScreenGuard() {
+        if (webView == null || whiteScreenRecovered) return;
+        webView.removeCallbacks(whiteScreenGuard);
+        webView.postDelayed(whiteScreenGuard, WHITE_SCREEN_GUARD_MS);
+    }
+
+    private void recoverBlankPageIfNeeded() {
+        if (webView == null || whiteScreenRecovered) return;
+        try {
+            webView.evaluateJavascript(
+                    "(function(){try{function textOf(doc){try{return String((doc.body&&(doc.body.innerText||doc.body.textContent))||'');}catch(e){return '';}}var t=textOf(document);var ifs=document.querySelectorAll('iframe');for(var i=0;i<ifs.length;i++){try{t+=textOf(ifs[i].contentDocument);}catch(e){}}t=t.replace(/\\s+/g,'');return t.length<8?'1':'0';}catch(e){return '1';}})()",
+                    value -> {
+                        if (whiteScreenRecovered || webView == null) return;
+                        if (value == null || !value.contains("1")) return;
+                        whiteScreenRecovered = true;
+                        try {
+                            webView.evaluateJavascript(
+                                    "(function(){try{if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.unregister();});});}}catch(e){}})()",
+                                    ignored -> {
+                                    }
+                            );
+                        } catch (Exception ignored) {
+                        }
+                        try {
+                            webView.clearCache(true);
+                        } catch (Exception ignored) {
+                        }
+                        String bust = APP_LOAD_URL + (APP_LOAD_URL.contains("?") ? "&" : "?") + "v=" + System.currentTimeMillis();
+                        webView.loadUrl(bust);
+                    }
+            );
+        } catch (Exception ignored) {
+        }
     }
 
     private void showOffline(boolean show) {
