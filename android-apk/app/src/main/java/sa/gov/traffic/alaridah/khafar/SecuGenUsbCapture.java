@@ -47,12 +47,6 @@ final class SecuGenUsbCapture {
     private static final int ERR_SDK_MISSING = 1001;
     private static final int ERR_CAPTURE = 1004;
     private static final int ERR_ALCOR_MISSING = 1005;
-    private static final String[] REQUIRED_SDK_CLASSES = {
-            "SecuGen.FDxSDKPro.JSGFPLib",
-            "com.alcorlink.alcamsdk.SecuGenDevice",
-            "com.alcorlink.camera.AlDevManager",
-            "com.alcorlink.camera.AlCamNative"
-    };
     private static final long PERMISSION_WAIT_MS = 20000L;
     private static final long CAPTURE_TIMEOUT_MS = 10000L;
     private static final long CAPTURE_QUALITY = 50L;
@@ -138,10 +132,6 @@ final class SecuGenUsbCapture {
                 }
                 return result(ERR_PERMISSION, "", "عُثر على قارئ SecuGen عبر UsbManager، لكن إذن USB رُفض. وافق على الطلب الظاهر ثم أعد المحاولة.");
             }
-            String missing = missingSdkClass();
-            if (missing != null) {
-                return result(ERR_ALCOR_MISSING, "", missingLibraryMessage(device, missing));
-            }
             return captureWithSdk(device);
         } catch (Throwable e) {
             return result(ERR_CAPTURE, "", friendlyFailure(e));
@@ -177,7 +167,10 @@ final class SecuGenUsbCapture {
         activity.runOnUiThread(() -> {
             try {
                 int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-                if (Build.VERSION.SDK_INT >= 31) {
+                // مطابقة طلب إذن USB في نموذج SecuGen v4.22: IMMUTABLE من أندرويد 14.
+                if (Build.VERSION.SDK_INT >= 34) {
+                    flags |= PendingIntent.FLAG_IMMUTABLE;
+                } else if (Build.VERSION.SDK_INT >= 31) {
                     flags |= PendingIntent.FLAG_MUTABLE;
                 }
                 Intent intent = new Intent(ACTION_USB_PERMISSION);
@@ -193,19 +186,6 @@ final class SecuGenUsbCapture {
         boolean finished = permissionLatch.await(PERMISSION_WAIT_MS, TimeUnit.MILLISECONDS);
         if (!finished) return usbManager.hasPermission(device);
         return permissionGranted.get() || usbManager.hasPermission(device);
-    }
-
-    private String missingSdkClass() {
-        ClassLoader loader = SecuGenUsbCapture.class.getClassLoader();
-        for (String className : REQUIRED_SDK_CLASSES) {
-            try {
-                // false: لا تُهيّئ JSGFPLib ولا Alcor ولا تُحمّل المكتبة الأصلية قبل زر الالتقاط.
-                Class.forName(className, false, loader);
-            } catch (Throwable ignored) {
-                return className;
-            }
-        }
-        return null;
     }
 
     private static String missingLibraryMessage(UsbDevice device, String missingClass) {

@@ -263,9 +263,10 @@ def verify_apk(path: Path, *, min_version_code: int) -> None:
         if marker not in dex:
             errors.append(f"الكلاس مفقود من classes.dex: {marker.decode('ascii')}")
     for abi in ("arm64-v8a", "armeabi-v7a"):
-        so_name = f"lib/{abi}/libAlCamera.so"
-        if so_name not in native_libs:
-            errors.append(f"المكتبة الأصلية مفقودة: {so_name}")
+        for so_file in ("libAlCamera.so", "libjnisgfplib.so"):
+            so_name = f"lib/{abi}/{so_file}"
+            if so_name not in native_libs:
+                errors.append(f"المكتبة الأصلية مفقودة: {so_name}")
     if cert != EXPECTED_CERT_SHA256:
         errors.append(
             "شهادة التوقيع لا تطابق إصدارات ميدان الخفر السابقة: "
