@@ -5908,6 +5908,7 @@ def embed_signatures_in_html(html: str, signatures: dict | None) -> str:
             # تُحقن أيضاً في خاناتها الرسمية
             pass
         slot_id = pad_key if pad_key.startswith("slot_") else f"slot_{pad_key}"
+        b64 = _prepare_print_slot_b64(b64, slot_id) or b64
         img = (
             f'<img id="{slot_id}" class="sig-slot-img" '
             f'src="data:image/png;base64,{b64}" style="{style}" />'
@@ -7962,6 +7963,63 @@ def render_hide_st_cloud_badges() -> None:
 # =====================================================================
 # 5. قالب الطباعة الرسمي مقاس A4 بالترويسة الخماسية المعتمدة وشعار المرور
 # =====================================================================
+_PRINT_CROP_SLOTS = {
+    "slot_duty",
+    "slot_citizen",
+    "slot_p1",
+    "slot_p2",
+    "slot_p3",
+    "slot_p4",
+    "slot_p5",
+    "slot_guarantor",
+    "slot_bailed",
+}
+
+
+def tight_crop_print_stamp_b64(raw_b64: str, *, margin: int = 4) -> str:
+    """قصّ الهوامش الفارغة والشفافة لصورة التوقيع أو البصمة قبل إدراجها في الطباعة."""
+    payload = strip_signature_data_url(raw_b64)
+    if not payload:
+        return ""
+    try:
+        img = Image.open(io.BytesIO(base64.b64decode(payload)))
+        img = ImageOps.exif_transpose(img).convert("RGBA")
+        w, h = img.size
+        if w < 2 or h < 2:
+            return payload
+        px = img.load()
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = px[x, y]
+                if a < 18 or (min(r, g, b) >= 242 and max(r, g, b) - min(r, g, b) <= 18):
+                    px[x, y] = (255, 255, 255, 0)
+        bbox = img.split()[-1].point(lambda v: 255 if v >= 18 else 0).getbbox()
+        if not bbox:
+            return payload
+        left = max(0, bbox[0] - margin)
+        top = max(0, bbox[1] - margin)
+        right = min(w, bbox[2] + margin)
+        bottom = min(h, bbox[3] + margin)
+        cropped = img.crop((left, top, right, bottom))
+        buf = io.BytesIO()
+        cropped.save(buf, format="PNG", optimize=True)
+        return base64.b64encode(buf.getvalue()).decode("utf-8")
+    except Exception:
+        return payload
+
+
+def _prepare_print_slot_b64(b64: str, slot_id: str) -> str:
+    raw = strip_signature_data_url(b64)
+    if not raw:
+        return ""
+    if slot_id == "slot_duty":
+        enhanced = enhance_manager_signature_b64(raw)
+        return enhanced or tight_crop_print_stamp_b64(raw)
+    if slot_id in _PRINT_CROP_SLOTS:
+        return tight_crop_print_stamp_b64(raw)
+    return raw
+
+
 def _sig_slot_img(b64: str, slot_id: str) -> str:
     slot_style = (
         "max-height:48px; max-width:95%; object-fit:contain; "
@@ -7969,7 +8027,7 @@ def _sig_slot_img(b64: str, slot_id: str) -> str:
         "mix-blend-mode:normal; border:none !important; box-shadow:none !important; "
         "visibility:visible; opacity:1;"
     )
-    raw = strip_signature_data_url(b64)
+    raw = _prepare_print_slot_b64(b64, slot_id)
     if raw:
         return (
             f"<img id='{slot_id}' class='sig-slot-img' "
@@ -13268,21 +13326,47 @@ _KH_MANAGER_SIG_FIT_TAG = """<style id="kh-manager-sig-fit">
 #a4Sheet img#slot_duty,
 #a4Sheet img#slot_duty.sig-slot-img,
 img#slot_duty.sig-slot-img {
-  max-width: 95% !important;
+  max-width: 92% !important;
   width: auto !important;
   height: auto !important;
-  max-height: 58px !important;
+  max-height: 72px !important;
   object-fit: contain !important;
   object-position: center center !important;
   display: block !important;
   margin: 2px auto 0 auto !important;
   transform: none !important;
 }
+#a4Sheet img#slot_citizen,
+#a4Sheet img#slot_p1,
+#a4Sheet img#slot_p2,
+#a4Sheet img#slot_guarantor,
+#a4Sheet img#slot_bailed,
+img#slot_citizen.sig-slot-img,
+img#slot_p1.sig-slot-img,
+img#slot_p2.sig-slot-img {
+  max-width: 92% !important;
+  width: auto !important;
+  height: auto !important;
+  max-height: 74px !important;
+  object-fit: contain !important;
+  object-position: center center !important;
+  display: block !important;
+  margin: 1px auto !important;
+}
 .a4-tier-dense img#slot_duty,
 .a4-dense-print img#slot_duty,
 table.sig-tbl-tox img#slot_duty {
-  max-height: 42px !important;
-  max-width: 95% !important;
+  max-height: 72px !important;
+  max-width: 92% !important;
+}
+.a4-tier-dense img#slot_citizen,
+.a4-tier-dense img#slot_p1,
+.a4-tier-dense img#slot_p2,
+.a4-dense-print img#slot_citizen,
+.a4-dense-print img#slot_p1,
+.a4-dense-print img#slot_p2 {
+  max-height: 68px !important;
+  max-width: 92% !important;
 }
 #a4Sheet .sig-cell:has(img#slot_duty[src^="data:image"]) .sig-approved-badge,
 #a4Sheet td:has(img#slot_duty[src^="data:image"]) .sig-approved-badge,
@@ -13293,8 +13377,8 @@ table.sig-tbl-tox img#slot_duty {
 @media print {
   #a4Sheet img#slot_duty,
   #a4Sheet img#slot_duty.sig-slot-img {
-    max-width: 95% !important;
-    max-height: 58px !important;
+    max-width: 92% !important;
+    max-height: 72px !important;
     height: auto !important;
     object-fit: contain !important;
     transform: none !important;
@@ -13302,7 +13386,15 @@ table.sig-tbl-tox img#slot_duty {
   .a4-tier-dense img#slot_duty,
   .a4-dense-print img#slot_duty,
   table.sig-tbl-tox img#slot_duty {
-    max-height: 42px !important;
+    max-height: 72px !important;
+  }
+  #a4Sheet img#slot_citizen,
+  #a4Sheet img#slot_p1,
+  #a4Sheet img#slot_p2 {
+    max-height: 74px !important;
+    max-width: 92% !important;
+    height: auto !important;
+    object-fit: contain !important;
   }
 }
 </style>
@@ -13314,7 +13406,9 @@ table.sig-tbl-tox img#slot_duty {
       var src = String(img.getAttribute('src') || img.src || '');
       if (src.indexOf('data:image') !== 0) return;
       img.style.setProperty('transform', 'none', 'important');
-      img.style.setProperty('max-width', '95%', 'important');
+      img.style.setProperty('max-width', '92%', 'important');
+      img.style.setProperty('max-height', '72px', 'important');
+      img.style.setProperty('height', 'auto', 'important');
       img.style.setProperty('object-fit', 'contain', 'important');
       img.style.setProperty('margin-left', 'auto', 'important');
       img.style.setProperty('margin-right', 'auto', 'important');
@@ -13340,6 +13434,12 @@ def _khafar_inject_unit_sig_boost(_html_val):
     _html_val = _re.sub(r'<script\b[^>]*id=["\x27]kh-unit-head-sig-(?:boost|v2)["\x27][^>]*>[\s\S]*?</script\s*>', '', _html_val, flags=_re.IGNORECASE)
     _html_val = _re.sub(r'<style\b[^>]*id=["\x27]kh-manager-sig-fit["\x27][^>]*>[\s\S]*?</style\s*>', '', _html_val, flags=_re.IGNORECASE)
     _html_val = _re.sub(r'<script\b[^>]*id=["\x27]kh-manager-sig-fit-js["\x27][^>]*>[\s\S]*?</script\s*>', '', _html_val, flags=_re.IGNORECASE)
+    _html_val = _re.sub(
+        r'<div\b[^>]*class=["\'][^"\']*sig-approved-badge[^"\']*["\'][^>]*>[\s\S]*?</div>',
+        '',
+        _html_val,
+        flags=_re.IGNORECASE,
+    )
     if _re.search(r'</body\s*>', _html_val, flags=_re.IGNORECASE):
         return _re.sub(r'</body\s*>', lambda _: _KH_MANAGER_SIG_FIT_TAG + '\n</body>', _html_val, count=1, flags=_re.IGNORECASE)
     return _html_val + _KH_MANAGER_SIG_FIT_TAG

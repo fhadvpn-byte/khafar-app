@@ -107,88 +107,25 @@ def apply_usb_scanner_protocol(db_connect: Callable, usb_payload) -> bool:
     return True
 
 
-_USB_WATCH_HTML = "<div id='khafar-usb-watch' hidden></div>"
-_USB_WATCH_JS = """
-export default function (component) {
-  const { setStateValue } = component
-
-  function findBridge() {
-    const wins = []
-    try { wins.push(window) } catch (e) {}
-    try { if (window.parent && window.parent !== window) wins.push(window.parent) } catch (e) {}
-    try { if (window.top) wins.push(window.top) } catch (e) {}
-    for (const w of wins) {
-      try {
-        if (w && w.KhafarAndroid && typeof w.KhafarAndroid.getSecuGenUsbState === "function") {
-          return w.KhafarAndroid
-        }
-      } catch (e) {}
-    }
-    return null
-  }
-
-  function readState() {
-    const bridge = findBridge()
-    if (!bridge) return null
-    try {
-      const raw = bridge.getSecuGenUsbState()
-      const parsed = typeof raw === "string" ? JSON.parse(raw) : raw
-      if (!parsed || typeof parsed !== "object") return null
-      return { connected: !!parsed.connected, name: String(parsed.name || "") }
-    } catch (e) {
-      return null
-    }
-  }
-
-  function emit(state) {
-    if (!state) return
-    const stamp = state.connected ? "1" : "0"
-    if (window.__khafarUsbStamp === stamp) return
-    window.__khafarUsbStamp = stamp
-    setStateValue("usb", {
-      connected: !!state.connected,
-      name: state.connected ? "SecuGen Hamster Pro 20 (Type-C OTG)" : "",
-      stamp: stamp,
-    })
-  }
-
-  emit(readState())
-  if (!window.__khafarUsbWatchBound) {
-    window.__khafarUsbWatchBound = true
-    window.addEventListener("khafar-secugen-usb", function (ev) {
-      const detail = ev && ev.detail ? ev.detail : null
-      if (detail && typeof detail === "object") {
-        emit({ connected: !!detail.connected, name: String(detail.name || "") })
-      } else {
-        emit(readState())
-      }
-    })
-  }
-}
-"""
-
-_USB_WATCH_COMPONENT = st.components.v2.component(
-    "khafar_secugen_usb_watch",
-    html=_USB_WATCH_HTML,
-    js=_USB_WATCH_JS,
-)
+_USB_BRIDGE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "khafar_usb_bridge")
+_usb_bridge = components.declare_component("khafar_usb_bridge", path=_USB_BRIDGE_DIR)
 
 
 def sync_usb_scanner_protocol(db_connect: Callable) -> None:
-    """ارصد حالة قارئ SecuGen وحدّث البروتوكول قبل رسم الشارة وصندوق الإعدادات."""
+    """ارصد حالة قارئ SecuGen من جذر التطبيق وحدّث البروتوكول قبل الشارة والإعدادات."""
     cached = st.session_state.get(USB_WATCH_KEY)
     if isinstance(cached, dict):
-        apply_usb_scanner_protocol(db_connect, cached.get("usb"))
-    result = _USB_WATCH_COMPONENT(
-        key=USB_WATCH_KEY,
-        height=0,
-        default={"usb": None},
-        on_usb_change=lambda: None,
-    )
-    usb = getattr(result, "usb", None)
-    if usb is None and isinstance(cached, dict):
-        usb = cached.get("usb")
-    apply_usb_scanner_protocol(db_connect, usb)
+        apply_usb_scanner_protocol(db_connect, cached)
+    elif isinstance(cached, bool):
+        apply_usb_scanner_protocol(db_connect, {"connected": cached})
+    result = _usb_bridge(key=USB_WATCH_KEY, default=None, height=0)
+    if isinstance(result, dict):
+        st.session_state[USB_WATCH_KEY] = result
+        apply_usb_scanner_protocol(db_connect, result)
+    elif isinstance(result, bool):
+        payload = {"connected": result}
+        st.session_state[USB_WATCH_KEY] = payload
+        apply_usb_scanner_protocol(db_connect, payload)
 
 
 def load_scanner_model(db_connect: Callable):
