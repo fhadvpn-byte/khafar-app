@@ -5968,6 +5968,33 @@ def strip_signature_data_url(raw: str) -> str:
     return text
 
 
+def _sig_pad_image_arg(raw: str) -> str:
+    """حوّل قيمة الجلسة إلى data URL صالح لتمريره إلى sig_pad كـ initial_image."""
+    text = str(raw or "").strip()
+    if not text or text == "__CLEARED__":
+        return ""
+    if text.startswith("data:image/"):
+        return text
+    if len(text) > 32:
+        return "data:image/png;base64," + text
+    return ""
+
+
+def _sig_pad_scale_zoom(scale) -> float | None:
+    text = str(scale or "").strip()
+    if not text:
+        return None
+    try:
+        if text.endswith("%"):
+            return float(text[:-1]) / 100.0
+        value = float(text)
+    except (TypeError, ValueError):
+        return None
+    if value > 3:
+        return value / 100.0
+    return value
+
+
 def consume_sig_pad_result(result, *, kind: str) -> dict | None:
     """يعيد نتيجة اللوحة مرة واحدة لكل ختم زمني حتى لا تُعاد معالجة نفس الحفظ."""
     if result is None or result == "":
@@ -5979,6 +6006,29 @@ def consume_sig_pad_result(result, *, kind: str) -> dict | None:
         result = {"action": "save", "data_url": result, "ts": ""}
     if not isinstance(result, dict):
         return None
+    if "image" in result or str(result.get("mode") or "") in ("fingerprint", "signature", "cleared"):
+        mode = str(result.get("mode") or "").strip().lower()
+        image = str(result.get("image") or "").strip()
+        cleared = mode == "cleared" or image in ("", cleared_token)
+        result = {
+            "action": "clear" if cleared else "save",
+            "data_url": cleared_token if cleared else image,
+            "auth_kind": "fingerprint" if mode == "fingerprint" else "signature",
+            "mode": mode or ("cleared" if cleared else "signature"),
+            "scale": result.get("scale"),
+            "pad_id": result.get("pad_id") or "",
+            "form_id": result.get("form_id") or "",
+            "state_key": result.get("state_key") or "",
+            "ts": str(result.get("ts") or "") or (
+                ("cleared" if cleared else mode or "signature")
+                + ":"
+                + str(result.get("scale") or "")
+                + ":"
+                + str(len(image))
+                + ":"
+                + image[:48]
+            ),
+        }
     ts = str(result.get("ts") or "")
     data_url = str(result.get("data_url") or "").strip()
     action = str(result.get("action") or "")
@@ -6013,11 +6063,17 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
     if action == "clear":
         live.pop(pad_id, None)
         party.pop(pad_id, None)
-        if pad_id in ("citizen", "p1", "guarantor"):
-            if pad_id in ("citizen", "p1", "guarantor"):
-                # لا تمسح citizen إن وُجد طرف آخر محفوظ
-                if pad_id in ("citizen", "p1"):
-                    st.session_state.citizen_stamp_b64 = party.get("p1") or party.get("citizen") or ""
+        state_key_event = str(event.get("state_key") or "").strip()
+        form_id_event = str(event.get("form_id") or "").strip()
+        if state_key_event:
+            st.session_state[state_key_event] = ""
+        if form_id_event:
+            st.session_state.pop(f"_khafar_auth_kind_{form_id_event}_{pad_id}", None)
+        if pad_id in ("citizen", "p1", "party_1", "guarantor"):
+            if pad_id in ("citizen", "p1", "party_1"):
+                st.session_state.citizen_stamp_b64 = (
+                    party.get("party_1") or party.get("p1") or party.get("citizen") or ""
+                )
         if pad_id == "officer":
             st.session_state.officer_stamp_b64 = ""
         if pad_id == "duty":
@@ -6031,6 +6087,19 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
         if not payload:
             return
         live[pad_id] = payload
+        form_id_event = str(event.get("form_id") or "").strip()
+        state_key_event = str(event.get("state_key") or "").strip()
+        if state_key_event:
+            st.session_state[state_key_event] = payload
+        if form_id_event:
+            st.session_state[f"_khafar_auth_kind_{form_id_event}_{pad_id}"] = (
+                "fingerprint" if is_fp else "signature"
+            )
+            if is_fp:
+                st.session_state[f"_khafar_form_auth_kind_{form_id_event}"] = "fingerprint"
+            zoom_value = _sig_pad_scale_zoom(event.get("scale"))
+            if zoom_value is not None:
+                st.session_state[f"_khafar_sig_zoom_{form_id_event}_{pad_id}"] = zoom_value
         if pad_id == "officer":
             st.session_state.officer_stamp_b64 = payload
         elif pad_id == "duty":
@@ -6038,9 +6107,13 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
         else:
             party[pad_id] = payload
             # مرادفات للخانة الأولى / المقر / الكفيل
-            if pad_id in ("citizen", "p1"):
+            if pad_id in ("citizen", "p1", "party_1"):
                 st.session_state.citizen_stamp_b64 = payload
-                party.setdefault("citizen" if pad_id == "p1" else "p1", payload)
+                if pad_id == "party_1":
+                    party.setdefault("p1", payload)
+                    party.setdefault("citizen", payload)
+                else:
+                    party.setdefault("citizen" if pad_id == "p1" else "p1", payload)
             elif pad_id == "guarantor":
                 party["guarantor"] = payload
                 if not str(st.session_state.get("citizen_stamp_b64") or "").strip():
@@ -6198,7 +6271,11 @@ def _party_auth_marks_ready(form_id: str, values: dict | None) -> bool:
             or str(st.session_state.get(state_key) or "").strip()
         )
         if pad in ("party_1", "p1", "citizen") and not mark:
-            mark = str(st.session_state.get("citizen_stamp_b64") or "").strip()
+            mark = (
+                str(st.session_state.get("citizen_stamp_b64") or "").strip()
+                or str(party.get("party_1") or party.get("p1") or party.get("citizen") or "").strip()
+                or str(live.get("party_1") or live.get("p1") or live.get("citizen") or "").strip()
+            )
         if not mark:
             return False
     return True
@@ -6357,20 +6434,34 @@ def render_document_sig_pads(
                 or (str(st.session_state.get("officer_stamp_b64") or "").strip() if pad == "officer" else "")
                 or (str(st.session_state.get("duty_stamp_b64") or "").strip() if pad == "duty" else "")
             )
+        saved_url = _sig_pad_image_arg(saved)
         val = sig_pad(
             key=f"doc_sig_pad_{form_id}_{pad}_{nonce}",
             title=str(spec.get("pad_title") or f"توقيع {pad}"),
             subtitle=str(spec.get("sub") or ""),
-            saved=saved,
+            saved=saved_url,
+            initial_image=saved_url,
             ls_key=f"khafar_doc_sig::{nonce}::{form_id}::{pad}",
             pad_id=pad,
             form_id=form_id,
             accent="#0038A8",
             allow_fingerprint=is_party,
             state_key=khafar_secugen.party_capture_state_key(form_id, pad) if is_party else "",
+            auth_kind=str(st.session_state.get(f"_khafar_auth_kind_{form_id}_{pad}") or ""),
+            zoom=st.session_state.get(f"_khafar_sig_zoom_{form_id}_{pad}"),
         )
         ev = consume_sig_pad_result(val, kind=f"doc_{form_id}_{pad}_{nonce}")
+        if ev:
+            ev = dict(ev)
+            ev["pad_id"] = pad
+            ev["form_id"] = form_id
+            if is_party:
+                ev["state_key"] = khafar_secugen.party_capture_state_key(form_id, pad)
         _apply_sig_pad_event_to_session(pad, ev)
+        if is_party and ev and str(ev.get("action") or "") != "clear":
+            stored = str((st.session_state.get("party_stamps") or {}).get(pad) or "").strip()
+            if stored:
+                st.session_state[khafar_secugen.party_capture_state_key(form_id, pad)] = stored
     return collect_signatures_map()
 
 
@@ -16386,18 +16477,50 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             or str(_party_now.get(_sg_pad) or "").strip()
                             or str(st.session_state.get(_sg_key) or "").strip()
                         )
-                        sig_pad(
+                        _saved_party_url = _sig_pad_image_arg(_saved_party)
+                        _party_pad_val = sig_pad(
                             key=f"party_auth_pad_{fid}_{_sg_pad}_{_party_nonce}",
                             title=str(_sg_signer.get("pad_title") or f"توثيق {_sg_label}"),
                             subtitle=str(_sg_signer.get("sub") or _sg_label),
-                            saved=_saved_party,
+                            saved=_saved_party_url,
+                            initial_image=_saved_party_url,
                             ls_key=f"khafar_doc_sig::{_party_nonce}::{fid}::{_sg_pad}",
                             pad_id=_sg_pad,
                             form_id=fid,
                             accent="#0038A8",
                             allow_fingerprint=True,
                             state_key=_sg_key,
+                            auth_kind=str(st.session_state.get(f"_khafar_auth_kind_{fid}_{_sg_pad}") or ""),
+                            zoom=st.session_state.get(f"_khafar_sig_zoom_{fid}_{_sg_pad}"),
                         )
+                        _party_pad_ev = consume_sig_pad_result(
+                            _party_pad_val,
+                            kind=f"party_auth_{fid}_{_sg_pad}_{_party_nonce}",
+                        )
+                        if _party_pad_ev:
+                            _party_pad_ev = dict(_party_pad_ev)
+                            _party_pad_ev["pad_id"] = _sg_pad
+                            _party_pad_ev["form_id"] = fid
+                            _party_pad_ev["state_key"] = _sg_key
+                            _apply_sig_pad_event_to_session(_sg_pad, _party_pad_ev)
+                            if str(_party_pad_ev.get("action") or "") == "clear":
+                                st.session_state[_sg_key] = ""
+                            else:
+                                _stored_party = str(
+                                    (st.session_state.get("party_stamps") or {}).get(_sg_pad)
+                                    or (st.session_state.get("live_sig_pads") or {}).get(_sg_pad)
+                                    or ""
+                                ).strip()
+                                if _stored_party:
+                                    st.session_state[_sg_key] = _stored_party
+                                    _live_alias = dict(st.session_state.get("live_sig_pads") or {})
+                                    _party_alias = dict(st.session_state.get("party_stamps") or {})
+                                    _live_alias[_sg_pad] = _stored_party
+                                    _party_alias[_sg_pad] = _stored_party
+                                    st.session_state.live_sig_pads = _live_alias
+                                    st.session_state.party_stamps = _party_alias
+                            _live_now = dict(st.session_state.get("live_sig_pads") or {})
+                            _party_now = dict(st.session_state.get("party_stamps") or {})
                         _auth_kind_now = str(st.session_state.get(f"_khafar_auth_kind_{fid}_{_sg_pad}") or "")
                         _has_party_mark = bool(
                             str(st.session_state.get(_sg_key) or "").strip()
@@ -16435,10 +16558,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         ):
                             st.error("هذا النموذج يتطلب إرفاق صورة قبل اعتماد التوثيق.")
                         elif (
-                            (
-                                str(st.session_state.get(f"_khafar_form_auth_kind_{fid}") or "") == "fingerprint"
-                                or _fingerprint_auth_selected
-                            )
+                            _use_secugen_citizen
                             and not _party_auth_marks_ready(fid, current_values)
                         ):
                             st.error("التقط بصمة كل طرف مطلوب أو وقّع داخل الخانة قبل الاعتماد.")
@@ -17331,7 +17451,8 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                 key="officer_settings_sig_pad",
                 title="ارسم توقيعك هنا",
                 subtitle="",
-                saved="",
+                saved=_sig_pad_image_arg(str(st.session_state.get("_duty_sig_draft") or "")),
+                initial_image=_sig_pad_image_arg(str(st.session_state.get("_duty_sig_draft") or "")),
                 ls_key=DUTY_SIG_LS_KEY,
                 pad_id="officer_personal",
                 form_id="settings",
@@ -17522,7 +17643,8 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                     key="manager_settings_sig_pad",
                     title="توقيع مدير وحدة الحوادث (إصبع أو قلم — حبر أزرق رسمي #0038A8)",
                     subtitle="ارسم ثم ارفع الإصبع أو القلم — يُعتمد التوقيع عند ضغط زر الحفظ.",
-                    saved=mgr_saved_now,
+                    saved=_sig_pad_image_arg(mgr_saved_now),
+                    initial_image=_sig_pad_image_arg(mgr_saved_now),
                     ls_key="khafar_manager_sig",
                     pad_id="manager",
                     form_id="settings",

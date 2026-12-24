@@ -46,7 +46,7 @@ _OFFICER_NAME_KEYS = ['sair_officer_name', 'duty_officer_name', 'officer_name', 
 _OFFICER_RANK_KEYS = ['sair_officer_rank', 'duty_officer_rank', 'officer_rank']
 
 try:
-    _sair_sig_pad = components.declare_component("sair_sig_pad", path=str(_SIG_PAD_DIR))
+    _sair_sig_pad = components.declare_component("sair_sig_pad_v2", path=str(_SIG_PAD_DIR))
 except Exception:
     _sair_sig_pad = None
 
@@ -844,7 +844,7 @@ def render_accidents_style_signatures_section(
                 if callable(_sair_sig_pad):
                     pad_val = _sair_sig_pad(
                         label=f"{role_title}  وقّع هنا بالإصبع أو الماوس",
-                        initial_sig=current_uri if current_uri.startswith("data:image/png") else "",
+                        initial_sig=current_uri if current_uri.startswith("data:image/") else "",
                         disabled=is_locked,
                         clear_token=str(st.session_state.get(clr_tok_key) or "t0"),
                         draft_form=str(form_id),
@@ -853,16 +853,34 @@ def render_accidents_style_signatures_section(
                         key=f"_sff_pad_{slot_id}",
                         default=None,
                     )
+                    pad_mode = ""
+                    pad_image = ""
+                    if isinstance(pad_val, dict):
+                        pad_mode = str(pad_val.get("mode") or "").strip().lower()
+                        pad_image = str(pad_val.get("image") or pad_val.get("data_url") or "").strip()
+                        if pad_mode == "cleared" or pad_image in ("", "__CLEARED__") or str(pad_val.get("action") or "") == "clear":
+                            pad_val = "__CLEARED__"
+                        elif pad_image.startswith("data:image/"):
+                            pad_val = pad_image
                     if pad_val == "__CLEARED__":
                         if current_uri:
                             st.session_state[sig_uri_key] = ""
                             current_uri = ""
+                        st.session_state.pop(fp_meta_key, None)
                         if "officer" in role_save_tag:
                             st.session_state[f"_sff_skip_device_{slot_id}"] = True
                     elif isinstance(pad_val, str) and pad_val.startswith("data:image/"):
                         if pad_val != current_uri:
                             st.session_state[sig_uri_key] = pad_val
                             current_uri = pad_val
+                        if pad_mode == "fingerprint":
+                            st.session_state[fp_meta_key] = {
+                                "uri": pad_val,
+                                "code": hashlib.sha1(pad_val[:48].encode("utf-8")).hexdigest()[:8].upper(),
+                                "ts": _ksa_now().strftime("%H:%M:%S"),
+                            }
+                        elif pad_mode == "signature":
+                            st.session_state.pop(fp_meta_key, None)
 
                 sb1, sb2 = st.columns(2)
                 if current_uri.startswith("data:image/png") and not is_locked:

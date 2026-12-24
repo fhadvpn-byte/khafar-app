@@ -158,7 +158,7 @@
   var FRAME_H_FP = 470;
   var FRAME_H_MAX = 520;
   var lastSentHeight = 0;
-  var DEBOUNCE_MS = 0;
+  var DEBOUNCE_MS = 600;
   var CROP_PAD = 12;
   var canvas = document.getElementById("pad");
   var ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -186,6 +186,7 @@
   var authKind = "signature";
   var zoomLevel = 1.15;
   var fpImageUrl = "";
+  var lastComponentSent = "";
   var initPoll = null;
   var capturePoll = null;
   var FP_READY_MSG = "✓ البصمة جاهزة — اضغط اعتماد بالأسفل";
@@ -207,6 +208,51 @@
   }
   function setValue(value) {
     send("streamlit:setComponentValue", { value: value, dataType: "json" });
+  }
+  function currentScale() {
+    if (Math.abs(zoomLevel - 1) < 0.001) return "100%";
+    if (Math.abs(zoomLevel - 1.3) < 0.001) return "130%";
+    return "115%";
+  }
+  function publishComponent(image, mode) {
+    var payload = {
+      image: image || "",
+      mode: mode || "signature",
+      scale: currentScale(),
+      pad_id: padId,
+      form_id: formId,
+      state_key: stateKey || "",
+      ts: String(Date.now())
+    };
+    var stamp = payload.mode + "|" + payload.scale + "|" + payload.image;
+    if (stamp === lastComponentSent) return;
+    lastComponentSent = stamp;
+    setValue(payload);
+  }
+  function normalizeImageArg(raw) {
+    var saved = String(raw || "");
+    if (saved && saved.indexOf("data:image") !== 0 && saved.length > 32) {
+      saved = "data:image/png;base64," + saved;
+    }
+    return saved;
+  }
+  function restoreSavedMark(saved, kind) {
+    if (!saved) return;
+    if (kind === "fingerprint") {
+      authKind = "fingerprint";
+      fpImageUrl = saved;
+      setFingerprintLock(true);
+      restoreFromUrl(saved, function () {
+        statusEl.className = "badge saved";
+        statusEl.textContent = FP_READY_MSG;
+        registerSlot();
+      });
+    } else {
+      authKind = "signature";
+      fpImageUrl = "";
+      setFingerprintLock(false);
+      restoreFromUrl(saved);
+    }
   }
 
   function setStatus(kind) {
@@ -313,7 +359,7 @@
   }
   function endDraw() {
     drawing = false;
-    commitAutoSave();
+    scheduleAutoSave();
   }
 
   function scheduleAutoSave() {
@@ -565,6 +611,7 @@
     clearedLocal = false;
     setStatus("saved");
     registerSlot();
+    publishComponent(dataUrl, "signature");
   }
 
   function onTouchStart(ev) {
@@ -663,6 +710,7 @@
     setStatus("ready");
     registerSlot();
     setHeight();
+    publishComponent("", "cleared");
   };
 
   function applyArgs(args) {
@@ -689,10 +737,15 @@
     }
     purgeStaleDocSigKeys();
     if (drawing || saveTimer) return;
-    var saved = String(args.saved || "");
-    if (saved && saved.indexOf("data:image") !== 0 && saved.length > 32) {
-      saved = "data:image/png;base64," + saved;
+    if (args.zoom !== undefined && args.zoom !== null && args.zoom !== "") {
+      var zoomArg = Number(args.zoom);
+      if (zoomArg > 0) {
+        zoomLevel = zoomArg > 3 ? zoomArg / 100 : zoomArg;
+        applyZoomButtons();
+      }
     }
+    var saved = normalizeImageArg(args.initial_image || args.saved || "");
+    var savedKind = String(args.auth_kind || "").toLowerCase();
     if (justCleared) {
       if (!saved) justCleared = false;
       registerSlot();
@@ -700,36 +753,51 @@
     }
     var draftRec = readDraftRecord();
     var draft = readDraft();
-    if (draft) {
-      if (draftRec && draftRec.zoom) zoomLevel = Number(draftRec.zoom) || zoomLevel;
-      if (draftRec && (draftRec.auth_kind === "fingerprint" || draftRec.kind === "fp")) {
+    var draftKind = "";
+    if (draftRec && (draftRec.auth_kind === "fingerprint" || draftRec.kind === "fp")) draftKind = "fingerprint";
+    else if (draftRec) draftKind = "signature";
+    if (saved) {
+      var savedIsFp = savedKind === "fingerprint" || savedKind === "fp" || (!savedKind && draftKind === "fingerprint");
+      if (!hasInk && !canvasHasInk()) {
+        lastSavedArg = saved;
+        restoreSavedMark(saved, savedIsFp ? "fingerprint" : "signature");
+      } else if (savedIsFp || authKind === "fingerprint") {
         authKind = "fingerprint";
-        fpImageUrl = draft;
+        fpImageUrl = fpImageUrl || saved;
         setFingerprintLock(true);
         statusEl.className = "badge saved";
         statusEl.textContent = FP_READY_MSG;
-      } else {
-        authKind = "signature";
-        setFingerprintLock(false);
       }
+      pendingCommit = true;
+      clearedLocal = false;
+      registerSlot();
+      return;
+    }
+    if (draft) {
+      if (draftRec && draftRec.zoom) zoomLevel = Number(draftRec.zoom) || zoomLevel;
       if (!hasInk && !canvasHasInk()) {
-        if (authKind === "fingerprint") showFingerprint(draft);
-        else restoreFromUrl(draft);
+        restoreSavedMark(draft, draftKind === "fingerprint" ? "fingerprint" : "signature");
+      } else if (draftKind === "fingerprint" || authKind === "fingerprint") {
+        authKind = "fingerprint";
+        fpImageUrl = fpImageUrl || draft;
+        setFingerprintLock(true);
+        statusEl.className = "badge saved";
+        statusEl.textContent = FP_READY_MSG;
       }
       pendingCommit = true;
       clearedLocal = false;
       if (authKind !== "fingerprint") setStatus("saved");
       applyZoomButtons();
       registerSlot();
+      publishComponent(draft, authKind === "fingerprint" ? "fingerprint" : "signature");
       return;
     }
     if (hasInk || canvasHasInk()) {
+      if (authKind === "fingerprint") {
+        statusEl.className = "badge saved";
+        statusEl.textContent = FP_READY_MSG;
+      }
       registerSlot();
-      return;
-    }
-    if (saved && saved !== lastSavedArg) {
-      lastSavedArg = saved;
-      restoreFromUrl(saved);
       return;
     }
     /* لا تستعد توقيع طرف قديم من التخزين إذا لم يمرّر بايثون saved للوثيقة الحالية */
@@ -820,9 +888,11 @@
     zoomLevel = z;
     applyZoomButtons();
     if (fpImageUrl || hasInk || canvasHasInk()) {
-      persistDraft(fpImageUrl || exportPng() || readDraft());
+      var zoomImage = fpImageUrl || exportPng() || readDraft();
+      persistDraft(zoomImage);
       pendingCommit = true;
       registerSlot();
+      if (zoomImage) publishComponent(zoomImage, authKind === "fingerprint" ? "fingerprint" : "signature");
     }
   }
 
@@ -885,6 +955,7 @@
         statusEl.textContent = FP_READY_MSG;
         registerSlot();
         setHeight();
+        publishComponent(inkUrl, "fingerprint");
       });
     });
   }

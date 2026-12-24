@@ -5,7 +5,7 @@ from pathlib import Path
 import streamlit.components.v1 as components
 
 _COMPONENT_DIR = Path(__file__).resolve().parent
-_sig_pad = components.declare_component("khafar_sig_pad_v30", path=str(_COMPONENT_DIR))
+_sig_pad = components.declare_component("khafar_sig_pad_v32", path=str(_COMPONENT_DIR))
 
 
 def sig_pad(
@@ -13,6 +13,7 @@ def sig_pad(
     title="",
     subtitle="",
     saved="",
+    initial_image="",
     ls_key="khafar_duty_sig",
     pad_id="officer",
     form_id="doc",
@@ -25,7 +26,7 @@ def sig_pad(
     zoom=None,
     **_ignored_kwargs,
 ):
-    """لوحة توقيع محلية: الرسم يُحفظ في المتصفح، والإرسال لبايثون يتم عند زر الاعتماد فقط.
+    """لوحة توقيع: البصمة تُرسل فور اكتمالها، والتوقيع بعد هدوء 600ms عبر قيمة المكوّن.
 
     ``key`` يُقبل موضعياً أولاً أو باسم ``key=``. المعاملات الجديدة لزرّي البصمة
     مقبولة صراحة، و``**_ignored_kwargs`` يبقى في النهاية حتى لا يسقط أي استدعاء قديم.
@@ -44,10 +45,12 @@ def sig_pad(
 
     component_key = str(key or "").strip() or None
     state_key_value = "" if state_key is None else str(state_key)
+    saved_image = str(initial_image or saved or "")
     payload = {
         "title": str(title or ""),
         "subtitle": str(subtitle or ""),
-        "saved": str(saved or ""),
+        "saved": saved_image,
+        "initial_image": saved_image,
         "ls_key": str(ls_key or "khafar_duty_sig"),
         "pad_id": str(pad_id or "officer"),
         "form_id": str(form_id or "doc"),
@@ -72,6 +75,7 @@ def sig_pad(
             "title": payload["title"],
             "subtitle": payload["subtitle"],
             "saved": payload["saved"],
+            "initial_image": payload["initial_image"],
             "ls_key": payload["ls_key"],
             "pad_id": payload["pad_id"],
             "form_id": payload["form_id"],
