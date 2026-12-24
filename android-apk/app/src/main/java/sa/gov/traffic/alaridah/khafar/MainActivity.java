@@ -81,10 +81,10 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
     private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
-    private static final String APP_VERSION_NAME = "1.9.14";
+    private static final String APP_VERSION_NAME = "1.9.15";
     private static final String APK_USER_AGENT_MARK = "KhafarAndroidAPK";
-    private static final long SPLASH_POLL_MS = 200L;
-    private static final long SPLASH_MAX_MS = 20000L;
+    private static final long SPLASH_POLL_MS = 120L;
+    private static final long SPLASH_MAX_MS = 8000L;
     private static final int SECUGEN_VENDOR_ID = 4450;
     private static final int ALCOR_VENDOR_ID = 1423;
     private static final int ALCORLINK_VENDOR_ID = 11391;
@@ -170,7 +170,9 @@ public class MainActivity extends Activity {
         setupWebView();
         mainHandler = new Handler(Looper.getMainLooper());
         try {
-            secuGenUsbCapture = new SecuGenUsbCapture(this, mainHandler);
+            // لا تُفتح جلسة USB ولا يُهيَّأ القارئ عند فتح التطبيق أو تركيب الكابل.
+            secuGenUsbCapture = new SecuGenUsbCapture(this);
+            secuGenUsbCapture.attachMainHandler(mainHandler);
             secuGenUsbCapture.register();
         } catch (Throwable ignored) {
             secuGenUsbCapture = null;
@@ -243,10 +245,7 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setGeolocationEnabled(true);
-        try {
-            webView.clearCache(true);
-        } catch (Exception ignored) {
-        }
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setSupportMultipleWindows(false);
@@ -837,7 +836,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                     if ("\"1\"".equals(value) || "1".equals(value)) {
-                        maybeHideSplash();
+                        hideSplashNow();
                         return;
                     }
                     if (splashPanel != null && !splashHidden) {
@@ -858,7 +857,7 @@ public class MainActivity extends Activity {
         splashPanel.removeCallbacks(splashProbeTick);
         splashPanel.animate()
                 .alpha(0f)
-                .setDuration(600)
+                .setDuration(80)
                 .withEndAction(() -> {
                     if (splashPanel != null) {
                         splashPanel.setVisibility(View.GONE);
@@ -1340,7 +1339,7 @@ public class MainActivity extends Activity {
         final SecuGenUsbCapture capture = secuGenUsbCapture;
         Runnable closer = () -> {
             try {
-                if (capture != null) capture.closeSessionOnMain();
+                if (capture != null) capture.releaseSdk();
             } catch (Throwable ignored) {
             }
         };
@@ -1636,7 +1635,8 @@ public class MainActivity extends Activity {
     private String ensureSecuGenCapture() {
         if (secuGenUsbCapture == null) {
             if (mainHandler == null) mainHandler = new Handler(Looper.getMainLooper());
-            secuGenUsbCapture = new SecuGenUsbCapture(MainActivity.this, mainHandler);
+            secuGenUsbCapture = new SecuGenUsbCapture(MainActivity.this);
+            secuGenUsbCapture.attachMainHandler(mainHandler);
             secuGenUsbCapture.register();
         }
         return null;
@@ -1683,13 +1683,7 @@ public class MainActivity extends Activity {
             captureResultJson = SecuGenUsbCapture.capturingJson();
             secuGenUsbCapture.clearAbort();
             final SecuGenUsbCapture capture = secuGenUsbCapture;
-            mainHandler.post(() -> {
-                try {
-                    capture.turnLedOn();
-                } catch (Throwable ignored) {
-                }
-                new Thread(() -> runCaptureKeepingSession(capture), "khafar-secugen-read").start();
-            });
+            new Thread(() -> runCaptureKeepingSession(capture), "khafar-secugen-read").start();
             return "STARTED";
         } catch (Throwable t) {
             isCapturing = false;
@@ -1822,8 +1816,14 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String initFingerprintReaderAsync() {
+        public String initSecuGenReader() {
+            // فحص القطعة والإذن فوري، وتهيئة JSGFPLib تُرحَّل إلى الخيط الرئيسي دون حاجز.
             return initFingerprintReaderInternal();
+        }
+
+        @JavascriptInterface
+        public String initFingerprintReaderAsync() {
+            return initSecuGenReader();
         }
 
         @JavascriptInterface
@@ -1860,30 +1860,9 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String captureSecuGen() {
-            // توافق مع الواجهة القديمة: انتظر نتيجة الخيط المخصص دون إغلاق المكتبة من خيط الجسر.
             String started = startCaptureAsyncInternal();
-            if ("NEED_PERMISSION".equals(started)) {
+            if ("NOT_READY".equals(started) || "NEED_PERMISSION".equals(started)) {
                 return getCaptureResultJson();
-            }
-            long deadline = SystemClock.uptimeMillis() + 12000L;
-            while (SystemClock.uptimeMillis() < deadline) {
-                String json = getCaptureResultJson();
-                try {
-                    org.json.JSONObject obj = new org.json.JSONObject(json);
-                    String status = obj.optString("status", "");
-                    if (!SecuGenUsbCapture.STATUS_CAPTURING.equals(status)
-                            && !SecuGenUsbCapture.STATUS_IDLE.equals(status)) {
-                        return json;
-                    }
-                } catch (Throwable ignored) {
-                    return json;
-                }
-                try {
-                    Thread.sleep(160L);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
             }
             return getCaptureResultJson();
         }

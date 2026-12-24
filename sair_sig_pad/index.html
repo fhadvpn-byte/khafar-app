@@ -575,7 +575,7 @@
     for (var i = 0; i < wins.length; i++) {
       try {
         var b = wins[i] && wins[i].KhafarAndroid;
-        if (b && (b.initFingerprintReaderAsync || b.startCaptureAsync)) return b;
+        if (b && (b.initSecuGenReader || b.initFingerprintReaderAsync || b.startCaptureAsync)) return b;
       } catch (e3) {}
     }
     return null;
@@ -604,13 +604,16 @@
     var bridge = androidBridge();
     var powerBtn = document.getElementById("btnFpPower");
     var capBtn = document.getElementById("btnFpCapture");
-    if (!bridge || typeof bridge.initFingerprintReaderAsync !== "function") {
+    if (!bridge || (typeof bridge.initSecuGenReader !== "function" && typeof bridge.initFingerprintReaderAsync !== "function")) {
       updateUIState("تشغيل البصمة متاح داخل تطبيق الأندرويد", false);
       return;
     }
     if (powerBtn) powerBtn.textContent = "⏳ جاري التشغيل...";
     if (capBtn) capBtn.disabled = true;
-    try { bridge.initFingerprintReaderAsync(); } catch (e) {}
+    try {
+      if (typeof bridge.initSecuGenReader === "function") bridge.initSecuGenReader();
+      else bridge.initFingerprintReaderAsync();
+    } catch (e) {}
     if (initPoll) clearInterval(initPoll);
     var tries = 0;
     initPoll = setInterval(function () {

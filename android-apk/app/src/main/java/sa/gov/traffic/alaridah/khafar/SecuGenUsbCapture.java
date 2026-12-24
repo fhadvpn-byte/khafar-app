@@ -6,19 +6,26 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.graphics.Bitmap;
 import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbDeviceConnection;
+import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
 import android.os.Build;
 import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Base64;
 
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.HashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import SecuGen.FDxSDKPro.JSGFPLib;
 import SecuGen.FDxSDKPro.SGDeviceInfoParam;
@@ -26,13 +33,14 @@ import SecuGen.FDxSDKPro.SGFDxDeviceName;
 import SecuGen.FDxSDKPro.SGFDxErrorCode;
 
 /**
- * جلسة SecuGen U20-AL وفق مسار الشركة: JSGFPLib على سياق MainActivity،
- * والتهيئة على MainLooper، مع إبقاء الجهاز مفتوحاً طوال بقاء سلك OTG.
+ * التقاط بصمة SecuGen U20-AL عند الطلب فقط عبر USB OTG.
+ * لا يشغّل خدمة خلفية دائمة، ويغلق العدسة فوراً بعد الالتقاط.
+ * الاستدعاءات مطابقة لـ FDx SDK Pro FD Android v4.22:
+ * JSGFPLib(Context, UsbManager)، Init(long)، OpenDevice(long)،
+ * GetDeviceInfo، GetImageEx(byte[], long, long)، SetLedOn، CloseDevice، Close.
  */
 final class SecuGenUsbCapture {
-    static final int VENDOR_ID = 4450;
-    static final int VENDOR_ALCOR = 1423;
-    static final int VENDOR_ALCORLINK = 11391;
+    static final int VENDOR_ID = 0x1162;
     static final int PRODUCT_U20_AL = 0x2370;
     static final String ACTION_USB_PERMISSION = "sa.gov.traffic.alaridah.khafar.USB_PERMISSION";
 
@@ -48,66 +56,65 @@ final class SecuGenUsbCapture {
     static final String STATUS_NO_FINGER = "NO_FINGER";
     static final String STATUS_ERROR = "ERROR";
 
-    private static final int OPEN_ATTEMPTS = 6;
-    private static final long OPEN_FIRST_DELAY_MS = 300L;
-    private static final long OPEN_RETRY_MS = 250L;
-    private static final long GETIMAGE_GAP_MS = 140L;
-    private static final long GETIMAGE_WINDOW_MS = 8000L;
-    private static final int CONTRAST_RANGE_MIN = 28;
-    private static final int DARK_PIXEL_MAX = 150;
+    private static final int ERR_NO_DEVICE = 1002;
+    private static final int ERR_PERMISSION = 1003;
+    private static final int ERR_SDK_MISSING = 1001;
+    private static final int ERR_CAPTURE = 1004;
+    private static final int ERR_ALCOR_MISSING = 1005;
+    private static final long PERMISSION_WAIT_MS = 20000L;
+    private static final long CAPTURE_TIMEOUT_MS = 10000L;
+    private static final long CAPTURE_QUALITY = 50L;
 
-    interface WarmupListener {
-        void onPermissionNeeded();
-        void onReady();
-        void onFailed(String message);
-    }
+    private static final int ERR_CANCELLED = 1006;
+    private static final long CAMERA_CLOSE_WAIT_MS = 2500L;
 
     private final Activity activity;
+    private final Context sdkContext;
     private final UsbManager usbManager;
-    private final Handler mainHandler;
+    private final AtomicBoolean permissionGranted = new AtomicBoolean(false);
+    private final Object sessionLock = new Object();
+    private final Object captureLock = new Object();
+    private CountDownLatch permissionLatch;
     private boolean receiverRegistered;
     private volatile boolean abortRequested;
-    private volatile boolean deviceReady;
-    private volatile boolean warmupRunning;
-    private volatile boolean isPermissionRequestPending;
-    private volatile boolean initRequested;
-    private volatile int initGeneration;
-    private volatile String initStatusJson = statusJson(STATUS_IDLE, "", "");
-    private JSGFPLib sgfplib;
+    private JSGFPLib activeLib;
     private UsbDevice activeDevice;
-    private int imageWidth = 300;
-    private int imageHeight = 400;
-    private long lastInitCode = Long.MIN_VALUE;
-    private long lastOpenCode = Long.MIN_VALUE;
-    private WarmupListener warmupListener;
+    private Object activeAlcorCamera;
+    private Handler mainHandler;
+    private volatile boolean readerReady;
+    private volatile boolean initRequested;
+    private volatile String initStatusJson = statusJson(STATUS_IDLE, "", "");
+    private volatile String lastOpenDiagnostic = "";
 
     private final BroadcastReceiver permissionReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (intent == null || !ACTION_USB_PERMISSION.equals(intent.getAction())) return;
             boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
-            isPermissionRequestPending = false;
+            permissionGranted.set(granted);
+            CountDownLatch latch = permissionLatch;
+            if (latch != null) latch.countDown();
             if (!granted) {
                 initRequested = false;
+                readerReady = false;
                 initStatusJson = statusJson(STATUS_ERROR, "", "رُفض إذن USB لقارئ البصمة.");
-                if (warmupListener != null) warmupListener.onFailed("رُفض إذن USB لقارئ البصمة.");
                 return;
             }
             if (initRequested) {
-                final int generation = initGeneration;
-                mainHandler.post(() -> beginReaderInit(true, generation));
-                return;
-            }
-            if (warmupListener != null) {
-                warmupListener.onReady();
+                postOnMain(SecuGenUsbCapture.this::beginReaderInitOnMain);
             }
         }
     };
 
-    SecuGenUsbCapture(Activity activity, Handler mainHandler) {
+    SecuGenUsbCapture(Activity activity) {
         this.activity = activity;
-        this.mainHandler = mainHandler;
+        this.sdkContext = new KhafarSdkContext(activity.getApplicationContext());
         this.usbManager = (UsbManager) activity.getSystemService(Context.USB_SERVICE);
+        this.mainHandler = new Handler(Looper.getMainLooper());
+    }
+
+    void attachMainHandler(Handler handler) {
+        if (handler != null) this.mainHandler = handler;
     }
 
     void register() {
@@ -130,322 +137,58 @@ final class SecuGenUsbCapture {
         receiverRegistered = false;
     }
 
-    void requestAbort() {
+    boolean isWaitingForUsbPermission() {
+        CountDownLatch latch = permissionLatch;
+        return latch != null && latch.getCount() > 0 && !abortRequested;
+    }
+
+    void abortPendingSession() {
         abortRequested = true;
-    }
-
-    void clearAbort() {
-        abortRequested = false;
-    }
-
-    boolean isDeviceReady() {
-        return deviceReady && sgfplib != null;
-    }
-
-    boolean isReaderReady() {
-        return isDeviceReady();
-    }
-
-    String getInitStatusJson() {
-        String json = initStatusJson;
-        return json == null ? statusJson(STATUS_IDLE, "", "") : json;
-    }
-
-    static boolean isFingerprintVendor(int vendorId) {
-        return vendorId == VENDOR_ID || vendorId == VENDOR_ALCOR || vendorId == VENDOR_ALCORLINK;
-    }
-
-    boolean isWarmupRunning() {
-        return warmupRunning;
-    }
-
-    String lastOpenDiagnostic() {
-        return "Init=" + (lastInitCode == Long.MIN_VALUE ? "?" : String.valueOf(lastInitCode))
-                + " / Open=" + (lastOpenCode == Long.MIN_VALUE ? "?" : String.valueOf(lastOpenCode));
-    }
-
-    UsbManager usbManager() {
-        return usbManager;
-    }
-
-    UsbDevice findSecuGenDevice() {
-        if (usbManager == null) return null;
-        HashMap<String, UsbDevice> devices = usbManager.getDeviceList();
-        if (devices == null || devices.isEmpty()) return null;
-        UsbDevice fallback = null;
-        UsbDevice alcor = null;
-        for (UsbDevice device : devices.values()) {
-            if (device == null || !isFingerprintVendor(device.getVendorId())) continue;
-            if (device.getVendorId() == VENDOR_ID && device.getProductId() == PRODUCT_U20_AL) return device;
-            if (device.getVendorId() == VENDOR_ID && fallback == null) fallback = device;
-            if (alcor == null) alcor = device;
-        }
-        return fallback != null ? fallback : alcor;
-    }
-
-    boolean hasUsbPermission(UsbDevice device) {
-        try {
-            return usbManager != null && device != null && usbManager.hasPermission(device);
-        } catch (Throwable ignored) {
-            return false;
+        CountDownLatch latch = permissionLatch;
+        if (latch != null) latch.countDown();
+        synchronized (sessionLock) {
+            closeSessionLocked();
         }
     }
 
-    void requestUsbPermission(UsbDevice device) {
-        if (usbManager == null || device == null) return;
-        if (isPermissionRequestPending) return;
-        isPermissionRequestPending = true;
-        activity.runOnUiThread(() -> {
+    String captureJson() {
+        synchronized (captureLock) {
+            abortRequested = false;
+            register();
             try {
-                int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-                if (Build.VERSION.SDK_INT >= 31) {
-                    flags |= PendingIntent.FLAG_MUTABLE;
+                UsbDevice device = findSecuGenDevice();
+                if (device == null) {
+                    return result(ERR_NO_DEVICE, "", "لم يُعثر على قارئ SecuGen عبر UsbManager ومنفذ OTG. صِل القارئ ثم أعد الضغط على زر التقاط البصمة.");
                 }
-                Intent intent = new Intent(ACTION_USB_PERMISSION);
-                intent.setPackage(activity.getPackageName());
-                PendingIntent pi = PendingIntent.getBroadcast(activity, 0, intent, flags);
-                usbManager.requestPermission(device, pi);
-            } catch (Exception ignored) {
-                isPermissionRequestPending = false;
-            }
-        });
-    }
-
-    /** رصد الجهاز فقط. لا يطلب الإذن ولا يفتح العدسة. */
-    void prepareUsbOnly(WarmupListener listener) {
-        warmupListener = listener;
-        UsbDevice device = findSecuGenDevice();
-        if (device == null) {
-            if (listener != null) listener.onFailed("لم يُعثر على قارئ SecuGen عبر منفذ الشحن.");
-            return;
-        }
-        if (listener != null) listener.onReady();
-    }
-
-    /**
-     * تهيئة القارئ عند ضغط زر التشغيل فقط.
-     * يعيد JSON فوري للحالات السريعة، ويكمل الفتح على mainHandler.
-     */
-    String startReaderInit() {
-        UsbDevice device = findSecuGenDevice();
-        if (device == null) {
-            initRequested = false;
-            deviceReady = false;
-            initStatusJson = statusJson(STATUS_NO_DEVICE, "", "وصّل سلك البصمة بمنفذ الشحن أولاً");
-            return initStatusJson;
-        }
-        if (!hasUsbPermission(device)) {
-            initRequested = true;
-            initGeneration += 1;
-            requestUsbPermission(device);
-            initStatusJson = statusJson(STATUS_WAITING_PERMISSION, "", "وافق على إذن USB من نافذة النظام...");
-            return initStatusJson;
-        }
-        initRequested = true;
-        warmupRunning = false;
-        initGeneration += 1;
-        initStatusJson = statusJson(STATUS_INITIALIZING, "", "جاري تشغيل البصمة...");
-        final int generation = initGeneration;
-        mainHandler.post(() -> beginReaderInit(false, generation));
-        return initStatusJson;
-    }
-
-    private void beginReaderInit(boolean afterPermission, int generation) {
-        if (generation != initGeneration) return;
-        warmupRunning = true;
-        deviceReady = false;
-        initStatusJson = statusJson(STATUS_INITIALIZING, "", "جاري تشغيل البصمة...");
-        try {
-            UsbDevice device = findSecuGenDevice();
-            if (device == null) {
-                failInit(STATUS_NO_DEVICE, "وصّل سلك البصمة بمنفذ الشحن أولاً");
-                return;
-            }
-            if (!hasUsbPermission(device)) {
-                warmupRunning = false;
-                initRequested = true;
-                requestUsbPermission(device);
-                initStatusJson = statusJson(STATUS_WAITING_PERMISSION, "", "وافق على إذن USB من نافذة النظام...");
-                return;
-            }
-            closeStaleSession();
-            activeDevice = device;
-            sgfplib = new JSGFPLib(activity, usbManager);
-            try {
-                sgfplib.Open();
-            } catch (Throwable ignored) {
-            }
-            lastInitCode = sgfplib.Init(SGFDxDeviceName.SG_DEV_AUTO);
-            if (lastInitCode != SGFDxErrorCode.SGFDX_ERROR_NONE) {
-                failInit(STATUS_ERROR, "تعذرت تهيئة قارئ SecuGen (" + lastOpenDiagnostic() + ").");
-                return;
-            }
-            mainHandler.postDelayed(() -> openDeviceAttempt(1, generation), OPEN_FIRST_DELAY_MS);
-        } catch (Throwable t) {
-            failInit(STATUS_ERROR, "تعذر تشغيل قارئ البصمة: " + diagnosticMsg(t));
-        }
-    }
-
-    private void openDeviceAttempt(int attempt, int generation) {
-        if (generation != initGeneration) return;
-        try {
-            if (sgfplib == null) {
-                failInit(STATUS_ERROR, "تعذر فتح عدسة SecuGen (" + lastOpenDiagnostic() + ").");
-                return;
-            }
-            lastOpenCode = sgfplib.OpenDevice(0L);
-            if (lastOpenCode == SGFDxErrorCode.SGFDX_ERROR_NONE) {
-                SGDeviceInfoParam info = new SGDeviceInfoParam();
-                try {
-                    sgfplib.GetDeviceInfo(info);
-                } catch (Throwable ignored) {
+                if (abortRequested) {
+                    return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
                 }
-                if (info.imageWidth > 0 && info.imageHeight > 0) {
-                    imageWidth = info.imageWidth;
-                    imageHeight = info.imageHeight;
+                if (!ensurePermission(device)) {
+                    if (abortRequested) {
+                        return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+                    }
+                    return result(ERR_PERMISSION, "", "عُثر على قارئ SecuGen عبر UsbManager، لكن إذن USB رُفض. وافق على الطلب الظاهر ثم أعد المحاولة.");
                 }
-                try {
-                    sgfplib.SetLedOn(false);
-                } catch (Throwable ignored) {
+                return captureWithSdk(device);
+            } catch (Throwable e) {
+                return result(ERR_CAPTURE, "", friendlyFailure(e));
+            } finally {
+                synchronized (sessionLock) {
+                    closeSessionLocked();
                 }
-                deviceReady = true;
-                warmupRunning = false;
-                initRequested = false;
-                initStatusJson = statusJson(STATUS_READY, "", "البصمة جاهزة");
-                if (warmupListener != null) warmupListener.onReady();
-                return;
+                unregister();
             }
-            if (attempt < OPEN_ATTEMPTS) {
-                mainHandler.postDelayed(() -> openDeviceAttempt(attempt + 1, generation), OPEN_RETRY_MS);
-                return;
-            }
-            failInit(STATUS_ERROR, "تعذر فتح عدسة SecuGen (" + lastOpenDiagnostic() + ").");
-        } catch (Throwable t) {
-            if (attempt < OPEN_ATTEMPTS) {
-                mainHandler.postDelayed(() -> openDeviceAttempt(attempt + 1, generation), OPEN_RETRY_MS);
-                return;
-            }
-            failInit(STATUS_ERROR, "تعذر فتح عدسة SecuGen (" + lastOpenDiagnostic() + "): " + diagnosticMsg(t));
         }
     }
 
-    private void closeStaleSession() {
-        JSGFPLib lib = sgfplib;
-        sgfplib = null;
-        deviceReady = false;
-        if (lib == null) return;
-        try { lib.SetLedOn(false); } catch (Throwable ignored) {}
-        try { lib.CloseDevice(); } catch (Throwable ignored) {}
-        try { lib.Close(); } catch (Throwable ignored) {}
-    }
-
-    private void failInit(String status, String message) {
-        warmupRunning = false;
-        deviceReady = false;
+    void releaseSdk() {
+        abortPendingSession();
+        synchronized (sessionLock) {
+            closeSessionLocked();
+        }
+        readerReady = false;
         initRequested = false;
-        initStatusJson = statusJson(status, "", message);
-        closeStaleSession();
-        if (warmupListener != null) warmupListener.onFailed(message);
-    }
-
-    /** إضاءة العدسة على الخيط المنسق بعد نجاح الفتح. */
-    boolean turnLedOn() {
-        if (!isDeviceReady()) return false;
-        try {
-            sgfplib.SetLedOn(true);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    void turnLedOff() {
-        if (sgfplib == null) return;
-        try {
-            sgfplib.SetLedOn(false);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    /** بعد اللقطة: أطفئ العدسة وأبقِ الجلسة جاهزة للقطة التالية. */
-    void standbyAfterCapture() {
-        if (sgfplib == null) {
-            deviceReady = false;
-            return;
-        }
-        try {
-            sgfplib.SetLedOn(false);
-        } catch (Throwable ignored) {
-        }
-        deviceReady = true;
-    }
-
-    /** حلقة قراءة على خيط خلفي. لا تغلق الجهاز بعد اللقطة. */
-    String readFingerprint() {
-        abortRequested = false;
-        if (!isDeviceReady()) {
-            return statusJson(STATUS_ERROR, "", "العدسة غير جاهزة (" + lastOpenDiagnostic() + ").");
-        }
-        int width = Math.max(1, imageWidth);
-        int height = Math.max(1, imageHeight);
-        byte[] raw = new byte[width * height];
-        long deadline = android.os.SystemClock.uptimeMillis() + GETIMAGE_WINDOW_MS;
-        boolean gotFinger = false;
-        while (android.os.SystemClock.uptimeMillis() < deadline) {
-            if (abortRequested) {
-                return statusJson(STATUS_ERROR, "", "أُلغي التقاط البصمة.");
-            }
-            try {
-                sgfplib.GetImage(raw);
-            } catch (Throwable ignored) {
-            }
-            if (hasRealFingerprintContrast(raw)) {
-                gotFinger = true;
-                break;
-            }
-            try {
-                Thread.sleep(GETIMAGE_GAP_MS);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-        }
-        if (!gotFinger) {
-            return statusJson(STATUS_NO_FINGER, "", "لم يُوضع الإصبع على الزجاج خلال المهلة. أعد الضغط وضع الإصبع بهدوء.");
-        }
-        byte[] png = grayToBluePng(raw, width, height);
-        String b64 = Base64.encodeToString(png, Base64.NO_WRAP);
-        if (b64 == null || b64.trim().isEmpty()) {
-            return statusJson(STATUS_ERROR, "", "تعذر تجهيز صورة البصمة.");
-        }
-        return statusJson(STATUS_SUCCESS, b64, "تم التقاط البصمة.");
-    }
-
-    /** يُغلق فقط عند فصل السلك أو تدمير النشاط، وعلى MainLooper. */
-    void closeSessionOnMain() {
-        deviceReady = false;
-        warmupRunning = false;
-        initRequested = false;
-        initGeneration += 1;
         initStatusJson = statusJson(STATUS_IDLE, "", "");
-        activeDevice = null;
-        closeStaleSession();
-    }
-
-    static String idleJson() {
-        return statusJson(STATUS_IDLE, "", "");
-    }
-
-    static String capturingJson() {
-        return statusJson(STATUS_CAPTURING, "", "العدسة مضاءة — ضع الإصبع الآن...");
-    }
-
-    static String needPermissionJson() {
-        return statusJson(STATUS_NEED_PERMISSION, "", "يلزم منح إذن USB لقارئ SecuGen ثم إعادة الضغط على زر الالتقاط.");
-    }
-
-    static String notReadyJson() {
-        return statusJson(STATUS_NOT_READY, "", "اضغط تشغيل البصمة أولاً");
     }
 
     static String failureJson(String message) {
@@ -455,49 +198,681 @@ final class SecuGenUsbCapture {
     static String statusJson(String status, String bmpBase64, String message) {
         try {
             JSONObject obj = new JSONObject();
-            obj.put("status", status == null ? STATUS_ERROR : status);
+            int errorCode = STATUS_SUCCESS.equals(status) || STATUS_READY.equals(status) ? 0 : ERR_CAPTURE;
+            if (STATUS_NO_DEVICE.equals(status)) errorCode = ERR_NO_DEVICE;
+            if (STATUS_WAITING_PERMISSION.equals(status) || STATUS_NEED_PERMISSION.equals(status)) {
+                errorCode = ERR_PERMISSION;
+            }
+            if (STATUS_NO_FINGER.equals(status)) errorCode = 54;
+            obj.put("status", status == null ? STATUS_IDLE : status);
+            obj.put("ErrorCode", errorCode);
             obj.put("BMPBase64", bmpBase64 == null ? "" : bmpBase64);
             obj.put("message", message == null ? "" : message);
-            int errorCode = STATUS_SUCCESS.equals(status) || STATUS_READY.equals(status) ? 0
-                    : STATUS_NO_FINGER.equals(status) ? 54
-                    : STATUS_NEED_PERMISSION.equals(status) || STATUS_WAITING_PERMISSION.equals(status) ? 1003
-                    : STATUS_CAPTURING.equals(status) || STATUS_IDLE.equals(status)
-                    || STATUS_INITIALIZING.equals(status) || STATUS_NOT_READY.equals(status)
-                    || STATUS_NO_DEVICE.equals(status) ? -1
-                    : 1004;
-            obj.put("ErrorCode", errorCode);
             return obj.toString();
         } catch (Exception e) {
             return "{\"status\":\"ERROR\",\"ErrorCode\":1004,\"BMPBase64\":\"\",\"message\":\"تعذر تجهيز نتيجة البصمة\"}";
         }
     }
 
-    private static boolean hasRealFingerprintContrast(byte[] raw) {
-        if (raw == null || raw.length < 64) return false;
-        int min = 255;
-        int max = 0;
-        int dark = 0;
-        long sum = 0L;
-        for (byte value : raw) {
-            int v = value & 0xFF;
-            if (v < min) min = v;
-            if (v > max) max = v;
-            if (v < DARK_PIXEL_MAX) dark++;
-            sum += v;
-        }
-        int range = max - min;
-        if (range < CONTRAST_RANGE_MIN) return false;
-        int mean = (int) (sum / raw.length);
-        if (mean > 232 && range < 40) return false;
-        return dark >= Math.max(24, raw.length / 90);
+    static String idleJson() {
+        return statusJson(STATUS_IDLE, "", "");
     }
 
-    private static String diagnosticMsg(Throwable e) {
-        if (e == null) return "";
-        String name = e.getClass().getSimpleName();
-        String msg = e.getMessage();
-        if (msg == null || msg.trim().isEmpty()) return name;
-        return name + ": " + msg;
+    static String capturingJson() {
+        return statusJson(STATUS_CAPTURING, "", "ضع الإبهام على العدسة");
+    }
+
+    static String notReadyJson() {
+        return statusJson(STATUS_NOT_READY, "", "اضغط تشغيل البصمة أولاً");
+    }
+
+    String getInitStatusJson() {
+        return initStatusJson == null ? statusJson(STATUS_IDLE, "", "") : initStatusJson;
+    }
+
+    boolean isReaderReady() {
+        return readerReady && activeLib != null;
+    }
+
+    String lastOpenDiagnostic() {
+        return lastOpenDiagnostic == null ? "" : lastOpenDiagnostic;
+    }
+
+    void requestAbort() {
+        abortPendingSession();
+        readerReady = false;
+    }
+
+    void clearAbort() {
+        abortRequested = false;
+    }
+
+    void closeSessionOnMain() {
+        releaseSdk();
+    }
+
+    /**
+     * تهيئة القارئ عند ضغط زر التشغيل فقط.
+     * لا تنتظر الإذن بحاجز، وتعيد حالة فورية ثم تكمل الفتح على الخيط الرئيسي.
+     */
+    String startReaderInit() {
+        register();
+        abortRequested = false;
+        UsbDevice device = findSecuGenDevice();
+        if (device == null) {
+            readerReady = false;
+            initRequested = false;
+            initStatusJson = statusJson(STATUS_NO_DEVICE, "", "وصّل سلك البصمة بمنفذ الشحن أولاً");
+            return initStatusJson;
+        }
+        if (usbManager == null || !usbManager.hasPermission(device)) {
+            initRequested = true;
+            readerReady = false;
+            requestUsbPermissionAsync(device);
+            initStatusJson = statusJson(STATUS_WAITING_PERMISSION, "", "وافق على إذن USB من نافذة النظام...");
+            return initStatusJson;
+        }
+        if (isReaderReady()) {
+            initStatusJson = statusJson(STATUS_READY, "", "البصمة جاهزة");
+            return initStatusJson;
+        }
+        initRequested = true;
+        initStatusJson = statusJson(STATUS_INITIALIZING, "", "جاري تشغيل البصمة...");
+        postOnMain(this::beginReaderInitOnMain);
+        return initStatusJson;
+    }
+
+    boolean turnLedOn() {
+        JSGFPLib lib = activeLib;
+        if (!isReaderReady() || lib == null) return false;
+        try {
+            lib.SetLedOn(true);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    void standbyAfterCapture() {
+        JSGFPLib lib = activeLib;
+        if (lib == null) {
+            readerReady = false;
+            return;
+        }
+        try {
+            lib.SetLedOn(false);
+        } catch (Throwable ignored) {
+        }
+        readerReady = true;
+    }
+
+    /** التقاط بعد نجاح التشغيل: إضاءة، قراءة بمنطق 1.9.9، ثم إطفاء فوري مع إبقاء الجلسة. */
+    String readFingerprint() {
+        synchronized (captureLock) {
+            abortRequested = false;
+            if (!isReaderReady()) {
+                return notReadyJson();
+            }
+            JSGFPLib lib = activeLib;
+            UsbDevice device = activeDevice;
+            try {
+                lib.SetLedOn(true);
+                SGDeviceInfoParam info = new SGDeviceInfoParam();
+                lib.GetDeviceInfo(info);
+                int[] frame = officialFrameSize(device, info.imageWidth, info.imageHeight);
+                int width = frame[0];
+                int height = frame[1];
+                byte[] raw = new byte[Math.max(1, width * height)];
+                long captured = captureImageWithWatchdog(lib, raw);
+                try {
+                    lib.SetLedOn(false);
+                } catch (Throwable ignored) {
+                }
+                if (abortRequested) {
+                    return statusJson(STATUS_ERROR, "", "أُلغي التقاط البصمة.");
+                }
+                if (captured == SGFDxErrorCode.SGFDX_ERROR_TIME_OUT) {
+                    return statusJson(STATUS_NO_FINGER, "", "انتهت المهلة دون استشعار الإصبع — أعد الضغط واطلب من المواطن وضع إصبعه فور إضاءة العدسة");
+                }
+                if (captured == SGFDxErrorCode.SGFDX_ERROR_DEV_ALREADY_OPEN) {
+                    return statusJson(STATUS_ERROR, "", "القارئ مشغول — افصل سلك البصمة وأعد شبكه");
+                }
+                if (captured != SGFDxErrorCode.SGFDX_ERROR_NONE) {
+                    return statusJson(STATUS_ERROR, "", "فشل التقاط صورة البصمة من قارئ SecuGen.");
+                }
+                if (isBlankImage(raw)) {
+                    return statusJson(STATUS_ERROR, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
+                }
+                byte[] bmp = grayToBmp(raw, width, height);
+                String b64 = Base64.encodeToString(bmp, Base64.NO_WRAP);
+                if (b64 == null || b64.trim().isEmpty()) {
+                    return statusJson(STATUS_ERROR, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
+                }
+                readerReady = true;
+                return statusJson(STATUS_SUCCESS, b64, "تم التقاط البصمة.");
+            } catch (Throwable e) {
+                try {
+                    if (lib != null) lib.SetLedOn(false);
+                } catch (Throwable ignored) {
+                }
+                if (isClassNotFound(e)) {
+                    return statusJson(STATUS_ERROR, "", missingLibraryMessage(device, "com.alcorlink.camera.AlDevManager"));
+                }
+                return statusJson(STATUS_ERROR, "", friendlyFailure(e));
+            }
+        }
+    }
+
+    private void beginReaderInitOnMain() {
+        if (!initRequested && isReaderReady()) return;
+        initStatusJson = statusJson(STATUS_INITIALIZING, "", "جاري تشغيل البصمة...");
+        readerReady = false;
+        try {
+            UsbDevice device = findSecuGenDevice();
+            if (device == null) {
+                initRequested = false;
+                initStatusJson = statusJson(STATUS_NO_DEVICE, "", "وصّل سلك البصمة بمنفذ الشحن أولاً");
+                return;
+            }
+            if (usbManager == null || !usbManager.hasPermission(device)) {
+                initRequested = true;
+                requestUsbPermissionAsync(device);
+                initStatusJson = statusJson(STATUS_WAITING_PERMISSION, "", "وافق على إذن USB من نافذة النظام...");
+                return;
+            }
+            synchronized (sessionLock) {
+                closeSessionLocked();
+            }
+            OpenAttempt opened = openSdkOnce(device);
+            if (!opened.ok) {
+                lastOpenDiagnostic = opened.message;
+                synchronized (sessionLock) {
+                    closeSessionLocked();
+                }
+                opened = openSdkOnce(device);
+            }
+            if (!opened.ok || opened.lib == null) {
+                initRequested = false;
+                readerReady = false;
+                lastOpenDiagnostic = opened.message;
+                initStatusJson = statusJson(STATUS_ERROR, "", opened.message);
+                synchronized (sessionLock) {
+                    closeSessionLocked();
+                }
+                return;
+            }
+            JSGFPLib lib = opened.lib;
+            SGDeviceInfoParam info = new SGDeviceInfoParam();
+            try {
+                lib.GetDeviceInfo(info);
+            } catch (Throwable ignored) {
+            }
+            try {
+                lib.SetLedOn(false);
+            } catch (Throwable ignored) {
+            }
+            readerReady = true;
+            initRequested = false;
+            lastOpenDiagnostic = "READY " + info.imageWidth + "x" + info.imageHeight;
+            initStatusJson = statusJson(STATUS_READY, "", "البصمة جاهزة");
+        } catch (Throwable t) {
+            initRequested = false;
+            readerReady = false;
+            lastOpenDiagnostic = diagnosticMsg(t);
+            initStatusJson = statusJson(STATUS_ERROR, "", "تعذر تشغيل قارئ البصمة: " + diagnosticMsg(t));
+            synchronized (sessionLock) {
+                closeSessionLocked();
+            }
+        }
+    }
+
+    private void requestUsbPermissionAsync(UsbDevice device) {
+        if (usbManager == null || device == null) return;
+        permissionGranted.set(false);
+        activity.runOnUiThread(() -> {
+            try {
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                if (Build.VERSION.SDK_INT >= 34) {
+                    flags |= PendingIntent.FLAG_IMMUTABLE;
+                } else if (Build.VERSION.SDK_INT >= 31) {
+                    flags |= PendingIntent.FLAG_MUTABLE;
+                }
+                Intent intent = new Intent(ACTION_USB_PERMISSION);
+                intent.setPackage(activity.getPackageName());
+                PendingIntent pi = PendingIntent.getBroadcast(activity, 0, intent, flags);
+                usbManager.requestPermission(device, pi);
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void postOnMain(Runnable task) {
+        if (task == null) return;
+        Handler handler = mainHandler;
+        if (handler == null) {
+            activity.runOnUiThread(task);
+            return;
+        }
+        if (Looper.myLooper() == handler.getLooper()) {
+            task.run();
+        } else {
+            handler.post(task);
+        }
+    }
+
+    private UsbDevice findSecuGenDevice() {
+        if (usbManager == null) return null;
+        HashMap<String, UsbDevice> devices = usbManager.getDeviceList();
+        if (devices == null || devices.isEmpty()) return null;
+        UsbDevice fallback = null;
+        for (UsbDevice device : devices.values()) {
+            if (device == null || device.getVendorId() != VENDOR_ID) continue;
+            if (device.getProductId() == PRODUCT_U20_AL) return device;
+            if (fallback == null) fallback = device;
+        }
+        return fallback;
+    }
+
+    private boolean ensurePermission(UsbDevice device) throws InterruptedException {
+        if (usbManager.hasPermission(device)) return true;
+        permissionGranted.set(false);
+        permissionLatch = new CountDownLatch(1);
+        activity.runOnUiThread(() -> {
+            try {
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                // مطابقة طلب إذن USB في نموذج SecuGen v4.22: IMMUTABLE من أندرويد 14.
+                if (Build.VERSION.SDK_INT >= 34) {
+                    flags |= PendingIntent.FLAG_IMMUTABLE;
+                } else if (Build.VERSION.SDK_INT >= 31) {
+                    flags |= PendingIntent.FLAG_MUTABLE;
+                }
+                Intent intent = new Intent(ACTION_USB_PERMISSION);
+                intent.setPackage(activity.getPackageName());
+                PendingIntent pi = PendingIntent.getBroadcast(activity, 0, intent, flags);
+                usbManager.requestPermission(device, pi);
+            } catch (Exception e) {
+                permissionGranted.set(false);
+                CountDownLatch latch = permissionLatch;
+                if (latch != null) latch.countDown();
+            }
+        });
+        boolean finished = permissionLatch.await(PERMISSION_WAIT_MS, TimeUnit.MILLISECONDS);
+        if (!finished) return usbManager.hasPermission(device);
+        return permissionGranted.get() || usbManager.hasPermission(device);
+    }
+
+    private static String missingLibraryMessage(UsbDevice device, String missingClass) {
+        String reader = "SecuGen Hamster Pro 20";
+        if (device != null) {
+            reader += " (USB " + device.getVendorId() + ":" + device.getProductId() + ")";
+        }
+        return "عُثر على قارئ " + reader + " عبر UsbManager ومُنح إذن USB، لكن مكتبة الكاميرا غير مكتملة داخل التطبيق"
+                + " (" + missingClass + "). تعذر التقاط البصمة دون إسقاط التطبيق.";
+    }
+
+    private static boolean isClassNotFound(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof ClassNotFoundException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private static String friendlyFailure(Throwable error) {
+        if (isClassNotFound(error)) {
+            return "عُثر على قارئ SecuGen عبر UsbManager، لكن مكتبة Alcor المطلوبة لـ Hamster Pro 20 غير محمّلة داخل التطبيق. تعذر التقاط البصمة.";
+        }
+        return "تعذر التقاط البصمة من قارئ SecuGen: " + diagnosticMsg(error);
+    }
+
+    private String captureWithSdk(UsbDevice device) {
+        synchronized (sessionLock) {
+            try {
+                if (abortRequested) {
+                    return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+                }
+                OpenAttempt opened = openSdkWithRecovery(device);
+                if (opened.cancelled) {
+                    return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+                }
+                if (!opened.ok) {
+                    return result(opened.errorCode, "", opened.message);
+                }
+                JSGFPLib lib = opened.lib;
+                lib.SetLedOn(true);
+
+                SGDeviceInfoParam info = new SGDeviceInfoParam();
+                lib.GetDeviceInfo(info);
+                int[] frame = officialFrameSize(device, info.imageWidth, info.imageHeight);
+                int width = frame[0];
+                int height = frame[1];
+                byte[] raw = new byte[Math.max(1, width * height)];
+                long captured = captureImageWithWatchdog(lib, raw);
+                if (abortRequested) {
+                    return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
+                }
+                if (captured == SGFDxErrorCode.SGFDX_ERROR_TIME_OUT) {
+                    return result(54, "", "انتهت المهلة دون استشعار الإصبع — أعد الضغط واطلب من المواطن وضع إصبعه فور إضاءة العدسة");
+                }
+                if (captured == SGFDxErrorCode.SGFDX_ERROR_DEV_ALREADY_OPEN) {
+                    return result(59, "", "القارئ مشغول — افصل سلك البصمة وأعد شبكه");
+                }
+                if (captured != SGFDxErrorCode.SGFDX_ERROR_NONE) {
+                    return result((int) captured, "", "فشل التقاط صورة البصمة من قارئ SecuGen.");
+                }
+                if (isBlankImage(raw)) {
+                    return result(ERR_CAPTURE, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
+                }
+                byte[] bmp = grayToBmp(raw, width, height);
+                String b64 = Base64.encodeToString(bmp, Base64.NO_WRAP);
+                if (b64 == null || b64.trim().isEmpty()) {
+                    return result(ERR_CAPTURE, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
+                }
+                return result(0, b64, "تم التقاط البصمة.");
+            } catch (Throwable e) {
+                if (isClassNotFound(e)) {
+                    return result(ERR_ALCOR_MISSING, "", missingLibraryMessage(device, "com.alcorlink.camera.AlDevManager"));
+                }
+                return result(ERR_CAPTURE, "", friendlyFailure(e));
+            } finally {
+                closeSessionLocked();
+            }
+        }
+    }
+
+    private long captureImageWithWatchdog(JSGFPLib lib, byte[] raw) {
+        final long[] box = {SGFDxErrorCode.SGFDX_ERROR_TIME_OUT};
+        Thread worker = new Thread(() -> {
+            try {
+                box[0] = lib.GetImageEx(raw, CAPTURE_TIMEOUT_MS, CAPTURE_QUALITY);
+            } catch (Throwable ignored) {
+                box[0] = SGFDxErrorCode.SGFDX_ERROR_TIME_OUT;
+            }
+        }, "khafar-secugen-getimage");
+        worker.start();
+        try {
+            worker.join(CAPTURE_TIMEOUT_MS + 2500L);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (worker.isAlive()) {
+            abortRequested = true;
+            try {
+                lib.SetLedOn(false);
+            } catch (Throwable ignored) {
+            }
+            try {
+                lib.CloseDevice();
+            } catch (Throwable ignored) {
+            }
+            try {
+                worker.join(800L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            return ERR_CAPTURE;
+        }
+        return box[0];
+    }
+
+    private static boolean isBlankImage(byte[] raw) {
+        if (raw == null || raw.length == 0) return true;
+        for (byte value : raw) {
+            if (value != 0) return false;
+        }
+        return true;
+    }
+
+    private OpenAttempt openSdkWithRecovery(UsbDevice device) {
+        OpenAttempt first = openSdkOnce(device);
+        if (first.ok || first.cancelled) {
+            return first;
+        }
+        closeSessionLocked();
+        try {
+            Thread.sleep(150L);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (abortRequested) {
+            return OpenAttempt.cancelled();
+        }
+        return openSdkOnce(device);
+    }
+
+    private OpenAttempt openSdkOnce(UsbDevice device) {
+        JSGFPLib lib = null;
+        try {
+            lib = new JSGFPLib(sdkContext, usbManager);
+            rememberSession(lib, device);
+            lib.Open();
+            long init = lib.Init(SGFDxDeviceName.SG_DEV_AUTO);
+            if (abortRequested) {
+                return OpenAttempt.cancelled();
+            }
+            if (init != SGFDxErrorCode.SGFDX_ERROR_NONE) {
+                return OpenAttempt.failed(
+                        (int) init,
+                        "عُثر على قارئ SecuGen عبر UsbManager، لكن تعذرت تهيئته (رمز " + init + "). أعد توصيل السلك ثم حاول مرة أخرى."
+                );
+            }
+            long opened = lib.OpenDevice(0L);
+            rememberSession(lib, device);
+            if (abortRequested) {
+                return OpenAttempt.cancelled();
+            }
+            if (opened != SGFDxErrorCode.SGFDX_ERROR_NONE) {
+                return OpenAttempt.failed(
+                        (int) opened,
+                        "تعذر فتح قارئ SecuGen بعد منح إذن USB (رمز " + opened + ")."
+                );
+            }
+            return OpenAttempt.ok(lib);
+        } catch (Throwable e) {
+            if (isClassNotFound(e)) {
+                return OpenAttempt.failed(
+                        ERR_ALCOR_MISSING,
+                        missingLibraryMessage(device, "com.alcorlink.camera.AlDevManager")
+                );
+            }
+            return OpenAttempt.failed(ERR_CAPTURE, friendlyFailure(e));
+        }
+    }
+
+    private static final class OpenAttempt {
+        final boolean ok;
+        final boolean cancelled;
+        final JSGFPLib lib;
+        final int errorCode;
+        final String message;
+
+        private OpenAttempt(boolean ok, boolean cancelled, JSGFPLib lib, int errorCode, String message) {
+            this.ok = ok;
+            this.cancelled = cancelled;
+            this.lib = lib;
+            this.errorCode = errorCode;
+            this.message = message;
+        }
+
+        static OpenAttempt ok(JSGFPLib lib) {
+            return new OpenAttempt(true, false, lib, 0, "");
+        }
+
+        static OpenAttempt cancelled() {
+            return new OpenAttempt(false, true, null, ERR_CANCELLED, "");
+        }
+
+        static OpenAttempt failed(int errorCode, String message) {
+            return new OpenAttempt(false, false, null, errorCode, message);
+        }
+    }
+
+    private void rememberSession(JSGFPLib lib, UsbDevice device) {
+        synchronized (sessionLock) {
+            activeLib = lib;
+            activeDevice = device;
+            activeAlcorCamera = findAlcorCamera(lib);
+        }
+    }
+
+    private void closeSessionLocked() {
+        JSGFPLib lib = activeLib;
+        UsbDevice device = activeDevice;
+        Object camera = activeAlcorCamera;
+        activeLib = null;
+        activeDevice = null;
+        activeAlcorCamera = null;
+        if (lib != null) {
+            try {
+                lib.SetLedOn(false);
+            } catch (Throwable ignored) {
+            }
+            try {
+                lib.CloseDevice();
+            } catch (Throwable ignored) {
+            }
+            try {
+                lib.Close();
+            } catch (Throwable ignored) {
+            }
+        }
+        stopAlcorCamera(camera);
+        releaseUsbCompletely(device);
+        stopAlcorUsbWatcher();
+    }
+
+    private Object findAlcorCamera(JSGFPLib lib) {
+        if (lib == null) return null;
+        try {
+            Field sensorField = lib.getClass().getDeclaredField("m_Sensor");
+            sensorField.setAccessible(true);
+            Object sensor = sensorField.get(lib);
+            if (sensor == null) return null;
+            Class<?> type = sensor.getClass();
+            while (type != null) {
+                try {
+                    Field cameraField = type.getDeclaredField("m_au3826");
+                    cameraField.setAccessible(true);
+                    return cameraField.get(sensor);
+                } catch (NoSuchFieldException ignored) {
+                    type = type.getSuperclass();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private void stopAlcorCamera(Object camera) {
+        if (camera == null) return;
+        invokeQuietly(camera, "LedOff");
+        invokeQuietly(camera, "SGstopFramePollingThread");
+        invokeQuietly(camera, "stopFramePollingThread");
+        invokeQuietly(camera, "SGstopCamera");
+        invokeQuietly(camera, "stopCamera");
+        invokeQuietly(camera, "closeUSB");
+        long deadline = SystemClock.elapsedRealtime() + CAMERA_CLOSE_WAIT_MS;
+        while (SystemClock.elapsedRealtime() < deadline && alcorCameraOpen(camera)) {
+            try {
+                Thread.sleep(40L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        invokeQuietly(camera, "LedOff");
+        invokeQuietly(camera, "closeUSB");
+    }
+
+    private boolean alcorCameraOpen(Object camera) {
+        try {
+            Method method = camera.getClass().getMethod("isOpened");
+            Object opened = method.invoke(camera);
+            return opened instanceof Boolean && (Boolean) opened;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void releaseUsbCompletely(UsbDevice device) {
+        UsbDeviceConnection connection = sdkUsbConnection();
+        if (connection != null) {
+            if (device != null) {
+                for (int i = 0; i < device.getInterfaceCount(); i++) {
+                    UsbInterface usbInterface = device.getInterface(i);
+                    try {
+                        connection.releaseInterface(usbInterface);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            try {
+                connection.close();
+            } catch (Throwable ignored) {
+            }
+        }
+        clearSdkUsbConnection();
+    }
+
+    private UsbDeviceConnection sdkUsbConnection() {
+        try {
+            Class<?> type = Class.forName("SecuGen.Driver.SGUsbInterface");
+            Object iface = type.getDeclaredConstructor().newInstance();
+            Method getter = type.getMethod("getConnection");
+            Object connection = getter.invoke(iface);
+            return connection instanceof UsbDeviceConnection ? (UsbDeviceConnection) connection : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void clearSdkUsbConnection() {
+        try {
+            Class<?> type = Class.forName("SecuGen.Driver.SGUsbInterface");
+            Object iface = type.getDeclaredConstructor().newInstance();
+            Method setter = type.getMethod("setConnection", UsbDeviceConnection.class);
+            setter.invoke(iface, new Object[] {null});
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void stopAlcorUsbWatcher() {
+        try {
+            Class<?> type = Class.forName("com.alcorlink.camera.AlDevManager");
+            Field instanceField = type.getDeclaredField("a");
+            instanceField.setAccessible(true);
+            Object manager = instanceField.get(null);
+            if (manager == null) return;
+            type.getMethod("unregister").invoke(manager);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void invokeQuietly(Object target, String methodName) {
+        try {
+            Method method = target.getClass().getMethod(methodName);
+            method.invoke(target);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static int[] officialFrameSize(UsbDevice device, int reportedWidth, int reportedHeight) {
+        // Hamster Pro 20 / U20-AL official frame is 300x400. Swapped axes shear the ridges.
+        if (device != null && device.getProductId() == PRODUCT_U20_AL) {
+            return new int[] {300, 400};
+        }
+        int width = reportedWidth;
+        int height = reportedHeight;
+        if (width == 400 && height == 300) {
+            width = 300;
+            height = 400;
+        }
+        if (width <= 0) width = 300;
+        if (height <= 0) height = 400;
+        return new int[] {width, height};
     }
 
     static byte[] grayToBmp(byte[] gray, int width, int height) {
@@ -543,28 +918,29 @@ final class SecuGenUsbCapture {
         return buf.array();
     }
 
-    /** حوّل التدرج الرمادي إلى PNG بحبر أزرق رسمي #0038A8 دون تغيير عتبات الواجهة. */
-    static byte[] grayToBluePng(byte[] gray, int width, int height) {
-        int w = Math.max(1, width);
-        int h = Math.max(1, height);
-        int[] pixels = new int[w * h];
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                int idx = y * w + x;
-                int v = 255;
-                if (gray != null && idx >= 0 && idx < gray.length) v = gray[idx] & 0xFF;
-                if (v >= 242) {
-                    pixels[idx] = 0x00FFFFFF;
-                } else {
-                    int alpha = Math.min(255, Math.max(40, (255 - v) * 2));
-                    pixels[idx] = (alpha << 24) | 0x000038A8;
-                }
-            }
+    private static String result(int errorCode, String bmpBase64, String message) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("ErrorCode", errorCode);
+            obj.put("BMPBase64", bmpBase64 == null ? "" : bmpBase64);
+            obj.put("message", message == null ? "" : message);
+            return obj.toString();
+        } catch (Exception e) {
+            return "{\"ErrorCode\":" + errorCode + ",\"BMPBase64\":\"\",\"message\":\"تعذر تجهيز نتيجة البصمة\"}";
         }
-        Bitmap bmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        bmp.compress(Bitmap.CompressFormat.PNG, 100, out);
-        bmp.recycle();
-        return out.toByteArray();
+    }
+
+    private static String safeMsg(Throwable e) {
+        if (e == null) return "";
+        String msg = e.getMessage();
+        return msg == null ? e.getClass().getSimpleName() : msg;
+    }
+
+    private static String diagnosticMsg(Throwable e) {
+        if (e == null) return "";
+        String name = e.getClass().getSimpleName();
+        String msg = e.getMessage();
+        if (msg == null || msg.trim().isEmpty()) return name;
+        return name + ": " + msg;
     }
 }
