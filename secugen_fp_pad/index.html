@@ -213,6 +213,7 @@
   function reportCaptureError(message) {
     var text = String(message || "تعذر التقاط البصمة.");
     setStatus(text, "err");
+    captureBtn.textContent = "👆 التقاط بصمة الإصبع (SecuGen OTG)";
   }
 
   function setStatus(text, kind) {
@@ -868,7 +869,7 @@
     try { candidates.push(window.top && window.top.KhafarAndroid); } catch (e2) { /* تجاهل */ }
     for (var i = 0; i < candidates.length; i++) {
       var bridge = candidates[i];
-      if (bridge && bridge.captureSecuGen) return bridge;
+      if (bridge && (bridge.startCaptureAsync || bridge.captureSecuGen)) return bridge;
     }
     return null;
   }
@@ -878,32 +879,84 @@
     return message || "أُلغي التقاط البصمة وأُغلق القارئ.";
   }
 
-  function captureViaAndroidBridge() {
-    var bridge = androidBridge();
-    if (!bridge) return null;
-    setStatus(WAIT_STATUS, "ok");
-    var raw = bridge.captureSecuGen();
-    var payload = null;
+  function parseCapturePayload(raw) {
     try {
-      payload = (typeof raw === "string") ? JSON.parse(raw) : raw;
+      return (typeof raw === "string") ? JSON.parse(raw) : raw;
     } catch (e) {
       throw makeUserError("تعذر قراءة استجابة قارئ SecuGen من تطبيق الأندرويد.");
     }
+  }
+
+  function imageFromSuccessPayload(payload) {
     if (!payload) {
       throw makeUserError("لم يُرجع تطبيق الأندرويد نتيجة التقاط البصمة.");
     }
+    var status = String(payload.status || "");
     var errCode = (payload.ErrorCode !== undefined) ? Number(payload.ErrorCode) : null;
-    if (errCode === 54) throw makeUserError(MSG_TIMEOUT_54);
-    if (errCode === 59) throw makeUserError(MSG_BUSY_59);
-    if (errCode === 1006) throw makeUserError(bridgeCancelMessage(payload));
-    if (errCode === 0 && payload.BMPBase64) {
+    if (status === "SUCCESS" || (errCode === 0 && payload.BMPBase64)) {
+      if (!payload.BMPBase64) throw makeUserError("عادت صورة البصمة فارغة.");
       return bmpDataUrl(payload.BMPBase64);
     }
+    if (status === "NEED_PERMISSION" || errCode === 1003) {
+      throw makeUserError(payload.message || "يلزم منح إذن USB لقارئ SecuGen ثم إعادة الضغط على زر الالتقاط.");
+    }
+    if (status === "NO_FINGER" || errCode === 54) throw makeUserError(payload.message || MSG_TIMEOUT_54);
+    if (errCode === 59) throw makeUserError(MSG_BUSY_59);
+    if (errCode === 1006) throw makeUserError(bridgeCancelMessage(payload));
     var bridgeMsg = String(payload.message || "");
     if (/classnotfound/i.test(bridgeMsg)) {
       throw makeUserError("عُثر على قارئ SecuGen عبر UsbManager، لكن مكتبة Alcor المطلوبة لـ Hamster Pro 20 غير محمّلة داخل التطبيق. تعذر التقاط البصمة.");
     }
     throw makeUserError(bridgeMsg || "تعذر التقاط البصمة من قارئ SecuGen عبر تطبيق الأندرويد.");
+  }
+
+  function captureViaAndroidBridgeAsync() {
+    var bridge = androidBridge();
+    if (!bridge) return Promise.resolve(null);
+    var ledText = "🟢 العدسة مضاءة — ضع الإصبع الآن...";
+    captureBtn.textContent = ledText;
+    setStatus(ledText, "ok");
+    if (typeof bridge.startCaptureAsync !== "function" || typeof bridge.getCaptureResultJson !== "function") {
+      var raw = bridge.captureSecuGen();
+      return Promise.resolve(imageFromSuccessPayload(parseCapturePayload(raw)));
+    }
+    var started = "";
+    try {
+      started = String(bridge.startCaptureAsync() || "");
+    } catch (eStart) {
+      return Promise.reject(makeUserError("تعذر بدء التقاط البصمة من تطبيق الأندرويد."));
+    }
+    if (started === "NEED_PERMISSION") {
+      return Promise.reject(makeUserError("يلزم منح إذن USB لقارئ SecuGen ثم إعادة الضغط على زر الالتقاط."));
+    }
+    return new Promise(function (resolve, reject) {
+      var tries = 0;
+      var timer = setInterval(function () {
+        tries += 1;
+        var payload = null;
+        try {
+          payload = parseCapturePayload(bridge.getCaptureResultJson());
+        } catch (ePoll) {
+          clearInterval(timer);
+          reject(ePoll);
+          return;
+        }
+        var status = payload ? String(payload.status || "") : "";
+        if (status === "CAPTURING" || status === "IDLE" || !status) {
+          if (tries > 50) {
+            clearInterval(timer);
+            reject(makeUserError(MSG_TIMEOUT_54));
+          }
+          return;
+        }
+        clearInterval(timer);
+        try {
+          resolve(imageFromSuccessPayload(payload));
+        } catch (eDone) {
+          reject(eDone);
+        }
+      }, 160);
+    });
   }
 
   async function captureViaSgifp() {
@@ -941,7 +994,7 @@
     try {
       var rawImg = null;
       if (androidBridge()) {
-        rawImg = captureViaAndroidBridge();
+        rawImg = await captureViaAndroidBridgeAsync();
       } else if (/Android/i.test(String(navigator.userAgent || ""))) {
         setStatus(MSG_OPEN_ANDROID_APP, "err");
         return;
@@ -970,6 +1023,7 @@
         reportCaptureError("فشل الالتقاط: " + (err && err.message ? err.message : err));
       }
     } finally {
+      captureBtn.textContent = "👆 التقاط بصمة الإصبع (SecuGen OTG)";
       setBusy(false);
     }
   }
