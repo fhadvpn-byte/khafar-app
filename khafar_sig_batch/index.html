@@ -111,19 +111,8 @@
   }
 
   function onParentClick(ev) {
-    var btn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
-    if (!btn || !isCommitButton(btn)) return;
-    var items = {};
-    try { items = collectItems(); } catch (e) { return; }
-    if (!Object.keys(items).length) return;
-    var sent = false;
-    try { sent = sendBatch(buttonLabel(btn), items); } catch (e2) { sent = false; }
-    if (!sent) return;
-    try {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
-    } catch (e3) {}
+    /* زر الاعتماد يبقى زر Streamlit أصلياً من أول ضغطة، بلا اعتراض ولا preventDefault. */
+    return;
   }
 
   function installHook() {

@@ -231,6 +231,19 @@
     var msg = Object.assign({ isStreamlitMessage: true, type: type }, payload || {});
     window.parent.postMessage(msg, "*");
   }
+  var lastComponentSent = "";
+  function currentScale() {
+    if (Math.abs(zoomLevel - 1) < 0.001) return "100%";
+    if (Math.abs(zoomLevel - 1.3) < 0.001) return "130%";
+    return "115%";
+  }
+  function publishComponent(image, mode) {
+    var payload = { image: image || "", mode: mode || "signature", scale: currentScale(), ts: String(Date.now()) };
+    var stamp = payload.mode + "|" + payload.scale + "|" + payload.image;
+    if (stamp === lastComponentSent) return;
+    lastComponentSent = stamp;
+    sendToStreamlit("streamlit:setComponentValue", { value: payload, dataType: "json" });
+  }
 
   var canvas = document.getElementById("sigCanvas");
   var ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -366,7 +379,7 @@
     isDrawing = false;
     padCard.classList.remove("drawing");
     if (syncTimer) clearTimeout(syncTimer);
-    saveLocalDraft();
+    syncTimer = setTimeout(saveLocalDraft, 600);
   }
 
   function exportCroppedPNG() {
@@ -467,6 +480,7 @@
     clearedLocal = false;
     updateUIState(READY_MSG, true);
     registerSlot();
+    publishComponent(url, authKind === "fingerprint" ? "fingerprint" : "signature");
   }
   function commitNow() {
     saveLocalDraft();
@@ -483,8 +497,11 @@
     pendingCommit = true;
     clearedLocal = true;
     clearDraft();
+    authKind = "signature";
+    fpImageUrl = "";
     updateUIState("بانتظار التوقيع", false);
     registerSlot();
+    publishComponent("", "cleared");
   }
 
   function drawDataUrlOnCanvas(url) {
@@ -559,6 +576,11 @@
       updateUIState(READY_MSG, true);
     } else if (!hasInk && args.initial_sig && args.initial_sig.indexOf("data:image/") === 0) {
       drawDataUrlOnCanvas(args.initial_sig);
+      if (String(args.auth_kind || "") === "fingerprint") {
+        authKind = "fingerprint";
+        fpImageUrl = args.initial_sig;
+        updateUIState("✓ البصمة جاهزة — اضغط اعتماد بالأسفل", true);
+      }
     } else if (hasInk && isDisabled) {
       updateUIState(" مقفل ومعتمد", true);
     }
@@ -595,9 +617,11 @@
     var box = document.getElementById("canvasBox");
     if (box) box.style.transform = "scale(" + (zoomLevel / 1.15) + ")";
     if (fpImageUrl || hasInk) {
-      persistDraft(fpImageUrl || exportCroppedPNG() || readDraft());
+      var zoomImage = fpImageUrl || exportCroppedPNG() || readDraft();
+      persistDraft(zoomImage);
       pendingCommit = true;
       registerSlot();
+      if (zoomImage) publishComponent(zoomImage, authKind === "fingerprint" ? "fingerprint" : "signature");
     }
   }
   function startFpPower() {
@@ -684,6 +708,7 @@
         clearedLocal = false;
         updateUIState("✓ البصمة جاهزة — اضغط اعتماد بالأسفل", true);
         registerSlot();
+        publishComponent(fpImageUrl, "fingerprint");
         return;
       }
       updateUIState((payload && payload.message) ? String(payload.message) : "تعذر التقاط البصمة.", false);

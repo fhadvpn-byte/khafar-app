@@ -1994,7 +1994,8 @@ def _handle_sig_pad(shift: dict | None = None) -> None:
         key="sair_officer_sig_pad",
         title="توقيع معد الحالة (حي)",
         subtitle="ارسم ثم ارفع الإصبع — يُحفظ في الجلسة للحالات المتتالية.",
-        saved=saved,
+        saved=("data:image/png;base64," + saved) if saved and not saved.startswith("data:image/") else saved,
+        initial_image=("data:image/png;base64," + saved) if saved and not saved.startswith("data:image/") else saved,
         ls_key="khafar_sair_officer_sig",
         pad_id="sair_officer",
         form_id="sair",
@@ -2007,9 +2008,10 @@ def _handle_sig_pad(shift: dict | None = None) -> None:
         st.session_state["_sair_sig_cleared"] = True
         return
     if isinstance(val, dict):
+        mode = str(val.get("mode") or "").strip().lower()
         action = str(val.get("action") or "")
-        data_url = str(val.get("data_url") or "").strip()
-        if action == "clear" or data_url == "__CLEARED__":
+        data_url = str(val.get("image") or val.get("data_url") or "").strip()
+        if mode == "cleared" or action == "clear" or data_url in ("", "__CLEARED__"):
             st.session_state["sair_officer_sig_b64"] = ""
             st.session_state["_sair_sig_cleared"] = True
             return
