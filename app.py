@@ -5893,8 +5893,9 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
         st.session_state["_khafar_sig_dirty"] = True
     else:
         payload = compress_signature_b64(strip_signature_data_url(event.get("data_url") or ""))
+        is_fp = str(event.get("auth_kind") or "").strip().lower() in ("fingerprint", "fp")
         if payload:
-            payload = prepare_declaration_stamp_b64(payload, fingerprint=False) or payload
+            payload = prepare_declaration_stamp_b64(payload, fingerprint=is_fp) or payload
         if not payload:
             return
         live[pad_id] = payload
@@ -5944,27 +5945,63 @@ def apply_khafar_sig_batch(payload) -> None:
             continue
         kind = str(item.get("kind") or "")
         action = str(item.get("action") or "")
-        if kind == "fp":
+        auth_kind = str(item.get("auth_kind") or "").strip().lower()
+        zoom_raw = item.get("zoom")
+        form_id_item = str(item.get("form_id") or "").strip()
+        pad_for_meta = str(item.get("pad_id") or "").strip()
+        if form_id_item and pad_for_meta:
+            if auth_kind:
+                st.session_state[f"_khafar_auth_kind_{form_id_item}_{pad_for_meta}"] = (
+                    "fingerprint" if auth_kind in ("fingerprint", "fp") else "signature"
+                )
+            if zoom_raw not in (None, ""):
+                try:
+                    st.session_state[f"_khafar_sig_zoom_{form_id_item}_{pad_for_meta}"] = float(zoom_raw)
+                except Exception:
+                    pass
+        if kind == "fp" or auth_kind in ("fingerprint", "fp"):
             state_key = str(item.get("state_key") or "").strip()
-            if not state_key:
-                continue
-            if action == "clear" or str(item.get("value") or "") == "__CLEARED__":
-                st.session_state[state_key] = ""
+            raw_fp = item.get("value") or item.get("data_url") or ""
+            if action == "clear" or str(raw_fp) == "__CLEARED__":
+                if state_key:
+                    st.session_state[state_key] = ""
+                if pad_for_meta:
+                    _apply_sig_pad_event_to_session(pad_for_meta, {
+                        "action": "clear",
+                        "data_url": "__CLEARED__",
+                        "pad_id": pad_for_meta,
+                    })
             else:
-                b64 = khafar_secugen._strip_data_url(item.get("value") or "")
+                b64 = khafar_secugen._strip_data_url(raw_fp)
                 if b64:
-                    st.session_state[state_key] = b64
+                    b64 = prepare_declaration_stamp_b64(b64, fingerprint=True) or b64
+                    if state_key:
+                        st.session_state[state_key] = b64
+                    if pad_for_meta:
+                        live = dict(st.session_state.get("live_sig_pads") or {})
+                        party = dict(st.session_state.get("party_stamps") or {})
+                        live[pad_for_meta] = b64
+                        party[pad_for_meta] = b64
+                        if pad_for_meta in ("citizen", "p1", "party_1"):
+                            st.session_state.citizen_stamp_b64 = b64
+                        st.session_state.live_sig_pads = live
+                        st.session_state.party_stamps = party
+                    if form_id_item:
+                        st.session_state[f"_khafar_form_auth_kind_{form_id_item}"] = "fingerprint"
             continue
         if kind == "sair_sig":
             state_key = str(item.get("state_key") or "").strip()
             if not state_key:
                 continue
-            if action == "clear" or str(item.get("data_url") or "") == "__CLEARED__":
+            raw_sair = item.get("data_url") or item.get("value") or ""
+            if action == "clear" or str(raw_sair) == "__CLEARED__":
                 st.session_state[state_key] = ""
             else:
-                data_url = str(item.get("data_url") or "").strip()
+                data_url = str(raw_sair).strip()
                 if data_url.startswith("data:image/"):
                     st.session_state[state_key] = data_url
+                elif data_url:
+                    st.session_state[state_key] = "data:image/png;base64," + khafar_secugen._strip_data_url(data_url)
             continue
         pad_id = str(item.get("pad_id") or "").strip()
         event = {
@@ -5972,6 +6009,8 @@ def apply_khafar_sig_batch(payload) -> None:
             "data_url": item.get("data_url") or "",
             "pad_id": pad_id,
             "ts": item.get("ts") or stamp,
+            "auth_kind": item.get("auth_kind") or ("fingerprint" if kind == "fp" else "signature"),
+            "zoom": item.get("zoom"),
         }
         if pad_id == "officer_personal":
             if action == "clear" or str(event["data_url"]) == "__CLEARED__":
@@ -6011,6 +6050,26 @@ def sync_khafar_sig_batch() -> None:
 
 def consume_batch_approve(*needles: str) -> bool:
     return khafar_secugen.consume_batch_approve(*needles)
+
+
+def _party_auth_marks_ready(form_id: str, values: dict | None) -> bool:
+    """هل وُجدت بصمة أو توقيع لكل طرف مطلوب بعد دفعة الاعتماد؟"""
+    signers = _waiver_signers(form_id, values or {}) or [{"pad": "party_1"}]
+    party = dict(st.session_state.get("party_stamps") or {})
+    live = dict(st.session_state.get("live_sig_pads") or {})
+    for signer in signers:
+        pad = str(signer.get("pad") or "party_1")
+        state_key = khafar_secugen.party_capture_state_key(form_id, pad)
+        mark = (
+            str(party.get(pad) or "").strip()
+            or str(live.get(pad) or "").strip()
+            or str(st.session_state.get(state_key) or "").strip()
+        )
+        if pad in ("party_1", "p1", "citizen") and not mark:
+            mark = str(st.session_state.get("citizen_stamp_b64") or "").strip()
+        if not mark:
+            return False
+    return True
 
 
 def collect_signatures_map(rec: dict | None = None, *, include_session: bool = True) -> dict:
@@ -6175,6 +6234,8 @@ def render_document_sig_pads(
             pad_id=pad,
             form_id=form_id,
             accent="#0038A8",
+            allow_fingerprint=is_party,
+            state_key=khafar_secugen.party_capture_state_key(form_id, pad) if is_party else "",
         )
         ev = consume_sig_pad_result(val, kind=f"doc_{form_id}_{pad}_{nonce}")
         _apply_sig_pad_event_to_session(pad, ev)
@@ -13980,7 +14041,7 @@ if st.session_state.get("_hw_usb_connected") is None:
         st.session_state["_hw_usb_connected"] = bool(
             st.session_state.get("_kh_usb_secugen_connected", False)
         )
-if bool(st.session_state.get("_hw_usb_connected")):
+if _running_inside_android_apk() or bool(st.session_state.get("_hw_usb_connected")):
     if str(st.session_state.get("scanner_model") or "").strip() != khafar_secugen.SECUGEN_PROTO:
         try:
             khafar_secugen.save_scanner_model(db_connect, khafar_secugen.SECUGEN_PROTO)
@@ -16137,41 +16198,54 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     st.session_state.pop(_manual_live_key, None)
 
                 _fingerprint_auth_selected = "بصمة منفذ الشحن" in str(chosen_auth or "")
-                _use_secugen_citizen = _fingerprint_auth_selected and not effective_locked
+                _absence_auth_selected = "غياب الطرف" in str(chosen_auth or "")
+                _paper_auth_selected = "ختم وتوقيع" in str(chosen_auth or "")
+                _use_secugen_citizen = (not effective_locked) and (not _absence_auth_selected) and (not _paper_auth_selected)
                 _sg_citizen_ready = True
-                if _fingerprint_auth_selected:
-                    st.info("قارئ SecuGen نشط — التقط بصمة كل طرف عبر OTG قبل الاعتماد (بدون سحب بطارية بالخلفية).")
+                if _use_secugen_citizen:
+                    st.caption("وقّع بالإصبع داخل الخانة، أو شغّل البصمة ثم التقطها دون تبديل وسيلة التوثيق.")
+                    inject_party_sig_storage_cleanup()
+                    _party_nonce = ensure_doc_sig_nonce()
                     _party_signers_live = _waiver_signers(fid, current_values)
-                    if _party_signers_live:
-                        for _sg_signer in _party_signers_live:
-                            _sg_pad = _sg_signer["pad"]
-                            _sg_label = str(_sg_signer.get("label") or _sg_signer.get("name") or _sg_pad)
-                            _sg_slot = khafar_secugen.party_capture_slot(_sg_pad)
-                            _sg_key = khafar_secugen.party_capture_state_key(fid, _sg_pad)
-                            st.session_state["_sg_active_error_slot"] = f"{fid}_{_sg_slot}"
-                            _sg_val = khafar_secugen.render_secugen_capture(
-                                key=_sg_key,
-                                label=f"بصمة الطرف: {_sg_label}",
-                                height=270,
-                                disabled=effective_locked,
-                            )
-                            _sg_err = str(st.session_state.get(khafar_secugen.party_capture_error_key(fid, _sg_pad)) or "").strip()
-                            if _sg_err:
-                                st.error(_sg_err)
-                            if not _sg_val:
-                                _sg_citizen_ready = False
-                    else:
-                        st.session_state["_sg_active_error_slot"] = f"{fid}_party_1"
-                        _sg_val = khafar_secugen.render_secugen_capture(
-                            key=khafar_secugen.party_capture_state_key(fid, "party_1"),
-                            label="بصمة الطرف المعني (SecuGen OTG)",
-                            height=270,
-                            disabled=effective_locked,
+                    if not _party_signers_live:
+                        _party_signers_live = [{
+                            "pad": "party_1",
+                            "pad_title": "توثيق الطرف المعني",
+                            "label": "الطرف المعني",
+                            "sub": str(current_values.get("party_name") or current_values.get("p1_name") or ""),
+                        }]
+                    _live_now = dict(st.session_state.get("live_sig_pads") or {})
+                    _party_now = dict(st.session_state.get("party_stamps") or {})
+                    for _sg_signer in _party_signers_live:
+                        _sg_pad = str(_sg_signer.get("pad") or "party_1")
+                        _sg_label = str(_sg_signer.get("label") or _sg_signer.get("name") or _sg_pad)
+                        _sg_key = khafar_secugen.party_capture_state_key(fid, _sg_pad)
+                        _saved_party = (
+                            str(_live_now.get(_sg_pad) or "").strip()
+                            or str(_party_now.get(_sg_pad) or "").strip()
+                            or str(st.session_state.get(_sg_key) or "").strip()
                         )
-                        _sg_err = str(st.session_state.get(khafar_secugen.party_capture_error_key(fid, "party_1")) or "").strip()
-                        if _sg_err:
-                            st.error(_sg_err)
-                        if not _sg_val:
+                        sig_pad(
+                            key=f"party_auth_pad_{fid}_{_sg_pad}_{_party_nonce}",
+                            title=str(_sg_signer.get("pad_title") or f"توثيق {_sg_label}"),
+                            subtitle=str(_sg_signer.get("sub") or _sg_label),
+                            saved=_saved_party,
+                            ls_key=f"khafar_doc_sig::{_party_nonce}::{fid}::{_sg_pad}",
+                            pad_id=_sg_pad,
+                            form_id=fid,
+                            accent="#0038A8",
+                            allow_fingerprint=True,
+                            state_key=_sg_key,
+                        )
+                        _auth_kind_now = str(st.session_state.get(f"_khafar_auth_kind_{fid}_{_sg_pad}") or "")
+                        _has_party_mark = bool(
+                            str(st.session_state.get(_sg_key) or "").strip()
+                            or str(_party_now.get(_sg_pad) or "").strip()
+                            or str(_live_now.get(_sg_pad) or "").strip()
+                        )
+                        if _auth_kind_now == "fingerprint" and not _has_party_mark:
+                            _sg_citizen_ready = False
+                        elif _fingerprint_auth_selected and not _has_party_mark:
                             _sg_citizen_ready = False
 
                 if med_ref_missing:
@@ -16199,8 +16273,14 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             and not (st.session_state.get("attachments") or [])
                         ):
                             st.error("هذا النموذج يتطلب إرفاق صورة قبل اعتماد التوثيق.")
-                        elif _use_secugen_citizen and not _sg_citizen_ready:
-                            st.error("التقط بصمة SecuGen لكل طرف مطلوب قبل الاعتماد.")
+                        elif (
+                            (
+                                str(st.session_state.get(f"_khafar_form_auth_kind_{fid}") or "") == "fingerprint"
+                                or _fingerprint_auth_selected
+                            )
+                            and not _party_auth_marks_ready(fid, current_values)
+                        ):
+                            st.error("التقط بصمة كل طرف مطلوب أو وقّع داخل الخانة قبل الاعتماد.")
                         else:
                             if is_med_form or is_letter_form:
                                 rk_name, rk_role = _receiver_widget_keys(fid)
@@ -16218,27 +16298,34 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             else:
                                 st.session_state.receiver_name = ""
                                 st.session_state.receiver_role = ""
-                            if "بصمة منفذ الشحن" in chosen_auth:
+                            _pad_auth_kind = str(st.session_state.get(f"_khafar_form_auth_kind_{fid}") or "")
+                            if _pad_auth_kind == "fingerprint" or "بصمة منفذ الشحن" in chosen_auth:
                                 party_signers = _waiver_signers(fid, current_values)
-                                party_stamps = {}
+                                party_stamps = dict(st.session_state.get("party_stamps") or {})
                                 if (
                                     khafar_secugen.is_secugen_protocol()
                                     or bool(st.session_state.get("_hw_usb_connected", False))
                                     or _fingerprint_auth_selected
+                                    or _pad_auth_kind == "fingerprint"
+                                    or _running_inside_android_apk()
                                 ):
                                     if party_signers:
                                         for signer in party_signers:
                                             pad = signer["pad"]
-                                            party_stamps[pad] = str(
-                                                st.session_state.get(khafar_secugen.party_capture_state_key(fid, pad)) or ""
-                                            ).strip()
+                                            party_stamps[pad] = (
+                                                str(party_stamps.get(pad) or "").strip()
+                                                or str(st.session_state.get(khafar_secugen.party_capture_state_key(fid, pad)) or "").strip()
+                                                or str((st.session_state.get("live_sig_pads") or {}).get(pad) or "").strip()
+                                            )
                                         st.session_state.party_stamps = party_stamps
                                         st.session_state.citizen_stamp_b64 = party_stamps.get(party_signers[0]["pad"], "")
                                     else:
-                                        st.session_state.citizen_stamp_b64 = str(
-                                            st.session_state.get(khafar_secugen.party_capture_state_key(fid, "party_1")) or ""
-                                        ).strip()
-                                        st.session_state.party_stamps = {}
+                                        st.session_state.citizen_stamp_b64 = (
+                                            str(st.session_state.get("citizen_stamp_b64") or "").strip()
+                                            or str(st.session_state.get(khafar_secugen.party_capture_state_key(fid, "party_1")) or "").strip()
+                                            or str((st.session_state.get("party_stamps") or {}).get("party_1") or "").strip()
+                                        )
+                                        st.session_state.party_stamps = dict(st.session_state.get("party_stamps") or {})
                                 elif party_signers:
                                     for signer in party_signers:
                                         pad = signer["pad"]
@@ -16260,8 +16347,20 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                     st.session_state.party_stamps = {}
                                 st.session_state.citizen_auth_mode = "بصمة منفذ الشحن (Type-C)"
                             elif "توقيع حي" in chosen_auth:
-                                st.session_state.citizen_stamp_b64 = ""
-                                st.session_state.party_stamps = {}
+                                _live_party = dict(st.session_state.get("party_stamps") or {})
+                                _live_pads = dict(st.session_state.get("live_sig_pads") or {})
+                                if not _live_party and _live_pads:
+                                    st.session_state.party_stamps = {
+                                        k: v for k, v in _live_pads.items() if k not in ("officer", "duty", "manager")
+                                    }
+                                if not str(st.session_state.get("citizen_stamp_b64") or "").strip():
+                                    _party_saved = dict(st.session_state.get("party_stamps") or {})
+                                    st.session_state.citizen_stamp_b64 = (
+                                        _party_saved.get("p1")
+                                        or _party_saved.get("citizen")
+                                        or _party_saved.get("party_1")
+                                        or next(iter(_party_saved.values()), "")
+                                    )
                                 st.session_state.citizen_auth_mode = "توقيع حي على الشاشة"
                             elif "ختم وتوقيع" in chosen_auth:
                                 st.session_state.citizen_stamp_b64 = ""

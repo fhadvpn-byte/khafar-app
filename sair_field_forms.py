@@ -839,7 +839,7 @@ def render_accidents_style_signatures_section(
         sig_meta: dict = {"mode": "paper", "data_uri": "", "badge": ""}
 
         with col_pad:
-            if mode == _AUTH_LIVE:
+            if mode in (_AUTH_LIVE, _AUTH_FP):
                 saved_for_role = _load_reusable_signature(role_save_tag)
                 if callable(_sair_sig_pad):
                     pad_val = _sair_sig_pad(
@@ -849,6 +849,7 @@ def render_accidents_style_signatures_section(
                         clear_token=str(st.session_state.get(clr_tok_key) or "t0"),
                         draft_form=str(form_id),
                         draft_party=str(sig_uri_key),
+                        allow_fingerprint=("officer" not in str(role_save_tag)),
                         key=f"_sff_pad_{slot_id}",
                         default=None,
                     )
@@ -878,7 +879,7 @@ def render_accidents_style_signatures_section(
                     sig_meta = {"mode": "sig", "data_uri": current_uri, "badge": "توقيع إلكتروني معتمد"}
                     any_signed = True
 
-            elif mode == _AUTH_FP:
+            elif False and mode == _AUTH_FP:
                 fp_saved = st.session_state.get(fp_meta_key)
                 if (
                     khafar_secugen.is_secugen_protocol()
