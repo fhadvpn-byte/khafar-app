@@ -287,8 +287,28 @@ def render_khafar_boot_chrome() -> None:
     )
 
 
+def _running_inside_android_apk() -> bool:
+    """اعرف فوراً أن الواجهة تعمل داخل تطبيق الأندرويد عبر الرابط أو User-Agent."""
+    try:
+        if str(st.query_params.get("apk") or "").strip() == "1":
+            return True
+    except Exception:
+        pass
+    try:
+        headers = st.context.headers
+        user_agent = str(headers.get("User-Agent") or headers.get("user-agent") or "")
+        if "KhafarAndroidAPK" in user_agent:
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def render_khafar_welcome_splash() -> None:
     """شاشة تهيئة افتتاحية لمرة واحدة في الجلسة — CSS خالص بدون sleep."""
+    if _running_inside_android_apk():
+        st.session_state["welcome_splash_done"] = True
+        return
     if st.session_state.get("welcome_splash_done"):
         return
     splash_skip_keys = ("gps_lat", "gps_lon", "gps_auto_done", "kh_nav", "kh_cat", "kh_form", "kh_tool")
@@ -15968,7 +15988,24 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         else:
                             auth_opts.append("غياب الطرف / امتناع مثبت بالمحضر")
 
-                chosen_auth = st.radio("وسيلة التوثيق المعتمدة:", auth_opts, disabled=effective_locked)
+                auth_radio_key = f"citizen_auth_radio_{fid}"
+                if auth_radio_key in st.session_state and st.session_state.get(auth_radio_key) not in auth_opts:
+                    st.session_state.pop(auth_radio_key, None)
+                fingerprint_opt = next((opt for opt in auth_opts if "بصمة منفذ الشحن" in str(opt)), None)
+                if (
+                    fingerprint_opt
+                    and khafar_secugen.is_secugen_protocol()
+                    and auth_radio_key not in st.session_state
+                    and not effective_locked
+                    and not (form_def.get("allow_absence") and driver_is_absent(current_values))
+                ):
+                    st.session_state[auth_radio_key] = fingerprint_opt
+                chosen_auth = st.radio(
+                    "وسيلة التوثيق المعتمدة:",
+                    auth_opts,
+                    key=auth_radio_key,
+                    disabled=effective_locked,
+                )
 
                 _use_secugen_citizen = (
                     ("بصمة منفذ الشحن" in str(chosen_auth or ""))
