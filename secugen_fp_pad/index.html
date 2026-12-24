@@ -111,10 +111,6 @@
     <div class="status" id="status">اضغط الزر لبدء الالتقاط عند الطلب فقط (بدون استهلاك خلفية).</div>
     <div class="row">
       <button type="button" class="primary" id="captureBtn">👆 التقاط بصمة الإصبع (SecuGen OTG)</button>
-      <label class="file-btn" id="fileLabel">
-        📂 إدراج صورة بصمة ملتقطة بتطبيق SecuGen
-        <input type="file" id="fileInput" accept="image/*" />
-      </label>
       <button type="button" id="clearBtn">مسح</button>
     </div>
     <div class="row" id="sizeRow">
@@ -197,8 +193,6 @@
   var errorSlot = "";
   var captureBtn = document.getElementById("captureBtn");
   var clearBtn = document.getElementById("clearBtn");
-  var fileInput = document.getElementById("fileInput");
-  var fileLabel = document.getElementById("fileLabel");
   var previewImg = document.getElementById("previewImg");
   var canvas = document.getElementById("workCanvas");
   var ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -247,9 +241,6 @@
     busy = !!on;
     captureBtn.disabled = isDisabled || busy;
     clearBtn.disabled = isDisabled || busy;
-    fileInput.disabled = isDisabled || busy;
-    if (isDisabled || busy) fileLabel.classList.add("disabled");
-    else fileLabel.classList.remove("disabled");
     setSizeButtonsEnabled(!!lastCropped);
   }
 
@@ -973,8 +964,7 @@
     var bridge = androidBridge();
     if (!bridge) return Promise.resolve(null);
     var ledText = "🟢 العدسة مضاءة — ضع الإصبع الآن...";
-    captureBtn.textContent = ledText;
-    setStatus(ledText, "ok");
+    setStatus("جاري تجهيز عدسة القارئ...", "ok");
     if (typeof bridge.startCaptureAsync !== "function" || typeof bridge.getCaptureResultJson !== "function") {
       var raw = bridge.captureSecuGen();
       return Promise.resolve(imageFromSuccessPayload(parseCapturePayload(raw)));
@@ -1001,8 +991,12 @@
           return;
         }
         var status = payload ? String(payload.status || "") : "";
+        if (status === "CAPTURING") {
+          captureBtn.textContent = ledText;
+          setStatus(ledText, "ok");
+        }
         if (status === "CAPTURING" || status === "IDLE" || !status) {
-          if (tries > 50) {
+          if (tries > 80) {
             clearInterval(timer);
             reject(makeUserError(MSG_TIMEOUT_54));
           }
@@ -1087,26 +1081,6 @@
     }
   }
 
-  function handleFile(file) {
-    if (!file || isDisabled || busy) return;
-    setBusy(true);
-    setStatus("قراءة الصورة المدرجة…");
-    var reader = new FileReader();
-    reader.onload = function () {
-      processToOfficialPng(String(reader.result || ""))
-        .then(function (png) { commitValue(png); })
-        .catch(function (err) {
-          setStatus("تعذر معالجة الصورة: " + (err && err.message ? err.message : err), "err");
-        })
-        .finally(function () { setBusy(false); });
-    };
-    reader.onerror = function () {
-      setStatus("تعذر قراءة الملف من الجوال.", "err");
-      setBusy(false);
-    };
-    reader.readAsDataURL(file);
-  }
-
   captureBtn.addEventListener("click", function () { runCapturePipeline(); });
   clearBtn.addEventListener("click", function () {
     if (isDisabled || busy) return;
@@ -1121,11 +1095,6 @@
   }
   setSizeButtonsEnabled(false);
   syncZoomButtons();
-  fileInput.addEventListener("change", function () {
-    var f = fileInput.files && fileInput.files[0];
-    fileInput.value = "";
-    if (f) handleFile(f);
-  });
 
   window.addEventListener("message", function (event) {
     if (!event.data || event.data.type !== "streamlit:render") return;
