@@ -152,6 +152,20 @@ def sync_usb_scanner_protocol(db_connect: Callable) -> None:
         apply_usb_scanner_protocol(db_connect, payload)
 
 
+def consume_batch_approve(*needles: str) -> bool:
+    """اعتبر زر الاعتماد مضغوطاً إذا وصلت دفعة بنفس معرّف الزر في هذه الدورة."""
+    action = str(st.session_state.get("_khafar_batch_approve_action") or "")
+    nonce = str(st.session_state.get("_khafar_batch_approve_nonce") or "")
+    if not action or not nonce:
+        return False
+    if st.session_state.get("_khafar_batch_approve_consumed") == nonce:
+        return False
+    if not any(needle and needle in action for needle in needles):
+        return False
+    st.session_state["_khafar_batch_approve_consumed"] = nonce
+    return True
+
+
 def load_scanner_model(db_connect: Callable):
     """حمّل اختيار بروتوكول القارئ من khafar_stats_meta إلى session_state."""
     if st.session_state.get("_scanner_model_loaded"):
