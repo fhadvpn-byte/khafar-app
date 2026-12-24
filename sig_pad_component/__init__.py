@@ -8,9 +8,8 @@ _sig_pad = components.declare_component("khafar_sig_pad", path=str(_COMPONENT_DI
 
 
 def sig_pad(
-    *,
-    key: str,
-    title: str,
+    key: str = "",
+    title: str = "",
     subtitle: str = "",
     saved: str = "",
     ls_key: str = "khafar_duty_sig",
@@ -18,10 +17,13 @@ def sig_pad(
     form_id: str = "doc",
     accent: str = "#0044cc",
     default=None,
+    **_ignored_kwargs,
 ):
     """لوحة توقيع محلية: الرسم يُحفظ في المتصفح، والإرسال لبايثون يتم عند زر الاعتماد فقط."""
+    # المعاملات القديمة أو غير المعروفة تُتجاهل حتى لا يسقط النموذج بـ TypeError.
+    _ = _ignored_kwargs
     return _sig_pad(
-        title=title,
+        title=title or "",
         subtitle=subtitle or "",
         saved=saved or "",
         ls_key=ls_key,
