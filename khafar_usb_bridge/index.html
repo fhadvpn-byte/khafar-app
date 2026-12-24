@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <title>جسر حالة قارئ البصمة</title>
+  <style>
+    html, body { margin: 0; padding: 0; height: 0; overflow: hidden; background: transparent; }
+  </style>
+</head>
+<body>
+<script>
+(function () {
+  var last = null;
+
+  function send(type, data) {
+    var msg = Object.assign({ isStreamlitMessage: true, type: type }, data || {});
+    try { window.parent.postMessage(msg, "*"); } catch (e) {}
+  }
+  function setReady() { send("streamlit:componentReady", { apiVersion: 1 }); }
+  function setHeight() { send("streamlit:setFrameHeight", { height: 0 }); }
+  function setValue(value) { send("streamlit:setComponentValue", { value: value, dataType: "json" }); }
+
+  function bridge() {
+    var wins = [];
+    try { wins.push(window.parent); } catch (e) {}
+    try { if (window.top) wins.push(window.top); } catch (e) {}
+    try { wins.push(window); } catch (e) {}
+    for (var i = 0; i < wins.length; i++) {
+      try {
+        var w = wins[i];
+        if (w && w.KhafarAndroid && typeof w.KhafarAndroid.isSecuGenConnected === "function") {
+          return w.KhafarAndroid;
+        }
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function publish(connected) {
+    if (connected === null || connected === undefined) return;
+    var next = !!connected;
+    if (last === next) return;
+    last = next;
+    setValue({ connected: next, stamp: next ? "1" : "0" });
+  }
+
+  function readBridge() {
+    var b = bridge();
+    if (!b) return null;
+    try { return !!b.isSecuGenConnected(); } catch (e) { return null; }
+  }
+
+  window.addEventListener("message", function (ev) {
+    var data = ev && ev.data ? ev.data : null;
+    if (!data || data.type !== "KHAFAR_USB_STATUS") return;
+    publish(!!data.connected);
+  });
+
+  function boot() {
+    setReady();
+    setHeight();
+    publish(readBridge());
+  }
+
+  boot();
+  setTimeout(boot, 250);
+  setTimeout(function () { publish(readBridge()); }, 900);
+})();
+</script>
+</body>
+</html>

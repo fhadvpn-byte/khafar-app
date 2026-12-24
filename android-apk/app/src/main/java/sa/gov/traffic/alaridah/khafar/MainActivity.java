@@ -78,7 +78,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
-    private static final String APP_VERSION_NAME = "1.9.4";
+    private static final String APP_VERSION_NAME = "1.9.5";
     private static final int SECUGEN_VENDOR_ID = 0x1162;
     private static final String SECUGEN_READER_NAME = "SecuGen Hamster Pro 20 (Type-C OTG)";
     private static final int REQ_FILE_CHOOSER = 1001;
@@ -1486,11 +1486,15 @@ public class MainActivity extends Activity {
         final String name = connected ? SECUGEN_READER_NAME : "";
         final String js =
                 "(function(){"
-                        + "var d={connected:" + (connected ? "true" : "false") + ",name:" + jsonStr(name) + "};"
-                        + "function push(w){try{if(!w)return;w.__khafarSecuGenUsb=d;"
-                        + "w.dispatchEvent(new CustomEvent('khafar-secugen-usb',{detail:d}));}catch(e){}}"
-                        + "push(window);"
-                        + "try{if(window.top&&window.top!==window)push(window.top);}catch(e){}"
+                        + "var msg={type:'KHAFAR_USB_STATUS',connected:" + (connected ? "true" : "false") + "};"
+                        + "var d={connected:msg.connected,name:" + jsonStr(name) + "};"
+                        + "function walk(w){"
+                        + "try{if(!w)return;w.__khafarSecuGenUsb=d;w.postMessage(msg,'*');"
+                        + "w.dispatchEvent(new CustomEvent('khafar-secugen-usb',{detail:d}));}catch(e){}"
+                        + "try{var n=w.frames?w.frames.length:0;for(var i=0;i<n;i++){walk(w.frames[i]);}}catch(e){}"
+                        + "}"
+                        + "walk(window);"
+                        + "try{if(window.top&&window.top!==window)walk(window.top);}catch(e){}"
                         + "})();";
         runOnUiThread(() -> {
             try {
@@ -1541,6 +1545,11 @@ public class MainActivity extends Activity {
                 pendingJsCamera = true;
                 launchCameraCapture(true);
             });
+        }
+
+        @JavascriptInterface
+        public boolean isSecuGenConnected() {
+            return isSecuGenPresent();
         }
 
         @JavascriptInterface
