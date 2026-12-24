@@ -5740,6 +5740,75 @@ def enhance_manager_signature_b64(raw_b64: str, max_w: int = 720, max_h: int = 2
         return ""
 
 
+def _stamp_looks_like_fingerprint(img: Image.Image) -> bool:
+    """يميّز ختم البصمة الطويل عن توقيع القلم دون تغيير عتبة الحبر المقفلة."""
+    w, h = img.size
+    if w < 2 or h < 2:
+        return False
+    if h >= int(w * 1.12):
+        return True
+    return False
+
+
+def prepare_declaration_stamp_b64(raw_b64: str, *, fingerprint: bool | None = None) -> str:
+    """فرّغ الخلفية الفاتحة، واقصص فراغ التوقيع بهامش 4px، وقوِّ خط القلم قبل الحفظ والعرض."""
+    payload = strip_signature_data_url(raw_b64)
+    if not payload:
+        return ""
+    try:
+        img = Image.open(io.BytesIO(base64.b64decode(payload)))
+        img = ImageOps.exif_transpose(img).convert("RGBA")
+        w, h = img.size
+        if w < 2 or h < 2:
+            return payload
+        is_fp = _stamp_looks_like_fingerprint(img) if fingerprint is None else bool(fingerprint)
+        px = img.load()
+        if is_fp:
+            for y in range(h):
+                for x in range(w):
+                    r, g, b, a = px[x, y]
+                    if a < 18 or (min(r, g, b) >= 242 and max(r, g, b) - min(r, g, b) <= 18):
+                        px[x, y] = (255, 255, 255, 0)
+        else:
+            out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+            dst = out.load()
+            for y in range(h):
+                for x in range(w):
+                    r, g, b, a = px[x, y]
+                    if _manager_sig_is_light_background(r, g, b, a):
+                        continue
+                    dark = (255 - min(r, g, b)) / 255.0
+                    na = max(a, min(255, int(round(a + (255 - a) * (0.28 + 0.42 * dark)))))
+                    if na < 24:
+                        continue
+                    dst[x, y] = (r, g, b, na)
+            img = out
+        bbox = img.split()[-1].point(lambda v: 255 if v >= 18 else 0).getbbox()
+        if not bbox:
+            return payload
+        margin = 4
+        already_tight = (
+            bbox[0] <= margin + 1
+            and bbox[1] <= margin + 1
+            and (w - bbox[2]) <= margin + 1
+            and (h - bbox[3]) <= margin + 1
+        )
+        if already_tight and not is_fp:
+            return payload
+        left = max(0, bbox[0] - margin)
+        top = max(0, bbox[1] - margin)
+        right = min(img.size[0], bbox[2] + margin)
+        bottom = min(img.size[1], bbox[3] + margin)
+        cropped = img.crop((left, top, right, bottom))
+        if not is_fp:
+            cropped = cropped.filter(ImageFilter.UnsharpMask(radius=1.1, percent=90, threshold=2))
+        buf = io.BytesIO()
+        cropped.save(buf, format="PNG", optimize=True)
+        return base64.b64encode(buf.getvalue()).decode("utf-8")
+    except Exception:
+        return payload
+
+
 def strip_signature_data_url(raw: str) -> str:
     text = str(raw or "").strip()
     if text.startswith("data:") and "," in text:
@@ -5804,6 +5873,8 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
         st.session_state["_khafar_sig_dirty"] = True
     else:
         payload = compress_signature_b64(strip_signature_data_url(event.get("data_url") or ""))
+        if payload:
+            payload = prepare_declaration_stamp_b64(payload, fingerprint=False) or payload
         if not payload:
             return
         live[pad_id] = payload
@@ -7965,6 +8036,7 @@ def render_hide_st_cloud_badges() -> None:
 # =====================================================================
 _PRINT_CROP_SLOTS = {
     "slot_duty",
+    "slot_officer",
     "slot_citizen",
     "slot_p1",
     "slot_p2",
@@ -8014,9 +8086,11 @@ def _prepare_print_slot_b64(b64: str, slot_id: str) -> str:
         return ""
     if slot_id == "slot_duty":
         enhanced = enhance_manager_signature_b64(raw)
-        return enhanced or tight_crop_print_stamp_b64(raw)
+        return prepare_declaration_stamp_b64(enhanced or raw, fingerprint=False) or enhanced or raw
+    if slot_id == "slot_officer":
+        return prepare_declaration_stamp_b64(raw) or raw
     if slot_id in _PRINT_CROP_SLOTS:
-        return tight_crop_print_stamp_b64(raw)
+        return prepare_declaration_stamp_b64(raw) or tight_crop_print_stamp_b64(raw)
     return raw
 
 
@@ -13325,7 +13399,10 @@ _KH_UNIT_SIG_PREVIEW_TAG = '<script id="kh-unit-head-sig-v2">(function(){  funct
 _KH_MANAGER_SIG_FIT_TAG = """<style id="kh-manager-sig-fit">
 #a4Sheet img#slot_duty,
 #a4Sheet img#slot_duty.sig-slot-img,
-img#slot_duty.sig-slot-img {
+img#slot_duty.sig-slot-img,
+#a4Sheet img#slot_officer,
+#a4Sheet img#slot_officer.sig-slot-img,
+img#slot_officer.sig-slot-img {
   max-width: 92% !important;
   width: auto !important;
   height: auto !important;
@@ -13333,7 +13410,7 @@ img#slot_duty.sig-slot-img {
   object-fit: contain !important;
   object-position: center center !important;
   display: block !important;
-  margin: 2px auto 0 auto !important;
+  margin: 1px auto !important;
   transform: none !important;
 }
 #a4Sheet img#slot_citizen,
@@ -13355,7 +13432,10 @@ img#slot_p2.sig-slot-img {
 }
 .a4-tier-dense img#slot_duty,
 .a4-dense-print img#slot_duty,
-table.sig-tbl-tox img#slot_duty {
+table.sig-tbl-tox img#slot_duty,
+.a4-tier-dense img#slot_officer,
+.a4-dense-print img#slot_officer,
+table.sig-tbl-tox img#slot_officer {
   max-height: 74px !important;
   max-width: 92% !important;
 }
@@ -13374,7 +13454,9 @@ table.sig-tbl-tox img#slot_duty {
 }
 @media print {
   #a4Sheet img#slot_duty,
-  #a4Sheet img#slot_duty.sig-slot-img {
+  #a4Sheet img#slot_duty.sig-slot-img,
+  #a4Sheet img#slot_officer,
+  #a4Sheet img#slot_officer.sig-slot-img {
     max-width: 92% !important;
     max-height: 74px !important;
     height: auto !important;
@@ -13383,7 +13465,10 @@ table.sig-tbl-tox img#slot_duty {
   }
   .a4-tier-dense img#slot_duty,
   .a4-dense-print img#slot_duty,
-  table.sig-tbl-tox img#slot_duty {
+  table.sig-tbl-tox img#slot_duty,
+  .a4-tier-dense img#slot_officer,
+  .a4-dense-print img#slot_officer,
+  table.sig-tbl-tox img#slot_officer {
     max-height: 74px !important;
   }
   #a4Sheet img#slot_citizen,
@@ -13409,6 +13494,18 @@ table.sig-tbl-tox img#slot_duty {
         pimg.style.setProperty('object-fit', 'contain', 'important');
         pimg.style.setProperty('margin', '1px auto', 'important');
       });
+      var officer = document.querySelector('img#slot_officer');
+      if (officer) {
+        var osrc = String(officer.getAttribute('src') || officer.src || '');
+        if (osrc.indexOf('data:image') === 0) {
+          officer.style.setProperty('transform', 'none', 'important');
+          officer.style.setProperty('max-width', '92%', 'important');
+          officer.style.setProperty('max-height', '74px', 'important');
+          officer.style.setProperty('height', 'auto', 'important');
+          officer.style.setProperty('object-fit', 'contain', 'important');
+          officer.style.setProperty('margin', '1px auto', 'important');
+        }
+      }
       var img = document.querySelector('img#slot_duty');
       if (!img) return;
       var src = String(img.getAttribute('src') || img.src || '');
@@ -13572,6 +13669,8 @@ now_ksa = datetime.now(KSA_TZ)
 unit_display = format_entity(shift["officer_rank"], shift["officer_name"])
 duty_display = format_entity(shift["duty_rank"], shift["duty_name"])
 saved_officer_sig = str(st.session_state.get(DUTY_SIG_KEY) or "").strip()
+if saved_officer_sig:
+    saved_officer_sig = prepare_declaration_stamp_b64(saved_officer_sig, fingerprint=False) or saved_officer_sig
 
 VALID_NAV_TABS = ["النماذج الميدانية", "الأرشيف المحلي", "الإحصائيات", "الإعدادات والبصمة"]
 NAV_ALIASES = {
