@@ -194,8 +194,110 @@ except Exception:
     pass
 
 
+def _inject_khafar_fp_parent_bridge() -> None:
+    """جسر خفيف في الصفحة الأم لأوامر البصمة القادمة من iframe لوحة التوقيع."""
+    st.html(
+        """
+<script>
+(function () {
+  if (window.__khafarFpParentBridge) return;
+  window.__khafarFpParentBridge = true;
+  function parseJson(raw) {
+    try { return typeof raw === "string" ? JSON.parse(raw) : raw; } catch (e) { return null; }
+  }
+  function hostBridge() {
+    try { if (window.KhafarAndroid) return window.KhafarAndroid; } catch (e0) {}
+    try { if (window.parent && window.parent.KhafarAndroid) return window.parent.KhafarAndroid; } catch (e1) {}
+    try { if (window.top && window.top.KhafarAndroid) return window.top.KhafarAndroid; } catch (e2) {}
+    return null;
+  }
+  function reply(source, nonce, ok, payload, browser) {
+    try {
+      if (source && source.postMessage) {
+        source.postMessage({
+          type: "khafar_fp_result",
+          nonce: nonce,
+          ok: !!ok,
+          browser: !!browser,
+          payload: payload || {}
+        }, "*");
+      }
+    } catch (eReply) {}
+  }
+  function waitInit(bridge, nonce, source) {
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries += 1;
+      var payload = null;
+      try {
+        if (typeof bridge.getReaderInitStatusJson === "function") {
+          payload = parseJson(bridge.getReaderInitStatusJson());
+        }
+      } catch (eInit) {}
+      var status = payload ? String(payload.status || "") : "";
+      if (status === "READY" || status === "NO_DEVICE" || status === "ERROR" || tries > 40) {
+        clearInterval(timer);
+        reply(source, nonce, status === "READY", payload || {}, false);
+      }
+    }, 250);
+  }
+  function waitCapture(bridge, nonce, source) {
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries += 1;
+      var payload = null;
+      try {
+        if (typeof bridge.getCaptureResultJson === "function") {
+          payload = parseJson(bridge.getCaptureResultJson());
+        }
+      } catch (eCap) {}
+      var status = payload ? String(payload.status || "") : "";
+      if ((status && status !== "CAPTURING" && status !== "IDLE") || tries > 80) {
+        clearInterval(timer);
+        reply(source, nonce, !!(payload && payload.BMPBase64), payload || {}, false);
+      }
+    }, 180);
+  }
+  window.addEventListener("message", function (ev) {
+    var data = ev && ev.data ? ev.data : null;
+    if (!data || (data.type !== "khafar_fp_init" && data.type !== "khafar_fp_capture")) return;
+    var bridge = hostBridge();
+    if (!bridge) {
+      reply(ev.source, data.nonce, false, { message: "يعمل قارئ البصمة من داخل تطبيق الأندرويد عبر منفذ الشحن" }, true);
+      return;
+    }
+    try {
+      if (data.type === "khafar_fp_init") {
+        if (typeof bridge.initSecuGenReader === "function") bridge.initSecuGenReader();
+        else if (typeof bridge.initFingerprintReaderAsync === "function") bridge.initFingerprintReaderAsync();
+        waitInit(bridge, data.nonce, ev.source);
+        return;
+      }
+      if (typeof bridge.startCaptureAsync === "function") {
+        bridge.startCaptureAsync();
+        waitCapture(bridge, data.nonce, ev.source);
+        return;
+      }
+      if (typeof bridge.captureSecuGen === "function") {
+        var captured = parseJson(bridge.captureSecuGen()) || {};
+        reply(ev.source, data.nonce, !!captured.BMPBase64, captured, false);
+        return;
+      }
+      reply(ev.source, data.nonce, false, { message: "تعذر الوصول لجسر البصمة داخل التطبيق" }, false);
+    } catch (eCall) {
+      reply(ev.source, data.nonce, false, { message: "تعذر تشغيل قارئ البصمة من الجسر" }, false);
+    }
+  });
+})();
+</script>
+        """,
+        unsafe_allow_javascript=True,
+    )
+
+
 def sig_pad(*args, **kwargs):
     """استدعِ لوحة التوقيع بعد إعادة تحميل الوحدة إذا بقيت نسخة قديمة في الذاكرة."""
+    _inject_khafar_fp_parent_bridge()
     _khafar_ensure_fresh_module("sig_pad_component")
     import sig_pad_component as _fresh_sig_pad_module
     return _fresh_sig_pad_module.sig_pad(*args, **kwargs)
@@ -17224,6 +17326,7 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                 pad_id="officer_personal",
                 form_id="settings",
                 accent="#0038A8",
+                show_fingerprint=False,
             )
             officer_pad_event = consume_sig_pad_result(officer_pad_val, kind="officer_personal")
             if officer_pad_event:

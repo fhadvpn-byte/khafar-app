@@ -5,7 +5,7 @@ from pathlib import Path
 import streamlit.components.v1 as components
 
 _COMPONENT_DIR = Path(__file__).resolve().parent
-_sig_pad = components.declare_component("khafar_sig_pad", path=str(_COMPONENT_DIR))
+_sig_pad = components.declare_component("khafar_sig_pad_v29", path=str(_COMPONENT_DIR))
 
 
 def sig_pad(
@@ -18,7 +18,8 @@ def sig_pad(
     form_id="doc",
     accent="#0044cc",
     default=None,
-    allow_fingerprint=False,
+    allow_fingerprint=True,
+    show_fingerprint=True,
     state_key=None,
     auth_kind=None,
     zoom=None,
@@ -33,6 +34,12 @@ def sig_pad(
     if (key is None or str(key).strip() == "") and _ignored_kwargs.get("key") not in (None, ""):
         key = _ignored_kwargs.get("key")
     _ignored_kwargs.pop("key", None)
+    if "show_fingerprint" in _ignored_kwargs:
+        show_fingerprint = _ignored_kwargs.pop("show_fingerprint")
+    if "allow_fingerprint" in _ignored_kwargs:
+        allow_fingerprint = _ignored_kwargs.pop("allow_fingerprint")
+    # الافتراضي ظاهر حتى في المتصفح العادي. الإخفاء فقط عند show_fingerprint=False.
+    fingerprint_visible = False if show_fingerprint is False else True
 
     component_key = str(key or "").strip() or None
     state_key_value = "" if state_key is None else str(state_key)
@@ -44,7 +51,8 @@ def sig_pad(
         "pad_id": str(pad_id or "officer"),
         "form_id": str(form_id or "doc"),
         "accent": str(accent or "#0044cc"),
-        "allow_fingerprint": bool(allow_fingerprint),
+        "allow_fingerprint": bool(fingerprint_visible),
+        "show_fingerprint": bool(fingerprint_visible),
         "state_key": state_key_value,
         "auth_kind": "" if auth_kind is None else str(auth_kind),
         "default": default,

@@ -8,10 +8,10 @@
     html, body {
       margin: 0 !important;
       padding: 0 !important;
-      height: 310px !important;
-      max-height: 460px !important;
+      height: auto !important;
+      max-height: none !important;
       min-height: 0 !important;
-      overflow: hidden !important;
+      overflow: visible !important;
       background: transparent !important;
       font-family: Cairo, Tahoma, sans-serif;
       color: #e2e8f0;
@@ -24,7 +24,7 @@
       margin: 2px;
       box-sizing: border-box;
       min-height: 306px;
-      overflow: hidden;
+      overflow: visible;
     }
     .title {
       font-weight: 800;
@@ -113,8 +113,17 @@
       opacity: 0.55;
       cursor: not-allowed;
     }
-    #fpTools { display: none; width: 100%; }
-    #fpTools.on { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+    #fpTools { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; width: 100%; }
+    #fpTools.off { display: none; }
+    #fpHint {
+      width: 100%;
+      text-align: center;
+      font-size: 12px;
+      font-weight: 800;
+      line-height: 1.45;
+      color: #f3cc7a;
+      min-height: 0;
+    }
   </style>
 </head>
 <body>
@@ -124,14 +133,15 @@
     <div class="badge ready" id="padStatus">جاهزة للتوقيع الجديد</div>
     <canvas id="pad" width="900" height="220" tabindex="-1"></canvas>
     <div class="actions">
+      <div id="fpTools">
+        <button type="button" class="fp-btn" id="btn-fp-init">🔌 تشغيل البصمة</button>
+        <button type="button" class="fp-btn" id="btn-fp-capture">👆 التقاط البصمة</button>
+        <div id="fpHint"></div>
+      </div>
       <button type="button" id="btnClear">🧹 مسح التوقيع</button>
       <button type="button" class="size-btn" data-zoom="1" id="zoom100">100%</button>
       <button type="button" class="size-btn active" data-zoom="1.15" id="zoom115">115%</button>
       <button type="button" class="size-btn" data-zoom="1.30" id="zoom130">130%</button>
-      <div id="fpTools">
-        <button type="button" class="fp-btn" id="btnFpPower">🔌 تشغيل البصمة</button>
-        <button type="button" class="fp-btn" id="btnFpCapture" disabled>👆 التقاط البصمة</button>
-      </div>
     </div>
   </div>
   <script>
@@ -140,8 +150,8 @@
   var INK_RGB = { r: 0, g: 56, b: 168 };
   var CANVAS_W = 900;
   var CANVAS_H = 220;
-  var FRAME_H = 310;
-  var FRAME_H_FP = 430;
+  var FRAME_H = 430;
+  var FRAME_H_FP = 520;
   var DEBOUNCE_MS = 0;
   var CROP_PAD = 12;
   var canvas = document.getElementById("pad");
@@ -165,7 +175,7 @@
   var lastSentFp = "";
   var heightSent = false;
   var justCleared = false;
-  var allowFingerprint = false;
+  var allowFingerprint = true;
   var stateKey = "";
   var authKind = "signature";
   var zoomLevel = 1.15;
@@ -180,13 +190,17 @@
   }
   function setReady() { send("streamlit:componentReady", { apiVersion: 1 }); }
   function setHeight() {
-    var h = allowFingerprint ? FRAME_H_FP : FRAME_H;
+    var measured = 0;
+    try {
+      measured = Math.max(
+        document.body ? document.body.scrollHeight : 0,
+        document.documentElement ? document.documentElement.scrollHeight : 0
+      );
+    } catch (eMeasure) {}
+    var floor = allowFingerprint ? FRAME_H_FP : FRAME_H;
+    var h = Math.max(floor, measured) + 20;
     send("streamlit:setFrameHeight", { height: h });
     heightSent = true;
-    try {
-      document.documentElement.style.height = h + "px";
-      document.body.style.height = h + "px";
-    } catch (e) {}
   }
   function setValue(value) {
     send("streamlit:setComponentValue", { value: value, dataType: "json" });
@@ -645,9 +659,15 @@
     if (args.pad_id) padId = String(args.pad_id);
     if (args.form_id) formId = String(args.form_id);
     if (args.state_key) stateKey = String(args.state_key);
-    allowFingerprint = !!args.allow_fingerprint;
+    if (typeof args.show_fingerprint !== "undefined") {
+      allowFingerprint = !!args.show_fingerprint;
+    } else if (typeof args.allow_fingerprint !== "undefined") {
+      allowFingerprint = !!args.allow_fingerprint;
+    } else {
+      allowFingerprint = true;
+    }
     var fpTools = document.getElementById("fpTools");
-    if (fpTools) fpTools.className = allowFingerprint ? "on" : "";
+    if (fpTools) fpTools.className = allowFingerprint ? "" : "off";
     setHeight();
     if (args.accent) {
       document.documentElement.style.setProperty("--accent", String(args.accent));
@@ -710,17 +730,47 @@
   });
 
   function androidBridge() {
-    var wins = [];
-    try { wins.push(window); } catch (e0) {}
-    try { if (window.parent) wins.push(window.parent); } catch (e1) {}
-    try { if (window.top) wins.push(window.top); } catch (e2) {}
-    for (var i = 0; i < wins.length; i++) {
-      try {
-        var b = wins[i] && wins[i].KhafarAndroid;
-        if (b && (b.initSecuGenReader || b.initFingerprintReaderAsync || b.startCaptureAsync)) return b;
-      } catch (e3) {}
-    }
+    try {
+      var bridge = window.KhafarAndroid
+        || (window.parent && window.parent.KhafarAndroid)
+        || (window.top && window.top.KhafarAndroid);
+      if (bridge) return bridge;
+    } catch (eBridge) {}
     return null;
+  }
+
+  var fpBridgeWaiters = {};
+  window.addEventListener("message", function (ev) {
+    var data = ev && ev.data ? ev.data : null;
+    if (!data || data.type !== "khafar_fp_result" || !data.nonce) return;
+    var waiter = fpBridgeWaiters[data.nonce];
+    if (!waiter) return;
+    delete fpBridgeWaiters[data.nonce];
+    waiter(data);
+  });
+
+  function askParentBridge(action, done) {
+    var nonce = "fp_" + Date.now() + "_" + Math.floor(Math.random() * 100000);
+    fpBridgeWaiters[nonce] = done;
+    var msg = { type: action, nonce: nonce };
+    try { window.parent.postMessage(msg, "*"); } catch (eParent) {}
+    try {
+      if (window.top && window.top !== window.parent) window.top.postMessage(msg, "*");
+    } catch (eTop) {}
+    setTimeout(function () {
+      if (!fpBridgeWaiters[nonce]) return;
+      delete fpBridgeWaiters[nonce];
+      done({ ok: false, browser: true });
+    }, 1800);
+  }
+
+  function setFpHint(text) {
+    var hint = document.getElementById("fpHint");
+    if (hint) hint.textContent = text || "";
+    if (text) {
+      statusEl.className = "badge";
+      statusEl.textContent = text;
+    }
   }
 
   function parseJson(raw) {
@@ -769,28 +819,18 @@
     });
   }
 
-  var btnPower = document.getElementById("btnFpPower");
-  var btnCapture = document.getElementById("btnFpCapture");
-  if (btnPower) btnPower.onclick = function () {
-    var bridge = androidBridge();
-    if (!bridge || (typeof bridge.initSecuGenReader !== "function" && typeof bridge.initFingerprintReaderAsync !== "function")) {
-      statusEl.className = "badge";
-      statusEl.textContent = "تشغيل البصمة متاح داخل تطبيق الأندرويد بعد توصيل القارئ.";
-      return;
-    }
-    btnPower.textContent = "⏳ جاري التشغيل...";
-    btnCapture.disabled = true;
-    var started = null;
-    try {
-      started = parseJson(typeof bridge.initSecuGenReader === "function" ? bridge.initSecuGenReader() : bridge.initFingerprintReaderAsync());
-    } catch (e) { started = null; }
+  var btnPower = document.getElementById("btn-fp-init");
+  var btnCapture = document.getElementById("btn-fp-capture");
+  var BROWSER_FP_MSG = "يعمل قارئ البصمة من داخل تطبيق الأندرويد عبر منفذ الشحن";
+
+  function pollInit(bridge, started) {
     if (initPoll) clearInterval(initPoll);
     var tries = 0;
     initPoll = setInterval(function () {
       tries += 1;
       var payload = started;
       try {
-        if (typeof bridge.getReaderInitStatusJson === "function") {
+        if (bridge && typeof bridge.getReaderInitStatusJson === "function") {
           payload = parseJson(bridge.getReaderInitStatusJson()) || payload;
         }
       } catch (e2) {}
@@ -803,11 +843,12 @@
         btnCapture.disabled = false;
         statusEl.className = "badge ready";
         statusEl.textContent = message || "البصمة جاهزة";
+        setFpHint("");
+        setHeight();
         return;
       }
       if (status === "NO_DEVICE" || status === "ERROR" || status === "WAITING_PERMISSION") {
-        statusEl.className = "badge";
-        statusEl.textContent = message || status;
+        setFpHint(message || status);
         if (status !== "WAITING_PERMISSION") {
           clearInterval(initPoll);
           initPoll = null;
@@ -820,22 +861,9 @@
         btnPower.textContent = "🔌 تشغيل البصمة";
       }
     }, 250);
-  };
-  if (btnCapture) btnCapture.onclick = function () {
-    var bridge = androidBridge();
-    if (!bridge || typeof bridge.startCaptureAsync !== "function") {
-      statusEl.textContent = "اضغط تشغيل البصمة أولاً";
-      return;
-    }
-    btnCapture.textContent = "🟢 ضع الإبهام على العدسة...";
-    btnCapture.disabled = true;
-    var started = "";
-    try { started = String(bridge.startCaptureAsync() || ""); } catch (e) { started = ""; }
-    if (started === "NOT_READY") {
-      btnCapture.textContent = "👆 التقاط البصمة";
-      statusEl.textContent = "اضغط تشغيل البصمة أولاً";
-      return;
-    }
+  }
+
+  function pollCapture(bridge) {
     if (capturePoll) clearInterval(capturePoll);
     var tries = 0;
     capturePoll = setInterval(function () {
@@ -850,18 +878,88 @@
       capturePoll = null;
       btnCapture.textContent = "👆 التقاط البصمة";
       btnCapture.disabled = false;
-      if (status === "SUCCESS" && payload && payload.BMPBase64) {
+      if ((status === "SUCCESS" || Number(payload && payload.ErrorCode) === 0) && payload && payload.BMPBase64) {
         showFingerprint(imageDataUrl(payload.BMPBase64));
+        setHeight();
         return;
       }
       if (status === "NOT_READY") {
-        btnCapture.disabled = true;
-        statusEl.textContent = "اضغط تشغيل البصمة أولاً";
+        setFpHint("اضغط تشغيل البصمة أولاً");
         return;
       }
-      statusEl.className = "badge";
-      statusEl.textContent = (payload && payload.message) ? String(payload.message) : "تعذر التقاط البصمة.";
+      setFpHint((payload && payload.message) ? String(payload.message) : "تعذر التقاط البصمة.");
     }, 180);
+  }
+
+  if (btnPower) btnPower.onclick = function () {
+    var bridge = androidBridge();
+    if (bridge && (typeof bridge.initSecuGenReader === "function" || typeof bridge.initFingerprintReaderAsync === "function")) {
+      btnPower.textContent = "⏳ جاري التشغيل...";
+      var started = null;
+      try {
+        started = parseJson(typeof bridge.initSecuGenReader === "function" ? bridge.initSecuGenReader() : bridge.initFingerprintReaderAsync());
+      } catch (e) { started = null; }
+      pollInit(bridge, started);
+      return;
+    }
+    btnPower.textContent = "⏳ جاري التشغيل...";
+    askParentBridge("khafar_fp_init", function (reply) {
+      btnPower.textContent = "🔌 تشغيل البصمة";
+      if (!reply || reply.browser || !reply.ok) {
+        setFpHint(BROWSER_FP_MSG);
+        setHeight();
+        return;
+      }
+      var payload = reply.payload || {};
+      if (String(payload.status || "") === "READY") {
+        btnPower.textContent = "✅ البصمة جاهزة";
+        setFpHint(payload.message || "البصمة جاهزة");
+      } else {
+        setFpHint(payload.message || BROWSER_FP_MSG);
+      }
+      setHeight();
+    });
+  };
+  if (btnCapture) btnCapture.onclick = function () {
+    var bridge = androidBridge();
+    if (bridge && typeof bridge.startCaptureAsync === "function") {
+      btnCapture.textContent = "🟢 ضع الإبهام على العدسة...";
+      var started = "";
+      try { started = String(bridge.startCaptureAsync() || ""); } catch (e) { started = ""; }
+      if (started === "NOT_READY") {
+        btnCapture.textContent = "👆 التقاط البصمة";
+        setFpHint("اضغط تشغيل البصمة أولاً");
+        return;
+      }
+      pollCapture(bridge);
+      return;
+    }
+    if (bridge && typeof bridge.captureSecuGen === "function") {
+      btnCapture.textContent = "🟢 ضع الإبهام على العدسة...";
+      try {
+        var raw = parseJson(bridge.captureSecuGen()) || {};
+        btnCapture.textContent = "👆 التقاط البصمة";
+        if (raw.BMPBase64) showFingerprint(imageDataUrl(raw.BMPBase64));
+        else setFpHint(raw.message || "تعذر التقاط البصمة.");
+      } catch (eCap) {
+        btnCapture.textContent = "👆 التقاط البصمة";
+        setFpHint("تعذر التقاط البصمة.");
+      }
+      return;
+    }
+    btnCapture.textContent = "🟢 ضع الإبهام على العدسة...";
+    askParentBridge("khafar_fp_capture", function (reply) {
+      btnCapture.textContent = "👆 التقاط البصمة";
+      if (!reply || reply.browser || !reply.ok) {
+        setFpHint(BROWSER_FP_MSG);
+        setHeight();
+        return;
+      }
+      var payload = reply.payload || {};
+      if (payload.BMPBase64) showFingerprint(imageDataUrl(payload.BMPBase64));
+      else setFpHint(payload.message || "تعذر التقاط البصمة.");
+      setHeight();
+    });
   };
   ["zoom100", "zoom115", "zoom130"].forEach(function (id) {
     var btn = document.getElementById(id);
@@ -872,6 +970,7 @@
   setReady();
   setHeight();
   registerSlot();
+  setTimeout(setHeight, 60);
 })();
   </script>
 </body>
