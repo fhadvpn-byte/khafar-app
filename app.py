@@ -13329,7 +13329,7 @@ img#slot_duty.sig-slot-img {
   max-width: 92% !important;
   width: auto !important;
   height: auto !important;
-  max-height: 72px !important;
+  max-height: 74px !important;
   object-fit: contain !important;
   object-position: center center !important;
   display: block !important;
@@ -13356,7 +13356,7 @@ img#slot_p2.sig-slot-img {
 .a4-tier-dense img#slot_duty,
 .a4-dense-print img#slot_duty,
 table.sig-tbl-tox img#slot_duty {
-  max-height: 72px !important;
+  max-height: 74px !important;
   max-width: 92% !important;
 }
 .a4-tier-dense img#slot_citizen,
@@ -13365,20 +13365,18 @@ table.sig-tbl-tox img#slot_duty {
 .a4-dense-print img#slot_citizen,
 .a4-dense-print img#slot_p1,
 .a4-dense-print img#slot_p2 {
-  max-height: 68px !important;
+  max-height: 70px !important;
   max-width: 92% !important;
 }
 #a4Sheet .sig-cell:has(img#slot_duty[src^="data:image"]) .sig-approved-badge,
-#a4Sheet td:has(img#slot_duty[src^="data:image"]) .sig-approved-badge,
-#a4Sheet .sig-cell:has(img#slot_duty[src^="data:image"]) .tox-auth-seal,
-#a4Sheet td:has(img#slot_duty[src^="data:image"]) .tox-auth-seal {
+#a4Sheet td:has(img#slot_duty[src^="data:image"]) .sig-approved-badge {
   display: none !important;
 }
 @media print {
   #a4Sheet img#slot_duty,
   #a4Sheet img#slot_duty.sig-slot-img {
     max-width: 92% !important;
-    max-height: 72px !important;
+    max-height: 74px !important;
     height: auto !important;
     object-fit: contain !important;
     transform: none !important;
@@ -13386,7 +13384,7 @@ table.sig-tbl-tox img#slot_duty {
   .a4-tier-dense img#slot_duty,
   .a4-dense-print img#slot_duty,
   table.sig-tbl-tox img#slot_duty {
-    max-height: 72px !important;
+    max-height: 74px !important;
   }
   #a4Sheet img#slot_citizen,
   #a4Sheet img#slot_p1,
@@ -13401,20 +13399,30 @@ table.sig-tbl-tox img#slot_duty {
 <script id="kh-manager-sig-fit-js">(function(){
   function fitManagerSig(){
     try {
+      var partyImgs = document.querySelectorAll('img#slot_citizen, img#slot_p1, img#slot_p2, img#slot_guarantor, img#slot_bailed');
+      partyImgs.forEach(function(pimg){
+        var psrc = String(pimg.getAttribute('src') || pimg.src || '');
+        if (psrc.indexOf('data:image') !== 0) return;
+        pimg.style.setProperty('max-width', '92%', 'important');
+        pimg.style.setProperty('max-height', '76px', 'important');
+        pimg.style.setProperty('height', 'auto', 'important');
+        pimg.style.setProperty('object-fit', 'contain', 'important');
+        pimg.style.setProperty('margin', '1px auto', 'important');
+      });
       var img = document.querySelector('img#slot_duty');
       if (!img) return;
       var src = String(img.getAttribute('src') || img.src || '');
       if (src.indexOf('data:image') !== 0) return;
       img.style.setProperty('transform', 'none', 'important');
       img.style.setProperty('max-width', '92%', 'important');
-      img.style.setProperty('max-height', '72px', 'important');
+      img.style.setProperty('max-height', '74px', 'important');
       img.style.setProperty('height', 'auto', 'important');
       img.style.setProperty('object-fit', 'contain', 'important');
       img.style.setProperty('margin-left', 'auto', 'important');
       img.style.setProperty('margin-right', 'auto', 'important');
       var cell = img.closest('td, .sig-cell, .tox-auth-body') || img.parentElement;
       if (!cell) return;
-      cell.querySelectorAll('.sig-approved-badge, .tox-auth-seal').forEach(function(el){
+      cell.querySelectorAll('.sig-approved-badge').forEach(function(el){
         el.style.setProperty('display', 'none', 'important');
       });
     } catch (e) {}
@@ -13436,6 +13444,12 @@ def _khafar_inject_unit_sig_boost(_html_val):
     _html_val = _re.sub(r'<script\b[^>]*id=["\x27]kh-manager-sig-fit-js["\x27][^>]*>[\s\S]*?</script\s*>', '', _html_val, flags=_re.IGNORECASE)
     _html_val = _re.sub(
         r'<div\b[^>]*class=["\'][^"\']*sig-approved-badge[^"\']*["\'][^>]*>[\s\S]*?</div>',
+        '',
+        _html_val,
+        flags=_re.IGNORECASE,
+    )
+    _html_val = _re.sub(
+        r'<div\b[^>]*>\s*مُصادق ومُعتمد نظاماً\s*</div>',
         '',
         _html_val,
         flags=_re.IGNORECASE,
