@@ -6,12 +6,11 @@
   <title>لوحة التوقيع</title>
   <style>
     html, body {
-      margin: 0 !important;
-      padding: 0 !important;
       height: auto !important;
-      max-height: none !important;
       min-height: 0 !important;
-      overflow: visible !important;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
       background: transparent !important;
       font-family: Cairo, Tahoma, sans-serif;
       color: #e2e8f0;
@@ -23,8 +22,8 @@
       padding: 8px 10px 10px;
       margin: 2px;
       box-sizing: border-box;
-      min-height: 306px;
-      overflow: visible;
+      min-height: 0;
+      overflow: hidden;
     }
     .title {
       font-weight: 800;
@@ -68,6 +67,11 @@
       cursor: crosshair;
       display: block;
       overscroll-behavior: none;
+    }
+    canvas.fp-locked {
+      touch-action: pan-y;
+      -ms-touch-action: pan-y;
+      cursor: default;
     }
     .actions {
       display: flex;
@@ -150,8 +154,10 @@
   var INK_RGB = { r: 0, g: 56, b: 168 };
   var CANVAS_W = 900;
   var CANVAS_H = 220;
-  var FRAME_H = 430;
-  var FRAME_H_FP = 520;
+  var FRAME_H = 360;
+  var FRAME_H_FP = 470;
+  var FRAME_H_MAX = 520;
+  var lastSentHeight = 0;
   var DEBOUNCE_MS = 0;
   var CROP_PAD = 12;
   var canvas = document.getElementById("pad");
@@ -190,15 +196,12 @@
   }
   function setReady() { send("streamlit:componentReady", { apiVersion: 1 }); }
   function setHeight() {
-    var measured = 0;
-    try {
-      measured = Math.max(
-        document.body ? document.body.scrollHeight : 0,
-        document.documentElement ? document.documentElement.scrollHeight : 0
-      );
-    } catch (eMeasure) {}
-    var floor = allowFingerprint ? FRAME_H_FP : FRAME_H;
-    var h = Math.max(floor, measured) + 20;
+    var card = document.querySelector("#padCard");
+    if (!card) return;
+    var h = Math.min(Math.ceil(card.getBoundingClientRect().height) + 12, FRAME_H_MAX);
+    if (h < 1) h = allowFingerprint ? FRAME_H_FP : FRAME_H;
+    if (Math.abs(h - lastSentHeight) <= 4) return;
+    lastSentHeight = h;
     send("streamlit:setFrameHeight", { height: h });
     heightSent = true;
   }
@@ -274,7 +277,13 @@
   function inkDensity(r, g, b, a) {
     return (a / 255.0) * (255 - Math.min(r, g, b));
   }
+  function setFingerprintLock(locked) {
+    if (locked) canvas.classList.add("fp-locked");
+    else canvas.classList.remove("fp-locked");
+  }
+
   function beginDraw(pt) {
+    if (authKind === "fingerprint") return;
     cancelAutoSave();
     drawing = true;
     hasInk = true;
@@ -560,19 +569,21 @@
 
   function onTouchStart(ev) {
     lastTouchTs = Date.now();
+    if (authKind === "fingerprint") return;
     if (ev.cancelable) ev.preventDefault();
     ev.stopPropagation();
     beginDraw(posFromEvent(ev));
   }
   function onTouchMove(ev) {
     lastTouchTs = Date.now();
-    if (!drawing) return;
+    if (authKind === "fingerprint" || !drawing) return;
     if (ev.cancelable) ev.preventDefault();
     ev.stopPropagation();
     moveDraw(posFromEvent(ev));
   }
   function onTouchEnd(ev) {
     lastTouchTs = Date.now();
+    if (authKind === "fingerprint") return;
     if (ev.cancelable) ev.preventDefault();
     ev.stopPropagation();
     endDraw();
@@ -584,13 +595,13 @@
   canvas.addEventListener("touchcancel", onTouchEnd, { passive: false });
 
   canvas.addEventListener("pointerdown", function (ev) {
-    if (ev.pointerType === "touch") return;
+    if (authKind === "fingerprint" || ev.pointerType === "touch") return;
     if (ev.cancelable) ev.preventDefault();
     try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
     beginDraw(posFromClient(ev.clientX, ev.clientY));
   }, { passive: false });
   canvas.addEventListener("pointermove", function (ev) {
-    if (ev.pointerType === "touch" || !drawing) return;
+    if (authKind === "fingerprint" || ev.pointerType === "touch" || !drawing) return;
     if (ev.cancelable) ev.preventDefault();
     moveDraw(posFromClient(ev.clientX, ev.clientY));
   }, { passive: false });
@@ -599,7 +610,7 @@
     endDraw();
   });
   canvas.addEventListener("mousedown", function (ev) {
-    if (Date.now() - lastTouchTs < 650 || ev.button !== 0) return;
+    if (authKind === "fingerprint" || Date.now() - lastTouchTs < 650 || ev.button !== 0) return;
     ev.preventDefault();
     beginDraw(posFromClient(ev.clientX, ev.clientY));
   });
@@ -619,6 +630,7 @@
     var img = new Image();
     img.onload = function () {
       try {
+        ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
         ctx.drawImage(img, 0, 0, CANVAS_W, CANVAS_H);
         hasInk = canvasHasInk();
         lastSentFp = inkFingerprint();
@@ -646,9 +658,11 @@
     clearedLocal = true;
     authKind = "signature";
     fpImageUrl = "";
+    setFingerprintLock(false);
     clearLocal();
     setStatus("ready");
     registerSlot();
+    setHeight();
   };
 
   function applyArgs(args) {
@@ -669,6 +683,7 @@
     var fpTools = document.getElementById("fpTools");
     if (fpTools) fpTools.className = allowFingerprint ? "" : "off";
     setHeight();
+    setTimeout(setHeight, 40);
     if (args.accent) {
       document.documentElement.style.setProperty("--accent", String(args.accent));
     }
@@ -690,12 +705,17 @@
       if (draftRec && (draftRec.auth_kind === "fingerprint" || draftRec.kind === "fp")) {
         authKind = "fingerprint";
         fpImageUrl = draft;
+        setFingerprintLock(true);
         statusEl.className = "badge saved";
         statusEl.textContent = FP_READY_MSG;
       } else {
         authKind = "signature";
+        setFingerprintLock(false);
       }
-      if (!hasInk && !canvasHasInk()) restoreFromUrl(draft);
+      if (!hasInk && !canvasHasInk()) {
+        if (authKind === "fingerprint") showFingerprint(draft);
+        else restoreFromUrl(draft);
+      }
       pendingCommit = true;
       clearedLocal = false;
       if (authKind !== "fingerprint") setStatus("saved");
@@ -806,16 +826,66 @@
     }
   }
 
+  function blueInkFingerprint(url, done) {
+    if (!url) { done(url); return; }
+    var img = new Image();
+    img.onload = function () {
+      try {
+        var w = Math.max(1, img.naturalWidth || img.width || 1);
+        var h = Math.max(1, img.naturalHeight || img.height || 1);
+        var off = document.createElement("canvas");
+        off.width = w;
+        off.height = h;
+        var octx = off.getContext("2d", { willReadFrequently: true });
+        octx.drawImage(img, 0, 0, w, h);
+        var pix = octx.getImageData(0, 0, w, h);
+        var data = pix.data;
+        var lightCut = 208;
+        for (var i = 0; i < data.length; i += 4) {
+          var alpha = data[i + 3];
+          if (alpha < 16) {
+            data[i + 3] = 0;
+            continue;
+          }
+          var lum = (data[i] * 0.299) + (data[i + 1] * 0.587) + (data[i + 2] * 0.114);
+          if (lum >= lightCut) {
+            data[i] = 0;
+            data[i + 1] = 0;
+            data[i + 2] = 0;
+            data[i + 3] = 0;
+            continue;
+          }
+          var ink = (lightCut - lum) / lightCut;
+          var soft = Math.max(0, Math.min(1, ink * 1.18));
+          data[i] = INK_RGB.r;
+          data[i + 1] = INK_RGB.g;
+          data[i + 2] = INK_RGB.b;
+          data[i + 3] = Math.round(soft * 255);
+        }
+        octx.putImageData(pix, 0, 0);
+        done(off.toDataURL("image/png"));
+      } catch (eInk) {
+        done(url);
+      }
+    };
+    img.onerror = function () { done(url); };
+    img.src = url;
+  }
+
   function showFingerprint(url) {
-    authKind = "fingerprint";
-    fpImageUrl = url;
-    restoreFromUrl(url, function () {
-      persistDraft(url);
-      pendingCommit = true;
-      clearedLocal = false;
-      statusEl.className = "badge saved";
-      statusEl.textContent = FP_READY_MSG;
-      registerSlot();
+    blueInkFingerprint(url, function (inkUrl) {
+      authKind = "fingerprint";
+      fpImageUrl = inkUrl;
+      setFingerprintLock(true);
+      restoreFromUrl(inkUrl, function () {
+        persistDraft(inkUrl);
+        pendingCommit = true;
+        clearedLocal = false;
+        statusEl.className = "badge saved";
+        statusEl.textContent = FP_READY_MSG;
+        registerSlot();
+        setHeight();
+      });
     });
   }
 
@@ -970,7 +1040,7 @@
   setReady();
   setHeight();
   registerSlot();
-  setTimeout(setHeight, 60);
+  setTimeout(setHeight, 40);
 })();
   </script>
 </body>

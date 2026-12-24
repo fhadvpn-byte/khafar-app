@@ -5,7 +5,7 @@ from pathlib import Path
 import streamlit.components.v1 as components
 
 _COMPONENT_DIR = Path(__file__).resolve().parent
-_sig_pad = components.declare_component("khafar_sig_pad_v29", path=str(_COMPONENT_DIR))
+_sig_pad = components.declare_component("khafar_sig_pad_v30", path=str(_COMPONENT_DIR))
 
 
 def sig_pad(
@@ -40,6 +40,7 @@ def sig_pad(
         allow_fingerprint = _ignored_kwargs.pop("allow_fingerprint")
     # الافتراضي ظاهر حتى في المتصفح العادي. الإخفاء فقط عند show_fingerprint=False.
     fingerprint_visible = False if show_fingerprint is False else True
+    frame_height = 470 if fingerprint_visible else 360
 
     component_key = str(key or "").strip() or None
     state_key_value = "" if state_key is None else str(state_key)
@@ -64,7 +65,7 @@ def sig_pad(
             payload["zoom"] = 1.15
     # key معامل خاص في Streamlit، ويُمرَّر مرة واحدة فقط حتى لا يحدث multiple values.
     try:
-        return _sig_pad(key=component_key, **payload)
+        return _sig_pad(key=component_key, height=frame_height, **payload)
     except TypeError:
         # أعد المحاولة بالمعاملات التي كانت اللوحة تقبلها قبل وضع زرّي البصمة.
         legacy = {
@@ -77,4 +78,4 @@ def sig_pad(
             "accent": payload["accent"],
             "default": payload["default"],
         }
-        return _sig_pad(key=component_key, **legacy)
+        return _sig_pad(key=component_key, height=frame_height, **legacy)
