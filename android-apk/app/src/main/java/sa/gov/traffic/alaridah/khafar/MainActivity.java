@@ -16,6 +16,9 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbDeviceConnection;
+import android.hardware.usb.UsbEndpoint;
+import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -79,7 +82,7 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
     private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
-    private static final String APP_VERSION_NAME = "1.9.8";
+    private static final String APP_VERSION_NAME = "1.9.9";
     private static final String APK_USER_AGENT_MARK = "KhafarAndroidAPK";
     private static final long SPLASH_POLL_MS = 200L;
     private static final long SPLASH_MAX_MS = 12000L;
@@ -1541,6 +1544,151 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    private UsbDevice findSecuGenUsbDevice(UsbManager usbManager) {
+        if (usbManager == null) return null;
+        try {
+            HashMap<String, UsbDevice> devices = usbManager.getDeviceList();
+            if (devices == null || devices.isEmpty()) return null;
+            UsbDevice fallback = null;
+            for (UsbDevice device : devices.values()) {
+                if (device == null || device.getVendorId() != SECUGEN_VENDOR_ID) continue;
+                if (device.getProductId() == 0x2370) return device;
+                if (fallback == null) fallback = device;
+            }
+            return fallback;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * يحاكي فصل سلك قارئ البصمة وإعادة شبكه برمجياً دون إسقاط إذن USB.
+     */
+    private synchronized void softResetSecuGenUsb() {
+        try {
+            if (secuGenUsbCapture != null) {
+                secuGenUsbCapture.releaseSdk();
+            }
+        } catch (Throwable ignored) {
+        }
+        UsbDeviceConnection conn = null;
+        UsbInterface[] claimed = null;
+        try {
+            UsbManager usbManager = (UsbManager) getSystemService(Context.USB_SERVICE);
+            UsbDevice device = findSecuGenUsbDevice(usbManager);
+            if (usbManager == null || device == null) return;
+            if (!usbManager.hasPermission(device)) return;
+            conn = usbManager.openDevice(device);
+            if (conn == null) return;
+            int count = device.getInterfaceCount();
+            claimed = new UsbInterface[count];
+            for (int i = 0; i < count; i++) {
+                UsbInterface intf = device.getInterface(i);
+                claimed[i] = intf;
+                try {
+                    conn.claimInterface(intf, true);
+                } catch (Throwable ignored) {
+                }
+                for (int e = 0; e < intf.getEndpointCount(); e++) {
+                    UsbEndpoint ep = intf.getEndpoint(e);
+                    if (ep == null) continue;
+                    try {
+                        conn.controlTransfer(0x02, 0x01, 0x00, ep.getAddress(), null, 0, 250);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                try {
+                    conn.controlTransfer(0x01, 0x0B, 0, intf.getId(), null, 0, 250);
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) {
+                if (claimed != null) {
+                    for (UsbInterface intf : claimed) {
+                        if (intf == null) continue;
+                        try {
+                            conn.releaseInterface(intf);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+                try {
+                    conn.close();
+                } catch (Throwable ignored) {
+                }
+            }
+            try {
+                Thread.sleep(300L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private String captureSecuGenWithRecovery() {
+        String last = SecuGenUsbCapture.failureJson("تعذر التقاط البصمة من قارئ SecuGen.");
+        for (int attempt = 0; attempt < 3; attempt++) {
+            if (attempt > 0) {
+                softResetSecuGenUsb();
+            }
+            last = captureSecuGenOnceWithWatchdog();
+            if (!isRecoverableCaptureFailure(last)) {
+                return last;
+            }
+        }
+        return last;
+    }
+
+    private String captureSecuGenOnceWithWatchdog() {
+        if (secuGenUsbCapture == null) {
+            secuGenUsbCapture = new SecuGenUsbCapture(MainActivity.this);
+        }
+        final String[] box = new String[1];
+        Thread worker = new Thread(() -> {
+            try {
+                box[0] = secuGenUsbCapture.captureJson();
+            } catch (Throwable e) {
+                String detail = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                box[0] = SecuGenUsbCapture.failureJson("تعذر تشغيل مسار بصمة SecuGen Hamster Pro 20: " + detail);
+            }
+        }, "khafar-secugen-capture");
+        worker.start();
+        try {
+            worker.join(35000L);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (worker.isAlive()) {
+            abortSecuGenSession();
+            try {
+                worker.join(1500L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            return SecuGenUsbCapture.failureJson("انتهت مهلة قراءة قارئ SecuGen قبل اكتمال الالتقاط.");
+        }
+        return box[0] == null
+                ? SecuGenUsbCapture.failureJson("لم يُرجع قارئ SecuGen نتيجة الالتقاط.")
+                : box[0];
+    }
+
+    private static boolean isRecoverableCaptureFailure(String json) {
+        if (json == null || json.trim().isEmpty()) return true;
+        try {
+            org.json.JSONObject obj = new org.json.JSONObject(json);
+            int code = obj.optInt("ErrorCode", 1004);
+            String bmp = obj.optString("BMPBase64", "");
+            if (code == 0 && bmp != null && !bmp.trim().isEmpty()) return false;
+            // مهلة عدم وضع الإصبع، وغياب الجهاز، ورفض الإذن، والإلغاء لا تُعامل كتعليق منفذ.
+            if (code == 54 || code == 1002 || code == 1003 || code == 1006) return false;
+            return true;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
     private static String jsonQuote(String s) {
         if (s == null) return "\"\"";
         return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "") + "\"";
@@ -1638,7 +1786,7 @@ public class MainActivity extends Activity {
                     if (secuGenUsbCapture == null) {
                         secuGenUsbCapture = new SecuGenUsbCapture(MainActivity.this);
                     }
-                    return secuGenUsbCapture.captureJson();
+                    return captureSecuGenWithRecovery();
                 } catch (Throwable e) {
                     abortSecuGenSession();
                     String detail = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
@@ -1646,6 +1794,18 @@ public class MainActivity extends Activity {
                             "تعذر تشغيل مسار بصمة SecuGen Hamster Pro 20: " + detail
                     );
                 }
+            }
+        }
+
+        @JavascriptInterface
+        public String resetUsbPort() {
+            synchronized (MainActivity.this) {
+                try {
+                    softResetSecuGenUsb();
+                } catch (Throwable ignored) {
+                }
+                publishSecuGenUsbState(true);
+                return getSecuGenUsbState();
             }
         }
 

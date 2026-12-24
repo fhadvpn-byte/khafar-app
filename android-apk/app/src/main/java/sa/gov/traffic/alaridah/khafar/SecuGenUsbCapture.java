@@ -249,7 +249,7 @@ final class SecuGenUsbCapture {
                 int width = frame[0];
                 int height = frame[1];
                 byte[] raw = new byte[Math.max(1, width * height)];
-                long captured = lib.GetImageEx(raw, CAPTURE_TIMEOUT_MS, CAPTURE_QUALITY);
+                long captured = captureImageWithWatchdog(lib, raw);
                 if (abortRequested) {
                     return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
                 }
@@ -262,8 +262,14 @@ final class SecuGenUsbCapture {
                 if (captured != SGFDxErrorCode.SGFDX_ERROR_NONE) {
                     return result((int) captured, "", "فشل التقاط صورة البصمة من قارئ SecuGen.");
                 }
+                if (isBlankImage(raw)) {
+                    return result(ERR_CAPTURE, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
+                }
                 byte[] bmp = grayToBmp(raw, width, height);
                 String b64 = Base64.encodeToString(bmp, Base64.NO_WRAP);
+                if (b64 == null || b64.trim().isEmpty()) {
+                    return result(ERR_CAPTURE, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
+                }
                 return result(0, b64, "تم التقاط البصمة.");
             } catch (Throwable e) {
                 if (isClassNotFound(e)) {
@@ -274,6 +280,49 @@ final class SecuGenUsbCapture {
                 closeSessionLocked();
             }
         }
+    }
+
+    private long captureImageWithWatchdog(JSGFPLib lib, byte[] raw) {
+        final long[] box = {SGFDxErrorCode.SGFDX_ERROR_TIME_OUT};
+        Thread worker = new Thread(() -> {
+            try {
+                box[0] = lib.GetImageEx(raw, CAPTURE_TIMEOUT_MS, CAPTURE_QUALITY);
+            } catch (Throwable ignored) {
+                box[0] = SGFDxErrorCode.SGFDX_ERROR_TIME_OUT;
+            }
+        }, "khafar-secugen-getimage");
+        worker.start();
+        try {
+            worker.join(CAPTURE_TIMEOUT_MS + 2500L);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (worker.isAlive()) {
+            abortRequested = true;
+            try {
+                lib.SetLedOn(false);
+            } catch (Throwable ignored) {
+            }
+            try {
+                lib.CloseDevice();
+            } catch (Throwable ignored) {
+            }
+            try {
+                worker.join(800L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            return ERR_CAPTURE;
+        }
+        return box[0];
+    }
+
+    private static boolean isBlankImage(byte[] raw) {
+        if (raw == null || raw.length == 0) return true;
+        for (byte value : raw) {
+            if (value != 0) return false;
+        }
+        return true;
     }
 
     private OpenAttempt openSdkWithRecovery(UsbDevice device) {
