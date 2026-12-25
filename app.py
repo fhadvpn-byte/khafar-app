@@ -6478,6 +6478,33 @@ def render_document_sig_pads(
                 or (str(st.session_state.get("duty_stamp_b64") or "").strip() if pad == "duty" else "")
             )
         saved_url = _sig_pad_image_arg(saved)
+        officer_edit_key = f"_kh_edit_officer_pad_{form_id}"
+        officer_ready = bool(
+            pad == "officer"
+            and st.session_state.get("officer_approved")
+            and str(saved or "").strip()
+            and not st.session_state.get(officer_edit_key)
+        )
+        if officer_ready:
+            st.markdown("##### ✅ توقيع مستلم الخفر المعتمد")
+            preview_b64 = strip_signature_data_url(saved)
+            if preview_b64:
+                try:
+                    st.image(
+                        base64.b64decode(preview_b64),
+                        width=180,
+                        alt="توقيع مستلم الخفر المعتمد",
+                    )
+                except Exception:
+                    st.caption("التوقيع محفوظ في الأرشيف الرسمي.")
+            if st.button(
+                "✏️ تعديل توقيع مستلم الخفر",
+                key=f"_kh_edit_officer_btn_{form_id}",
+                width="content",
+            ):
+                st.session_state[officer_edit_key] = True
+                safe_rerun()
+            continue
         val = sig_pad(
             key=f"doc_sig_pad_{form_id}_{pad}_{nonce}",
             title=str(spec.get("pad_title") or f"توقيع {pad}"),

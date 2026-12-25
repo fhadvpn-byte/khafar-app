@@ -753,6 +753,25 @@ def render_sff_field_photos(form_id: str, ref_no: str, *, locked: bool = False) 
     )
 
 
+def _form_ready_to_collapse_officer_sig(form_id: str) -> bool:
+    fid = str(form_id or "").strip()
+    if not fid:
+        return False
+    if st.session_state.get(f"_sff_locked_{fid}") or st.session_state.get(f"_sff_saved_fp_{fid}"):
+        return True
+    if fid.startswith("rd_"):
+        unit = fid[3:]
+        if st.session_state.get(f"_sff_saved_fp_review_decl_{unit}"):
+            return True
+    if fid.startswith("pb_"):
+        unit = fid[3:]
+        if st.session_state.get(f"_sff_saved_fp_patrol_breakdown_{unit}"):
+            return True
+    if fid == "br_acc" and st.session_state.get("_kbr_saved_fp"):
+        return True
+    return False
+
+
 def render_accidents_style_signatures_section(
     form_id: str,
     ref_no: str,
@@ -839,7 +858,27 @@ def render_accidents_style_signatures_section(
         sig_meta: dict = {"mode": "paper", "data_uri": "", "badge": ""}
 
         with col_pad:
-            if mode in (_AUTH_LIVE, _AUTH_FP):
+            officer_role = "officer" in str(role_save_tag)
+            officer_edit_key = f"_sff_edit_officer_sig_{slot_id}"
+            officer_collapsed = bool(
+                officer_role
+                and current_uri.startswith("data:image/")
+                and _form_ready_to_collapse_officer_sig(form_id)
+                and not st.session_state.get(officer_edit_key)
+            )
+            if officer_collapsed:
+                st.caption("توقيع مستلم الخفر محفوظ ومعتمد.")
+                st.markdown(
+                    f'<div style="background:#FFFFFF;border:1.5px solid #0E7A5B;border-radius:10px;padding:6px;text-align:center;">'
+                    f'<img src="{current_uri}" alt="توقيع مستلم الخفر المعتمد" style="max-height:58px;max-width:200px;object-fit:contain;" /></div>',
+                    unsafe_allow_html=True,
+                )
+                if st.button("✏️ تعديل توقيع مستلم الخفر", key=f"_sff_edit_officer_btn_{slot_id}"):
+                    st.session_state[officer_edit_key] = True
+                    st.rerun()
+                sig_meta = {"mode": "sig", "data_uri": current_uri, "badge": "توقيع إلكتروني معتمد"}
+                any_signed = True
+            elif mode in (_AUTH_LIVE, _AUTH_FP):
                 saved_for_role = _load_reusable_signature(role_save_tag)
                 if callable(_sair_sig_pad):
                     _saved_sair_uri = current_uri if current_uri.startswith("data:image/") else ""
@@ -847,7 +886,7 @@ def render_accidents_style_signatures_section(
                         label=f"{role_title}  وقّع هنا بالإصبع أو الماوس",
                         initial_sig=_saved_sair_uri,
                         initial_image=_saved_sair_uri,
-                        disabled=is_locked,
+                        disabled=bool(is_locked and not st.session_state.get(officer_edit_key)),
                         clear_token=str(st.session_state.get(clr_tok_key) or "t0"),
                         draft_form=str(form_id),
                         draft_party=str(sig_uri_key),
@@ -2497,9 +2536,9 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
             st.rerun()
 
     show_prev = st.toggle(
-        " عرض معاينة الوثيقة الرسمية (A4)",
-        value=False,
+        "👁️ عرض معاينة الوثيقة (A4)",
         key=f"_sff_show_a4_prev_{form_id}",
+        persist_state="session",
     )
     if show_prev:
         _render_via_existing_print_portal(a4_html)

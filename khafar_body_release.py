@@ -879,7 +879,7 @@ def render_body_release_ui(def_off_name: str = "", def_off_rank: str = "", def_h
                 st.session_state.pop(f"{PFX}{key}", None)
             st.rerun()
 
-    if st.toggle("عرض معاينة الوثيقة الرسمية (A4)", value=False, key="_kbr_show_a4"):
+    if st.toggle("👁️ عرض معاينة الوثيقة (A4)", key="_kbr_show_a4", persist_state="session"):
         try:
             sff._render_via_existing_print_portal(a4_html)
         except Exception:
