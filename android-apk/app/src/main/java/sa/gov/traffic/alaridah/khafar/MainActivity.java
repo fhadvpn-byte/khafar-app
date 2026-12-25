@@ -81,12 +81,13 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
     private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
-    private static final String APP_VERSION_NAME = "1.9.19";
+    private static final String APP_VERSION_NAME = "1.9.20";
     private static final long WEB_CACHE_LIMIT_BYTES = 15L * 1024L * 1024L;
-    private static final long WHITE_SCREEN_GUARD_MS = 18000L;
+    private static final long WHITE_SCREEN_GUARD_MS = 20000L;
     private static final String APK_USER_AGENT_MARK = "KhafarAndroidAPK";
-    private static final long SPLASH_POLL_MS = 120L;
-    private static final long SPLASH_MAX_MS = 22000L;
+    private static final long SPLASH_POLL_MS = 400L;
+    private static final long SPLASH_HARD_HIDE_MS = 9000L;
+    private static final long SPLASH_PROGRESS_HIDE_MS = 2500L;
     private static final int SECUGEN_VENDOR_ID = 4450;
     private static final int ALCOR_VENDOR_ID = 1423;
     private static final int ALCORLINK_VENDOR_ID = 11391;
@@ -102,8 +103,10 @@ public class MainActivity extends Activity {
     private View splashPanel;
     private View splashFill;
     private boolean splashPageFinished;
+    private long splashPageFinishedAt;
     private int splashProgress;
     private boolean splashHidden;
+    private boolean recoveryAttempted;
     private ValueAnimator splashFillAnimator;
     private long splashShownAt;
     private boolean splashHidePosted;
@@ -115,6 +118,7 @@ public class MainActivity extends Activity {
     private final Runnable whiteScreenGuard = this::recoverBlankPageIfNeeded;
     private final Runnable splashHideTick = this::maybeHideSplash;
     private final Runnable splashProbeTick = this::probeSplashReady;
+    private final Runnable splashHardHideTick = this::forceHideSplashOverlay;
     private GeolocationPermissions.Callback pendingGeoCallback;
     private String pendingGeoOrigin;
     private ValueCallback<Uri[]> mUploadCallback;
@@ -320,14 +324,31 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                injectServiceWorkerPurge(view);
-                injectPdfBridge();
-                injectCameraBridge();
-                injectApkChromeCss();
-                publishSecuGenUsbState(true);
+                try {
+                    injectServiceWorkerPurge(view);
+                } catch (Throwable ignored) {
+                }
+                try {
+                    injectPdfBridge();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    injectCameraBridge();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    injectApkChromeCss();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    publishSecuGenUsbState(true);
+                } catch (Throwable ignored) {
+                }
                 if (url != null && !url.startsWith("about:")) {
                     splashPageFinished = true;
+                    splashPageFinishedAt = SystemClock.uptimeMillis();
                     startSplashProbe();
+                    maybeHideSplashAfterProgress();
                 }
             }
 
@@ -359,6 +380,7 @@ public class MainActivity extends Activity {
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
                 splashProgress = newProgress;
+                maybeHideSplashAfterProgress();
             }
 
             @Override
@@ -720,6 +742,8 @@ public class MainActivity extends Activity {
         showSplash();
         webView.loadUrl(buildAppLoadUrl(firstBootUrlPending));
         firstBootUrlPending = false;
+        scheduleSplashHardHide();
+        startSplashProbe();
         scheduleWhiteScreenGuard();
     }
 
@@ -836,18 +860,23 @@ public class MainActivity extends Activity {
     }
 
     private void scheduleWhiteScreenGuard() {
-        if (webView == null || whiteScreenRecovered || splashClosedAfterUiReady) return;
+        if (webView == null || recoveryAttempted || whiteScreenRecovered || splashClosedAfterUiReady) return;
         webView.removeCallbacks(whiteScreenGuard);
         webView.postDelayed(whiteScreenGuard, WHITE_SCREEN_GUARD_MS);
     }
 
     private void recoverBlankPageIfNeeded() {
-        if (webView == null || whiteScreenRecovered || splashClosedAfterUiReady) return;
+        if (webView == null || recoveryAttempted || whiteScreenRecovered) return;
+        if (!splashHidden && splashPanel != null && splashPanel.getVisibility() == View.VISIBLE) {
+            scheduleWhiteScreenGuard();
+            return;
+        }
+        recoveryAttempted = true;
         try {
             webView.evaluateJavascript(
-                    "(function(){try{function healthy(doc){try{if(!doc)return false;if(doc.querySelectorAll('button,[data-testid=\"stAppViewContainer\"]').length>0)return true;var root=doc.querySelector('#root');return !!(root&&root.querySelectorAll('button,[data-testid]').length>0);}catch(e){return false;}}if(healthy(document))return '0';var ifs=document.querySelectorAll('iframe');for(var i=0;i<ifs.length;i++){try{if(healthy(ifs[i].contentDocument))return '0';}catch(e2){}}function blank(doc){try{return !doc||doc.body==null||String(doc.body.innerText||'').trim().length===0;}catch(e){return false;}}if(blank(document))return '1';return '0';}catch(e){return '1';}})()",
+                    "(function(){try{var nodes=document.querySelectorAll('button,[data-testid],.stApp,#root *');if(nodes&&nodes.length>0)return '0';var ifs=document.querySelectorAll('iframe');for(var i=0;i<ifs.length;i++){try{var d=ifs[i].contentDocument;if(d&&d.querySelectorAll('button,[data-testid],.stApp,#root *').length>0)return '0';}catch(e2){}}return '1';}catch(e){return '0';}})()",
                     value -> {
-                        if (whiteScreenRecovered || webView == null || splashClosedAfterUiReady) return;
+                        if (webView == null) return;
                         if (value == null || !value.contains("1")) {
                             markUiReadyAndCancelGuard();
                             return;
@@ -898,10 +927,12 @@ public class MainActivity extends Activity {
         if (splashPanel == null) return;
         splashHidden = false;
         splashPageFinished = false;
+        splashPageFinishedAt = 0L;
         splashProgress = 0;
         splashPanel.animate().cancel();
         splashPanel.removeCallbacks(splashHideTick);
         splashPanel.removeCallbacks(splashProbeTick);
+        cancelSplashHardHide();
         splashHidePosted = false;
         splashProbeRunning = false;
         splashShownAt = SystemClock.uptimeMillis();
@@ -971,14 +1002,37 @@ public class MainActivity extends Activity {
         splashPanel.post(splashProbeTick);
     }
 
+    private void scheduleSplashHardHide() {
+        Handler handler = mainHandler != null ? mainHandler : new Handler(Looper.getMainLooper());
+        handler.removeCallbacks(splashHardHideTick);
+        handler.postDelayed(splashHardHideTick, SPLASH_HARD_HIDE_MS);
+    }
+
+    private void cancelSplashHardHide() {
+        if (mainHandler != null) {
+            mainHandler.removeCallbacks(splashHardHideTick);
+        }
+    }
+
+    private void forceHideSplashOverlay() {
+        hideSplashNow();
+    }
+
+    private void maybeHideSplashAfterProgress() {
+        if (splashHidden || !splashPageFinished || splashProgress < 100) return;
+        if (splashPageFinishedAt <= 0L) return;
+        if ((SystemClock.uptimeMillis() - splashPageFinishedAt) < SPLASH_PROGRESS_HIDE_MS) return;
+        hideSplashNow();
+    }
+
     private void probeSplashReady() {
         if (splashHidden || splashPanel == null) {
             splashProbeRunning = false;
             return;
         }
-        long elapsed = SystemClock.uptimeMillis() - splashShownAt;
-        if (elapsed >= SPLASH_MAX_MS) {
-            maybeHideSplash();
+        maybeHideSplashAfterProgress();
+        if (splashHidden) {
+            splashProbeRunning = false;
             return;
         }
         if (webView == null) {
@@ -986,14 +1040,7 @@ public class MainActivity extends Activity {
             return;
         }
         webView.evaluateJavascript(
-                "(function(){try{"
-                        + "function textOf(doc){try{var root=doc.querySelector('#root')||doc.body;return String((root&&(root.innerText||root.textContent))||'');}catch(e){return '';}}"
-                        + "function ready(doc){var t=textOf(doc);return t.indexOf('منظومة ميدان الخفر')>=0||t.indexOf('اختر الوحدة')>=0||t.indexOf('وحدة الحوادث')>=0;}"
-                        + "if(ready(document))return '1';"
-                        + "var ifs=document.querySelectorAll('iframe');"
-                        + "for(var i=0;i<ifs.length;i++){try{if(ifs[i].contentDocument&&ready(ifs[i].contentDocument))return '1';}catch(e){}}"
-                        + "return '0';"
-                        + "}catch(e){return '0';}})();",
+                "(function(){ try { var r = document.querySelector('[data-testid=\"stAppViewContainer\"], .stApp, button'); return r && r.getBoundingClientRect().height > 80 ? '1' : '0'; } catch(e){ return '0'; } })()",
                 value -> {
                     if (splashHidden) {
                         splashProbeRunning = false;
@@ -1002,6 +1049,11 @@ public class MainActivity extends Activity {
                     if ("\"1\"".equals(value) || "1".equals(value)) {
                         hideSplashNow();
                         markUiReadyAndCancelGuard();
+                        return;
+                    }
+                    maybeHideSplashAfterProgress();
+                    if (splashHidden) {
+                        splashProbeRunning = false;
                         return;
                     }
                     if (splashPanel != null && !splashHidden) {
@@ -1020,6 +1072,7 @@ public class MainActivity extends Activity {
         splashProbeRunning = false;
         splashPanel.removeCallbacks(splashHideTick);
         splashPanel.removeCallbacks(splashProbeTick);
+        cancelSplashHardHide();
         splashPanel.animate()
                 .alpha(0f)
                 .setDuration(80)
@@ -1041,6 +1094,7 @@ public class MainActivity extends Activity {
         splashProbeRunning = false;
         splashPanel.removeCallbacks(splashHideTick);
         splashPanel.removeCallbacks(splashProbeTick);
+        cancelSplashHardHide();
         splashPanel.animate().cancel();
         splashPanel.setVisibility(View.GONE);
         splashPanel.setAlpha(1f);
