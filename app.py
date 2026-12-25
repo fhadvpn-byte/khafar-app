@@ -29,10 +29,8 @@ import hashlib
 import re
 import uuid
 import khafar_box_fix
-import khafar_preview_studio as _kps
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
 from abu_arish_impound import ABU_ARISH_IMPOUND_TEMPLATE
 from khafar_choice_rules import (
     ABSENT_DRIVER_SIGNATURE,
@@ -65,7 +63,6 @@ from khafar_choice_rules import (
     stringify_fields_map,
     with_placeholder,
 )
-from takmeel import TAKMEEL_FORMS, init_takmeel_db, register_archive_saver, render_takmeel_form
 def _khafar_ensure_fresh_module(mod_name: str) -> None:
     """يعيد تحميل وحدة بايثون إذا تغيّر ملفها على القرص بعد سحب GitHub."""
     try:
@@ -99,16 +96,33 @@ def _khafar_stamp_module_mtime(mod_name: str) -> None:
 _khafar_ensure_fresh_module("sig_pad_component")
 import sig_pad_component as _sig_pad_module
 _khafar_stamp_module_mtime("sig_pad_component")
-_khafar_ensure_fresh_module("sair")
-_khafar_ensure_fresh_module("sair_field_forms")
-from sair import (
-    SAIR_FORM_ID,
-    apply_sair_archive_recall,
-    register_archive_saver as register_sair_archive_saver,
-    render_sair_section,
-)
-_khafar_stamp_module_mtime("sair")
-_khafar_stamp_module_mtime("sair_field_forms")
+SAIR_FORM_ID = "sair_case_report"
+
+
+def _load_sair_module():
+    _khafar_ensure_fresh_module("sair")
+    import sair as _sair_mod
+
+    _khafar_stamp_module_mtime("sair")
+    return _sair_mod
+
+
+def _load_takmeel_module():
+    import takmeel as _takmeel_mod
+
+    return _takmeel_mod
+
+
+def _ensure_preview_studio():
+    global _kps
+    if _kps is None:
+        import khafar_preview_studio as _kps_mod
+
+        _kps = _kps_mod
+    return _kps
+
+
+_kps = None
 from khafar_print_portal import (
     KHAFAR_PRINT_PORTAL_CSS,
     inject_print_portal,
@@ -150,10 +164,12 @@ _KHAFAR_HIDE_ST_PLATFORM_CSS = """
   header[data-testid="stHeader"] { background: transparent !important; box-shadow: none !important; height: 0 !important; min-height: 0 !important; overflow: hidden !important; }
 }
 """
-st.markdown(
-    '<style id="hide-st-platform-ui">' + _KHAFAR_HIDE_ST_PLATFORM_CSS + "</style>",
-    unsafe_allow_html=True,
-)
+@st.cache_data(show_spinner=False)
+def _cached_platform_hide_css() -> str:
+    return '<style id="hide-st-platform-ui">' + _KHAFAR_HIDE_ST_PLATFORM_CSS + "</style>"
+
+
+st.markdown(_cached_platform_hide_css(), unsafe_allow_html=True)
 st.html(
     "<script>\n"
     "(function () {\n"
@@ -306,10 +322,15 @@ def sig_pad(*args, **kwargs):
 from mobile_uploader import khafar_file_uploader
 from khafar_device_sync import device_sync
 from khafar_gps_bridge import gps_bridge
-import khafar_stats
 import khafar_cloud_vault
 import khafar_secugen
 import khafar_apk_download
+
+
+def _load_stats_module():
+    import khafar_stats as _stats_mod
+
+    return _stats_mod
 
 
 def safe_rerun():
@@ -319,6 +340,7 @@ def safe_rerun():
         st.experimental_rerun()
 
 
+@st.cache_resource(show_spinner=False)
 def get_khafar_app_logo_b64() -> str:
     """هوية التطبيق فقط (khafar_app_logo.jpg) — لا تُستخدم في تقارير/طباعة المرور."""
     if not os.path.exists(_KHAFAR_APP_LOGO_PATH):
@@ -587,9 +609,11 @@ def render_khafar_welcome_splash() -> None:
 render_khafar_boot_chrome()
 render_khafar_welcome_splash()
 
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-def get_traffic_logo_b64() -> str:
-    """قراءة شعار المرور الرسمي للتقارير/A4 فقط — لا تُخلط مع شعار التطبيق logo.jpeg."""
+
+@st.cache_resource(show_spinner=False)
+def _cached_traffic_logo_file_b64() -> str:
     base_dir = Path(__file__).resolve().parent
     for fname in (
         "traffic_logo.png", "traffic_logo.PNG", "traffic_logo.jpg", "traffic_logo.jpeg",
@@ -598,6 +622,14 @@ def get_traffic_logo_b64() -> str:
         fpath = base_dir / fname
         if fpath.exists():
             return base64.b64encode(fpath.read_bytes()).decode("utf-8")
+    return ""
+
+
+def get_traffic_logo_b64() -> str:
+    """قراءة شعار المرور الرسمي للتقارير/A4 فقط — لا تُخلط مع شعار التطبيق logo.jpeg."""
+    cached_logo = _cached_traffic_logo_file_b64()
+    if cached_logo:
+        return cached_logo
     # شعار احتياطي مرسوم محلياً ليظهر دائماً في المعاينة والطباعة كـ data URI
     try:
         img = Image.new("RGBA", (180, 180), (255, 255, 255, 0))
@@ -5165,7 +5197,7 @@ import khafar_bail; khafar_bail.register_catalog(locals(), globals())
 
 # المحضر الخامس داخل قائمة المحاضر الرسمية — البيانات من ABU_ARISH_IMPOUND_TEMPLATE
 TRAFFIC_FORMS[ABU_ARISH_IMPOUND_TEMPLATE["id"]] = _minutes_form_from_template(ABU_ARISH_IMPOUND_TEMPLATE)
-TRAFFIC_FORMS.update(TAKMEEL_FORMS)
+TRAFFIC_FORMS.update(_load_takmeel_module().TAKMEEL_FORMS)
 
 _REQUIRE_CHOICE_KEYS = {
     "driver_license_status",
@@ -7572,7 +7604,7 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
     except Exception:
         pass
     try:
-        khafar_stats.log_document_certified(rec)
+        _load_stats_module().log_document_certified(rec)
     except Exception:
         pass
     try:
@@ -14026,6 +14058,7 @@ import khafar_bail; khafar_bail.bind_functions(globals())
 # =====================================================================
 # 6. إدارة حالة الجلسة والتنقل
 # =====================================================================
+_ensure_preview_studio()
 init_db()
 try:
     _boot_cloud_vault()
@@ -14041,12 +14074,13 @@ try:
         st.session_state["_kh_media_migrated_once"] = True
 except Exception:
     pass
-init_takmeel_db()
-try:
-    khafar_stats.configure(DB_PATH)
-    khafar_stats.log_session_visit()
-except Exception:
-    pass
+@st.cache_resource(show_spinner=False)
+def _cached_init_takmeel_db() -> bool:
+    _load_takmeel_module().init_takmeel_db()
+    return True
+
+
+_cached_init_takmeel_db()
 _device_uid, DEVICE_HASH = ensure_device_identity(allow_new=False)
 _cookie_uid_ready = bool(read_device_uid())
 _wipe_shift = bool(st.session_state.get("wipe_device_shift"))
@@ -14093,8 +14127,8 @@ def _takmeel_archive_bridge(rec: dict) -> bool:
     return bool(save_record_to_db(rec, _dh))
 
 
-register_archive_saver(_takmeel_archive_bridge)
-register_sair_archive_saver(_takmeel_archive_bridge)
+_load_takmeel_module().register_archive_saver(_takmeel_archive_bridge)
+_load_sair_module().register_archive_saver(_takmeel_archive_bridge)
 if DEVICE_HASH and st.session_state.get("pending_live_gps"):
     update_default_gps(DEVICE_HASH, str(st.session_state.pop("pending_live_gps")))
     st.session_state["gps_live_ok"] = True
@@ -14591,7 +14625,7 @@ def consume_pending_archive_recall() -> None:
     _rec_cat = str(rec.get("category") or "")
     if _rec_fid.startswith("sair_") or _rec_fid == SAIR_FORM_ID or _rec_cat == "السير":
         st.session_state.field_forms_gate = "السير"
-        apply_sair_archive_recall(rec)
+        _load_sair_module().apply_sair_archive_recall(rec)
         return
 
     if not fid or fid not in TRAFFIC_FORMS:
@@ -15440,7 +15474,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     unsafe_allow_html=True,
                 )
             if _gate == "السير":
-                render_sair_section(logo_b64_global, shift, DEVICE_HASH)
+                _load_sair_module().render_sair_section(logo_b64_global, shift, DEVICE_HASH)
             else:
                 forms_quick_q = st.text_input(
                     "بحث سريع في النماذج",
@@ -15491,7 +15525,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     f"📊 التكميل · {html.escape(form_def['title'])}</div>",
                     unsafe_allow_html=True,
                 )
-            render_takmeel_form(fid, logo_b64_global, shift)
+            _load_takmeel_module().render_takmeel_form(fid, logo_b64_global, shift)
         elif fid == "min_patrol_breakdown":
             if st.session_state.pop("_recall_flash_ok", None):
                 st.success(
@@ -17381,8 +17415,9 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
 elif st.session_state.nav_tab == "الإحصائيات":
     all_archived = search_records_db("", DEVICE_HASH, all_devices=True)
     try:
-        khafar_stats.configure(DB_PATH)
-        khafar_stats.render_stats_dashboard(
+        _stats_view = _load_stats_module()
+        _stats_view.configure(DB_PATH)
+        _stats_view.render_stats_dashboard(
             archive_records=all_archived,
             current_officer_name=unit_display,
         )
