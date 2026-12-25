@@ -26,4 +26,10 @@
     <usb-device vendor-id="4450" product-id="9472" />
     <!--SecuGen UPx-AP  0x1162 0x2310-->
     <usb-device vendor-id="4450" product-id="8976" />
+    <!-- أي قارئ SecuGen بما فيه HU20-AP -->
+    <usb-device vendor-id="4450" />
+    <!-- Alcor Micro 0x058F: شريحة HU20-AP قبل اكتمال التعداد -->
+    <usb-device vendor-id="1423" />
+    <!-- Alcorlink -->
+    <usb-device vendor-id="11391" />
 </resources>

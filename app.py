@@ -16701,7 +16701,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         ):
                             if (approve_clicked or batch_approve_triggered) and not _pending_approve:
                                 st.session_state[_pending_approve_key] = True
-                                st.info("⏳ جاري تثبيت البصمة بالسيرفر...")
+                                st.info("⏳ جاري تثبيت البصمة...")
                                 safe_rerun()
                             else:
                                 st.error("التقط بصمة كل طرف مطلوب أو وقّع داخل الخانة قبل الاعتماد.")
