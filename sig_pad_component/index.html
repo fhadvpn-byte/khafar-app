@@ -258,17 +258,15 @@
   var zoomLevel = 1.15;
   var fpImageUrl = "";
   var lastComponentSent = "";
-  var initPoll = null;
-  var capturePoll = null;
   var FP_READY_MSG = "✓ البصمة جاهزة — تُعتمد عند ضغط زر الاعتماد بالأسفل";
   var FP_IDLE_MSG = "اضغط الزر الأزرق ثم ضع الإبهام وسط العدسة فور إضاءتها";
-  var FP_READER_READY_MSG = "✓ القارئ جاهز — ضع الإصبع على العدسة واضغط الزر الأزرق";
-  var FP_INIT_MSG = "⏳ جاري تهيئة قارئ SecuGen عبر OTG...";
   var FP_CAPTURE_LABEL = "👆 التقاط بصمة الإصبع (SecuGen OTG)";
-  var FP_WAIT_LABEL = "🟢 ضع الإصبع على العدسة الآن...";
-  var FP_SYNC_MSG = "⏳ جاري تثبيت البصمة...";
+  var FP_WAIT_LABEL = "🟢 العدسة مضاءة — ضع الإصبع الآن...";
+  var FP_BUSY_OTHER_MSG = "⏳ العدسة مضاءة حالياً لطرف آخر — أكمل البصمة الحالية أولاً";
   var fingerprintSyncPending = false;
-  var readerReady = false;
+  var captureBusy = false;
+  var capturePollTimer = null;
+  var usbBusySafetyTimer = null;
 
   function send(type, data) {
     var msg = Object.assign({ isStreamlitMessage: true, type: type }, data || {});
@@ -363,7 +361,6 @@
     if (fingerprintModeActive()) {
       statusEl.className = "badge " + (kind === "saved" ? "saved" : "ready");
       if (fpImageUrl) statusEl.textContent = FP_READY_MSG;
-      else if (readerReady) statusEl.textContent = FP_READER_READY_MSG;
       else statusEl.textContent = FP_IDLE_MSG;
       return;
     }
@@ -1072,36 +1069,6 @@
   }
   bindStreamlitRender();
 
-  function androidBridge() {
-    /* اللوحات لا تخاطب الجسر مباشرة؛ المنسّق المركزي وحده يصل إلى KhafarAndroid بعد ضغطة الزر. */
-    return null;
-  }
-
-  var fpBridgeWaiters = {};
-  window.addEventListener("message", function (ev) {
-    var data = ev && ev.data ? ev.data : null;
-    if (!data || data.type !== "khafar_fp_result" || !data.nonce) return;
-    var waiter = fpBridgeWaiters[data.nonce];
-    if (!waiter) return;
-    delete fpBridgeWaiters[data.nonce];
-    waiter(data);
-  });
-
-  function askParentBridge(action, done) {
-    var nonce = "fp_" + Date.now() + "_" + Math.floor(Math.random() * 100000);
-    fpBridgeWaiters[nonce] = done;
-    var msg = { type: action, nonce: nonce };
-    try { window.parent.postMessage(msg, "*"); } catch (eParent) {}
-    try {
-      if (window.top && window.top !== window.parent) window.top.postMessage(msg, "*");
-    } catch (eTop) {}
-    setTimeout(function () {
-      if (!fpBridgeWaiters[nonce]) return;
-      delete fpBridgeWaiters[nonce];
-      done({ ok: false, browser: true });
-    }, 1800);
-  }
-
   function setFpHint(text) {
     if (!text) return;
     statusEl.className = "badge";
@@ -1258,11 +1225,7 @@
     fingerprintSyncPending = false;
     statusEl.className = "badge saved";
     statusEl.textContent = FP_READY_MSG;
-    if (btnCapture) {
-      btnCapture.textContent = FP_CAPTURE_LABEL;
-      btnCapture.disabled = false;
-    }
-    setFpHint("");
+    resetCaptureButton();
   }
 
   function panelStoreKey() {
@@ -1277,12 +1240,12 @@
     var store = null;
     for (var i = 0; i < hosts.length; i++) {
       try {
-        if (hosts[i] && hosts[i].__khafarFpStore) { store = hosts[i].__khafarFpStore; break; }
+        if (hosts[i] && hosts[i].__khafarFpCache) { store = hosts[i].__khafarFpCache; break; }
       } catch (eHas) {}
     }
     if (!store) store = {};
     for (var j = 0; j < hosts.length; j++) {
-      try { hosts[j].__khafarFpStore = store; } catch (eSet) {}
+      try { hosts[j].__khafarFpCache = store; } catch (eSet) {}
     }
     return store;
   }
@@ -1356,49 +1319,27 @@
   }
 
   function showFingerprint(url) {
-    blueInkFingerprint(url, function (inkUrl, inkCanvas) {
-      authKind = "fingerprint";
-      setFingerprintLock(true);
-      if (inkCanvas && paintInkCanvas(inkCanvas)) {
-        var encoded = slimFingerprintPng(inkCanvas) || inkUrl || url;
-        publishFingerprintNow(encoded);
-        return;
-      }
-      restoreFromUrl(inkUrl || url, function () {
-        publishFingerprintNow(inkUrl || url);
-      });
-    });
+    authKind = "fingerprint";
+    fpImageUrl = url;
+    setFingerprintLock(true);
+    showFpPreview(url);
+    publishFingerprintNow(url);
+    restoreFromUrl(url, function () {});
   }
 
   var btnCapture = document.getElementById("btn-fp-capture");
   var BROWSER_FP_MSG = "يعمل قارئ البصمة من داخل تطبيق الأندرويد عبر منفذ الشحن";
-  var captureBusy = false;
-  var CABLE_RETRY_MSG = "⚠️ افصل سلك البصمة من الجوال وأعد شبكه ثم اضغط الزر";
-  var JAVA_CAPTURE_TIMEOUT_MS = 10000;
-  var JS_CAPTURE_GUARD_MS = 15000;
-  var PANEL_SWITCH_SETTLE_MS = 450;
-  var localJobId = 0;
+  var JS_CAPTURE_GUARD_MS = 13000;
 
-  function parentFpHost() {
+  function parentUsbHost() {
     try { if (window.parent) return window.parent; } catch (eParent) {}
     return window;
   }
 
-  function sharedHostWindows() {
-    var hosts = [];
-    try { if (window.top) hosts.push(window.top); } catch (eTop) {}
-    try { if (window.parent) hosts.push(window.parent); } catch (eParent) {}
-    hosts.push(window);
-    return hosts;
-  }
-
   function findAndroidBridge() {
-    var hosts = sharedHostWindows();
-    for (var i = 0; i < hosts.length; i++) {
-      try {
-        if (hosts[i] && hosts[i].KhafarAndroid) return hosts[i].KhafarAndroid;
-      } catch (eFind) {}
-    }
+    try { if (window.KhafarAndroid) return window.KhafarAndroid; } catch (eSelf) {}
+    try { if (window.parent && window.parent.KhafarAndroid) return window.parent.KhafarAndroid; } catch (eParent) {}
+    try { if (window.top && window.top.KhafarAndroid) return window.top.KhafarAndroid; } catch (eTop) {}
     return null;
   }
 
@@ -1411,24 +1352,22 @@
 
   function javaStatusMessage(payload, fallback) {
     var message = payload && payload.message ? String(payload.message) : "";
-    if (!message || looksEnglish(message) || message.indexOf("اضغط تشغيل البصمة") >= 0) {
-      return fallback || "تعذر التقاط البصمة.";
-    }
+    if (!message || looksEnglish(message)) return fallback || "تعذر التقاط البصمة.";
     return message;
-  }
-
-  function isWaitPermission(status) {
-    return status === "WAIT_PERMISSION" || status === "WAITING_PERMISSION" || status === "NEED_PERMISSION";
   }
 
   function clearFpStatus() {
     if (!statusEl) return;
     statusEl.className = "badge ready";
-    statusEl.textContent = FP_IDLE_MSG;
+    statusEl.textContent = "";
   }
 
   function resetCaptureButton() {
     captureBusy = false;
+    if (capturePollTimer) {
+      clearTimeout(capturePollTimer);
+      capturePollTimer = null;
+    }
     if (!btnCapture) return;
     btnCapture.disabled = false;
     btnCapture.textContent = FP_CAPTURE_LABEL;
@@ -1441,225 +1380,78 @@
     btnCapture.textContent = FP_WAIT_LABEL;
   }
 
-  function panelApi() {
-    return {
-      key: panelStoreKey(),
-      jobId: localJobId,
-      onWaiting: function () {
-        setCaptureWaiting();
-        setFpHint("ضع الإبهام على العدسة");
-      },
-      onSuccess: function (bmp) {
-        resetCaptureButton();
-        showFingerprint(imageDataUrl(bmp));
-        setHeight();
-      },
-      onError: function (message) {
-        resetCaptureButton();
-        setFpHint(message || "تعذر التقاط البصمة.");
-      },
-      onSuperseded: function () {
-        localJobId = 0;
-        resetCaptureButton();
-        clearFpStatus();
-      }
-    };
+  function setUsbBusy(busy) {
+    var host = parentUsbHost();
+    try { host.__khafarUsbBusy = !!busy; } catch (eBusy) {}
+    if (usbBusySafetyTimer) {
+      clearTimeout(usbBusySafetyTimer);
+      usbBusySafetyTimer = null;
+    }
+    if (busy) {
+      usbBusySafetyTimer = setTimeout(function () {
+        try { host.__khafarUsbBusy = false; } catch (eClear) {}
+      }, JS_CAPTURE_GUARD_MS);
+    }
   }
 
-  function ensureUsbCoordinator() {
-    var hosts = sharedHostWindows();
-    for (var i = 0; i < hosts.length; i++) {
-      try {
-        if (hosts[i] && hosts[i].__khafarUsbCoordinator) return hosts[i].__khafarUsbCoordinator;
-      } catch (eHas) {}
-    }
-    var coord = {
-      isInitialized: false,
-      jobId: 0,
-      activePanel: null,
-      busy: false,
-      pollTimer: null,
-      initTimer: null,
-      bridge: findAndroidBridge,
-      stopTimers: function () {
-        if (this.pollTimer) { clearInterval(this.pollTimer); this.pollTimer = null; }
-        if (this.initTimer) { clearInterval(this.initTimer); this.initTimer = null; }
-      },
-      cancelJava: function () {
-        var bridge = this.bridge();
-        try {
-          if (bridge && typeof bridge.cancelSecuGen === "function") bridge.cancelSecuGen();
-        } catch (eCancel) {}
-      },
-      finishJob: function (jobId) {
-        if (jobId !== this.jobId) return;
-        this.stopTimers();
-        this.busy = false;
-        this.activePanel = null;
-      },
-      captureLooksClosed: function (payload, started) {
-        var status = payload ? String(payload.status || "") : "";
-        var message = payload && payload.message ? String(payload.message) : "";
-        return started === "NOT_READY"
-          || status === "NOT_READY"
-          || status === "NO_DEVICE"
-          || message.indexOf("فُصل") >= 0
-          || message.indexOf("وصّل سلك") >= 0
-          || message.indexOf("غير مفتوح") >= 0;
-      },
-      beginCapture: function (jobId, panel, allowReinit) {
-        var self = this;
-        if (jobId !== self.jobId) return;
-        var bridge = self.bridge();
-        if (!bridge) {
-          if (panel && panel.onError) panel.onError(BROWSER_FP_MSG);
-          self.finishJob(jobId);
-          return;
-        }
-        if (panel && panel.onWaiting) panel.onWaiting();
-        var started = "";
-        try {
-          if (typeof bridge.startCaptureAsync === "function") started = String(bridge.startCaptureAsync() || "");
-        } catch (eStart) { started = ""; }
-        if (started === "NEED_PERMISSION") {
-          var permPayload = null;
-          try { permPayload = parseJson(bridge.getCaptureResultJson()); } catch (ePerm) { permPayload = null; }
-          if (panel && panel.onError) panel.onError(javaStatusMessage(permPayload, "وافق على إذن USB ثم أعد الضغط"));
-          self.finishJob(jobId);
-          return;
-        }
-        if (started === "NOT_READY") {
-          self.isInitialized = false;
-          if (allowReinit) {
-            self.beginInitThenCapture(jobId, panel);
-            return;
-          }
-          if (panel && panel.onError) panel.onError(javaStatusMessage(null, "تعذر التقاط البصمة. أعد الضغط ثم ضع الإبهام وسط العدسة."));
-          self.finishJob(jobId);
-          return;
-        }
-        var startedAt = Date.now();
-        self.pollTimer = setInterval(function () {
-          if (jobId !== self.jobId) {
-            clearInterval(self.pollTimer);
-            self.pollTimer = null;
-            return;
-          }
-          var payload = null;
-          try { payload = parseJson(bridge.getCaptureResultJson()); } catch (ePoll) { payload = null; }
-          var status = payload ? String(payload.status || "") : "";
-          if (status === "CAPTURING" || status === "IDLE" || !status) {
-            if ((Date.now() - startedAt) < JS_CAPTURE_GUARD_MS) return;
-          }
-          self.stopTimers();
-          if ((status === "SUCCESS" || Number(payload && payload.ErrorCode) === 0) && payload && payload.BMPBase64) {
-            self.isInitialized = true;
-            if (panel && panel.onSuccess) panel.onSuccess(payload.BMPBase64);
-            self.finishJob(jobId);
-            return;
-          }
-          if (self.captureLooksClosed(payload, started) && allowReinit) {
-            self.isInitialized = false;
-            self.beginInitThenCapture(jobId, panel);
-            return;
-          }
-          if (panel && panel.onError) panel.onError(javaStatusMessage(payload, "تعذر التقاط البصمة."));
-          self.finishJob(jobId);
-        }, 70);
-      },
-      beginInitThenCapture: function (jobId, panel) {
-        var self = this;
-        if (jobId !== self.jobId) return;
-        var bridge = self.bridge();
-        if (!bridge) {
-          if (panel && panel.onError) panel.onError(BROWSER_FP_MSG);
-          self.finishJob(jobId);
-          return;
-        }
-        var started = null;
-        try {
-          if (typeof bridge.initSecuGenReader === "function") started = parseJson(bridge.initSecuGenReader());
-          else if (typeof bridge.initFingerprintReaderAsync === "function") started = parseJson(bridge.initFingerprintReaderAsync());
-        } catch (eInit) { started = null; }
-        var startedAt = Date.now();
-        var waitStartedAt = 0;
-        self.initTimer = setInterval(function () {
-          if (jobId !== self.jobId) {
-            clearInterval(self.initTimer);
-            self.initTimer = null;
-            return;
-          }
-          var payload = started;
-          try {
-            if (typeof bridge.getReaderInitStatusJson === "function") {
-              payload = parseJson(bridge.getReaderInitStatusJson()) || payload;
-            }
-          } catch (eStat) {}
-          var status = payload ? String(payload.status || "") : "";
-          try {
-            if (typeof bridge.checkReaderStatus === "function") {
-              var live = String(bridge.checkReaderStatus() || "");
-              if (status !== "INITIALIZING" && live === "READY") status = "READY";
-            }
-          } catch (eLive) {}
-          if (status === "READY") {
-            clearInterval(self.initTimer);
-            self.initTimer = null;
-            self.isInitialized = true;
-            self.beginCapture(jobId, panel, false);
-            return;
-          }
-          if (isWaitPermission(status)) {
-            if (!waitStartedAt) waitStartedAt = Date.now();
-            if (panel && panel.onWaiting) panel.onWaiting();
-            if ((Date.now() - waitStartedAt) >= 8000) {
-              if (panel && panel.onError) panel.onError(javaStatusMessage(payload, "وافق على إذن USB ثم أعد الضغط"));
-              self.finishJob(jobId);
-            }
-            return;
-          }
-          if (status === "NO_DEVICE" || status === "ERROR" || (Date.now() - startedAt) > 20000) {
-            if (panel && panel.onError) panel.onError(javaStatusMessage(payload, status === "NO_DEVICE" ? "وصّل سلك البصمة بمنفذ الشحن أولاً" : "تعذر تشغيل قارئ البصمة. أعد الضغط ثم ضع الإبهام وسط العدسة."));
-            self.finishJob(jobId);
-          }
-        }, 400);
-      },
-      start: function (panel) {
-        var self = this;
-        var previous = self.activePanel;
-        var switching = !!(previous && previous.key !== panel.key);
-        self.jobId += 1;
-        var jobId = self.jobId;
-        panel.jobId = jobId;
-        self.stopTimers();
-        if (switching) {
-          self.cancelJava();
-          if (previous && previous.onSuperseded) previous.onSuperseded();
-        }
-        self.activePanel = panel;
-        self.busy = true;
-        var launch = function () {
-          if (jobId !== self.jobId) return;
-          if (self.isInitialized) self.beginCapture(jobId, panel, true);
-          else self.beginInitThenCapture(jobId, panel);
-        };
-        if (switching) setTimeout(launch, PANEL_SWITCH_SETTLE_MS);
-        else launch();
+  function usbBusyNow() {
+    try { return !!parentUsbHost().__khafarUsbBusy; } catch (eRead) { return false; }
+  }
+
+  function finishCaptureUi(message) {
+    setUsbBusy(false);
+    resetCaptureButton();
+    if (message) setFpHint(message);
+  }
+
+  function pollCaptureResult(bridge, startedAt) {
+    var payload = null;
+    try { payload = parseJson(bridge.getCaptureResultJson()); } catch (ePoll) { payload = null; }
+    var status = payload ? String(payload.status || "") : "";
+    if (status === "CAPTURING" || status === "IDLE" || !status) {
+      if ((Date.now() - startedAt) < JS_CAPTURE_GUARD_MS) {
+        capturePollTimer = setTimeout(function () { pollCaptureResult(bridge, startedAt); }, 120);
+        return;
       }
-    };
-    for (var j = 0; j < hosts.length; j++) {
-      try { hosts[j].__khafarUsbCoordinator = coord; } catch (eSet) {}
+      finishCaptureUi("انتهت المهلة دون استشعار بصمة واضحة — اضغط الزر وضع باطن الإصبع وسط الضوء الأخضر");
+      return;
     }
-    return coord;
+    if ((status === "SUCCESS" || Number(payload && payload.ErrorCode) === 0) && payload && payload.BMPBase64) {
+      setUsbBusy(false);
+      resetCaptureButton();
+      showFingerprint(imageDataUrl(payload.BMPBase64));
+      setHeight();
+      return;
+    }
+    finishCaptureUi(javaStatusMessage(payload, "تعذر التقاط البصمة."));
   }
 
   if (btnCapture) btnCapture.onclick = function () {
     if (captureBusy || btnCapture.disabled) return;
+    if (usbBusyNow()) {
+      setFpHint(FP_BUSY_OTHER_MSG);
+      return;
+    }
     clearFpStatus();
     setCaptureWaiting();
-    localJobId += 1;
-    var coord = ensureUsbCoordinator();
-    coord.start(panelApi());
+    setUsbBusy(true);
+    var bridge = findAndroidBridge();
+    if (!bridge) {
+      finishCaptureUi(BROWSER_FP_MSG);
+      return;
+    }
+    var started = "";
+    try {
+      if (typeof bridge.startCaptureAsync === "function") started = String(bridge.startCaptureAsync() || "");
+      else if (typeof bridge.captureSecuGen === "function") started = String(bridge.captureSecuGen() || "");
+    } catch (eStart) { started = ""; }
+    if (started === "NOT_READY") {
+      var notReady = null;
+      try { notReady = parseJson(bridge.getCaptureResultJson()); } catch (eReady) { notReady = null; }
+      finishCaptureUi(javaStatusMessage(notReady, "وصّل سلك البصمة بمنفذ الشحن (OTG) أولاً ثم اضغط الزر"));
+      return;
+    }
+    pollCaptureResult(bridge, Date.now());
   };
   ["zoom100", "zoom115", "zoom130"].forEach(function (id) {
     var btn = document.getElementById(id);

@@ -5,7 +5,7 @@ from pathlib import Path
 import streamlit.components.v1 as components
 
 _COMPONENT_DIR = Path(__file__).resolve().parent
-_sig_pad = components.declare_component("khafar_sig_pad_v52", path=str(_COMPONENT_DIR))
+_sig_pad = components.declare_component("khafar_sig_pad_v53", path=str(_COMPONENT_DIR))
 
 
 def sig_pad(
