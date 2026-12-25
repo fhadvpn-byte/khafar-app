@@ -311,7 +311,7 @@ def _inject_khafar_fp_parent_bridge() -> None:
 
 
 # لاحقة كاش لوحة التوقيع بعد إيقاظ قارئ البصمة التلقائي.
-_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v54"
+_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v56"
 _KHAFAR_PDF_REV = "khafar_pdf_v54"
 
 
@@ -5893,6 +5893,38 @@ def _fingerprint_already_official(img: Image.Image) -> bool:
     return ink > 0 and (official / float(ink)) >= 0.85
 
 
+def _fingerprint_visible_pixels(img: Image.Image) -> int:
+    """عدّ بكسلات الحبر الظاهرة حتى لا تُحفظ بصمة فارغة بعد التنظيف."""
+    work = img.convert("RGBA")
+    px = work.load()
+    w, h = work.size
+    visible = 0
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a >= 26 and not _fingerprint_is_glass_gap(r, g, b, a):
+                visible += 1
+    return visible
+
+
+def _fingerprint_ridge_alpha(r: int, g: int, b: int, a: int) -> float:
+    """أبقِ حبر البصمة الأزرق حتى لو كانت شفافيته أقل من عتبة الظل القديمة."""
+    if a < 26:
+        return 0.0
+    official = abs(r - _FP_INK_RGB[0]) <= 18 and abs(g - _FP_INK_RGB[1]) <= 22 and abs(b - _FP_INK_RGB[2]) <= 28
+    if official:
+        return float(a)
+    if a >= 240:
+        lum = _fingerprint_pixel_lum(r, g, b)
+        if lum >= 232:
+            return 0.0
+        norm = (232.0 - float(lum)) / 232.0
+        return float(min(255, max(35, int(round((norm ** 0.70) * 255.0)))))
+    if _fingerprint_is_glass_gap(r, g, b, a):
+        return 0.0
+    return float(a)
+
+
 def clean_fingerprint_noise(img: Image.Image) -> Image.Image:
     """أزل ظل المنشور والنقاط المتطايرة مع إبقاء خطوط البصمة بحبر #0D3E9E."""
     work = ImageOps.exif_transpose(img).convert("RGBA")
@@ -5900,14 +5932,12 @@ def clean_fingerprint_noise(img: Image.Image) -> Image.Image:
     if w < 2 or h < 2:
         return work
     src = work.load()
+    official_src = _fingerprint_already_official(work)
     alpha = [[0.0] * w for _ in range(h)]
     for y in range(h):
         for x in range(w):
-            a = int(src[x, y][3])
-            if a < 78:
-                alpha[y][x] = 0.0
-            else:
-                alpha[y][x] = min(255.0, ((a - 78) / 177.0) * 255.0)
+            r, g, b, a = src[x, y]
+            alpha[y][x] = _fingerprint_ridge_alpha(int(r), int(g), int(b), int(a))
     top_cut = 0.06 * h
     top_feather = 0.11 * h
     side_x = 0.04 * w
@@ -5937,19 +5967,21 @@ def clean_fingerprint_noise(img: Image.Image) -> Image.Image:
             elif ell > 0.92:
                 edge *= (1.08 - ell) / 0.16
             alpha[y][x] *= edge
-    radius = 6
-    y_limit = int(0.22 * h)
-    hat = [row[:] for row in alpha]
-    for y in range(y_limit):
-        for x in range(w):
-            local_min = 255.0
-            for yy in range(max(0, y - radius), min(h, y + radius + 1)):
-                row = alpha[yy]
-                for xx in range(max(0, x - radius), min(w, x + radius + 1)):
-                    if row[xx] < local_min:
-                        local_min = row[xx]
-            hat[y][x] = max(0.0, alpha[y][x] - local_min)
-    alpha = hat
+    # البصمة الزرقاء القادمة من القارئ أُزيل ظلها مسبقاً؛ القبعة العلوية تمسح الخطوط الفاتحة.
+    if not official_src:
+        radius = 6
+        y_limit = int(0.22 * h)
+        hat = [row[:] for row in alpha]
+        for y in range(y_limit):
+            for x in range(w):
+                local_min = 255.0
+                for yy in range(max(0, y - radius), min(h, y + radius + 1)):
+                    row = alpha[yy]
+                    for xx in range(max(0, x - radius), min(w, x + radius + 1)):
+                        if row[xx] < local_min:
+                            local_min = row[xx]
+                hat[y][x] = max(0.0, alpha[y][x] - local_min)
+        alpha = hat
     active = [[alpha[y][x] >= 28.0 for x in range(w)] for y in range(h)]
     keep = [[False] * w for _ in range(h)]
     seen = [[False] * w for _ in range(h)]
@@ -5992,11 +6024,31 @@ def clean_fingerprint_noise(img: Image.Image) -> Image.Image:
                             continue
                         if active[sy][sx]:
                             neighbors += 1
-            na = alpha[y][x] if keep[y][x] and neighbors >= 3 else 0.0
-            if na < 8:
+            # خطوط البصمة رفيعة؛ اشتراط الجيران كان يقطّع الحبر إلى نقاط باهتة.
+            na = alpha[y][x] if keep[y][x] else 0.0
+            if na < 28:
                 dst[x, y] = (255, 255, 255, 0)
             else:
-                dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], max(0, min(255, int(round(na)))))
+                solid = max(210, min(255, int(round(na))))
+                dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], solid)
+    if _fingerprint_visible_pixels(out) < 40 and _fingerprint_visible_pixels(work) >= 40:
+        return _fingerprint_darken_ink(work)
+    return out
+
+
+def _fingerprint_darken_ink(img: Image.Image) -> Image.Image:
+    """ارفع كثافة حبر البصمة إلى أزرق رسمي واضح دون ملء الفراغات."""
+    work = img.convert("RGBA")
+    w, h = work.size
+    src = work.load()
+    out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    dst = out.load()
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = src[x, y]
+            if a < 28 or _fingerprint_is_glass_gap(r, g, b, a):
+                continue
+            dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], max(210, min(255, int(a))))
     return out
 
 
@@ -6009,6 +6061,8 @@ def clean_fingerprint_noise_b64(raw_b64: str) -> str:
     try:
         img = Image.open(io.BytesIO(base64.b64decode(payload)))
         cleaned = clean_fingerprint_noise(img)
+        if _fingerprint_visible_pixels(cleaned) < 40 and _fingerprint_visible_pixels(img) >= 40:
+            cleaned = img.convert("RGBA")
         buf = io.BytesIO()
         cleaned.save(buf, format="PNG", compress_level=3)
         return base64.b64encode(buf.getvalue()).decode("utf-8")
@@ -6024,15 +6078,7 @@ def enhance_fingerprint_ink(img: Image.Image) -> Image.Image:
         return work
     src = work.load()
     if _fingerprint_already_official(work):
-        out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
-        dst = out.load()
-        for y in range(h):
-            for x in range(w):
-                r, g, b, a = src[x, y]
-                if _fingerprint_is_glass_gap(r, g, b, a):
-                    continue
-                dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], a)
-        return out
+        return _fingerprint_darken_ink(work)
     densities: list[float] = []
     for y in range(h):
         for x in range(w):
@@ -6212,7 +6258,10 @@ def prepare_declaration_stamp_b64(raw_b64: str, *, fingerprint: bool | None = No
             return payload
         is_fp = _stamp_looks_like_fingerprint(img) if fingerprint is None else bool(fingerprint)
         if is_fp:
+            source_fp = img
             img = enhance_fingerprint_ink(img)
+            if _fingerprint_visible_pixels(img) < 40 and _fingerprint_visible_pixels(source_fp) >= 40:
+                img = source_fp
             bbox = img.split()[-1].point(lambda v: 255 if v >= 18 else 0).getbbox()
             if not bbox:
                 return payload
@@ -17154,7 +17203,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                     st.image(
                                         base64.b64decode(strip_signature_data_url(_stamp)),
                                         caption=f"✓ {_label}",
-                                        width=88,
+                                        width=168,
                                         alt=f"بصمة {_label}",
                                     )
                                 except Exception:
