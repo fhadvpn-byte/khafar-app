@@ -236,7 +236,7 @@
   var initPoll = null;
   var capturePoll = null;
   var FP_READY_MSG = "✓ البصمة جاهزة — تُعتمد عند ضغط زر الاعتماد بالأسفل";
-  var FP_IDLE_MSG = "اضغط الزر الأزرق لالتقاط البصمة عبر OTG";
+  var FP_IDLE_MSG = "اضغط الزر الأزرق ثم ضع الإبهام وسط العدسة فور إضاءتها";
   var FP_READER_READY_MSG = "✓ القارئ جاهز — ضع الإصبع على العدسة واضغط الزر الأزرق";
   var FP_INIT_MSG = "⏳ جاري تهيئة قارئ SecuGen عبر OTG...";
   var FP_CAPTURE_LABEL = "👆 التقاط بصمة الإصبع (SecuGen OTG)";
@@ -1299,11 +1299,14 @@
     }, AUTO_WAKE_MS);
   }
 
+  var silentInitStarted = false;
+
   function autoStartReader() {
     if (!allowFingerprint) return;
     var bridge = androidBridge();
     if (!bridge) return;
-    if (readerReady || readerWatch || initPoll) return;
+    if (readerReady || silentInitStarted || initPoll) return;
+    silentInitStarted = true;
     var status = readBridgeStatus(bridge);
     if (status === "READY") {
       markReaderReadyUi("البصمة جاهزة");
@@ -1315,7 +1318,6 @@
       return;
     }
     pollInit(bridge, started);
-    startReaderWatch(bridge);
   }
 
   function pollInit(bridge, started) {
@@ -1361,7 +1363,6 @@
           resetCaptureButton();
           setFpHint(message || "⚠️ القارئ غير مرصود بالمنفذ — افصل سلك البصمة وأعد شبكه");
         }
-        startReaderWatch(bridge);
         return;
       }
       if (status === "ERROR") {
@@ -1373,7 +1374,6 @@
           resetCaptureButton();
           setFpHint(message || status);
         }
-        startReaderWatch(bridge);
         return;
       }
       if ((Date.now() - startedAt) > 20000) {
@@ -1385,7 +1385,6 @@
           resetCaptureButton();
           setFpHint(message || "تعذر تهيئة قارئ البصمة. أعد الضغط.");
         }
-        startReaderWatch(bridge);
       }
     }, 400);
   }
@@ -1452,7 +1451,7 @@
       try { payload = parseJson(bridge.getCaptureResultJson()); } catch (e2) { payload = null; }
       var status = payload ? String(payload.status || "") : "";
       if (status === "CAPTURING" || status === "IDLE" || !status) {
-        if (tries < 160) return;
+        if (tries < 180) return;
       }
       clearInterval(capturePoll);
       capturePoll = null;
@@ -1513,7 +1512,6 @@
       setFpHint(javaStatusMessage(started, "⚠️ القارئ غير مرصود بالمنفذ — افصل سلك البصمة وأعد شبكه"));
     }
     pollInit(bridge, started);
-    startReaderWatch(bridge);
   };
   ["zoom100", "zoom115", "zoom130"].forEach(function (id) {
     var btn = document.getElementById(id);
