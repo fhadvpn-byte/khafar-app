@@ -6295,6 +6295,53 @@ def _shrink_print_stamp_image(img: Image.Image, *, fingerprint: bool) -> Image.I
     return enhance_signature_ink(work)
 
 
+def _stamp_b64_visible_pixels(raw_b64: str) -> int:
+    """عدّ حبر الختم الظاهر حتى لا تُدرج في المستند صورة شفافة فارغة."""
+    payload = strip_signature_data_url(raw_b64)
+    if not payload:
+        return 0
+    try:
+        img = Image.open(io.BytesIO(base64.b64decode(payload)))
+        return _fingerprint_visible_pixels(img)
+    except Exception:
+        return 40 if len(payload) > 32 else 0
+
+
+def _first_visible_stamp_b64(*candidates) -> str:
+    """اختر أول ختم فيه حبر ظاهر، مع الإبقاء على أول قيمة غير فارغة إن تعذّر الفحص."""
+    fallback = ""
+    for item in candidates:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        if not fallback:
+            fallback = text
+        if _stamp_b64_visible_pixels(text) >= 40:
+            return text
+    return fallback
+
+
+def _keep_visible_print_stamp(source_b64: str, prepared_b64: str) -> str:
+    """إذا أفرغ تجهيز الطباعة بصمة ظاهرة فأعد المصدر بعد تقوية الحبر."""
+    source = strip_signature_data_url(source_b64)
+    prepared = strip_signature_data_url(prepared_b64)
+    if _stamp_b64_visible_pixels(prepared) >= 40:
+        return prepared
+    if _stamp_b64_visible_pixels(source) < 40:
+        return prepared or source
+    try:
+        img = Image.open(io.BytesIO(base64.b64decode(source)))
+        img = ImageOps.exif_transpose(img).convert("RGBA")
+        kept = _fingerprint_darken_ink(img) if _stamp_looks_like_fingerprint(img) else img
+        if _fingerprint_visible_pixels(kept) < 40:
+            kept = img
+        buf = io.BytesIO()
+        kept.save(buf, format="PNG", compress_level=3)
+        return base64.b64encode(buf.getvalue()).decode("utf-8")
+    except Exception:
+        return source
+
+
 def _shrink_print_stamp_b64(raw_b64: str) -> str:
     payload = strip_signature_data_url(raw_b64)
     if not payload:
@@ -6306,7 +6353,10 @@ def _shrink_print_stamp_b64(raw_b64: str) -> str:
         shrunk = _shrink_print_stamp_image(img, fingerprint=is_fp)
         buf = io.BytesIO()
         shrunk.save(buf, format="PNG", compress_level=3)
-        return base64.b64encode(buf.getvalue()).decode("utf-8")
+        prepared = base64.b64encode(buf.getvalue()).decode("utf-8")
+        if is_fp:
+            return _keep_visible_print_stamp(payload, prepared)
+        return prepared
     except Exception:
         return payload
 
@@ -6693,6 +6743,19 @@ def collect_signatures_map(rec: dict | None = None, *, include_session: bool = T
         _put("citizen", st.session_state.get("citizen_stamp_b64"))
         _put("officer", st.session_state.get("officer_stamp_b64"))
         _put("duty", st.session_state.get("duty_stamp_b64"))
+    receiver = _first_visible_stamp_b64(
+        out.get("citizen"),
+        out.get("p1"),
+        out.get("party_1"),
+    )
+    if not receiver and not any(
+        str(out.get(key) or "").strip()
+        for key in out
+        if key not in ("officer", "duty", "guarantor", "citizen", "p1", "party_1")
+    ):
+        receiver = _first_visible_stamp_b64(out.get("guarantor"))
+    if receiver and _stamp_b64_visible_pixels(out.get("citizen") or "") < 40:
+        out["citizen"] = receiver
     return out
 
 
@@ -6707,6 +6770,14 @@ def embed_signatures_in_html(html: str, signatures: dict | None) -> str:
     out = html
     # مرادفات شائعة: citizen ↔ p1 / guarantor في بعض النماذج
     aliases = dict(signatures)
+    receiver = _first_visible_stamp_b64(
+        aliases.get("citizen"),
+        aliases.get("p1"),
+        aliases.get("party_1"),
+        aliases.get("guarantor"),
+    )
+    if receiver and _stamp_b64_visible_pixels(aliases.get("citizen") or "") < 40:
+        aliases["citizen"] = receiver
     if aliases.get("p1") and not aliases.get("citizen"):
         aliases["citizen"] = aliases["p1"]
     if aliases.get("citizen") and not aliases.get("p1"):
@@ -7788,8 +7859,15 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
     rec = _prepare_archive_record(rec)
     signatures = collect_signatures_map(rec)
     # مزامنة أعمدة التواقيع الفردية من القاموس الشامل
-    if signatures.get("citizen") or signatures.get("p1"):
-        rec["citizen_stamp_b64"] = signatures.get("citizen") or signatures.get("p1") or rec.get("citizen_stamp_b64") or ""
+    receiver_stamp = _first_visible_stamp_b64(
+        signatures.get("citizen"),
+        signatures.get("p1"),
+        signatures.get("party_1"),
+        signatures.get("guarantor"),
+        rec.get("citizen_stamp_b64"),
+    )
+    if receiver_stamp:
+        rec["citizen_stamp_b64"] = receiver_stamp
     if signatures.get("officer"):
         rec["officer_stamp_b64"] = signatures["officer"]
     if signatures.get("duty"):
@@ -8150,10 +8228,15 @@ def _khafar_wrap_manual_archive(_orig_fn, _fn_name=""):
                         for _pk, _pb in _sigs.items():
                             _fields[f"__sig_{_pk}"] = _pb
                         _rec["signatures_json"] = json.dumps(_sigs, ensure_ascii=False)
-                    if _sigs.get("citizen") or _sigs.get("p1") or _sigs.get("guarantor"):
-                        _rec["citizen_stamp_b64"] = (
-                            _sigs.get("citizen") or _sigs.get("p1") or _sigs.get("guarantor") or ""
-                        )
+                    _receiver_stamp = _first_visible_stamp_b64(
+                        _sigs.get("citizen"),
+                        _sigs.get("p1"),
+                        _sigs.get("party_1"),
+                        _sigs.get("guarantor"),
+                        _rec.get("citizen_stamp_b64"),
+                    )
+                    if _receiver_stamp:
+                        _rec["citizen_stamp_b64"] = _receiver_stamp
                     if _sigs.get("officer"):
                         _rec["officer_stamp_b64"] = _sigs["officer"]
                     if _sigs.get("duty"):
@@ -8922,7 +9005,10 @@ def _prepare_print_slot_b64(b64: str, slot_id: str) -> str:
         prepared = prepare_declaration_stamp_b64(raw, fingerprint=True if force_fp else None) or tight_crop_print_stamp_b64(raw)
     else:
         prepared = raw
-    return _shrink_print_stamp_b64(prepared)
+    shrunk = _shrink_print_stamp_b64(prepared)
+    if _slot_is_party_fingerprint(slot_id) or looks_fp:
+        return _keep_visible_print_stamp(raw, shrunk or prepared)
+    return shrunk
 
 
 def _sig_slot_img(b64: str, slot_id: str) -> str:
@@ -8933,7 +9019,10 @@ def _sig_slot_img(b64: str, slot_id: str) -> str:
         "visibility:visible; opacity:1;"
     )
     raw = _prepare_print_slot_b64(b64, slot_id)
-    if raw:
+    party_fp = _slot_is_party_fingerprint(slot_id)
+    if party_fp and _stamp_b64_visible_pixels(raw) < 40 and _stamp_b64_visible_pixels(b64) >= 40:
+        raw = _keep_visible_print_stamp(b64, raw)
+    if raw and (not party_fp or _stamp_b64_visible_pixels(raw) >= 40):
         return (
             f"<img id='{slot_id}' class='sig-slot-img' "
             f"src='data:image/png;base64,{raw}' "
@@ -17116,10 +17205,11 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                         st.session_state.party_stamps = party_stamps
                                         st.session_state.citizen_stamp_b64 = party_stamps.get(party_signers[0]["pad"], "")
                                     else:
-                                        st.session_state.citizen_stamp_b64 = (
-                                            str(st.session_state.get("citizen_stamp_b64") or "").strip()
-                                            or str(st.session_state.get(khafar_secugen.party_capture_state_key(fid, "party_1")) or "").strip()
-                                            or str((st.session_state.get("party_stamps") or {}).get("party_1") or "").strip()
+                                        st.session_state.citizen_stamp_b64 = _first_visible_stamp_b64(
+                                            st.session_state.get("citizen_stamp_b64"),
+                                            st.session_state.get(khafar_secugen.party_capture_state_key(fid, "party_1")),
+                                            (st.session_state.get("party_stamps") or {}).get("party_1"),
+                                            (st.session_state.get("live_sig_pads") or {}).get("party_1"),
                                         )
                                         st.session_state.party_stamps = dict(st.session_state.get("party_stamps") or {})
                                 elif party_signers:
@@ -17609,8 +17699,21 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         party_stamps[pad_key] = pad_b64
                 st.session_state.live_sig_pads = live_pads
                 st.session_state.party_stamps = party_stamps
-                if live_pads.get("citizen") or live_pads.get("p1"):
-                    st.session_state.citizen_stamp_b64 = live_pads.get("citizen") or live_pads.get("p1")
+                receiver_live = _first_visible_stamp_b64(
+                    live_pads.get("citizen"),
+                    live_pads.get("p1"),
+                    live_pads.get("party_1"),
+                    party_stamps.get("party_1"),
+                    party_stamps.get("p1"),
+                    party_stamps.get("citizen"),
+                    st.session_state.get("citizen_stamp_b64"),
+                )
+                if receiver_live:
+                    st.session_state.citizen_stamp_b64 = receiver_live
+                    live_pads["citizen"] = receiver_live
+                    party_stamps.setdefault("party_1", receiver_live)
+                    st.session_state.live_sig_pads = live_pads
+                    st.session_state.party_stamps = party_stamps
                 if live_pads.get("officer"):
                     st.session_state.officer_stamp_b64 = live_pads["officer"]
                 if live_pads.get("duty"):
@@ -17651,12 +17754,20 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     for pad_key, pad_b64 in live_pads.items():
                         if pad_b64:
                             fields_for_save[f"__sig_{pad_key}"] = pad_b64
-                citizen_b64 = _resolve_stamp_b64(
+                citizen_b64 = _first_visible_stamp_b64(
                     st.session_state.citizen_stamp_b64,
                     live_pads.get("citizen"),
                     live_pads.get("p1"),
-                    next(iter(party_stamps.values()), "") if party_stamps else "",
+                    live_pads.get("party_1"),
+                    party_stamps.get("party_1"),
+                    party_stamps.get("p1"),
+                    party_stamps.get("citizen"),
+                    next((v for v in party_stamps.values() if str(v or "").strip()), ""),
                 )
+                if citizen_b64:
+                    live_pads["citizen"] = citizen_b64
+                    fields_for_save["__sig_citizen"] = citizen_b64
+                    st.session_state.live_sig_pads = live_pads
                 officer_b64 = _resolve_stamp_b64(
                     st.session_state.officer_stamp_b64,
                     live_pads.get("officer"),
@@ -17863,11 +17974,15 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                 "fields": arch_fields,
                 "party_stamps": merged_party,
                 "live_sig_pads": merged_live,
-                "citizen_stamp_b64": full.get("citizen_stamp_b64")
-                    or arch_sigs.get("citizen")
-                    or arch_sigs.get("p1")
-                    or arch_sigs.get("guarantor")
-                    or "",
+                "citizen_stamp_b64": _first_visible_stamp_b64(
+                    full.get("citizen_stamp_b64"),
+                    arch_sigs.get("citizen"),
+                    arch_sigs.get("p1"),
+                    arch_sigs.get("party_1"),
+                    arch_sigs.get("guarantor"),
+                    merged_party.get("party_1"),
+                    merged_live.get("party_1"),
+                ),
                 "officer_stamp_b64": full.get("officer_stamp_b64") or arch_sigs.get("officer") or "",
                 "duty_stamp_b64": full.get("duty_stamp_b64") or arch_sigs.get("duty") or "",
                 "signatures_json": raw_sigs if isinstance(raw_sigs, str) else json.dumps(arch_sigs, ensure_ascii=False),
