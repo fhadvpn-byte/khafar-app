@@ -111,7 +111,7 @@ def apply_usb_scanner_protocol(db_connect: Callable, usb_payload) -> bool:
 _USB_BRIDGE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "khafar_usb_bridge")
 _usb_bridge = components.declare_component("khafar_usb_bridge", path=_USB_BRIDGE_DIR)
 _SIG_BATCH_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "khafar_sig_batch")
-_sig_batch = components.declare_component("khafar_sig_batch", path=_SIG_BATCH_DIR)
+_sig_batch = components.declare_component("khafar_sig_batch_v2", path=_SIG_BATCH_DIR)
 
 
 def _store_hw_usb_connected(connected: bool) -> None:

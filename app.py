@@ -311,7 +311,7 @@ def _inject_khafar_fp_parent_bridge() -> None:
 
 
 # لاحقة كاش لوحة التوقيع بعد إيقاظ قارئ البصمة التلقائي.
-_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v56"
+_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v57"
 _KHAFAR_PDF_REV = "khafar_pdf_v54"
 
 
@@ -6409,7 +6409,9 @@ def consume_sig_pad_result(result, *, kind: str) -> dict | None:
     if "image" in result or str(result.get("mode") or "") in ("fingerprint", "signature", "cleared"):
         mode = str(result.get("mode") or "").strip().lower()
         image = str(result.get("image") or "").strip()
-        cleared = mode == "cleared" or image in ("", cleared_token)
+        cleared = mode == "cleared" or image == cleared_token
+        if not cleared and not image:
+            return None
         result = {
             "action": "clear" if cleared else "save",
             "data_url": cleared_token if cleared else image,
