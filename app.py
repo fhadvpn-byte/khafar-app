@@ -311,7 +311,7 @@ def _inject_khafar_fp_parent_bridge() -> None:
 
 
 # لاحقة كاش لوحة التوقيع بعد إيقاظ قارئ البصمة التلقائي.
-_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v43"
+_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v44"
 
 
 def sig_pad(*args, **kwargs):
