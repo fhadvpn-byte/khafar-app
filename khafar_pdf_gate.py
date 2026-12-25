@@ -13,7 +13,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 
-_PDF_CACHE_SALT = "fp-ink-v4-0D3E9E"
+_PDF_CACHE_SALT = "fp-ink-v5-party-0E3A8A"
 
 
 def _html_fingerprint(html_content: str) -> str:
@@ -47,10 +47,27 @@ def _cached_pdf_static_assets() -> dict:
     return assets
 
 
-def _stamp_looks_like_fingerprint(width: int, height: int) -> bool:
+def _stamp_looks_like_fingerprint(width: int, height: int, img=None) -> bool:
     if width < 2 or height < 2:
         return False
-    return height >= int(width * 1.12)
+    if height >= int(width * 1.12):
+        return True
+    if img is None:
+        return False
+    work = img.convert("RGBA")
+    px = work.load()
+    ink = 0
+    official = 0
+    step = max(1, (width * height) // 6000)
+    for i in range(0, width * height, step):
+        x, y = i % width, i // width
+        r, g, b, a = px[x, y]
+        if a < 24:
+            continue
+        ink += 1
+        if abs(r - 13) <= 18 and abs(g - 62) <= 22 and abs(b - 158) <= 28:
+            official += 1
+    return ink > 12 and (official / float(ink)) >= 0.55
 
 
 def _is_light_sig_background(r: int, g: int, b: int, a: int) -> bool:
@@ -153,30 +170,31 @@ def _enhance_signature_ink_image(img):
     w, h = work.size
     if w < 2 or h < 2:
         return work
-    if _stamp_looks_like_fingerprint(*work.size):
+    if _stamp_looks_like_fingerprint(*work.size, work):
         return _enhance_fingerprint_ink_image(work)
     src = work.load()
     out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
     dst = out.load()
     ink_count = 0
-    ink = (18, 60, 138)
+    ink = (14, 58, 138)
     for y in range(h):
         for x in range(w):
             r, g, b, a = src[x, y]
             if _is_light_sig_background(r, g, b, a):
                 continue
-            alpha_norm = min(1.0, max(0.0, float(a) / 255.0))
-            thinned = int(round((alpha_norm ** 1.35) * 255.0))
-            if thinned < 14:
+            kept = min(255, max(0, int(a)))
+            if kept < 18:
+                kept = min(255, max(kept, 255 - min(r, g, b)))
+            if kept < 18:
                 continue
-            dst[x, y] = (ink[0], ink[1], ink[2], thinned)
+            dst[x, y] = (ink[0], ink[1], ink[2], kept)
             ink_count += 1
     if ink_count <= 0:
         return out
-    alpha = out.getchannel("A").filter(ImageFilter.GaussianBlur(radius=0.35))
+    alpha = out.getchannel("A")
     solid = Image.new("RGBA", out.size, (*ink, 0))
     solid.putalpha(alpha)
-    bbox = solid.getchannel("A").point(lambda v: 255 if v >= 14 else 0).getbbox()
+    bbox = solid.getchannel("A").point(lambda v: 255 if v >= 18 else 0).getbbox()
     if not bbox:
         return solid
     bw = max(1, bbox[2] - bbox[0])
@@ -205,7 +223,7 @@ def _shrink_print_stamp_b64(raw_b64: str) -> str:
 
         img = Image.open(io.BytesIO(base64.b64decode(payload)))
         img = ImageOps.exif_transpose(img).convert("RGBA")
-        if _stamp_looks_like_fingerprint(*img.size):
+        if _stamp_looks_like_fingerprint(*img.size, img):
             img = _enhance_fingerprint_ink_image(img)
             img.thumbnail((360, 440), getattr(Image, "Resampling", Image).LANCZOS)
         else:
