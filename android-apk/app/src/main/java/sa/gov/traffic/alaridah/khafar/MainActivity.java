@@ -80,10 +80,10 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
-    private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
-    private static final String APP_VERSION_NAME = "1.9.16";
+    private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1&embed=true&embed_options=light_theme";
+    private static final String APP_VERSION_NAME = "1.9.17";
     private static final long WEB_CACHE_LIMIT_BYTES = 15L * 1024L * 1024L;
-    private static final long WHITE_SCREEN_GUARD_MS = 10000L;
+    private static final long WHITE_SCREEN_GUARD_MS = 8000L;
     private static final String APK_USER_AGENT_MARK = "KhafarAndroidAPK";
     private static final long SPLASH_POLL_MS = 120L;
     private static final long SPLASH_MAX_MS = 8000L;
@@ -109,6 +109,8 @@ public class MainActivity extends Activity {
     private boolean splashHidePosted;
     private boolean splashProbeRunning;
     private boolean whiteScreenRecovered;
+    private boolean purgeServiceWorkerCaches;
+    private boolean firstBootUrlPending = true;
     private final Runnable whiteScreenGuard = this::recoverBlankPageIfNeeded;
     private final Runnable splashHideTick = this::maybeHideSplash;
     private final Runnable splashProbeTick = this::probeSplashReady;
@@ -251,6 +253,7 @@ public class MainActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setGeolocationEnabled(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         s.setSupportMultipleWindows(false);
@@ -310,10 +313,12 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 // لا تُغلق جلسة القارئ من خيط الواجهة أثناء عمل libAlCamera.so.
+                injectServiceWorkerPurge(view);
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
+                injectServiceWorkerPurge(view);
                 injectPdfBridge();
                 injectCameraBridge();
                 injectApkChromeCss();
@@ -327,6 +332,8 @@ public class MainActivity extends Activity {
             @Override
             public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
                 if (failingUrl != null && failingUrl.startsWith(APP_URL)) {
+                    purgeServiceWorkerCaches = true;
+                    injectServiceWorkerPurge(view);
                     showOffline(true);
                     hideSplashNow();
                 }
@@ -337,6 +344,8 @@ public class MainActivity extends Activity {
                 if (request != null && request.isForMainFrame()) {
                     String failingUrl = request.getUrl() != null ? request.getUrl().toString() : "";
                     if (failingUrl.startsWith(APP_URL)) {
+                        purgeServiceWorkerCaches = true;
+                        injectServiceWorkerPurge(view);
                         showOffline(true);
                         hideSplashNow();
                     }
@@ -706,35 +715,71 @@ public class MainActivity extends Activity {
             return;
         }
         showSplash();
-        webView.loadUrl(APP_LOAD_URL);
+        webView.loadUrl(buildAppLoadUrl(firstBootUrlPending));
+        firstBootUrlPending = false;
         scheduleWhiteScreenGuard();
+    }
+
+    private int currentVersionCode() {
+        try {
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                return (int) info.getLongVersionCode();
+            }
+            return info.versionCode;
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
+    private String buildAppLoadUrl(boolean firstBoot) {
+        if (!firstBoot) return APP_LOAD_URL;
+        return APP_LOAD_URL + "&_app_boot=" + currentVersionCode();
+    }
+
+    private void injectServiceWorkerPurge(WebView view) {
+        if (view == null || !purgeServiceWorkerCaches) return;
+        try {
+            view.evaluateJavascript(
+                    "(function(){try{if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){try{r.unregister();}catch(e){}});});}if(window.caches&&caches.keys){caches.keys().then(function(keys){keys.forEach(function(k){try{caches.delete(k);}catch(e){}});});}}catch(e){}})()",
+                    ignored -> {
+                    }
+            );
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void clearServiceWorkerDirs() {
+        try {
+            File dataDir = getDataDir();
+            deleteRecursively(new File(dataDir, "app_webview/Default/Service Worker"));
+            deleteRecursively(new File(dataDir, "app_webview/Default/Cache"));
+            deleteRecursively(new File(dataDir, "app_webview/Default/Code Cache"));
+            deleteRecursively(new File(dataDir, "app_webview/Service Worker"));
+        } catch (Exception ignored) {
+        }
     }
 
     private void maybeCleanWebCacheOnLaunch() {
         if (webView == null) return;
         try {
             SharedPreferences sp = getSharedPreferences("khafar_app", MODE_PRIVATE);
-            int currentCode = 0;
-            try {
-                android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    currentCode = (int) info.getLongVersionCode();
-                } else {
-                    currentCode = info.versionCode;
-                }
-            } catch (Exception ignored) {
-            }
+            int currentCode = currentVersionCode();
             int savedCode = sp.getInt("installed_version_code", -1);
             boolean updated = savedCode != currentCode;
-            File dataDir = new File(getApplicationInfo().dataDir);
+            File dataDir = getDataDir();
             long cacheBytes = directorySize(getCacheDir())
+                    + directorySize(new File(dataDir, "app_webview/Default/Cache"))
+                    + directorySize(new File(dataDir, "app_webview/Default/Service Worker"))
                     + directorySize(new File(dataDir, "app_webview/Cache"))
                     + directorySize(new File(dataDir, "app_webview/Code Cache"));
             boolean oversized = cacheBytes > WEB_CACHE_LIMIT_BYTES;
             if (updated || oversized) {
-                // clearCache لا يمس localStorage الخاص بتوقيع المناوب.
+                // clearCache ومجلدات Service Worker لا تمس Local Storage ولا توقيع المناوب.
+                purgeServiceWorkerCaches = true;
                 webView.clearCache(true);
                 clearDirectoryContents(getCacheDir());
+                clearServiceWorkerDirs();
             }
             if (updated) {
                 sp.edit().putInt("installed_version_code", currentCode).apply();
@@ -791,19 +836,14 @@ public class MainActivity extends Activity {
                         if (whiteScreenRecovered || webView == null) return;
                         if (value == null || !value.contains("1")) return;
                         whiteScreenRecovered = true;
-                        try {
-                            webView.evaluateJavascript(
-                                    "(function(){try{if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){r.unregister();});});}}catch(e){}})()",
-                                    ignored -> {
-                                    }
-                            );
-                        } catch (Exception ignored) {
-                        }
+                        purgeServiceWorkerCaches = true;
+                        injectServiceWorkerPurge(webView);
+                        clearServiceWorkerDirs();
                         try {
                             webView.clearCache(true);
                         } catch (Exception ignored) {
                         }
-                        String bust = APP_LOAD_URL + (APP_LOAD_URL.contains("?") ? "&" : "?") + "v=" + System.currentTimeMillis();
+                        String bust = buildAppLoadUrl(false) + "&v=" + System.currentTimeMillis();
                         webView.loadUrl(bust);
                     }
             );

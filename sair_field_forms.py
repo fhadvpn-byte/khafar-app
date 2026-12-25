@@ -2441,29 +2441,16 @@ def render_gated_pdf_action_bar(
         st.session_state.pop(fp_key, None)
         st.session_state.pop(lock_fp_key, None)
 
-    # التوليد يتم فقط بعد زر التجهيز، حتى بعد قفل المحضر، حتى لا يُعاد بناء PDF في كل Rerun.
-    ready = bool(st.session_state.get(ready_key)) and str(st.session_state.get(fp_key) or "") == fp
-    if ready:
-        if _gated_pdf_bytes_ready(fp, html):
-            from khafar_pdf import render_pdf_action_bar
-            render_pdf_action_bar(
-                html,
-                file_name=file_name,
-                key_prefix=prefix,
-            )
-            return
-        st.session_state[ready_key] = False
-        st.session_state.pop(fp_key, None)
-        st.warning("تعذر تجهيز ملف PDF الآن. اضغط الزر مرة أخرى للمحاولة.")
+    # التوليد والمعاينة يتمان فقط بعد زر صريح، حتى لا يُبنى PDF أثناء تعبئة الحقول.
+    from khafar_pdf_gate import render_deferred_pdf_and_preview
 
-    if st.button(
-        "🖨️ تجهيز ملف الطباعة والمشاركة PDF (A4)",
-        use_container_width=True,
-        key=f"_kh_pdf_prep_btn_{prefix}",
-    ):
-        st.session_state[ready_key] = True
-        st.session_state[fp_key] = fp
-        st.rerun()
+    render_deferred_pdf_and_preview(
+        html,
+        file_name=file_name,
+        key_prefix=prefix,
+        show_preview=False,
+    )
+    return
 
 
 def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: dict | None) -> None:
