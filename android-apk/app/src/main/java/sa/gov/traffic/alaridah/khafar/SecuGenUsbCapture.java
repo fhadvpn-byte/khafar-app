@@ -43,7 +43,7 @@ import SecuGen.FDxSDKPro.SGFDxErrorCode;
  * لا يشغّل خدمة خلفية دائمة، ويغلق العدسة فوراً بعد الالتقاط.
  * الاستدعاءات مطابقة لـ FDx SDK Pro FD Android v4.22:
  * JSGFPLib(Context, UsbManager)، Init(long)، OpenDevice(long)،
- * GetDeviceInfo، GetImageEx(byte[], long, long)، SetLedOn، CloseDevice، Close.
+ * GetDeviceInfo، GetImage(byte[])، SetLedOn، CloseDevice، Close.
  */
 final class SecuGenUsbCapture {
     static final int VENDOR_ID = 0x1162;
@@ -74,27 +74,28 @@ final class SecuGenUsbCapture {
     private static final long PERMISSION_WAIT_MS = 20000L;
     private static final long CAPTURE_TIMEOUT_MS = 10000L;
     private static final long FINGER_POLL_MS = 60L;
-    private static final long FINGER_SETTLE_MS = 140L;
-    private static final long DRY_SKIN_ACCEPT_MS = 2000L;
+    private static final long FINGER_SETTLE_MS = 160L;
+    private static final long DRY_SKIN_ACCEPT_MS = 1100L;
     private static final long SENSOR_SETTLE_MS = 200L;
     private static final long OTG_RETRY_WAIT_MS = 200L;
     private static final String FIELD_CABLE_MSG =
             "⚠️ افصل سلك البصمة من الجوال وأعد شبكه ثم اضغط الزر";
     private static final String EMPTY_LENS_TIMEOUT_MSG =
             "انتهت المهلة (10 ثوانٍ) دون لمس العدسة — اضغط الزر ثم ضع الإبهام وسط الضوء الأخضر";
-    private static final int FINGER_QUALITY_MIN = 20;
-    private static final int FINGER_QUALITY_CLEAR = 32;
-    private static final int FINGER_DARK_CUT = 175;
-    private static final int FINGER_LIGHT_CUT = 195;
-    private static final double FINGER_RATIO_MIN = 0.08;
-    private static final double FINGER_STDDEV_MIN = 20.0;
+    private static final int FINGER_QUALITY_TOUCH = 11;
+    private static final int FINGER_QUALITY_FAST = 24;
+    private static final int FINGER_QUALITY_DRY = 14;
+    private static final double FINGER_STD_FAST = 16.0;
+    private static final int FINGER_DARK_CUT = 228;
+    private static final double BLOCK_STD_MIN = 9.5;
+    private static final double BLOCK_GRAD_MIN = 3.8;
+    private static final double BLOCK_DARK_MIN = 0.06;
     private static final int DEVICE_RETRY_COUNT = 3;
     private static final long DEVICE_RETRY_MS = 350L;
     private static final long LAUNCH_PREWARM_DELAY_MS = 1000L;
     private static final int INK_R = 0;
     private static final int INK_G = 56;
     private static final int INK_B = 168;
-    private static final int LIGHT_CUT = 208;
 
     private static final int ERR_CANCELLED = 1006;
     private static final long CAMERA_CLOSE_WAIT_MS = 2500L;
@@ -122,6 +123,8 @@ final class SecuGenUsbCapture {
     private Object activeAlcorCamera;
     private Handler mainHandler;
     private volatile boolean usbCableDetached;
+    private volatile int lastProbeQuality;
+    private volatile int lastProbeStdDev;
     private volatile boolean readerReady;
     private volatile boolean isReaderOpened;
     private volatile boolean initRequested;
@@ -529,7 +532,7 @@ final class SecuGenUsbCapture {
                     return statusJson(STATUS_ERROR, "", "أُلغي التقاط البصمة.");
                 }
                 if (captured == SGFDxErrorCode.SGFDX_ERROR_TIME_OUT) {
-                    return statusJson(STATUS_NO_FINGER, "", EMPTY_LENS_TIMEOUT_MSG);
+                    return statusJson(STATUS_NO_FINGER, "", emptyLensTimeoutMessage());
                 }
                 if (captured == SGFDxErrorCode.SGFDX_ERROR_DEV_ALREADY_OPEN) {
                     return statusJson(STATUS_ERROR, "", "القارئ مشغول — أعد الضغط بعد لحظة.");
@@ -538,7 +541,7 @@ final class SecuGenUsbCapture {
                     return statusJson(STATUS_ERROR, "", "فشل التقاط صورة البصمة من قارئ SecuGen.");
                 }
                 if (isBlankImage(raw)) {
-                    return statusJson(STATUS_ERROR, "", EMPTY_LENS_TIMEOUT_MSG);
+                    return statusJson(STATUS_ERROR, "", emptyLensTimeoutMessage());
                 }
                 String pngUrl = grayToBluePngDataUrl(raw, width, height);
                 if (pngUrl == null || pngUrl.trim().isEmpty()) {
@@ -591,13 +594,13 @@ final class SecuGenUsbCapture {
             byte[] raw = new byte[Math.max(1, width * height)];
             long captured = captureImageWithWatchdog(lib, raw, width, height);
             if (captured == SGFDxErrorCode.SGFDX_ERROR_TIME_OUT) {
-                return statusJson(STATUS_NO_FINGER, "", EMPTY_LENS_TIMEOUT_MSG);
+                return statusJson(STATUS_NO_FINGER, "", emptyLensTimeoutMessage());
             }
             if (captured != SGFDxErrorCode.SGFDX_ERROR_NONE) {
                 return statusJson(STATUS_ERROR, "", "فشل التقاط صورة البصمة من قارئ SecuGen.");
             }
             if (isBlankImage(raw)) {
-                return statusJson(STATUS_ERROR, "", EMPTY_LENS_TIMEOUT_MSG);
+                return statusJson(STATUS_ERROR, "", emptyLensTimeoutMessage());
             }
             String pngUrl = grayToBluePngDataUrl(raw, width, height);
             if (pngUrl == null || pngUrl.trim().isEmpty()) {
@@ -931,7 +934,7 @@ final class SecuGenUsbCapture {
                     return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
                 }
                 if (captured == SGFDxErrorCode.SGFDX_ERROR_TIME_OUT) {
-                    return result(54, "", EMPTY_LENS_TIMEOUT_MSG);
+                    return result(54, "", emptyLensTimeoutMessage());
                 }
                 if (captured == SGFDxErrorCode.SGFDX_ERROR_DEV_ALREADY_OPEN) {
                     return result(59, "", "القارئ مشغول — أعد الضغط بعد لحظة.");
@@ -1000,15 +1003,23 @@ final class SecuGenUsbCapture {
         return box[0];
     }
 
+    private String emptyLensTimeoutMessage() {
+        return EMPTY_LENS_TIMEOUT_MSG + " (q=" + lastProbeQuality + ", sd=" + lastProbeStdDev + ")";
+    }
+
     private long pollFingerImage(JSGFPLib lib, byte[] raw, int width, int height) {
         long startedAt = SystemClock.elapsedRealtime();
         long deadline = startedAt + CAPTURE_TIMEOUT_MS;
         int[] qualityBox = new int[1];
         byte[] bestBuffer = null;
         int bestQuality = -1;
-        long fingerContactAt = 0L;
+        double bestStdDev = 0;
+        double bestScore = Double.NEGATIVE_INFINITY;
+        long firstTouchMs = 0L;
         boolean reopenedOnce = false;
         boolean firstFrame = true;
+        lastProbeQuality = 0;
+        lastProbeStdDev = 0;
         try {
             while (!abortRequested && SystemClock.elapsedRealtime() < deadline) {
                 long got = usbGetImage(lib, raw);
@@ -1037,48 +1048,37 @@ final class SecuGenUsbCapture {
                     qualityBox[0] = 0;
                 }
                 int quality = qualityBox[0];
-                FrameStats stats = analyzeCenterFrame(raw, width, height);
-                boolean realFinger = quality >= FINGER_QUALITY_MIN
-                        && stats.darkRatio >= FINGER_RATIO_MIN
-                        && stats.lightRatio >= FINGER_RATIO_MIN
-                        && stats.stdDev >= FINGER_STDDEV_MIN;
-                if (!realFinger) {
-                    sleepQuiet(FINGER_POLL_MS);
-                    continue;
-                }
-                if (bestBuffer == null) {
-                    bestBuffer = raw.clone();
-                    bestQuality = quality;
-                    fingerContactAt = SystemClock.elapsedRealtime();
-                    deadline = Math.max(deadline, fingerContactAt + DRY_SKIN_ACCEPT_MS + FINGER_SETTLE_MS + 200L);
-                    sleepQuiet(FINGER_SETTLE_MS);
-                    continue;
-                }
-                if (quality > bestQuality) {
-                    bestQuality = quality;
-                    bestBuffer = raw.clone();
-                }
-                long contactElapsed = SystemClock.elapsedRealtime() - fingerContactAt;
-                if (contactElapsed < FINGER_SETTLE_MS) {
-                    sleepQuiet(FINGER_POLL_MS);
-                    continue;
-                }
-                if (quality >= FINGER_QUALITY_CLEAR && bestBuffer != null) {
-                    if (quality >= bestQuality) {
+                FrameStats stats = analyzeLensGrid(raw, width, height);
+                if (quality > lastProbeQuality) lastProbeQuality = quality;
+                if (stats.maxStdDev > lastProbeStdDev) lastProbeStdDev = (int) Math.round(stats.maxStdDev);
+                boolean fingerPresent = quality >= FINGER_QUALITY_TOUCH
+                        || (stats.maxStdDev >= BLOCK_STD_MIN
+                        && stats.maxRidgeGrad >= BLOCK_GRAD_MIN
+                        && stats.maxDarkRatio >= BLOCK_DARK_MIN);
+                if (fingerPresent) {
+                    double score = (quality * 2.0) + stats.maxStdDev + stats.maxRidgeGrad;
+                    if (bestBuffer == null || score > bestScore) {
+                        bestScore = score;
+                        bestQuality = quality;
+                        bestStdDev = stats.maxStdDev;
                         bestBuffer = raw.clone();
                     }
-                    System.arraycopy(bestBuffer, 0, raw, 0, Math.min(bestBuffer.length, raw.length));
-                    return SGFDxErrorCode.SGFDX_ERROR_NONE;
+                    if (firstTouchMs == 0L) {
+                        firstTouchMs = SystemClock.elapsedRealtime();
+                        deadline = Math.max(deadline, firstTouchMs + DRY_SKIN_ACCEPT_MS + 200L);
+                    }
                 }
-                if (bestBuffer != null && contactElapsed >= DRY_SKIN_ACCEPT_MS) {
-                    System.arraycopy(bestBuffer, 0, raw, 0, Math.min(bestBuffer.length, raw.length));
-                    return SGFDxErrorCode.SGFDX_ERROR_NONE;
+                if (bestBuffer != null && firstTouchMs > 0L) {
+                    long contactElapsed = SystemClock.elapsedRealtime() - firstTouchMs;
+                    boolean clear = bestQuality >= FINGER_QUALITY_FAST
+                            || (bestQuality >= FINGER_QUALITY_DRY && bestStdDev >= FINGER_STD_FAST);
+                    if (contactElapsed >= FINGER_SETTLE_MS
+                            && (clear || contactElapsed >= DRY_SKIN_ACCEPT_MS)) {
+                        System.arraycopy(bestBuffer, 0, raw, 0, Math.min(bestBuffer.length, raw.length));
+                        return SGFDxErrorCode.SGFDX_ERROR_NONE;
+                    }
                 }
                 sleepQuiet(FINGER_POLL_MS);
-            }
-            if (bestBuffer != null) {
-                System.arraycopy(bestBuffer, 0, raw, 0, Math.min(bestBuffer.length, raw.length));
-                return SGFDxErrorCode.SGFDX_ERROR_NONE;
             }
             return SGFDxErrorCode.SGFDX_ERROR_TIME_OUT;
         } finally {
@@ -1124,48 +1124,76 @@ final class SecuGenUsbCapture {
     }
 
     private static final class FrameStats {
-        final double stdDev;
-        final double darkRatio;
-        final double lightRatio;
+        final double maxStdDev;
+        final double maxRidgeGrad;
+        final double maxDarkRatio;
 
-        FrameStats(double stdDev, double darkRatio, double lightRatio) {
-            this.stdDev = stdDev;
-            this.darkRatio = darkRatio;
-            this.lightRatio = lightRatio;
+        FrameStats(double maxStdDev, double maxRidgeGrad, double maxDarkRatio) {
+            this.maxStdDev = maxStdDev;
+            this.maxRidgeGrad = maxRidgeGrad;
+            this.maxDarkRatio = maxDarkRatio;
         }
     }
 
-    private static FrameStats analyzeCenterFrame(byte[] raw, int width, int height) {
-        if (raw == null || width <= 0 || height <= 0) {
+    private static int grayAt(byte[] raw, int width, int height, int x, int y) {
+        if (raw == null || x < 0 || y < 0 || x >= width || y >= height) return 255;
+        int index = y * width + x;
+        if (index < 0 || index >= raw.length) return 255;
+        return raw[index] & 0xFF;
+    }
+
+    private static FrameStats analyzeLensGrid(byte[] raw, int width, int height) {
+        if (raw == null || width < 6 || height < 6) {
             return new FrameStats(0, 0, 0);
         }
-        int x0 = Math.max(0, width / 4);
-        int x1 = Math.min(width, (width * 3) / 4);
-        int y0 = Math.max(0, height / 4);
-        int y1 = Math.min(height, (height * 3) / 4);
-        int dark = 0;
-        int light = 0;
-        int count = 0;
-        double sum = 0;
-        double sumSq = 0;
-        for (int y = y0; y < y1; y++) {
-            int row = y * width;
-            for (int x = x0; x < x1; x++) {
-                int index = row + x;
-                if (index < 0 || index >= raw.length) continue;
-                int value = raw[index] & 0xFF;
-                count += 1;
-                sum += value;
-                sumSq += (double) value * value;
-                if (value < FINGER_DARK_CUT) dark += 1;
-                if (value > FINGER_LIGHT_CUT) light += 1;
+        int x0 = Math.max(0, (width * 10) / 100);
+        int x1 = Math.min(width, (width * 90) / 100);
+        int y0 = Math.max(0, (height * 10) / 100);
+        int y1 = Math.min(height, (height * 90) / 100);
+        int blockW = Math.max(2, (x1 - x0) / 3);
+        int blockH = Math.max(2, (y1 - y0) / 3);
+        double maxStd = 0;
+        double maxGrad = 0;
+        double maxDark = 0;
+        for (int by = 0; by < 3; by++) {
+            for (int bx = 0; bx < 3; bx++) {
+                int left = x0 + bx * blockW;
+                int top = y0 + by * blockH;
+                int right = bx == 2 ? x1 : Math.min(x1, left + blockW);
+                int bottom = by == 2 ? y1 : Math.min(y1, top + blockH);
+                int count = 0;
+                int dark = 0;
+                int gradCount = 0;
+                double sum = 0;
+                double sumSq = 0;
+                double gradSum = 0;
+                for (int y = top; y < bottom; y++) {
+                    for (int x = left; x < right; x++) {
+                        int px = grayAt(raw, width, height, x, y);
+                        count += 1;
+                        sum += px;
+                        sumSq += (double) px * px;
+                        if (px < FINGER_DARK_CUT) dark += 1;
+                        if (x + 2 < right && y + 2 < bottom) {
+                            int rightPx = grayAt(raw, width, height, x + 2, y);
+                            int downPx = grayAt(raw, width, height, x, y + 2);
+                            gradSum += Math.abs(px - rightPx) + Math.abs(px - downPx);
+                            gradCount += 1;
+                        }
+                    }
+                }
+                if (count <= 0) continue;
+                double mean = sum / count;
+                double variance = Math.max(0, (sumSq / count) - (mean * mean));
+                double stdDev = Math.sqrt(variance);
+                double ridgeGrad = gradCount > 0 ? gradSum / gradCount : 0;
+                double darkRatio = (double) dark / (double) count;
+                if (stdDev > maxStd) maxStd = stdDev;
+                if (ridgeGrad > maxGrad) maxGrad = ridgeGrad;
+                if (darkRatio > maxDark) maxDark = darkRatio;
             }
         }
-        if (count <= 0) return new FrameStats(0, 0, 0);
-        double mean = sum / count;
-        double variance = Math.max(0, (sumSq / count) - (mean * mean));
-        double stdDev = Math.sqrt(variance);
-        return new FrameStats(stdDev, (double) dark / (double) count, (double) light / (double) count);
+        return new FrameStats(maxStd, maxGrad, maxDark);
     }
 
     private static boolean isBlankImage(byte[] raw) {
@@ -1180,17 +1208,36 @@ final class SecuGenUsbCapture {
         if (gray == null || gray.length == 0 || width <= 0 || height <= 0) return "";
         int count = width * height;
         if (count <= 0) return "";
+        int[] hist = new int[256];
+        int samples = 0;
+        int x0 = Math.max(0, (width * 10) / 100);
+        int x1 = Math.min(width, (width * 90) / 100);
+        int y0 = Math.max(0, (height * 10) / 100);
+        int y1 = Math.min(height, (height * 90) / 100);
+        for (int y = y0; y < y1; y++) {
+            int row = y * width;
+            for (int x = x0; x < x1; x++) {
+                int index = row + x;
+                if (index < 0 || index >= gray.length) continue;
+                hist[gray[index] & 0xFF] += 1;
+                samples += 1;
+            }
+        }
+        if (samples <= 0) return "";
+        int glass = percentileFromHist(hist, samples, 0.90);
+        int ridge = percentileFromHist(hist, samples, 0.18);
+        float span = Math.max(18f, glass - ridge);
         int[] pixels = new int[count];
         int active = 0;
-        float lightCut = LIGHT_CUT <= 0 ? 1f : (float) LIGHT_CUT;
         for (int i = 0; i < count; i++) {
             int lum = i < gray.length ? (gray[i] & 0xFF) : 255;
-            if (lum >= LIGHT_CUT) {
+            if (lum >= glass - 1) {
                 pixels[i] = 0;
                 continue;
             }
-            float soft = ((lightCut - lum) * 1.18f) / lightCut;
+            float soft = (glass - lum) / span;
             if (soft > 1f) soft = 1f;
+            soft = (float) Math.pow(soft, 0.72);
             int alpha = Math.round(soft * 255f);
             if (alpha <= 0) {
                 pixels[i] = 0;
@@ -1212,6 +1259,17 @@ final class SecuGenUsbCapture {
         } finally {
             bitmap.recycle();
         }
+    }
+
+    private static int percentileFromHist(int[] hist, int samples, double ratio) {
+        if (hist == null || samples <= 0) return 255;
+        int target = Math.max(1, (int) Math.round(samples * ratio));
+        int seen = 0;
+        for (int value = 0; value < hist.length; value++) {
+            seen += hist[value];
+            if (seen >= target) return value;
+        }
+        return 255;
     }
 
     private OpenAttempt openSdkWithRecovery(UsbDevice device) {
