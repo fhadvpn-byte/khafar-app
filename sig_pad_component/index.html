@@ -13,54 +13,56 @@
       overflow: hidden;
       background: transparent !important;
       font-family: Cairo, Tahoma, sans-serif;
-      color: #e2e8f0;
+      color: #334155;
     }
     #padCard {
-      background: #101820;
-      border: 1px solid var(--accent, #1e6b50);
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
       border-radius: 12px;
-      padding: 8px 10px 10px;
+      padding: 14px 16px;
       margin: 2px;
       box-sizing: border-box;
       min-height: 0;
       overflow: hidden;
       display: flex;
       flex-direction: column;
+      direction: rtl;
     }
     .title {
-      font-weight: 800;
-      color: #f3cc7a;
-      font-size: 13px;
-      margin: 0 0 4px;
-      text-align: center;
+      color: #1565C0;
+      font-size: 15px;
+      font-weight: 700;
+      margin: 0;
+      text-align: right;
       line-height: 1.35;
     }
     .sub {
-      color: #94a3b8;
-      font-size: 11px;
-      text-align: center;
-      margin: 0 0 4px;
+      color: #64748B;
+      font-size: 12px;
+      text-align: right;
+      margin: 2px 0 0;
       line-height: 1.35;
       min-height: 0;
     }
+    .sub:empty, #padCard.fp-mode .sub { display: none; }
     .badge {
-      text-align: center;
-      font-size: 12px;
-      font-weight: 800;
+      text-align: right;
+      font-size: 12.5px;
+      font-weight: 600;
       line-height: 1.4;
-      min-height: 20px;
-      margin: 0 0 6px;
-      color: #94a3b8;
+      min-height: 0;
+      margin: 4px 0 10px 0;
+      color: #475569;
     }
-    .badge.signing { color: #86efac; }
-    .badge.saved { color: #86efac; }
-    .badge.ready { color: #93c5fd; }
+    .badge.signing { color: #475569; }
+    .badge.saved { color: #15803D; }
+    .badge.ready { color: #475569; }
     canvas {
       width: 100%;
       height: 168px;
-      border: 1.5px solid #dbe3ee;
-      border-radius: 12px;
-      background: #f8fafc;
+      border: 1px solid #E2E8F0;
+      border-radius: 8px;
+      background: #FFFFFF;
       touch-action: none;
       -ms-touch-action: none;
       user-select: none;
@@ -83,83 +85,80 @@
       margin-top: 8px;
     }
     button {
-      border: 1px solid #d4a853;
-      background: #112924;
-      color: #fff;
-      border-radius: 10px;
-      padding: 11px 18px;
-      font-weight: 800;
+      border: 1px solid #CBD5E1;
+      background: #FFFFFF;
+      color: #334155;
+      border-radius: 6px;
+      padding: 5px 11px;
+      font-weight: 700;
       cursor: pointer;
-      font-size: 14px;
+      font-size: 12.5px;
       font-family: inherit;
-      min-height: 44px;
-      width: 100%;
-      max-width: 420px;
+      min-height: 0;
+      width: auto;
+      max-width: none;
     }
     button.size-btn {
       width: auto;
-      min-width: 72px;
+      min-width: 0;
       max-width: none;
-      padding: 8px 10px;
-      min-height: 36px;
-      font-size: 12px;
+      padding: 5px 11px;
+      min-height: 0;
+      font-size: 12.5px;
+      background: #FFFFFF;
+      color: #334155;
+      border: 1px solid #CBD5E1;
+      border-radius: 6px;
     }
     button.size-btn.active {
       background: #1976D2;
-      border-color: #1976D2;
-      color: #fff;
+      border: 1px solid #1976D2;
+      color: #FFFFFF;
     }
     button.fp-btn {
       width: 100%;
       max-width: none;
       background: #1976D2;
-      border: 0;
+      color: #FFFFFF;
+      border: none;
       border-radius: 10px;
-      color: #fff;
-      font-size: 15px;
-      font-weight: 800;
-      padding: 12px 10px;
+      height: 44px;
+      font-size: 14.5px;
+      font-weight: 700;
+      padding: 0 10px;
     }
     button:disabled {
-      opacity: 0.72;
+      opacity: 0.78;
       cursor: wait;
       pointer-events: none;
     }
-    #fpTools { display: flex; flex-direction: column; gap: 8px; width: 100%; order: 2; }
+    #fpTools { display: flex; flex-direction: column; gap: 0; width: 100%; order: 2; }
     #fpTools.off, #sizeTools.off { display: none; }
-    #fpHint {
-      width: 100%;
-      text-align: center;
-      font-size: 12px;
-      font-weight: 700;
-      line-height: 1.45;
-      color: #86efac;
-      min-height: 0;
-    }
+    #fpHint { display: none !important; }
     #clearRow { display: flex; justify-content: flex-start; width: 100%; order: 3; margin-top: 8px; }
     #btnClear {
       width: auto;
       max-width: none;
-      min-width: 72px;
-      min-height: 34px;
-      padding: 6px 14px;
-      background: #ffffff;
-      color: #4b5563;
-      border: 1px solid #d1d5db;
-      border-radius: 8px;
-      font-size: 13px;
-    }
-    #sizeTools { width: 100%; order: 4; margin-top: 8px; }
-    .size-label {
-      color: #cbd5e1;
+      min-width: 0;
+      min-height: 0;
+      padding: 3px 12px;
+      background: #FFFFFF;
+      color: #334155;
+      border: 1px solid #CBD5E1;
+      border-radius: 6px;
       font-size: 12px;
-      font-weight: 800;
-      margin: 0 0 6px;
+    }
+    #sizeTools { width: 100%; order: 4; }
+    .size-label {
+      color: #1565C0;
+      font-size: 13px;
+      font-weight: 700;
+      margin: 8px 0 6px 0;
       text-align: right;
     }
-    .size-row { display: flex; gap: 6px; width: 100%; }
+    .size-row { display: flex; gap: 6px; justify-content: flex-start; width: 100%; }
     #pad { order: 5; margin-top: 8px; }
-    #padCard.sig-mode #pad { order: 2; }
+    #padCard.sig-mode #pad { order: 2; margin-top: 8px; }
     #padCard.sig-mode #clearRow { order: 3; }
   </style>
 </head>
@@ -170,7 +169,6 @@
     <div class="badge ready" id="padStatus">جاهزة للتوقيع الجديد</div>
     <div id="fpTools" class="off">
       <button type="button" class="fp-btn" id="btn-fp-capture">👆 التقاط بصمة الإصبع (SecuGen OTG)</button>
-      <div id="fpHint"></div>
     </div>
     <div id="clearRow">
       <button type="button" id="btnClear">مسح</button>
@@ -239,6 +237,7 @@
   var capturePoll = null;
   var FP_READY_MSG = "✓ البصمة جاهزة — تُعتمد عند ضغط زر الاعتماد بالأسفل";
   var FP_IDLE_MSG = "اضغط الزر الأزرق ثم ضع الإصبع على العدسة";
+  var FP_INIT_MSG = "⏳ جاري تهيئة قارئ SecuGen عبر OTG...";
   var FP_CAPTURE_LABEL = "👆 التقاط بصمة الإصبع (SecuGen OTG)";
   var FP_WAIT_LABEL = "🟢 ضع الإصبع على العدسة الآن...";
   var FP_SYNC_MSG = "⏳ جاري تثبيت البصمة...";
@@ -260,7 +259,7 @@
   function setHeight() {
     var card = document.querySelector("#padCard");
     if (!card) return;
-    var h = Math.min(Math.ceil(card.getBoundingClientRect().height) + 12, FRAME_H_MAX);
+    var h = Math.min(Math.ceil(card.getBoundingClientRect().height) + 4, FRAME_H_MAX);
     if (h < 1) h = allowFingerprint ? FRAME_H_FP : FRAME_H;
     if (Math.abs(h - lastSentHeight) <= 4) return;
     lastSentHeight = h;
@@ -837,10 +836,11 @@
     if (fpTools) fpTools.className = allowFingerprint ? "" : "off";
     if (sizeTools) sizeTools.className = allowFingerprint ? "" : "off";
     if (padCard) padCard.className = allowFingerprint ? "fp-mode" : "sig-mode";
-    if (allowFingerprint && !fpImageUrl && statusEl && statusEl.textContent.indexOf("البصمة جاهزة") < 0) {
+    if (allowFingerprint && !fpImageUrl && !captureBusy && statusEl && statusEl.textContent.indexOf("البصمة جاهزة") < 0) {
       statusEl.className = "badge ready";
       statusEl.textContent = FP_IDLE_MSG;
     }
+    if (allowFingerprint) warmupReaderOnce();
     setHeight();
     setTimeout(setHeight, 40);
     if (args.accent) {
@@ -976,12 +976,9 @@
   }
 
   function setFpHint(text) {
-    var hint = document.getElementById("fpHint");
-    if (hint) hint.textContent = text || "";
-    if (text) {
-      statusEl.className = "badge";
-      statusEl.textContent = text;
-    }
+    if (!text) return;
+    statusEl.className = "badge";
+    statusEl.textContent = text;
   }
 
   function parseJson(raw) {
@@ -1110,15 +1107,12 @@
     persistLocal(fpImageUrl);
     pendingCommit = true;
     clearedLocal = false;
-    markFingerprintSyncing();
-    setFpHint("");
+    fingerprintSyncPending = false;
+    markFingerprintReady();
     registerSlot();
     setHeight();
     lastComponentSent = "";
     publishComponent(fpImageUrl, "fingerprint");
-    setTimeout(function () {
-      if (fingerprintSyncPending) markFingerprintReady();
-    }, 500);
   }
 
   function paintReadyFingerprint(url) {
@@ -1174,25 +1168,52 @@
     btnCapture.textContent = FP_WAIT_LABEL;
   }
 
+  function setInitWaiting() {
+    captureBusy = true;
+    if (btnCapture) {
+      btnCapture.disabled = true;
+      btnCapture.textContent = FP_CAPTURE_LABEL;
+    }
+    setFpHint(FP_INIT_MSG);
+  }
+
   function isWaitPermission(status) {
     return status === "WAIT_PERMISSION" || status === "WAITING_PERMISSION" || status === "NEED_PERMISSION";
   }
 
-  function readBridgeStatus(bridge) {
-    var status = "";
-    try {
-      if (bridge && typeof bridge.checkReaderStatus === "function") {
-        status = String(bridge.checkReaderStatus() || "");
-      }
-    } catch (eCheck) {}
-    if (status) return status;
+  function statusFromRaw(raw) {
+    if (raw == null) return "";
+    if (typeof raw === "object") return String(raw.status || "");
+    var text = String(raw || "");
+    if (!text) return "";
+    if (text.charAt(0) === "{") {
+      var payload = parseJson(text) || {};
+      return String(payload.status || "");
+    }
+    return text;
+  }
+
+  function readInitPayload(bridge) {
     try {
       if (bridge && typeof bridge.getReaderInitStatusJson === "function") {
-        var payload = parseJson(bridge.getReaderInitStatusJson()) || {};
-        return String(payload.status || "");
+        return parseJson(bridge.getReaderInitStatusJson()) || {};
       }
     } catch (eJson) {}
-    return "";
+    return {};
+  }
+
+  function readBridgeStatus(bridge) {
+    var jsonStatus = String(readInitPayload(bridge).status || "");
+    if (jsonStatus === "READY") return "READY";
+    try {
+      if (bridge && typeof bridge.checkReaderStatus === "function") {
+        var live = statusFromRaw(bridge.checkReaderStatus());
+        if (live === "READY") return "READY";
+        if (jsonStatus) return jsonStatus;
+        return live;
+      }
+    } catch (eCheck) {}
+    return jsonStatus;
   }
 
   function startReaderInitNow(bridge) {
@@ -1205,20 +1226,71 @@
   }
 
   function readerIsReady(bridge, started) {
-    var live = readBridgeStatus(bridge);
-    if (live === "READY") return true;
-    return !!(started && String(started.status || "") === "READY");
+    if (started && String(started.status || "") === "READY") return true;
+    return readBridgeStatus(bridge) === "READY";
+  }
+
+  var readerWarmed = false;
+  var warmupTries = 0;
+  var warmupTimer = null;
+  var WARMUP_MS = 1000;
+  var WARMUP_MAX = 8;
+  var INIT_WAIT_MS = 6000;
+
+  function stopWarmup() {
+    if (!warmupTimer) return;
+    clearTimeout(warmupTimer);
+    warmupTimer = null;
+  }
+
+  function warmupReaderOnce() {
+    if (!allowFingerprint || readerWarmed || warmupTimer) return;
+    var bridge = androidBridge();
+    if (!bridge) {
+      if (warmupTries >= WARMUP_MAX) {
+        stopWarmup();
+        return;
+      }
+      warmupTries += 1;
+      stopWarmup();
+      warmupTimer = setTimeout(function () {
+        warmupTimer = null;
+        warmupReaderOnce();
+      }, WARMUP_MS);
+      return;
+    }
+    if (readerIsReady(bridge)) {
+      readerWarmed = true;
+      stopWarmup();
+      return;
+    }
+    startReaderInitNow(bridge);
+    if (readerIsReady(bridge)) {
+      readerWarmed = true;
+      stopWarmup();
+      return;
+    }
+    warmupTries += 1;
+    if (warmupTries >= WARMUP_MAX) {
+      stopWarmup();
+      return;
+    }
+    stopWarmup();
+    warmupTimer = setTimeout(function () {
+      warmupTimer = null;
+      warmupReaderOnce();
+    }, WARMUP_MS);
   }
 
   function beginCaptureNow(bridge) {
     setCaptureWaiting();
-    setFpHint("");
     if (bridge && typeof bridge.startCaptureAsync === "function") {
       var started = "";
       try { started = String(bridge.startCaptureAsync() || ""); } catch (eStart) { started = ""; }
-      if (started === "NOT_READY") {
+      if (started === "NOT_READY" || started === "NEED_PERMISSION") {
         resetCaptureButton();
-        setFpHint("وصّل سلك البصمة بمنفذ الشحن ثم أعد الضغط");
+        if (started === "NEED_PERMISSION") setFpHint("وافق على إذن USB ثم أعد الضغط");
+        else setFpHint("وصّل سلك البصمة بمنفذ الشحن ثم أعد الضغط");
         return;
       }
       pollCapture(bridge);
@@ -1227,9 +1299,17 @@
     if (bridge && typeof bridge.captureSecuGen === "function") {
       try {
         var raw = parseJson(bridge.captureSecuGen()) || {};
+        if (raw.BMPBase64) {
+          resetCaptureButton();
+          showFingerprint(imageDataUrl(raw.BMPBase64));
+          return;
+        }
+        if (typeof bridge.getCaptureResultJson === "function") {
+          pollCapture(bridge);
+          return;
+        }
         resetCaptureButton();
-        if (raw.BMPBase64) showFingerprint(imageDataUrl(raw.BMPBase64));
-        else setFpHint(raw.message || "تعذر التقاط البصمة.");
+        setFpHint(raw.message || "تعذر التقاط البصمة.");
       } catch (eCap) {
         resetCaptureButton();
         setFpHint("تعذر التقاط البصمة.");
@@ -1252,19 +1332,25 @@
 
   function ensureReaderThenCapture(bridge, startedAt) {
     if (readerIsReady(bridge)) {
+      readerWarmed = true;
+      stopWarmup();
       beginCaptureNow(bridge);
       return;
     }
     var started = startReaderInitNow(bridge);
     if (readerIsReady(bridge, started)) {
+      readerWarmed = true;
+      stopWarmup();
       beginCaptureNow(bridge);
       return;
     }
     var status = readBridgeStatus(bridge) || String((started && started.status) || "");
     if (isWaitPermission(status)) {
       setFpHint("وافق على إذن USB ثم سيبدأ الالتقاط");
+    } else {
+      setFpHint(FP_INIT_MSG);
     }
-    if ((Date.now() - startedAt) >= 3000) {
+    if ((Date.now() - startedAt) >= INIT_WAIT_MS) {
       resetCaptureButton();
       if (status === "NO_DEVICE") setFpHint("وصّل سلك البصمة بمنفذ الشحن ثم أعد الضغط");
       else if (isWaitPermission(status)) setFpHint("وافق على إذن USB ثم أعد الضغط");
@@ -1305,10 +1391,9 @@
 
   if (btnCapture) btnCapture.onclick = function () {
     if (captureBusy || btnCapture.disabled) return;
-    setFpHint("");
     var bridge = androidBridge();
     if (!bridge) {
-      setCaptureWaiting();
+      setInitWaiting();
       askParentBridge("khafar_fp_init", function (reply) {
         if (!reply || reply.browser || !reply.ok) {
           resetCaptureButton();
@@ -1320,7 +1405,13 @@
       });
       return;
     }
-    setCaptureWaiting();
+    if (readerIsReady(bridge)) {
+      readerWarmed = true;
+      stopWarmup();
+      beginCaptureNow(bridge);
+      return;
+    }
+    setInitWaiting();
     ensureReaderThenCapture(bridge, Date.now());
   };
   ["zoom100", "zoom115", "zoom130"].forEach(function (id) {
@@ -1333,6 +1424,7 @@
   setHeight();
   registerSlot();
   setTimeout(setHeight, 40);
+  setTimeout(warmupReaderOnce, 40);
 })();
   </script>
 </body>
