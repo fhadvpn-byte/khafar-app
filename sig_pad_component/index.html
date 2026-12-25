@@ -139,7 +139,7 @@
     <div class="badge ready" id="padStatus">جاهزة للتوقيع الجديد</div>
     <canvas id="pad" width="900" height="220" tabindex="-1"></canvas>
     <div class="actions">
-      <div id="fpTools">
+      <div id="fpTools" class="off">
         <button type="button" class="fp-btn" id="btn-fp-init">🔌 تشغيل البصمة</button>
         <button type="button" class="fp-btn" id="btn-fp-capture" disabled>👆 التقاط البصمة</button>
         <div id="fpHint"></div>
@@ -753,6 +753,18 @@
     } else {
       allowFingerprint = true;
     }
+    var padMode = String(args.mode || args.auth_kind || "").toLowerCase();
+    var liveSignatureOnly = (
+      args.show_fingerprint === false
+      || args.allow_fingerprint === false
+      || padId === "officer"
+      || padId === "duty"
+      || padId === "manager"
+      || padId === "officer_personal"
+    );
+    if (liveSignatureOnly || (padMode && padMode !== "fingerprint" && padMode !== "fp" && args.show_fingerprint === false)) {
+      allowFingerprint = false;
+    }
     var fpTools = document.getElementById("fpTools");
     if (fpTools) fpTools.className = allowFingerprint ? "" : "off";
     setHeight();
@@ -1015,6 +1027,7 @@
     statusEl.className = "badge saved";
     statusEl.textContent = FP_READY_MSG;
     if (btnCapture) btnCapture.textContent = FP_READY_MSG;
+    setFpHint("");
   }
 
   function publishFingerprintNow(finalUrl) {
@@ -1023,6 +1036,7 @@
     pendingCommit = true;
     clearedLocal = false;
     markFingerprintSyncing();
+    setFpHint("");
     registerSlot();
     setHeight();
     lastComponentSent = "";

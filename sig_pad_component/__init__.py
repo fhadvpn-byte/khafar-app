@@ -5,7 +5,7 @@ from pathlib import Path
 import streamlit.components.v1 as components
 
 _COMPONENT_DIR = Path(__file__).resolve().parent
-_sig_pad = components.declare_component("khafar_sig_pad_v39", path=str(_COMPONENT_DIR))
+_sig_pad = components.declare_component("khafar_sig_pad_v40", path=str(_COMPONENT_DIR))
 
 
 def sig_pad(
@@ -39,8 +39,8 @@ def sig_pad(
         show_fingerprint = _ignored_kwargs.pop("show_fingerprint")
     if "allow_fingerprint" in _ignored_kwargs:
         allow_fingerprint = _ignored_kwargs.pop("allow_fingerprint")
-    # الافتراضي ظاهر حتى في المتصفح العادي. الإخفاء فقط عند show_fingerprint=False.
-    fingerprint_visible = False if show_fingerprint is False else True
+    # وضع التوقيع الحي يخفي أزرار القارئ حتى لو بقي أحد العلمين قديماً.
+    fingerprint_visible = bool(allow_fingerprint) and (show_fingerprint is not False)
     frame_height = 470 if fingerprint_visible else 360
 
     component_key = str(key or "").strip() or None
@@ -59,6 +59,7 @@ def sig_pad(
         "show_fingerprint": bool(fingerprint_visible),
         "state_key": state_key_value,
         "auth_kind": "" if auth_kind is None else str(auth_kind),
+        "mode": "fingerprint" if fingerprint_visible else "signature",
         "default": default,
     }
     if zoom is not None:
