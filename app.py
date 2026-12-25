@@ -200,6 +200,7 @@ from khafar_device_sync import device_sync
 from khafar_gps_bridge import gps_bridge
 import khafar_cloud_vault
 import khafar_secugen
+khafar_secugen = importlib.reload(khafar_secugen)
 import khafar_apk_download
 
 
@@ -6049,7 +6050,7 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
     live = dict(st.session_state.get("live_sig_pads") or {})
     party = dict(st.session_state.get("party_stamps") or {})
     if action == "clear":
-        for alias in khafar_secugen.party_stamp_aliases(pad_id) or (pad_id,):
+        for alias in _party_stamp_aliases(pad_id) or (pad_id,):
             live.pop(alias, None)
             party.pop(alias, None)
         state_key_event = str(event.get("state_key") or "").strip()
@@ -6126,7 +6127,7 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
         elif pad_id == "duty":
             st.session_state.duty_stamp_b64 = payload
         else:
-            for alias in khafar_secugen.party_stamp_aliases(pad_id) or (pad_id,):
+            for alias in _party_stamp_aliases(pad_id) or (pad_id,):
                 party[alias] = payload
                 live[alias] = payload
             if pad_id in ("citizen", "p1", "party_1"):
@@ -6151,6 +6152,55 @@ def _is_primary_party_pad(pad: str) -> bool:
     return str(pad or "").strip() in ("p1", "party_1", "citizen")
 
 
+def _fallback_party_stamp_aliases(pad: str) -> tuple[str, ...]:
+    """مرادفات طرف واحد إذا بقيت نسخة قديمة من khafar_secugen في الذاكرة."""
+    key = str(pad or "").strip()
+    if not key:
+        return ()
+    aliases = [key]
+    lowered = key.lower()
+    number = 0
+    if lowered in ("p1", "citizen", "party_1", "1"):
+        number = 1
+    elif lowered.startswith("party_p") and lowered[7:].isdigit():
+        number = int(lowered[7:])
+    elif lowered.startswith("party_") and lowered[6:].isdigit():
+        number = int(lowered[6:])
+    elif lowered.startswith("p") and lowered[1:].isdigit():
+        number = int(lowered[1:])
+    elif lowered.isdigit():
+        number = int(lowered)
+    if number == 1:
+        for item in ("p1", "party_1", "citizen"):
+            if item not in aliases:
+                aliases.append(item)
+    elif number >= 2:
+        for item in (f"p{number}", f"party_{number}", f"party_p{number}"):
+            if item not in aliases:
+                aliases.append(item)
+    return tuple(aliases)
+
+
+def _party_stamp_aliases(pad: str) -> tuple[str, ...]:
+    """أعد مرادفات الطرف من الوحدة المحدّثة، أو من الاحتياطي إذا غاب الاسم."""
+    getter = getattr(khafar_secugen, "party_stamp_aliases", None)
+    if not callable(getter):
+        try:
+            globals()["khafar_secugen"] = importlib.reload(khafar_secugen)
+        except Exception:
+            getter = None
+        else:
+            getter = getattr(khafar_secugen, "party_stamp_aliases", None)
+    if callable(getter):
+        try:
+            aliases = tuple(str(item) for item in (getter(pad) or ()) if str(item).strip())
+        except Exception:
+            aliases = ()
+        if aliases:
+            return aliases
+    return _fallback_party_stamp_aliases(pad)
+
+
 def _session_party_mark(form_id: str, pad: str) -> str:
     """اقرأ ختم طرف واحد من مفتاحه المستقل دون خلطه بختم طرف آخر."""
     pad = str(pad or "").strip()
@@ -6165,7 +6215,7 @@ def _session_party_mark(form_id: str, pad: str) -> str:
         live.get(pad),
         *[st.session_state.get(key) for key in keys],
     ]
-    for alias in khafar_secugen.party_stamp_aliases(pad):
+    for alias in _party_stamp_aliases(pad):
         candidates.extend([party.get(alias), live.get(alias)])
     for item in candidates:
         text = str(item or "").strip()
@@ -6191,7 +6241,7 @@ def _sync_party_marks_from_pads(form_id: str, values: dict | None) -> None:
         mark = _session_party_mark(form_id, pad)
         if not mark:
             continue
-        for alias in khafar_secugen.party_stamp_aliases(pad) or (pad,):
+        for alias in _party_stamp_aliases(pad) or (pad,):
             party[alias] = mark
             live[alias] = mark
         st.session_state[khafar_secugen.party_capture_state_key(form_id, pad)] = mark
