@@ -13,7 +13,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 
-_PDF_CACHE_SALT = "sig-ink-v3-thin-123C8A"
+_PDF_CACHE_SALT = "fp-ink-v4-0D3E9E"
 
 
 def _html_fingerprint(html_content: str) -> str:
@@ -65,6 +65,87 @@ def _is_light_sig_background(r: int, g: int, b: int, a: int) -> bool:
     return False
 
 
+def _fp_pixel_lum(r: int, g: int, b: int) -> int:
+    return (int(r) * 77 + int(g) * 150 + int(b) * 29) >> 8
+
+
+def _fp_is_glass_gap(r: int, g: int, b: int, a: int) -> bool:
+    if a < 26:
+        return True
+    lum = _fp_pixel_lum(r, g, b)
+    if lum >= 242:
+        return True
+    mn = min(r, g, b)
+    mx = max(r, g, b)
+    return mn >= 236 and (mx - mn) <= 18
+
+
+def _fingerprint_already_official(img) -> bool:
+    work = img.convert("RGBA")
+    px = work.load()
+    w, h = work.size
+    ink = 0
+    official = 0
+    step = max(1, (w * h) // 8000)
+    for i in range(0, w * h, step):
+        x, y = i % w, i // w
+        r, g, b, a = px[x, y]
+        if _fp_is_glass_gap(r, g, b, a):
+            continue
+        ink += 1
+        if abs(r - 13) <= 8 and abs(g - 62) <= 8 and abs(b - 158) <= 8:
+            official += 1
+    return ink > 0 and (official / float(ink)) >= 0.85
+
+
+def _enhance_fingerprint_ink_image(img):
+    from PIL import Image, ImageOps
+
+    work = ImageOps.exif_transpose(img).convert("RGBA")
+    w, h = work.size
+    if w < 2 or h < 2:
+        return work
+    src = work.load()
+    ink = (13, 62, 158)
+    if _fingerprint_already_official(work):
+        out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+        dst = out.load()
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = src[x, y]
+                if _fp_is_glass_gap(r, g, b, a):
+                    continue
+                dst[x, y] = (ink[0], ink[1], ink[2], a)
+        return out
+    densities = []
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = src[x, y]
+            if _fp_is_glass_gap(r, g, b, a):
+                continue
+            densities.append((float(a) / 255.0) * float(255 - _fp_pixel_lum(r, g, b)))
+    peak = 95.0
+    if densities:
+        ordered = sorted(densities)
+        p90 = ordered[int(round(0.90 * (len(ordered) - 1)))]
+        if p90 > peak:
+            peak = float(p90)
+    out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    dst = out.load()
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = src[x, y]
+            if _fp_is_glass_gap(r, g, b, a):
+                continue
+            density = (float(a) / 255.0) * float(255 - _fp_pixel_lum(r, g, b))
+            normalized = min(1.0, max(0.0, density / peak))
+            boosted = int(round((normalized ** 0.68) * 255.0))
+            if boosted <= 0:
+                continue
+            dst[x, y] = (ink[0], ink[1], ink[2], min(255, boosted))
+    return out
+
+
 def _enhance_signature_ink_image(img):
     from PIL import Image, ImageFilter, ImageOps
 
@@ -72,6 +153,8 @@ def _enhance_signature_ink_image(img):
     w, h = work.size
     if w < 2 or h < 2:
         return work
+    if _stamp_looks_like_fingerprint(*work.size):
+        return _enhance_fingerprint_ink_image(work)
     src = work.load()
     out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
     dst = out.load()
@@ -123,6 +206,7 @@ def _shrink_print_stamp_b64(raw_b64: str) -> str:
         img = Image.open(io.BytesIO(base64.b64decode(payload)))
         img = ImageOps.exif_transpose(img).convert("RGBA")
         if _stamp_looks_like_fingerprint(*img.size):
+            img = _enhance_fingerprint_ink_image(img)
             img.thumbnail((360, 440), getattr(Image, "Resampling", Image).LANCZOS)
         else:
             img = _enhance_signature_ink_image(img)

@@ -1111,6 +1111,57 @@
     }
   }
 
+  var FP_INK_RGB = { r: 13, g: 62, b: 158 };
+
+  function fingerprintPixelLum(r, g, b) {
+    return (r * 77 + g * 150 + b * 29) >> 8;
+  }
+
+  function fingerprintIsGlassGap(r, g, b, a) {
+    if (a < 26) return true;
+    var lum = fingerprintPixelLum(r, g, b);
+    if (lum >= 242) return true;
+    var mn = Math.min(r, g, b);
+    var mx = Math.max(r, g, b);
+    return mn >= 236 && (mx - mn) <= 18;
+  }
+
+  function enhanceFingerprintInk(pix) {
+    var data = pix.data;
+    var len = data.length;
+    var densities = [];
+    var i;
+    for (i = 0; i < len; i += 4) {
+      var r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+      if (fingerprintIsGlassGap(r, g, b, a)) continue;
+      densities.push((a / 255) * (255 - fingerprintPixelLum(r, g, b)));
+    }
+    densities.sort(function (x, y) { return x - y; });
+    var peak = 95;
+    if (densities.length) {
+      var p90 = densities[Math.round(0.90 * (densities.length - 1))];
+      if (p90 > peak) peak = p90;
+    }
+    for (i = 0; i < len; i += 4) {
+      var rr = data[i], gg = data[i + 1], bb = data[i + 2], aa = data[i + 3];
+      if (fingerprintIsGlassGap(rr, gg, bb, aa)) {
+        data[i] = 0;
+        data[i + 1] = 0;
+        data[i + 2] = 0;
+        data[i + 3] = 0;
+        continue;
+      }
+      var density = (aa / 255) * (255 - fingerprintPixelLum(rr, gg, bb));
+      var normalized = Math.min(1, density / peak);
+      var boosted = Math.pow(normalized, 0.68) * 255;
+      data[i] = FP_INK_RGB.r;
+      data[i + 1] = FP_INK_RGB.g;
+      data[i + 2] = FP_INK_RGB.b;
+      data[i + 3] = Math.max(0, Math.min(255, Math.round(boosted)));
+    }
+    return pix;
+  }
+
   function blueInkFingerprint(url, done) {
     if (!url) { done(url, null); return; }
     var img = new Image();
@@ -1124,31 +1175,7 @@
         var octx = off.getContext("2d", { willReadFrequently: true, alpha: true });
         octx.drawImage(img, 0, 0, w, h);
         var pix = octx.getImageData(0, 0, w, h);
-        var data = pix.data;
-        var len = data.length;
-        var lightCut = 208;
-        var inkR = INK_RGB.r, inkG = INK_RGB.g, inkB = INK_RGB.b;
-        for (var i = 0; i < len; i += 4) {
-          var alpha = data[i + 3];
-          if (alpha < 16) {
-            data[i + 3] = 0;
-            continue;
-          }
-          var lum = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
-          if (lum >= lightCut) {
-            data[i] = 0;
-            data[i + 1] = 0;
-            data[i + 2] = 0;
-            data[i + 3] = 0;
-            continue;
-          }
-          var soft = ((lightCut - lum) * 1.18) / lightCut;
-          if (soft > 1) soft = 1;
-          data[i] = inkR;
-          data[i + 1] = inkG;
-          data[i + 2] = inkB;
-          data[i + 3] = (soft * 255 + 0.5) | 0;
-        }
+        enhanceFingerprintInk(pix);
         octx.putImageData(pix, 0, 0);
         done("", off);
       } catch (eInk) {
@@ -1226,10 +1253,6 @@
   }
 
   function showFingerprint(url) {
-    if (fingerprintAlreadyBlue(url)) {
-      paintReadyFingerprint(url);
-      return;
-    }
     blueInkFingerprint(url, function (inkUrl, inkCanvas) {
       authKind = "fingerprint";
       setFingerprintLock(true);
