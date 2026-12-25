@@ -6169,11 +6169,54 @@ def enhance_manager_signature_b64(raw_b64: str, max_w: int = 1200, max_h: int = 
         out = enhance_manager_signature_image(img)
         if out.size[0] > max_w or out.size[1] > max_h:
             out.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
+        if not _manager_signature_has_visible_ink(out):
+            return ""
         buf = io.BytesIO()
         out.save(buf, format="PNG", compress_level=3)
         return base64.b64encode(buf.getvalue()).decode("utf-8")
     except Exception:
         return ""
+
+
+def _manager_signature_has_visible_ink(img_or_b64) -> bool:
+    """التوقيع صالح فقط إذا بقيت خطوط حبر ظاهرة بعد المعالجة."""
+    try:
+        if isinstance(img_or_b64, Image.Image):
+            img = img_or_b64.convert("RGBA")
+        else:
+            payload = strip_signature_data_url(str(img_or_b64 or ""))
+            if not payload:
+                return False
+            img = Image.open(io.BytesIO(base64.b64decode(payload))).convert("RGBA")
+        alpha = img.getchannel("A")
+        bbox = alpha.point(lambda v: 255 if v >= 28 else 0).getbbox()
+        if not bbox:
+            return False
+        ink = 0
+        px = img.load()
+        w, h = img.size
+        step = max(1, (w * h) // 8000)
+        for i in range(0, w * h, step):
+            x, y = i % w, i // w
+            r, g, b, a = px[x, y]
+            if a >= 28 and min(r, g, b) < 210:
+                ink += 1
+        return ink >= 8
+    except Exception:
+        return False
+
+
+def manager_signature_preview_png(raw_b64: str) -> bytes:
+    """اعرض التوقيع فوق خلفية بيضاء حتى لا تختفي خطوط الحبر الشفافة في المعاينة."""
+    payload = strip_signature_data_url(raw_b64)
+    if not payload or not _manager_signature_has_visible_ink(payload):
+        return b""
+    img = Image.open(io.BytesIO(base64.b64decode(payload))).convert("RGBA")
+    bg = Image.new("RGBA", img.size, (255, 255, 255, 255))
+    bg.alpha_composite(img)
+    buf = io.BytesIO()
+    bg.convert("RGB").save(buf, format="PNG")
+    return buf.getvalue()
 
 
 def _stamp_looks_like_fingerprint(img: Image.Image) -> bool:
@@ -7036,8 +7079,10 @@ def save_manager_signature_settings(
     write_backup: bool = True,
 ) -> dict:
     cleaned_sig = enhance_manager_signature_b64(manager_sig_b64) if manager_sig_b64 else ""
-    if manager_sig_b64 and not cleaned_sig:
+    if manager_sig_b64 and not cleaned_sig and _manager_signature_has_visible_ink(manager_sig_b64):
         cleaned_sig = strip_signature_data_url(manager_sig_b64)[:350000]
+    if cleaned_sig and not _manager_signature_has_visible_ink(cleaned_sig):
+        cleaned_sig = ""
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     name = str(manager_name or "")[:180]
     title = str(manager_title or DEFAULT_MANAGER_TITLE)[:180] or DEFAULT_MANAGER_TITLE
@@ -7147,7 +7192,8 @@ def import_manager_signature_backup(raw: bytes | str) -> dict:
 
 def manager_auto_signature_active() -> tuple[bool, dict]:
     mgr = get_manager_signature_settings()
-    active = bool(mgr.get("auto_insert")) and bool(str(mgr.get("manager_sig_b64") or "").strip())
+    sig = str(mgr.get("manager_sig_b64") or "").strip()
+    active = bool(mgr.get("auto_insert")) and _manager_signature_has_visible_ink(sig)
     return active, mgr
 
 
@@ -17263,6 +17309,15 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             f"✅ توقيع مدير وحدة الحوادث يُدرج تلقائياً في خانة الاعتماد: "
                             f"{manager_cfg_now.get('display_name') or DEFAULT_MANAGER_TITLE}"
                         )
+                        preview_mgr = manager_signature_preview_png(
+                            str(manager_cfg_now.get("manager_sig_b64") or "")
+                        )
+                        if preview_mgr:
+                            st.image(
+                                preview_mgr,
+                                caption="توقيع مدير وحدة الحوادث المدرج في النموذج",
+                                width=220,
+                            )
                         st.caption("التعديل أو المسح متاح فقط لحامل الرمز السري من تبويب الإعدادات.")
                 elif is_toxicology_form:
                     duty_auth_opts = [
@@ -17393,19 +17448,23 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             or st.session_state.get("duty_stamp_b64")
                             or ""
                         ).strip()
-                        if not draft_sig:
+                        if not draft_sig or not _manager_signature_has_visible_ink(draft_sig):
                             st.warning("ارسم توقيع رئيس وحدة الحوادث ثم ارفع الإصبع، ثم اضغط حفظ.")
                         else:
                             _mgr_saved = get_manager_signature_settings()
-                            save_manager_signature_settings(
+                            _mgr_saved = save_manager_signature_settings(
                                 str(_mgr_saved.get("manager_name") or ""),
                                 str(_mgr_saved.get("manager_title") or DEFAULT_MANAGER_TITLE),
                                 draft_sig,
                                 auto_insert=True,
                             )
-                            st.session_state.duty_stamp_b64 = draft_sig
-                            st.success("✅ توقيع رئيس وحدة الحوادث محفوظ ومعتمد للطباعة")
-                            safe_rerun()
+                            saved_duty = str(_mgr_saved.get("manager_sig_b64") or "")
+                            if _manager_signature_has_visible_ink(saved_duty):
+                                st.session_state.duty_stamp_b64 = saved_duty
+                                st.success("✅ توقيع رئيس وحدة الحوادث محفوظ ومعتمد للطباعة")
+                                safe_rerun()
+                            else:
+                                st.error("لم يُحفظ التوقيع لأن الصورة بلا حبر ظاهر. أعد الرسم ثم احفظ.")
 
                 if med_ref_missing:
                     st.warning("⚠️ لا يمكن اعتماد الوثيقة الطبية أو إصدار معاينة A4 قبل إدخال الرقم المرجعي من (تنسيق).")
@@ -17421,7 +17480,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             or (st.session_state.get("live_sig_pads") or {}).get("duty")
                             or ""
                         ).strip()
-                        if _drawn_manager and not str(manager_cfg_now.get("manager_sig_b64") or "").strip():
+                        _saved_manager_sig = str(manager_cfg_now.get("manager_sig_b64") or "").strip()
+                        if (
+                            _drawn_manager
+                            and _manager_signature_has_visible_ink(_drawn_manager)
+                            and not _manager_signature_has_visible_ink(_saved_manager_sig)
+                        ):
                             save_manager_signature_settings(
                                 str(manager_cfg_now.get("manager_name") or ""),
                                 str(manager_cfg_now.get("manager_title") or DEFAULT_MANAGER_TITLE),
@@ -17429,7 +17493,11 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                 auto_insert=True,
                             )
                             manager_auto_now, manager_cfg_now = manager_auto_signature_active()
-                        elif _drawn_manager and bool(st.session_state.get("_manager_sig_editing")):
+                        elif (
+                            _drawn_manager
+                            and _manager_signature_has_visible_ink(_drawn_manager)
+                            and bool(st.session_state.get("_manager_sig_editing"))
+                        ):
                             save_manager_signature_settings(
                                 str(manager_cfg_now.get("manager_name") or ""),
                                 str(manager_cfg_now.get("manager_title") or DEFAULT_MANAGER_TITLE),
@@ -17439,6 +17507,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             manager_auto_now, manager_cfg_now = manager_auto_signature_active()
                         if manager_auto_now:
                             st.session_state.duty_stamp_b64 = str(manager_cfg_now.get("manager_sig_b64") or "")
+                        elif _manager_signature_has_visible_ink(_drawn_manager):
+                            st.session_state.duty_stamp_b64 = _drawn_manager
                         else:
                             st.session_state.duty_stamp_b64 = ""
                         _officer_ok = True
@@ -17495,6 +17565,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         )
                     if st.session_state.officer_stamp_b64:
                         st.image(base64.b64decode(st.session_state.officer_stamp_b64), caption="ختم التوثيق المعتمد", width=105)
+                    if not is_toxicology_form:
+                        duty_preview = manager_signature_preview_png(
+                            str(st.session_state.get("duty_stamp_b64") or "")
+                        )
+                        if duty_preview:
+                            st.image(duty_preview, caption="توقيع وحدة الحوادث المدرج", width=140)
                 st.markdown("</div>", unsafe_allow_html=True)
 
             if st.session_state.officer_approved and not med_ref_missing:
@@ -17617,6 +17693,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 mgr_active, mgr_cfg = manager_auto_signature_active()
                 if not duty_b64:
                     duty_b64 = str((mgr_cfg or {}).get("manager_sig_b64") or st.session_state.get("manager_sig_b64") or "")
+                if duty_b64 and not _manager_signature_has_visible_ink(duty_b64):
+                    duty_b64 = ""
                 if mgr_active:
                     duty_b64 = str(mgr_cfg.get("manager_sig_b64") or duty_b64)
                     st.session_state.duty_stamp_b64 = duty_b64
@@ -18219,7 +18297,12 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                     safe_rerun()
 
     if _settings_show_admin:
-        with st.expander("🔐 إعداد إداري: توقيع مدير الحوادث", expanded=False):
+        if "manager_pin_ok" not in st.session_state:
+            st.session_state.manager_pin_ok = False
+        with st.expander(
+            "🔐 إعداد إداري: توقيع مدير الحوادث",
+            expanded=bool(st.session_state.manager_pin_ok),
+        ):
             st.caption("هذا القسم للمدير فقط. لا تُعرض صورة التوقيع ولا أدواته قبل إدخال الرمز.")
             st.markdown("### ✍️ اعتماد التوقيع الحي لمدير وحدة الحوادث")
             st.caption(
@@ -18284,36 +18367,34 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
 
                 st.markdown("##### أولاً: ارسم التوقيع — يُرسل فور رفع الإصبع")
                 mgr_saved_now = str(mgr_now.get("manager_sig_b64") or "").strip()
-                mgr_editing = bool(st.session_state.get("_manager_sig_editing"))
-                if mgr_saved_now and not mgr_editing:
+                mgr_saved_visible = _manager_signature_has_visible_ink(mgr_saved_now)
+                if mgr_saved_visible:
                     st.markdown(
                         "<div style='background:#064E3B;color:#FFFFFF;border-radius:12px;padding:12px 14px;"
                         "font-weight:800;margin:8px 0;'>✅ توقيع رئيس وحدة الحوادث محفوظ ومعتمد للطباعة</div>",
                         unsafe_allow_html=True,
                     )
-                    try:
-                        st.image(base64.b64decode(mgr_saved_now), width=220, caption="معاينة توقيع رئيس وحدة الحوادث")
-                    except Exception:
-                        st.caption("تعذّر عرض معاينة التوقيع المحفوظ.")
-                    if st.button("🔄 تغيير / إعادة رسم التوقيع", use_container_width=True, key="manager_sig_redraw_btn"):
-                        st.session_state["_manager_sig_editing"] = True
-                        st.session_state.pop("_sigpad_ts_manager", None)
-                        safe_rerun()
-                    mgr_pad_val = None
+                    preview_png = manager_signature_preview_png(mgr_saved_now)
+                    if preview_png:
+                        st.image(preview_png, width=220, caption="معاينة توقيع رئيس وحدة الحوادث")
+                    else:
+                        st.warning("التوقيع المحفوظ بلا حبر ظاهر. ارسم التوقيع من جديد ثم اضغط حفظ.")
+                        mgr_saved_visible = False
                 else:
-                    mgr_pad_val = sig_pad(
-                        key="manager_settings_sig_pad",
-                        title="توقيع رئيس وحدة الحوادث (إصبع أو قلم — حبر أزرق رسمي #0E3A8A)",
-                        subtitle="ارسم ثم ارفع الإصبع — يُثبَّت التوقيع بزر الحفظ أسفل اللوحة.",
-                        saved=_sig_pad_image_arg(mgr_saved_now),
-                        initial_image=_sig_pad_image_arg(mgr_saved_now),
-                        ls_key="khafar_manager_sig",
-                        pad_id="manager",
-                        form_id="settings",
-                        accent="#c9a227",
-                        allow_fingerprint=False,
-                        show_fingerprint=False,
-                    )
+                    st.warning("لا يوجد توقيع ظاهر لرئيس وحدة الحوادث. ارسم التوقيع ثم اضغط زر الحفظ.")
+                mgr_pad_val = sig_pad(
+                    key="manager_settings_sig_pad",
+                    title="توقيع رئيس وحدة الحوادث (إصبع أو قلم — حبر أزرق رسمي #0E3A8A)",
+                    subtitle="ارسم ثم ارفع الإصبع — يُثبَّت التوقيع بزر الحفظ أسفل اللوحة.",
+                    saved="",
+                    initial_image="",
+                    ls_key="khafar_manager_sig",
+                    pad_id="manager",
+                    form_id="settings",
+                    accent="#c9a227",
+                    allow_fingerprint=False,
+                    show_fingerprint=False,
+                )
                 mgr_pad_event = consume_sig_pad_result(mgr_pad_val, kind="manager")
                 if mgr_pad_event:
                     action = str(mgr_pad_event.get("action") or "")
@@ -18326,27 +18407,29 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                             st.session_state["_manager_sig_draft"] = raw_b64
                         else:
                             st.warning("تعذّر قراءة التوقيع المرسوم — أعد الرسم على اللوحة.")
-                if (not mgr_saved_now) or mgr_editing:
-                    if st.button(
-                        "💾 حفظ وتثبيت توقيع رئيس وحدة الحوادث",
-                        type="primary",
-                        use_container_width=True,
-                        key="manager_sig_pin_btn",
-                    ):
-                        draft_sig = str(st.session_state.get("_manager_sig_draft") or "").strip()
-                        if not draft_sig:
-                            st.warning("ارسم توقيع رئيس وحدة الحوادث ثم ارفع الإصبع، ثم اضغط حفظ.")
-                        else:
-                            mgr_now = save_manager_signature_settings(
-                                mgr_name,
-                                mgr_title or DEFAULT_MANAGER_TITLE,
-                                draft_sig,
-                                auto_insert=True,
-                            )
-                            st.session_state["_manager_sig_editing"] = False
-                            st.session_state.manager_sig_b64 = str(mgr_now.get("manager_sig_b64") or "")
+                if st.button(
+                    "💾 حفظ وتثبيت توقيع رئيس وحدة الحوادث",
+                    type="primary",
+                    use_container_width=True,
+                    key="manager_sig_pin_btn",
+                ):
+                    draft_sig = str(st.session_state.get("_manager_sig_draft") or "").strip()
+                    if not draft_sig or not _manager_signature_has_visible_ink(draft_sig):
+                        st.warning("ارسم توقيع رئيس وحدة الحوادث ثم ارفع الإصبع، ثم اضغط حفظ.")
+                    else:
+                        mgr_now = save_manager_signature_settings(
+                            mgr_name,
+                            mgr_title or DEFAULT_MANAGER_TITLE,
+                            draft_sig,
+                            auto_insert=True,
+                        )
+                        st.session_state["_manager_sig_editing"] = False
+                        st.session_state.manager_sig_b64 = str(mgr_now.get("manager_sig_b64") or "")
+                        if _manager_signature_has_visible_ink(st.session_state.manager_sig_b64):
                             st.success("✅ توقيع رئيس وحدة الحوادث محفوظ ومعتمد للطباعة")
-                            safe_rerun()
+                        else:
+                            st.error("لم يُحفظ التوقيع لأن الصورة بلا حبر ظاهر. أعد الرسم ثم احفظ.")
+                        safe_rerun()
                 _mgr_batch = str(st.session_state.pop("_khafar_manager_sig_batch", "") or "").strip()
                 if st.session_state.pop("_khafar_manager_sig_batch_clear", False):
                     mgr_now = save_manager_signature_settings(
@@ -18394,16 +18477,19 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                                     auto_insert=bool(mgr_auto),
                                 )
                                 st.session_state["_mgr_upload_token"] = upload_token
-                                st.success("✅ تم إرفاق المرفق بنجاح وجاهز للظهور في التقرير المطبوع")
-                                st.success(
-                                    f"✅ تم اعتماد توقيع المدير على السيرفر: {saved.get('display_name') or DEFAULT_MANAGER_TITLE}"
-                                )
-                                safe_rerun()
+                                if _manager_signature_has_visible_ink(str(saved.get("manager_sig_b64") or "")):
+                                    st.success("✅ تم إرفاق المرفق بنجاح وجاهز للظهور في التقرير المطبوع")
+                                    st.success(
+                                        f"✅ تم اعتماد توقيع المدير على السيرفر: {saved.get('display_name') or DEFAULT_MANAGER_TITLE}"
+                                    )
+                                    safe_rerun()
+                                else:
+                                    st.error("الملف المرفوع بلا توقيع ظاهر. ارفع صورة يظهر فيها خط التوقيع.")
                     except Exception as exc:
                         st.error(f"تعذّر اعتماد ملف التوقيع: {exc}")
 
                 saved_sig = str(mgr_now.get("manager_sig_b64") or "").strip()
-                if saved_sig:
+                if saved_sig and _manager_signature_has_visible_ink(saved_sig):
                     st.markdown(
                         "<div style='background:#0f3d2e;border:1px solid #34d399;border-radius:10px;"
                         "padding:12px 14px;color:#ecfdf5;font-weight:800;margin:10px 0;line-height:1.55;'>"
@@ -18411,13 +18497,14 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                         "</div>",
                         unsafe_allow_html=True,
                     )
-                    try:
+                    preview_saved = manager_signature_preview_png(saved_sig)
+                    if preview_saved:
                         st.image(
-                            base64.b64decode(saved_sig),
+                            preview_saved,
                             caption=f"معاينة التوقيع المعتمد — {mgr_now.get('display_name') or DEFAULT_MANAGER_TITLE}",
                             width=360,
                         )
-                    except Exception:
+                    else:
                         st.caption("تعذّر عرض معاينة التوقيع المحفوظ.")
                     if mgr_now.get("updated_at"):
                         st.caption(f"آخر تحديث: {mgr_now.get('updated_at')}")
