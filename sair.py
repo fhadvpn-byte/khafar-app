@@ -759,6 +759,8 @@ def build_speed_description(
 
 _SAIR_LOGO_PH = "__SAIR_LOGO_SRC__"
 _SAIR_PHOTO_PH = "__SAIR_PHOTO_SRC__"
+_SAIR_PHOTO_R_PH = "__SAIR_PHOTO_R_SRC__"
+_SAIR_PHOTO_L_PH = "__SAIR_PHOTO_L_SRC__"
 _SAIR_SIG_PH = "__SAIR_SIG_SRC__"
 
 # جسم قواعد ضغط طباعة iOS — يُعاد استخدامه في المعاينة وبوابة الصفحة الأب
@@ -798,20 +800,43 @@ _SAIR_IOS_PRINT_SUPPORTS_BODY = """
         line-height: 1.5 !important;
       }
       .photo-cell {
-        height: auto !important;
-        min-height: 0 !important;
-        padding: 5px !important;
+        height: 215px !important;
+        min-height: 215px !important;
+        padding: 0 !important;
       }
-      .photo-cell img {
-        max-height: 155px !important;
+      .photo-pair {
+        width: 100% !important;
+        height: 215px !important;
+        table-layout: fixed !important;
+        border-collapse: collapse !important;
+      }
+      .photo-pair td {
+        width: 50% !important;
+        height: 215px !important;
+        padding: 0 !important;
+        border: none !important;
+        vertical-align: middle !important;
+        text-align: center !important;
+      }
+      .photo-pair td[data-role="case-photo-right"] {
+        border-left: 2px solid #000000 !important;
+      }
+      .photo-cell img,
+      .photo-pair img {
+        max-height: 198px !important;
         max-width: 96% !important;
         width: auto !important;
         height: auto !important;
+        object-fit: contain !important;
         margin: 0 auto !important;
       }
       .sig-cell { height: 46px !important; padding: 2px !important; }
       .sig-cell img { max-height: 40px !important; }
-      .a4-sheet.has-extra-photos .photo-cell img { max-height: 118px !important; }
+      .a4-sheet.has-extra-photos .photo-cell,
+      .a4-sheet.has-extra-photos .photo-pair,
+      .a4-sheet.has-extra-photos .photo-pair td { height: 132px !important; min-height: 132px !important; }
+      .a4-sheet.has-extra-photos .photo-cell img,
+      .a4-sheet.has-extra-photos .photo-pair img { max-height: 118px !important; }
       .a4-sheet.has-extra-photos .report-frame { padding: 2px 6px 4px 6px !important; }
       .a4-sheet.has-extra-photos .sig-cell { height: 40px !important; }
       .kh-fp-box { margin: 2px 0 !important; page-break-inside: avoid !important; break-inside: avoid !important; }
@@ -847,13 +872,25 @@ def _img_html(*, b64: str = "", alt: str = "", src: str = "") -> str:
     )
 
 
+def _photo_payload(raw) -> str:
+    text = strip_data_url(str(raw or "").strip())
+    return text if text and len(text) >= 32 else ""
+
+
+def _resolve_case_photo_right_b64(data: dict) -> str:
+    """صورة اليمين. السجل القديم الذي يملك photo فقط يُعامل كصورة يمين."""
+    data = data or {}
+    return _photo_payload(data.get("photo_right")) or _photo_payload(data.get("photo"))
+
+
+def _resolve_case_photo_left_b64(data: dict) -> str:
+    """صورة اليسار مستقلة، ولا تُملأ من المفتاح القديم photo."""
+    return _photo_payload((data or {}).get("photo_left"))
+
+
 def _resolve_case_photo_b64(data: dict) -> str:
-    """صورة الحالة فقط — لا تقرأ مفتاح التوقيع أبداً."""
-    for key in ("photo", "photo_right", "photo_left"):
-        raw = strip_data_url(str((data or {}).get(key) or "").strip())
-        if raw and len(raw) >= 32:
-            return raw
-    return ""
+    """صورة الحالة للتوافق: اليمين أولاً ثم اليسار — لا تقرأ مفتاح التوقيع أبداً."""
+    return _resolve_case_photo_right_b64(data) or _resolve_case_photo_left_b64(data)
 
 
 def _resolve_officer_signature_b64(data: dict) -> str:
@@ -862,9 +899,11 @@ def _resolve_officer_signature_b64(data: dict) -> str:
     raw = strip_data_url(str(data.get("signature") or "").strip())
     if not raw or len(raw) < 32:
         return ""
-    # حراسة: إن تطابق التوقيع مع صورة الحالة فهو خلط — أفرغ خانة التوقيع
-    case_photo = _resolve_case_photo_b64(data)
-    if case_photo and raw == case_photo:
+    # حراسة: إن تطابق التوقيع مع أي صورة حالة فهو خلط — أفرغ خانة التوقيع
+    if raw and raw in {
+        _resolve_case_photo_right_b64(data),
+        _resolve_case_photo_left_b64(data),
+    }:
         return ""
     return raw
 
@@ -890,9 +929,11 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     officer_id_ar = to_arabic_numerals(data.get("officer_id") or "—")
 
     # فصل صارم: صورة الحالة ≠ التوقيع — URIs مرة واحدة فقط للمعاينة
-    case_photo_b64 = _resolve_case_photo_b64(data)
+    photo_right_b64 = _resolve_case_photo_right_b64(data)
+    photo_left_b64 = _resolve_case_photo_left_b64(data)
     officer_signature_b64 = _resolve_officer_signature_b64(data)
-    photo_uri = _sair_data_uri(b64=case_photo_b64, default_mime="image/jpeg") if case_photo_b64 else ""
+    photo_right_uri = _sair_data_uri(b64=photo_right_b64, default_mime="image/jpeg") if photo_right_b64 else ""
+    photo_left_uri = _sair_data_uri(b64=photo_left_b64, default_mime="image/jpeg") if photo_left_b64 else ""
     sig_uri = (
         _sair_data_uri(b64=officer_signature_b64, default_mime="image/png")
         if officer_signature_b64
@@ -904,16 +945,28 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
             return f'<img class="sair-logo" src="{src}" alt="شعار محضر إثبات حالة">'
         return '<div style="font-size:28px;font-weight:800;">المرور</div>'
 
+    def _photo_pair_html(right_src: str, left_src: str) -> str:
+        right_img = _img_html(src=right_src, alt="صورة الحالة اليمنى") if right_src else "&nbsp;"
+        left_img = _img_html(src=left_src, alt="صورة الحالة اليسرى") if left_src else "&nbsp;"
+        return (
+            '<table class="photo-pair" dir="rtl" style="width:100%;table-layout:fixed;border-collapse:collapse;">'
+            "<tr>"
+            f'<td data-role="case-photo-right" style="width:50%;height:215px;border-left:2px solid #000000;vertical-align:middle;text-align:center;">{right_img}</td>'
+            f'<td data-role="case-photo-left" style="width:50%;height:215px;vertical-align:middle;text-align:center;">{left_img}</td>'
+            "</tr></table>"
+        )
+
     # معاينة حية: وسائط فعلية مرة واحدة
     logo_html = _logo_block(logo_uri)
-    single_photo_html = _img_html(src=photo_uri, alt="صورة الحالة") if photo_uri else "&nbsp;"
+    photo_pair_html = _photo_pair_html(photo_right_uri, photo_left_uri)
     signature_img_html = (
         _img_html(src=sig_uri, alt="توقيع معد الحالة") if sig_uri else "&nbsp;"
     )
     # قوالب طباعة خفيفة: رموز نائبة تُستبدل في المتصفح من عناصر المعاينة
     logo_html_ph = _logo_block(_SAIR_LOGO_PH if logo_uri else "")
-    single_photo_html_ph = (
-        _img_html(src=_SAIR_PHOTO_PH, alt="صورة الحالة") if photo_uri else "&nbsp;"
+    photo_pair_html_ph = _photo_pair_html(
+        _SAIR_PHOTO_R_PH if photo_right_uri else "",
+        _SAIR_PHOTO_L_PH if photo_left_uri else "",
     )
     signature_img_html_ph = (
         _img_html(src=_SAIR_SIG_PH, alt="توقيع معد الحالة") if sig_uri else "&nbsp;"
@@ -1019,19 +1072,34 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     min-height: 72px; padding: 12px 14px !important;
     font-size: 15px; font-weight: 700; line-height: 1.75; text-align: right;
   }}
-  /* ارتفاع مرن للصورة — بدون فراغ أبيض ثابت يدفع لصفحة ثانية */
   .photo-cell {{
-    height: auto !important; min-height: 0 !important; max-height: none !important;
-    padding: 8px !important; background: #ffffff;
+    height: 215px !important; min-height: 215px !important; max-height: 215px !important;
+    padding: 0 !important; background: #ffffff;
     vertical-align: middle; text-align: center;
   }}
-  .photo-cell img {{
-    max-width: 96%; max-height: 210px; width: auto; height: auto;
-    object-fit: contain; display: block; margin: 0 auto;
+  .photo-pair {{
+    width: 100% !important; height: 215px !important;
+    table-layout: fixed !important; border-collapse: collapse !important;
+  }}
+  .photo-pair td {{
+    width: 50% !important; height: 215px !important; padding: 0 !important;
+    border: none !important;
+    vertical-align: middle !important; text-align: center !important; background: #ffffff;
+  }}
+  .photo-pair td[data-role="case-photo-right"] {{
+    border-left: 2px solid #000000 !important;
+  }}
+  .photo-cell img, .photo-pair img {{
+    max-width: 96% !important; max-height: 198px !important; width: auto; height: auto;
+    object-fit: contain !important; display: block; margin: 0 auto;
   }}
   .a4-sheet.has-extra-photos {{ padding: 6px 10px; }}
   .a4-sheet.has-extra-photos .desc-val {{ min-height: 40px; padding: 6px 8px !important; }}
-  .a4-sheet.has-extra-photos .photo-cell img {{ max-height: 150px; }}
+  .a4-sheet.has-extra-photos .photo-cell,
+  .a4-sheet.has-extra-photos .photo-pair,
+  .a4-sheet.has-extra-photos .photo-pair td {{ height: 132px !important; min-height: 132px !important; max-height: 132px !important; }}
+  .a4-sheet.has-extra-photos .photo-cell img,
+  .a4-sheet.has-extra-photos .photo-pair img {{ max-height: 118px !important; }}
   .a4-sheet.has-extra-photos .top-header {{ margin-bottom: 4px; }}
   .kh-fp-box {{ page-break-inside: avoid; break-inside: avoid; }}
   .kh-fp-img {{
@@ -1076,10 +1144,19 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
       padding: 2px 0 0 0 !important;
     }}
     .photo-cell {{
-      height: auto !important; padding: 6px !important;
+      height: 215px !important; padding: 0 !important;
     }}
-    .photo-cell img {{
-      max-height: 190px !important;
+    .photo-pair {{
+      width: 100% !important; table-layout: fixed !important; border-collapse: collapse !important;
+    }}
+    .photo-pair td {{
+      border: none !important;
+    }}
+    .photo-pair td[data-role="case-photo-right"] {{
+      border-left: 2px solid #000000 !important;
+    }}
+    .photo-cell img, .photo-pair img {{
+      max-height: 198px !important; max-width: 96% !important; object-fit: contain !important;
     }}
     .a4-sheet.has-extra-photos {{
       padding: 4px 8px !important;
@@ -1093,7 +1170,11 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     .a4-sheet.has-extra-photos .desc-val {{
       min-height: 0 !important; padding: 4px 6px !important;
     }}
-    .a4-sheet.has-extra-photos .photo-cell img {{ max-height: 128px !important; }}
+    .a4-sheet.has-extra-photos .photo-cell,
+    .a4-sheet.has-extra-photos .photo-pair,
+    .a4-sheet.has-extra-photos .photo-pair td {{ height: 132px !important; }}
+    .a4-sheet.has-extra-photos .photo-cell img,
+    .a4-sheet.has-extra-photos .photo-pair img {{ max-height: 118px !important; }}
     .kh-fp-box {{
       page-break-inside: avoid !important; break-inside: avoid !important;
     }}
@@ -1225,13 +1306,13 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     # معاينة حية: وسائط مضمّنة مرة واحدة فقط
     portal_sheet_html = _make_sheet(
         logo_block=logo_html,
-        photo_block=single_photo_html,
+        photo_block=photo_pair_html,
         sig_block=signature_img_html,
     )
     # قوالب طباعة خفيفة بدون تكرار Base64
     portal_sheet_light = _make_sheet(
         logo_block=logo_html_ph,
-        photo_block=single_photo_html_ph,
+        photo_block=photo_pair_html_ph,
         sig_block=signature_img_html_ph,
     )
 
@@ -1305,11 +1386,18 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
 
   function readPreviewMedia(){{
     var logoEl = document.querySelector(".a4-sheet .hdr-logo img.sair-logo, .a4-sheet .hdr-logo img");
+    var photoRightEl = document.querySelector('[data-role="case-photo-right"] img');
+    var photoLeftEl = document.querySelector('[data-role="case-photo-left"] img');
     var photoEl = document.querySelector('[data-role="case-photo"] img');
     var sigEl = document.querySelector('[data-role="officer-signature"] img');
+    var photoRight = photoRightEl ? (photoRightEl.getAttribute("src") || "") : "";
+    var photoLeft = photoLeftEl ? (photoLeftEl.getAttribute("src") || "") : "";
+    var photoLegacy = photoEl ? (photoEl.getAttribute("src") || "") : "";
     return {{
       logo: logoEl ? (logoEl.getAttribute("src") || "") : "",
-      photo: photoEl ? (photoEl.getAttribute("src") || "") : "",
+      photo: photoRight || photoLegacy || "",
+      photoRight: photoRight || photoLegacy || "",
+      photoLeft: photoLeft || "",
       sig: sigEl ? (sigEl.getAttribute("src") || "") : ""
     }};
   }}
@@ -1318,6 +1406,8 @@ def build_sair_a4_html(*, data: dict, logo_b64: str = "", logo_mime: str = "imag
     var m = readPreviewMedia();
     return String(s || "")
       .split("{_SAIR_LOGO_PH}").join(m.logo || "")
+      .split("{_SAIR_PHOTO_R_PH}").join(m.photoRight || "")
+      .split("{_SAIR_PHOTO_L_PH}").join(m.photoLeft || "")
       .split("{_SAIR_PHOTO_PH}").join(m.photo || "")
       .split("{_SAIR_SIG_PH}").join(m.sig || "");
   }}
@@ -1574,13 +1664,14 @@ def ensure_sair_session(shift: dict | None = None) -> None:
     # ترحيل قيمة فئة اللوحة القديمة
     if str(st.session_state.get("sair_plate_class") or "").strip() == "بدون":
         st.session_state["sair_plate_class"] = "خاص"
-    # ترحيل الصورة الوحيدة من المفاتيح القديمة
-    if not str(st.session_state.get("sair_photo_b64") or "").strip():
-        legacy = str(st.session_state.get("sair_photo_right_b64") or "").strip() or str(
-            st.session_state.get("sair_photo_left_b64") or ""
-        ).strip()
-        if legacy:
-            st.session_state["sair_photo_b64"] = legacy
+    # ترحيل السجل القديم: photo أو المفتاح الوحيد ينتقل إلى اليمين فقط، ولا يُمس اليسار
+    right_now = str(st.session_state.get("sair_photo_right_b64") or "").strip()
+    legacy_single = str(st.session_state.get("sair_photo_b64") or "").strip()
+    if not right_now and legacy_single:
+        st.session_state["sair_photo_right_b64"] = legacy_single
+        right_now = legacy_single
+    if right_now:
+        st.session_state["sair_photo_b64"] = right_now
     # تحديث صياغة الوصف القديمة (كم / ساعة → كم/ساعة مع فئة/مالك)
     cur_desc = str(st.session_state.get("sair_description") or "")
     if cur_desc and "كم / ساعة" in cur_desc:
@@ -1620,15 +1711,16 @@ def collect_sair_data() -> dict:
     """قراءة بيانات النموذج فقط — ممنوع الكتابة على مفاتيح الـ widgets هنا."""
     mode = str(st.session_state.get("sair_desc_mode") or DESC_MODES[0])
     desc = str(st.session_state.get("sair_description") or "").strip()
-    photo_now = strip_data_url(
-        st.session_state.get("sair_photo_b64")
-        or st.session_state.get("sair_photo_right_b64")
-        or st.session_state.get("sair_photo_left_b64")
+    photo_right = strip_data_url(
+        st.session_state.get("sair_photo_right_b64")
+        or st.session_state.get("sair_photo_b64")
         or ""
     )
+    photo_left = strip_data_url(st.session_state.get("sair_photo_left_b64") or "")
+    photo_now = photo_right or photo_left
     sig_now = strip_data_url(st.session_state.get("sair_officer_sig_b64") or "")
-    # إن تطابق التوقيع مع صورة الحالة فهو خلط سابق — أفرغ التوقيع فقط
-    if sig_now and photo_now and sig_now == photo_now:
+    # إن تطابق التوقيع مع أي صورة حالة فهو خلط سابق — أفرغ التوقيع فقط
+    if sig_now and sig_now in {photo_right, photo_left}:
         st.session_state["sair_officer_sig_b64"] = ""
         sig_now = ""
     case_no = to_western_digits(st.session_state.get("sair_case_no") or "").strip()
@@ -1646,9 +1738,9 @@ def collect_sair_data() -> dict:
         "classification": str(st.session_state.get("sair_classification") or "مخالفة مرورية").strip(),
         "coords": to_western_digits(st.session_state.get("sair_coords") or "").strip(),
         "description": desc,
-        "photo": photo_now,
-        "photo_right": photo_now,
-        "photo_left": "",
+        "photo": photo_right,
+        "photo_right": photo_right,
+        "photo_left": photo_left,
         "officer_name": str(st.session_state.get("sair_officer_name") or "").strip(),
         "officer_rank": str(st.session_state.get("sair_officer_rank") or "").strip(),
         "officer_id": to_western_digits(st.session_state.get("sair_officer_id") or "").strip(),
@@ -1674,9 +1766,9 @@ def push_sair_to_archive(data: dict, html_doc: str, shift: dict | None = None) -
     raw_seal = f"{doc_no}|{SAIR_FORM_ID}|{case_no}"
     verify_hash = "KHF-" + hashlib.sha256(raw_seal.encode("utf-8")).hexdigest()[:16].upper()
     fields = dict(data)
-    fields["photo"] = data.get("photo") or data.get("photo_right") or ""
-    fields["photo_right"] = fields["photo"]
-    fields["photo_left"] = ""
+    fields["photo_right"] = strip_data_url(data.get("photo_right") or data.get("photo") or "")
+    fields["photo_left"] = strip_data_url(data.get("photo_left") or "")
+    fields["photo"] = fields["photo_right"]
     fields["signature"] = data.get("signature") or ""
     try:
         saved_photos = _clean_field_photo_list(data.get("field_photos"), max_count=6)[:6]
@@ -1756,6 +1848,8 @@ def clear_vehicle_fields_keep_officer(*, bump_case: bool = True) -> None:
     st.session_state["sair_photo_right_b64"] = ""
     st.session_state["sair_photo_left_b64"] = ""
     st.session_state.pop("_sair_photo_upload_token", None)
+    st.session_state.pop("_sair_photo_right_upload_token", None)
+    st.session_state.pop("_sair_photo_left_upload_token", None)
     st.session_state["sair_desc_manual_lock"] = False
     st.session_state["sair_description"] = ""
     st.session_state["_sair_last_auto_desc"] = ""
@@ -1816,22 +1910,27 @@ def _on_auto_desc_source_change() -> None:
     _regen_sair_description()
 
 
-def _clear_sair_photo(side: str = "single") -> None:
-    st.session_state["sair_photo_b64"] = ""
-    st.session_state["sair_photo_right_b64"] = ""
-    st.session_state["sair_photo_left_b64"] = ""
+def _clear_sair_photo(side: str = "all") -> None:
+    if side in ("right", "single", "all"):
+        st.session_state["sair_photo_right_b64"] = ""
+        st.session_state["sair_photo_b64"] = ""
+    if side in ("left", "all"):
+        st.session_state["sair_photo_left_b64"] = ""
     # أبقِ بصمة الرفع الحالية حتى لا يعيد الرافع إدراج الصورة بعد الحذف أو التدوير.
 
 
-def _rotate_sair_case_photo() -> None:
-    current = str(st.session_state.get("sair_photo_b64") or "")
+def _rotate_sair_case_photo(side: str = "right") -> None:
+    key = "sair_photo_left_b64" if side == "left" else "sair_photo_right_b64"
+    current = str(st.session_state.get(key) or "")
+    if side != "left" and not current:
+        current = str(st.session_state.get("sair_photo_b64") or "")
     rotated = rotate_photo_b64_clockwise(current)
     if not rotated:
-        st.session_state["_sair_photo_rotate_err"] = True
+        st.session_state["_sair_photo_rotate_err"] = side
         return
-    st.session_state["sair_photo_b64"] = rotated
-    st.session_state["sair_photo_right_b64"] = rotated
-    st.session_state["sair_photo_left_b64"] = ""
+    st.session_state[key] = rotated
+    if side != "left":
+        st.session_state["sair_photo_b64"] = rotated
     st.session_state.pop("_sair_photo_rotate_err", None)
 
 
@@ -1873,8 +1972,12 @@ def _apply_sair_pending_before_widgets(shift: dict | None = None) -> None:
         _sync_sair_gps_from_cache()
     if pending.get("regen_desc"):
         _regen_sair_description()
-    if pending.get("clear_right_photo") or pending.get("clear_left_photo") or pending.get("clear_photo"):
-        _clear_sair_photo()
+    if pending.get("clear_photo"):
+        _clear_sair_photo("all")
+    if pending.get("clear_right_photo"):
+        _clear_sair_photo("right")
+    if pending.get("clear_left_photo"):
+        _clear_sair_photo("left")
     if pending.get("clear_vehicle"):
         clear_vehicle_fields_keep_officer(bump_case=bool(pending.get("bump_case_with_clear")))
 
@@ -1895,9 +1998,8 @@ def apply_sair_archive_recall(rec: dict) -> None:
         "classification": "sair_classification",
         "coords": "sair_coords",
         "description": "sair_description",
-        "photo": "sair_photo_b64",
-        "photo_right": "sair_photo_b64",
-        "photo_left": "sair_photo_b64",
+        "photo_right": "sair_photo_right_b64",
+        "photo_left": "sair_photo_left_b64",
         "officer_name": "sair_officer_name",
         "officer_rank": "sair_officer_rank",
         "officer_id": "sair_officer_id",
@@ -1915,16 +2017,24 @@ def apply_sair_archive_recall(rec: dict) -> None:
         val = fields.get(src)
         if val is None or val == "":
             continue
-        # لا تستبدل الصورة الوحيدة بصورة يسرى فارغة لاحقاً
-        if dst == "sair_photo_b64" and st.session_state.get("sair_photo_b64") and src == "photo_left":
-            continue
         st.session_state[dst] = val
+    # السجل القديم يملك photo فقط: ضعه في اليمين ولا تكتب فوق صورة اليسار
+    legacy_photo = fields.get("photo")
+    if legacy_photo and not str(fields.get("photo_right") or "").strip():
+        st.session_state["sair_photo_right_b64"] = legacy_photo
+    elif "photo_right" in fields:
+        st.session_state["sair_photo_right_b64"] = fields.get("photo_right") or ""
+    if "photo_left" in fields:
+        st.session_state["sair_photo_left_b64"] = fields.get("photo_left") or ""
+    right_recalled = str(st.session_state.get("sair_photo_right_b64") or "").strip()
+    st.session_state["sair_photo_b64"] = right_recalled
     if str(st.session_state.get("sair_plate_class") or "").strip() == "بدون":
         st.session_state["sair_plate_class"] = "خاص"
     # حراسة بعد الاستدعاء: لا تسمح لخلط صورة الحالة مع التوقيع
-    photo_now = strip_data_url(st.session_state.get("sair_photo_b64") or "")
+    photo_right_now = strip_data_url(st.session_state.get("sair_photo_right_b64") or "")
+    photo_left_now = strip_data_url(st.session_state.get("sair_photo_left_b64") or "")
     sig_now = strip_data_url(st.session_state.get("sair_officer_sig_b64") or "")
-    if photo_now and sig_now and photo_now == sig_now:
+    if sig_now and sig_now in {photo_right_now, photo_left_now}:
         st.session_state["sair_officer_sig_b64"] = ""
     if fields.get("description"):
         st.session_state["sair_desc_manual_lock"] = True
@@ -2167,58 +2277,82 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
             on_click=_regen_sair_description,
         )
 
-    # —— صورة الحالة (رافع واحد فقط — بلا يمين/يسار وبلا تكرار) ——
+    # —— صورة الحالة: يمين ويسار مستقلان ——
     st.markdown("##### 3) صورة الحالة")
-    st.caption("ارفع أو التقط صورة واحدة فقط للمحضر (معرض / كاميرا / PDF).")
-    # مسار واحد فقط: مكوّن الجوال إن وُجد، وإلا file_uploader الأصلي — لا يُعرضان معاً أبداً
-    photo_up = None
-    if khafar_file_uploader is not None:
-        photo_up = khafar_file_uploader(
-            "رفع / التقاط صورة الحالة",
-            key="sair_photo_single_mu",
-            accept_multiple_files=False,
-            allow_pdf=True,
-        )
-    else:
-        photo_up = st.file_uploader(
-            "صورة الحالة",
-            type=["jpg", "jpeg", "png", "webp", "pdf"],
-            key="sair_photo_single_up",
-            accept_multiple_files=False,
-        )
-    if photo_up is not None:
-        files = photo_up if isinstance(photo_up, list) else [photo_up]
+    st.caption("ارفع صورة اليمين وصورة اليسار. إذا اخترت صورتين دفعة واحدة في الخانة الأولى تُوزَّعان على اليمين ثم اليسار.")
+
+    def _photo_upload_files(uploaded) -> list:
+        if uploaded is None:
+            return []
+        if isinstance(uploaded, list):
+            return [item for item in uploaded if item is not None]
+        return [uploaded]
+
+    def _render_case_photo_slot(*, side: str, label: str, allow_pair: bool) -> None:
+        state_key = "sair_photo_right_b64" if side == "right" else "sair_photo_left_b64"
+        token_key = "_sair_photo_right_upload_token" if side == "right" else "_sair_photo_left_upload_token"
+        up_key = f"sair_photo_{side}_mu" if khafar_file_uploader is not None else f"sair_photo_{side}_up"
+        st.markdown(f"**{label}**")
+        if khafar_file_uploader is not None:
+            uploaded = khafar_file_uploader(
+                label,
+                key=up_key,
+                accept_multiple_files=allow_pair,
+                allow_pdf=True,
+            )
+        else:
+            uploaded = st.file_uploader(
+                label,
+                type=["jpg", "jpeg", "png", "webp", "pdf"],
+                key=up_key,
+                accept_multiple_files=allow_pair,
+            )
+        files = _photo_upload_files(uploaded)
         if files:
-            upload_token = _case_photo_upload_token(files[0])
-            # نفس ملف الرفع لا يُعاد ضغطه بعد التدوير أو الحذف.
-            if upload_token and upload_token != st.session_state.get("_sair_photo_upload_token"):
-                b64 = _ingest_upload_to_b64(files[0], purpose="photo")
-                if b64:
-                    st.session_state["sair_photo_b64"] = b64
-                    # مفاتيح قديمة للتوافق فقط — لا واجهة رفع منفصلة لها
-                    st.session_state["sair_photo_right_b64"] = b64
-                    st.session_state["sair_photo_left_b64"] = ""
-                    st.session_state["_sair_photo_upload_token"] = upload_token
-    if st.session_state.get("sair_photo_b64"):
-        st.image(
-            f"data:image/jpeg;base64,{strip_data_url(st.session_state['sair_photo_b64'])}",
-            use_container_width=True,
-        )
-        c_rot, c_del = st.columns(2)
-        with c_rot:
-            st.button(
-                "🔄 تدوير 90°",
-                key="sair_rot_photo",
-                on_click=_rotate_sair_case_photo,
+            upload_token = "|".join(_case_photo_upload_token(item) for item in files)
+            if upload_token and upload_token != st.session_state.get(token_key):
+                first_b64 = _ingest_upload_to_b64(files[0], purpose="photo")
+                if first_b64:
+                    st.session_state[state_key] = first_b64
+                    if side == "right":
+                        st.session_state["sair_photo_b64"] = first_b64
+                    if allow_pair and len(files) >= 2:
+                        second_b64 = _ingest_upload_to_b64(files[1], purpose="photo")
+                        if second_b64:
+                            st.session_state["sair_photo_left_b64"] = second_b64
+                    st.session_state[token_key] = upload_token
+        current = str(st.session_state.get(state_key) or "").strip()
+        if side == "right" and not current:
+            current = str(st.session_state.get("sair_photo_b64") or "").strip()
+        if current:
+            st.image(
+                f"data:image/jpeg;base64,{strip_data_url(current)}",
+                width="stretch",
             )
-        with c_del:
-            st.button(
-                "🗑️ حذف الصورة",
-                key="sair_del_photo",
-                on_click=_clear_sair_photo,
-            )
-        if st.session_state.pop("_sair_photo_rotate_err", None):
+            c_rot, c_del = st.columns(2)
+            with c_rot:
+                st.button(
+                    "🔄 90°",
+                    key=f"sair_rot_photo_{side}",
+                    on_click=_rotate_sair_case_photo,
+                    args=(side,),
+                )
+            with c_del:
+                st.button(
+                    "🗑️ حذف",
+                    key=f"sair_del_photo_{side}",
+                    on_click=_clear_sair_photo,
+                    args=(side,),
+                )
+        if st.session_state.get("_sair_photo_rotate_err") == side:
+            st.session_state.pop("_sair_photo_rotate_err", None)
             st.warning("تعذر تدوير صورة الحالة.")
+
+    photo_right_col, photo_left_col = st.columns(2)
+    with photo_right_col:
+        _render_case_photo_slot(side="right", label="الصورة الأولى — يمين", allow_pair=True)
+    with photo_left_col:
+        _render_case_photo_slot(side="left", label="الصورة الثانية — يسار", allow_pair=False)
 
     try:
         render_sair_field_photos(
