@@ -341,6 +341,7 @@ def safe_rerun():
 
 
 @st.cache_resource(show_spinner=False)
+@st.cache_data(show_spinner=False)
 def get_khafar_app_logo_b64() -> str:
     """هوية التطبيق فقط (khafar_app_logo.jpg) — لا تُستخدم في تقارير/طباعة المرور."""
     if not os.path.exists(_KHAFAR_APP_LOGO_PATH):
@@ -8185,7 +8186,7 @@ def get_record_by_id(rec_id: int) -> dict | None:
         conn.close()
 
 
-@st.cache_data(ttl=15, show_spinner=False)
+@st.cache_data(ttl=20, show_spinner=False)
 def count_records_db() -> int:
     """عدّ خفيف لزر الأرشيف دون تحميل صفوف السجلات أو الصور."""
     conn = db_connect()
@@ -14072,6 +14073,7 @@ def _khafar_inject_unit_sig_boost(_html_val):
     return _html_val + _KH_MANAGER_SIG_FIT_TAG
 _orig_kh_build_official_a4_html = build_official_a4_html
 def build_official_a4_html(*args, **kwargs):
+    _ensure_preview_studio()
     return _khafar_inject_unit_sig_boost(_orig_kh_build_official_a4_html(*args, **kwargs))
 _orig_kh_embed_signatures_in_html = embed_signatures_in_html
 def embed_signatures_in_html(*args, **kwargs):
@@ -14085,29 +14087,15 @@ import khafar_bail; khafar_bail.bind_functions(globals())
 # =====================================================================
 # 6. إدارة حالة الجلسة والتنقل
 # =====================================================================
-_ensure_preview_studio()
 init_db()
 try:
     _boot_cloud_vault()
-except Exception:
-    pass
-try:
-    khafar_cloud_vault.run_archive_maintenance_once(DB_PATH)
-except Exception:
-    pass
-try:
-    if not st.session_state.get("_kh_media_migrated_once"):
-        khafar_cloud_vault.migrate_archive_media_once(DB_PATH)
-        st.session_state["_kh_media_migrated_once"] = True
 except Exception:
     pass
 @st.cache_resource(show_spinner=False)
 def _cached_init_takmeel_db() -> bool:
     _load_takmeel_module().init_takmeel_db()
     return True
-
-
-_cached_init_takmeel_db()
 _device_uid, DEVICE_HASH = ensure_device_identity(allow_new=False)
 _cookie_uid_ready = bool(read_device_uid())
 _wipe_shift = bool(st.session_state.get("wipe_device_shift"))
@@ -14154,8 +14142,12 @@ def _takmeel_archive_bridge(rec: dict) -> bool:
     return bool(save_record_to_db(rec, _dh))
 
 
-_load_takmeel_module().register_archive_saver(_takmeel_archive_bridge)
-_load_sair_module().register_archive_saver(_takmeel_archive_bridge)
+def _ensure_archive_savers_registered() -> None:
+    if st.session_state.get("_kh_archive_savers_ready"):
+        return
+    _load_takmeel_module().register_archive_saver(_takmeel_archive_bridge)
+    _load_sair_module().register_archive_saver(_takmeel_archive_bridge)
+    st.session_state["_kh_archive_savers_ready"] = True
 if DEVICE_HASH and st.session_state.get("pending_live_gps"):
     update_default_gps(DEVICE_HASH, str(st.session_state.pop("pending_live_gps")))
     st.session_state["gps_live_ok"] = True
@@ -14181,14 +14173,12 @@ if _wipe_shift or not st.session_state.get("_kh_device_sig_bootstrapped"):
         st.session_state.pop("wipe_device_shift", None)
 else:
     shift[DUTY_SIG_KEY] = str(st.session_state.get(DUTY_SIG_KEY) or "")
-logo_b64_global = get_traffic_logo_b64()
+logo_b64_global = ""
 now_ksa = datetime.now(KSA_TZ)
 
 unit_display = format_entity(shift["officer_rank"], shift["officer_name"])
 duty_display = format_entity(shift["duty_rank"], shift["duty_name"])
 saved_officer_sig = str(st.session_state.get(DUTY_SIG_KEY) or "").strip()
-if saved_officer_sig:
-    saved_officer_sig = prepare_declaration_stamp_b64(saved_officer_sig, fingerprint=False) or saved_officer_sig
 
 VALID_NAV_TABS = ["النماذج الميدانية", "الأرشيف المحلي", "الإحصائيات", "الإعدادات والبصمة"]
 NAV_ALIASES = {
@@ -14253,6 +14243,15 @@ if not st.session_state.get('_kh_p1_nav_restored') and (_p1_nav or _p1_cat or _p
     for _qk in ('kh_nav', 'kh_cat', 'kh_tool', 'kh_form'):
         st.query_params.pop(_qk, None)
 # === END_KHAFAR_PHASE1_NAV_RESTORE ===
+_idle_home = (
+    str(st.session_state.get("nav_tab") or "النماذج الميدانية") == "النماذج الميدانية"
+    and not st.session_state.get("opened_form_id")
+    and str(st.session_state.get("field_forms_gate") or "") not in ("الحوادث", "السير")
+)
+if saved_officer_sig and not _idle_home:
+    saved_officer_sig = prepare_declaration_stamp_b64(saved_officer_sig, fingerprint=False) or saved_officer_sig
+if not _idle_home:
+    logo_b64_global = get_traffic_logo_b64()
 # إزالة فلتر «جميع النماذج» القديم إن وُجد في الجلسة
 if "catalog_filter" in st.session_state:
     del st.session_state["catalog_filter"]
@@ -14359,6 +14358,8 @@ archive_count = count_records_db()
 
 # شعار واجهة الترويسة فقط — مستقل عن logo_b64_global (شعار المرور للتقارير/A4)
 ui_header_logo_b64 = get_khafar_app_logo_b64()
+if not ui_header_logo_b64 and not logo_b64_global:
+    logo_b64_global = get_traffic_logo_b64()
 header_logo_widget = (
     f"<div class='logo-frame'><img src='data:image/jpeg;base64,{ui_header_logo_b64}' alt='هوية التطبيق' /></div>"
     if ui_header_logo_b64
@@ -14551,6 +14552,7 @@ def apply_last_incident_meta(fid: str, form_def: dict | None = None) -> int:
 
 def open_form_from_catalog(fid: str):
     st.session_state.opened_form_id = fid
+    st.session_state["_kh_home_runtime_clean"] = False
     khafar_secugen.clear_capture_errors()
     reset_doc_state()
     safe_rerun()
@@ -14652,6 +14654,10 @@ def consume_pending_archive_recall() -> None:
     _rec_cat = str(rec.get("category") or "")
     if _rec_fid.startswith("sair_") or _rec_fid == SAIR_FORM_ID or _rec_cat == "السير":
         st.session_state.field_forms_gate = "السير"
+        st.session_state["_kh_home_runtime_clean"] = False
+        _ensure_archive_savers_registered()
+        if not logo_b64_global:
+            logo_b64_global = get_traffic_logo_b64()
         _load_sair_module().apply_sair_archive_recall(rec)
         return
 
@@ -15464,7 +15470,9 @@ def _compress_retro_paper(uploaded) -> tuple[str, str]:
 if st.session_state.nav_tab == "النماذج الميدانية":
 
     if st.session_state.opened_form_id is None:
-        purge_closed_form_runtime()
+        if not st.session_state.get("_kh_home_runtime_clean"):
+            purge_closed_form_runtime()
+            st.session_state["_kh_home_runtime_clean"] = True
         _gate = str(st.session_state.get("field_forms_gate") or "")
         if _gate not in ("الحوادث", "السير"):
             _cat_now = str(st.session_state.get("forms_category_tab") or "")
@@ -15501,6 +15509,9 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     unsafe_allow_html=True,
                 )
             if _gate == "السير":
+                _ensure_archive_savers_registered()
+                if not logo_b64_global:
+                    logo_b64_global = get_traffic_logo_b64()
                 _load_sair_module().render_sair_section(logo_b64_global, shift, DEVICE_HASH)
             else:
                 forms_quick_q = st.text_input(
@@ -15552,6 +15563,10 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     f"📊 التكميل · {html.escape(form_def['title'])}</div>",
                     unsafe_allow_html=True,
                 )
+            _cached_init_takmeel_db()
+            _ensure_archive_savers_registered()
+            if not logo_b64_global:
+                logo_b64_global = get_traffic_logo_b64()
             _load_takmeel_module().render_takmeel_form(fid, logo_b64_global, shift)
         elif fid == "min_patrol_breakdown":
             if st.session_state.pop("_recall_flash_ok", None):
@@ -17219,6 +17234,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     a4_html,
                     file_name=f"{ref_number or 'محضر_رسمي'}.pdf",
                     key_prefix="acc_live",
+                    prepare_now=True,
                 )
 
 
@@ -17226,6 +17242,16 @@ if st.session_state.nav_tab == "النماذج الميدانية":
 # القسم الثاني: الأرشيف المحلي
 # =====================================================================
 elif st.session_state.nav_tab == "الأرشيف المحلي":
+    try:
+        khafar_cloud_vault.run_archive_maintenance_once(DB_PATH)
+    except Exception:
+        pass
+    try:
+        if not st.session_state.get("_kh_media_migrated_once"):
+            khafar_cloud_vault.migrate_archive_media_once(DB_PATH)
+            st.session_state["_kh_media_migrated_once"] = True
+    except Exception:
+        pass
     st.markdown("""
     <div class="sec-heading-green">
         <span style="font-size:20px; font-weight:800; color:#ffffff;">🗂️ الأرشيف المحلي للوثائق الميدانية المقفلة</span>
@@ -17432,6 +17458,7 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                         file_name=f"{_full_prev.get('doc_no') or r.get('doc_no') or 'محضر'}.pdf",
                         key_prefix=f"arch_{r['id']}",
                         show_preview=False,
+                        prepare_now=True,
                     )
                     components.html(arch_html, height=920, scrolling=True)
 
