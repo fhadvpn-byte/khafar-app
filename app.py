@@ -310,11 +310,16 @@ def _inject_khafar_fp_parent_bridge() -> None:
     )
 
 
+# لاحقة كاش لوحة التوقيع بعد إيقاظ قارئ البصمة التلقائي.
+_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v39"
+
+
 def sig_pad(*args, **kwargs):
     """استدعِ لوحة التوقيع بعد إعادة تحميل الوحدة إذا بقيت نسخة قديمة في الذاكرة."""
     _inject_khafar_fp_parent_bridge()
     _khafar_ensure_fresh_module("sig_pad_component")
     import sig_pad_component as _fresh_sig_pad_module
+    kwargs.setdefault("_sig_pad_rev", _KHAFAR_SIG_PAD_REV)
     return _fresh_sig_pad_module.sig_pad(*args, **kwargs)
 
 
