@@ -1991,6 +1991,18 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String checkReaderStatus() {
+            try {
+                ensureSecuGenCapture();
+                if (secuGenUsbCapture != null) {
+                    return secuGenUsbCapture.checkReaderStatus();
+                }
+            } catch (Throwable ignored) {
+            }
+            return SecuGenUsbCapture.STATUS_NO_DEVICE;
+        }
+
+        @JavascriptInterface
         public String getReaderInitStatusJson() {
             if (secuGenUsbCapture != null) {
                 String json = secuGenUsbCapture.getInitStatusJson();

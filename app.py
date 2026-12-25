@@ -16683,7 +16683,9 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         "اعتماد الخطاب",
                         "اعتماد صيغة",
                     )
-                    if approve_clicked or batch_approve_triggered:
+                    _pending_approve_key = f"_kh_pending_citizen_approve_{fid}"
+                    _pending_approve = bool(st.session_state.pop(_pending_approve_key, False))
+                    if approve_clicked or batch_approve_triggered or _pending_approve:
                         sync_attachments_to_session()
                         _choice_gaps = required_choice_errors(form_def.get("fields") or [], current_values, fid)
                         if _choice_gaps:
@@ -16697,7 +16699,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             _use_secugen_citizen
                             and not _party_auth_marks_ready(fid, current_values)
                         ):
-                            st.error("التقط بصمة كل طرف مطلوب أو وقّع داخل الخانة قبل الاعتماد.")
+                            if (approve_clicked or batch_approve_triggered) and not _pending_approve:
+                                st.session_state[_pending_approve_key] = True
+                                st.info("⏳ جاري تثبيت البصمة بالسيرفر...")
+                                safe_rerun()
+                            else:
+                                st.error("التقط بصمة كل طرف مطلوب أو وقّع داخل الخانة قبل الاعتماد.")
                         else:
                             if is_med_form or is_letter_form:
                                 rk_name, rk_role = _receiver_widget_keys(fid)
