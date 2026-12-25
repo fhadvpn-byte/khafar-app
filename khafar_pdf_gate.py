@@ -13,8 +13,12 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 
+_PDF_CACHE_SALT = "sig-ink-v2-1200x480"
+
+
 def _html_fingerprint(html_content: str) -> str:
-    return hashlib.sha256(str(html_content or "").encode("utf-8")).hexdigest()[:24]
+    blob = _PDF_CACHE_SALT + "\n" + str(html_content or "")
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:24]
 
 
 @st.cache_resource(show_spinner=False)
@@ -49,6 +53,63 @@ def _stamp_looks_like_fingerprint(width: int, height: int) -> bool:
     return height >= int(width * 1.12)
 
 
+def _is_light_sig_background(r: int, g: int, b: int, a: int) -> bool:
+    if a < 18:
+        return True
+    mx = max(r, g, b)
+    mn = min(r, g, b)
+    if mn >= 228 and (mx - mn) <= 24:
+        return True
+    if mn >= 208 and (mx - mn) <= 16:
+        return True
+    return False
+
+
+def _enhance_signature_ink_image(img):
+    from PIL import Image, ImageFilter, ImageOps
+
+    work = ImageOps.exif_transpose(img).convert("RGBA")
+    w, h = work.size
+    if w < 2 or h < 2:
+        return work
+    src = work.load()
+    out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    dst = out.load()
+    ink_count = 0
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = src[x, y]
+            if _is_light_sig_background(r, g, b, a):
+                continue
+            boosted = min(255, int(round(max(a, 1) * 2.0)))
+            if boosted < 18:
+                continue
+            dst[x, y] = (10, 48, 130, boosted)
+            ink_count += 1
+    if ink_count <= 0:
+        return out
+    alpha = out.getchannel("A").filter(ImageFilter.GaussianBlur(radius=0.55))
+    alpha = alpha.point(lambda v: 0 if v < 16 else min(255, int(round(v * 1.12))))
+    solid = Image.new("RGBA", out.size, (10, 48, 130, 0))
+    solid.putalpha(alpha)
+    bbox = solid.getchannel("A").point(lambda v: 255 if v >= 18 else 0).getbbox()
+    if not bbox:
+        return solid
+    bw = max(1, bbox[2] - bbox[0])
+    bh = max(1, bbox[3] - bbox[1])
+    margin_x = max(2, int(round(bw * 0.08)))
+    margin_y = max(2, int(round(bh * 0.08)))
+    cropped = solid.crop((
+        max(0, bbox[0] - margin_x),
+        max(0, bbox[1] - margin_y),
+        min(solid.size[0], bbox[2] + margin_x),
+        min(solid.size[1], bbox[3] + margin_y),
+    ))
+    if cropped.size[0] > 1200 or cropped.size[1] > 480:
+        cropped.thumbnail((1200, 480), Image.Resampling.LANCZOS)
+    return cropped
+
+
 def _shrink_print_stamp_b64(raw_b64: str) -> str:
     payload = str(raw_b64 or "").strip()
     if payload.startswith("data:") and "," in payload:
@@ -60,9 +121,10 @@ def _shrink_print_stamp_b64(raw_b64: str) -> str:
 
         img = Image.open(io.BytesIO(base64.b64decode(payload)))
         img = ImageOps.exif_transpose(img).convert("RGBA")
-        is_fp = _stamp_looks_like_fingerprint(*img.size)
-        max_size = (360, 440) if is_fp else (500, 220)
-        img.thumbnail(max_size, getattr(Image, "Resampling", Image).LANCZOS)
+        if _stamp_looks_like_fingerprint(*img.size):
+            img.thumbnail((360, 440), getattr(Image, "Resampling", Image).LANCZOS)
+        else:
+            img = _enhance_signature_ink_image(img)
         buf = io.BytesIO()
         img.save(buf, format="PNG", compress_level=3)
         return base64.b64encode(buf.getvalue()).decode("ascii")
