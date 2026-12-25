@@ -68,9 +68,15 @@ final class SecuGenUsbCapture {
     private static final int ERR_CAPTURE = 1004;
     private static final int ERR_ALCOR_MISSING = 1005;
     private static final long PERMISSION_WAIT_MS = 20000L;
-    private static final long CAPTURE_TIMEOUT_MS = 10000L;
-    private static final long CAPTURE_QUALITY = 45L;
-    private static final long FINGER_POLL_MS = 70L;
+    private static final long CAPTURE_TIMEOUT_MS = 8000L;
+    private static final long CAPTURE_QUALITY = 26L;
+    private static final long FINGER_POLL_MS = 60L;
+    private static final long BEST_FRAME_FALLBACK_MS = 2400L;
+    private static final long SENSOR_SETTLE_MS = 180L;
+    private static final int FINGER_DARK_CUT = 215;
+    private static final double FINGER_DARK_RATIO = 0.06;
+    private static final double FINGER_STDDEV_MIN = 12.0;
+    private static final double FINGER_STDDEV_CLEAR = 22.0;
     private static final int DEVICE_RETRY_COUNT = 3;
     private static final long DEVICE_RETRY_MS = 350L;
     private static final long LAUNCH_PREWARM_DELAY_MS = 1000L;
@@ -463,9 +469,17 @@ final class SecuGenUsbCapture {
     String readFingerprint() {
         synchronized (captureLock) {
             abortRequested = false;
+            boolean openedNow = !(isReaderOpened && activeLib != null);
             if (!ensureReaderOpenedForCapture()) {
                 markReaderClosed();
                 return notReadyJson();
+            }
+            if (openedNow) {
+                try {
+                    Thread.sleep(SENSOR_SETTLE_MS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
             }
             JSGFPLib lib = activeLib;
             UsbDevice device = activeDevice;
@@ -477,7 +491,13 @@ final class SecuGenUsbCapture {
                     }
                     lib = activeLib;
                     device = activeDevice;
+                    try {
+                        Thread.sleep(SENSOR_SETTLE_MS);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
                 }
+                enableSmartCapture(lib);
                 try {
                     lib.SetLedOn(true);
                 } catch (Throwable pingFail) {
@@ -487,6 +507,12 @@ final class SecuGenUsbCapture {
                     }
                     lib = activeLib;
                     device = activeDevice;
+                    enableSmartCapture(lib);
+                    try {
+                        Thread.sleep(SENSOR_SETTLE_MS);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
                     lib.SetLedOn(true);
                 }
                 SGDeviceInfoParam info = new SGDeviceInfoParam();
@@ -563,6 +589,7 @@ final class SecuGenUsbCapture {
             return notReadyJson();
         }
         try {
+            enableSmartCapture(lib);
             lib.SetLedOn(true);
             SGDeviceInfoParam info = new SGDeviceInfoParam();
             lib.GetDeviceInfo(info);
@@ -962,29 +989,42 @@ final class SecuGenUsbCapture {
     }
 
     private long pollFingerImage(JSGFPLib lib, byte[] raw, int width, int height) {
-        long deadline = SystemClock.elapsedRealtime() + CAPTURE_TIMEOUT_MS;
+        long startedAt = SystemClock.elapsedRealtime();
+        long deadline = startedAt + CAPTURE_TIMEOUT_MS;
         int[] qualityBox = new int[1];
-        byte[] best = null;
+        byte[] bestBuffer = null;
         int bestQuality = -1;
+        double bestStdDev = -1;
+        boolean fingerSeen = false;
         while (!abortRequested && SystemClock.elapsedRealtime() < deadline) {
             long got = lib.GetImage(raw);
             if (got == SGFDxErrorCode.SGFDX_ERROR_DEV_ALREADY_OPEN) {
                 return got;
             }
-            if (got == SGFDxErrorCode.SGFDX_ERROR_NONE && !isBlankImage(raw) && hasFingerprintContrast(raw)) {
-                qualityBox[0] = 0;
-                try {
-                    lib.GetImageQuality((long) width, (long) height, raw, qualityBox);
-                } catch (Throwable ignored) {
+            if (got == SGFDxErrorCode.SGFDX_ERROR_NONE && !isBlankImage(raw)) {
+                FrameStats stats = analyzeCenterFrame(raw, width, height);
+                if (stats.fingerPresent) {
+                    fingerSeen = true;
                     qualityBox[0] = 0;
-                }
-                int quality = qualityBox[0];
-                if (quality >= CAPTURE_QUALITY || quality <= 0) {
-                    return SGFDxErrorCode.SGFDX_ERROR_NONE;
-                }
-                if (quality > bestQuality) {
-                    bestQuality = quality;
-                    best = raw.clone();
+                    try {
+                        lib.GetImageQuality((long) width, (long) height, raw, qualityBox);
+                    } catch (Throwable ignored) {
+                        qualityBox[0] = 0;
+                    }
+                    int quality = qualityBox[0];
+                    if (quality > bestQuality || (quality == bestQuality && stats.stdDev > bestStdDev)) {
+                        bestQuality = quality;
+                        bestStdDev = stats.stdDev;
+                        bestBuffer = raw.clone();
+                    }
+                    if (quality >= CAPTURE_QUALITY || stats.stdDev >= FINGER_STDDEV_CLEAR) {
+                        return SGFDxErrorCode.SGFDX_ERROR_NONE;
+                    }
+                    if (bestBuffer != null
+                            && (SystemClock.elapsedRealtime() - startedAt) >= BEST_FRAME_FALLBACK_MS) {
+                        System.arraycopy(bestBuffer, 0, raw, 0, Math.min(bestBuffer.length, raw.length));
+                        return SGFDxErrorCode.SGFDX_ERROR_NONE;
+                    }
                 }
             }
             try {
@@ -994,26 +1034,63 @@ final class SecuGenUsbCapture {
                 break;
             }
         }
-        if (best != null && bestQuality >= CAPTURE_QUALITY) {
-            System.arraycopy(best, 0, raw, 0, Math.min(best.length, raw.length));
+        if (fingerSeen && bestBuffer != null) {
+            System.arraycopy(bestBuffer, 0, raw, 0, Math.min(bestBuffer.length, raw.length));
             return SGFDxErrorCode.SGFDX_ERROR_NONE;
         }
         return SGFDxErrorCode.SGFDX_ERROR_TIME_OUT;
     }
 
-    private static boolean hasFingerprintContrast(byte[] raw) {
-        if (raw == null || raw.length == 0) return false;
-        int min = 255;
-        int max = 0;
-        int dark = 0;
-        int step = Math.max(1, raw.length / 2400);
-        for (int i = 0; i < raw.length; i += step) {
-            int value = raw[i] & 0xFF;
-            if (value < min) min = value;
-            if (value > max) max = value;
-            if (value < LIGHT_CUT) dark += 1;
+    private static void enableSmartCapture(JSGFPLib lib) {
+        if (lib == null) return;
+        try {
+            Method method = lib.getClass().getMethod("SetSmartCapture", boolean.class);
+            method.invoke(lib, true);
+        } catch (Throwable ignored) {
         }
-        return (max - min) >= 28 && dark >= 12;
+    }
+
+    private static final class FrameStats {
+        final boolean fingerPresent;
+        final double stdDev;
+
+        FrameStats(boolean fingerPresent, double stdDev) {
+            this.fingerPresent = fingerPresent;
+            this.stdDev = stdDev;
+        }
+    }
+
+    private static FrameStats analyzeCenterFrame(byte[] raw, int width, int height) {
+        if (raw == null || width <= 0 || height <= 0) {
+            return new FrameStats(false, 0);
+        }
+        int x0 = Math.max(0, width / 5);
+        int x1 = Math.min(width, width - x0);
+        int y0 = Math.max(0, height / 5);
+        int y1 = Math.min(height, height - y0);
+        int dark = 0;
+        int count = 0;
+        double sum = 0;
+        double sumSq = 0;
+        for (int y = y0; y < y1; y++) {
+            int row = y * width;
+            for (int x = x0; x < x1; x++) {
+                int index = row + x;
+                if (index < 0 || index >= raw.length) continue;
+                int value = raw[index] & 0xFF;
+                count += 1;
+                sum += value;
+                sumSq += (double) value * value;
+                if (value < FINGER_DARK_CUT) dark += 1;
+            }
+        }
+        if (count <= 0) return new FrameStats(false, 0);
+        double mean = sum / count;
+        double variance = Math.max(0, (sumSq / count) - (mean * mean));
+        double stdDev = Math.sqrt(variance);
+        double darkRatio = (double) dark / (double) count;
+        boolean fingerPresent = darkRatio >= FINGER_DARK_RATIO && stdDev > FINGER_STDDEV_MIN;
+        return new FrameStats(fingerPresent, stdDev);
     }
 
     private static boolean isBlankImage(byte[] raw) {
@@ -1100,6 +1177,7 @@ final class SecuGenUsbCapture {
                         "تعذر فتح قارئ SecuGen بعد منح إذن USB (رمز " + opened + ")."
                 );
             }
+            enableSmartCapture(lib);
             return OpenAttempt.ok(lib);
         } catch (Throwable e) {
             if (isClassNotFound(e)) {
