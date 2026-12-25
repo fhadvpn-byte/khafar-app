@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
+import re
+from pathlib import Path
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -14,12 +17,84 @@ def _html_fingerprint(html_content: str) -> str:
     return hashlib.sha256(str(html_content or "").encode("utf-8")).hexdigest()[:24]
 
 
-@st.cache_data(max_entries=4, ttl=90, show_spinner=False)
+@st.cache_resource(show_spinner=False)
+def _cached_pdf_static_assets() -> dict:
+    """حمّل الشعار وأي خطوط محلية مرة واحدة لمحرك بناء PDF."""
+    base_dir = Path(__file__).resolve().parent
+    assets = {"logo_b64": "", "fonts": {}}
+    for fname in (
+        "traffic_logo.png", "traffic_logo.PNG", "traffic_logo.jpg", "traffic_logo.jpeg",
+        "passer_logo.png", "moi_logo.png",
+    ):
+        fpath = base_dir / fname
+        if fpath.is_file():
+            try:
+                assets["logo_b64"] = base64.b64encode(fpath.read_bytes()).decode("ascii")
+                break
+            except Exception:
+                continue
+    for fname in ("Cairo-Regular.ttf", "Cairo-Bold.ttf", "Tajawal-Regular.ttf", "Tajawal-Bold.ttf"):
+        fpath = base_dir / fname
+        if fpath.is_file():
+            try:
+                assets["fonts"][fname] = fpath.read_bytes()
+            except Exception:
+                continue
+    return assets
+
+
+def _stamp_looks_like_fingerprint(width: int, height: int) -> bool:
+    if width < 2 or height < 2:
+        return False
+    return height >= int(width * 1.12)
+
+
+def _shrink_print_stamp_b64(raw_b64: str) -> str:
+    payload = str(raw_b64 or "").strip()
+    if payload.startswith("data:") and "," in payload:
+        payload = payload.split(",", 1)[-1].strip()
+    if not payload:
+        return ""
+    try:
+        from PIL import Image, ImageOps
+
+        img = Image.open(io.BytesIO(base64.b64decode(payload)))
+        img = ImageOps.exif_transpose(img).convert("RGBA")
+        is_fp = _stamp_looks_like_fingerprint(*img.size)
+        max_size = (360, 440) if is_fp else (500, 220)
+        img.thumbnail(max_size, getattr(Image, "Resampling", Image).LANCZOS)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", compress_level=3)
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        return payload
+
+
+def _shrink_html_print_stamps(html_content: str) -> str:
+    html = str(html_content or "")
+    if "data:image" not in html:
+        return html
+
+    def _replace(match: re.Match) -> str:
+        prefix, b64, suffix = match.group(1), match.group(2), match.group(3)
+        shrunk = _shrink_print_stamp_b64(b64) or b64
+        return prefix + shrunk + suffix
+
+    return re.sub(
+        r'(<img\b[^>]*class=["\'][^"\']*sig-slot-img[^"\']*["\'][^>]*src=["\']data:image/[^;]+;base64,)([^"\']+)(["\'])',
+        _replace,
+        html,
+        flags=re.I,
+    )
+
+
+@st.cache_data(max_entries=8, ttl=300, show_spinner=False)
 def _cached_pdf_bytes(html_digest: str, html_content: str) -> bytes:
-    """يبني PDF مرة واحدة لكل بصمة خلال 90 ثانية، ولا يُستدعى أثناء تعبئة الحقول."""
+    """يبني PDF مرة واحدة لكل بصمة خلال 300 ثانية، ولا يُستدعى أثناء تعبئة الحقول."""
     if not str(html_content or "").strip() or not html_digest:
         return b""
     try:
+        _cached_pdf_static_assets()
         try:
             import importlib
             import os
@@ -39,7 +114,8 @@ def _cached_pdf_bytes(html_digest: str, html_content: str) -> bytes:
 
         if find_pdf_browser() is None:
             return b""
-        return bytes(get_or_build_pdf(html_content) or b"")
+        prepared_html = _shrink_html_print_stamps(html_content)
+        return bytes(get_or_build_pdf(prepared_html) or b"")
     except Exception:
         return b""
 

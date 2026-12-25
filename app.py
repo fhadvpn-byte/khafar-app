@@ -311,7 +311,7 @@ def _inject_khafar_fp_parent_bridge() -> None:
 
 
 # لاحقة كاش لوحة التوقيع بعد إيقاظ قارئ البصمة التلقائي.
-_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v39"
+_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v40"
 
 
 def sig_pad(*args, **kwargs):
@@ -5266,11 +5266,12 @@ def generate_fingerprint_png_b64(seed_text: str, ink_rgb=(13, 71, 161)) -> str:
     return b64
 
 
+@st.cache_data(show_spinner=False, max_entries=32, ttl=300)
 def generate_qr_png_b64(data_text: str) -> str:
     buf = io.BytesIO()
     try:
         if HAS_QRCODE:
-            qr = qrcode.QRCode(version=2, box_size=5, border=1)
+            qr = qrcode.QRCode(box_size=4, border=1)
             qr.add_data(data_text)
             qr.make(fit=True)
             img = qr.make_image(fill_color="#0f3d2e", back_color="white")
@@ -6001,8 +6002,37 @@ def prepare_declaration_stamp_b64(raw_b64: str, *, fingerprint: bool | None = No
         cropped = img.crop((left, top, right, bottom))
         if not is_fp:
             cropped = cropped.filter(ImageFilter.UnsharpMask(radius=1.1, percent=90, threshold=2))
+        cropped = _shrink_print_stamp_image(cropped, fingerprint=is_fp)
         buf = io.BytesIO()
-        cropped.save(buf, format="PNG", optimize=True)
+        cropped.save(buf, format="PNG", compress_level=3)
+        return base64.b64encode(buf.getvalue()).decode("utf-8")
+    except Exception:
+        return payload
+
+
+def _shrink_print_stamp_image(img: Image.Image, *, fingerprint: bool) -> Image.Image:
+    """صغّر ختم الطباعة في الذاكرة دون تغيير مقاس الخانة على ورقة A4."""
+    if img is None:
+        return img
+    max_size = (360, 440) if fingerprint else (500, 220)
+    work = img
+    if work.mode not in ("RGBA", "RGB"):
+        work = work.convert("RGBA")
+    work.thumbnail(max_size, getattr(Image, "Resampling", Image).LANCZOS)
+    return work
+
+
+def _shrink_print_stamp_b64(raw_b64: str) -> str:
+    payload = strip_signature_data_url(raw_b64)
+    if not payload:
+        return ""
+    try:
+        img = Image.open(io.BytesIO(base64.b64decode(payload)))
+        img = ImageOps.exif_transpose(img).convert("RGBA")
+        is_fp = _stamp_looks_like_fingerprint(img)
+        shrunk = _shrink_print_stamp_image(img, fingerprint=is_fp)
+        buf = io.BytesIO()
+        shrunk.save(buf, format="PNG", compress_level=3)
         return base64.b64encode(buf.getvalue()).decode("utf-8")
     except Exception:
         return payload
@@ -6525,6 +6555,7 @@ def render_document_sig_pads(
             form_id=form_id,
             accent="#0038A8",
             allow_fingerprint=is_party,
+            show_fingerprint=is_party,
             state_key=khafar_secugen.party_capture_state_key(form_id, pad) if is_party else "",
             auth_kind=str(st.session_state.get(f"_khafar_auth_kind_{form_id}_{pad}") or ""),
             zoom=st.session_state.get(f"_khafar_sig_zoom_{form_id}_{pad}"),
@@ -8575,12 +8606,14 @@ def _prepare_print_slot_b64(b64: str, slot_id: str) -> str:
         return ""
     if slot_id == "slot_duty":
         enhanced = enhance_manager_signature_b64(raw)
-        return prepare_declaration_stamp_b64(enhanced or raw, fingerprint=False) or enhanced or raw
-    if slot_id == "slot_officer":
-        return prepare_declaration_stamp_b64(raw) or raw
-    if slot_id in _PRINT_CROP_SLOTS:
-        return prepare_declaration_stamp_b64(raw) or tight_crop_print_stamp_b64(raw)
-    return raw
+        prepared = prepare_declaration_stamp_b64(enhanced or raw, fingerprint=False) or enhanced or raw
+    elif slot_id == "slot_officer":
+        prepared = prepare_declaration_stamp_b64(raw) or raw
+    elif slot_id in _PRINT_CROP_SLOTS:
+        prepared = prepare_declaration_stamp_b64(raw) or tight_crop_print_stamp_b64(raw)
+    else:
+        prepared = raw
+    return _shrink_print_stamp_b64(prepared)
 
 
 def _sig_slot_img(b64: str, slot_id: str) -> str:
@@ -16629,7 +16662,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             pad_id=_sg_pad,
                             form_id=fid,
                             accent="#0038A8",
-                            allow_fingerprint=True,
+                            allow_fingerprint=_fingerprint_auth_selected,
+                            show_fingerprint=_fingerprint_auth_selected,
                             state_key=_sg_key,
                             auth_kind=str(st.session_state.get(f"_khafar_auth_kind_{fid}_{_sg_pad}") or ""),
                             zoom=st.session_state.get(f"_khafar_sig_zoom_{fid}_{_sg_pad}"),
