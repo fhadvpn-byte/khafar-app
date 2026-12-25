@@ -111,8 +111,19 @@
   }
 
   function onParentClick(ev) {
-    /* زر الاعتماد يبقى زر Streamlit أصلياً من أول ضغطة، بلا اعتراض ولا preventDefault. */
-    return;
+    /* اجمع البصمات الظاهرة عند الاعتماد، واترك زر Streamlit يعمل من الضغطة نفسها. */
+    var node = ev && ev.target ? ev.target : null;
+    var btn = null;
+    if (node && node.closest) btn = node.closest("button");
+    while (!btn && node) {
+      if (node.tagName === "BUTTON") btn = node;
+      node = node.parentNode;
+    }
+    if (!btn || !isCommitButton(btn)) return;
+    var items = {};
+    try { items = collectItems(); } catch (e) { items = {}; }
+    if (!Object.keys(items).length) return;
+    try { sendBatch(buttonLabel(btn), items); } catch (e2) {}
   }
 
   function installHook() {
