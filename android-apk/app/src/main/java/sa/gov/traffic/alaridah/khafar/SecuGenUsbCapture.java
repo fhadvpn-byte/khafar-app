@@ -69,10 +69,13 @@ final class SecuGenUsbCapture {
     private static final int ERR_ALCOR_MISSING = 1005;
     private static final long PERMISSION_WAIT_MS = 20000L;
     private static final long CAPTURE_TIMEOUT_MS = 8000L;
-    private static final long CAPTURE_QUALITY = 26L;
+    private static final long CAPTURE_QUALITY = 25L;
     private static final long FINGER_POLL_MS = 60L;
-    private static final long BEST_FRAME_FALLBACK_MS = 2400L;
-    private static final long SENSOR_SETTLE_MS = 180L;
+    private static final long BEST_FRAME_FALLBACK_MS = 2200L;
+    private static final long SENSOR_SETTLE_MS = 200L;
+    private static final long OTG_RETRY_WAIT_MS = 450L;
+    private static final String FIELD_CABLE_MSG =
+            "⚠️ افصل سلك البصمة من الجوال وأعد شبكه ثم اضغط الزر";
     private static final int FINGER_DARK_CUT = 215;
     private static final double FINGER_DARK_RATIO = 0.06;
     private static final double FINGER_STDDEV_MIN = 12.0;
@@ -92,6 +95,7 @@ final class SecuGenUsbCapture {
     private final Context sdkContext;
     private final UsbManager usbManager;
     private final AtomicBoolean permissionGranted = new AtomicBoolean(false);
+    private static final Object USB_LOCK = new Object();
     private final Object sessionLock = new Object();
     private final Object captureLock = new Object();
     private CountDownLatch permissionLatch;
@@ -299,7 +303,7 @@ final class SecuGenUsbCapture {
     }
 
     static String notReadyJson() {
-        return statusJson(STATUS_NOT_READY, "", "اضغط تشغيل البصمة أولاً بعد توصيل السلك");
+        return statusJson(STATUS_NOT_READY, "", FIELD_CABLE_MSG);
     }
 
     String getInitStatusJson() {
@@ -441,7 +445,7 @@ final class SecuGenUsbCapture {
         JSGFPLib lib = activeLib;
         if (!isReaderReady() || lib == null) return false;
         try {
-            lib.SetLedOn(true);
+            usbSetLedOn(lib, true);
             return true;
         } catch (Throwable ignored) {
             return false;
@@ -455,7 +459,7 @@ final class SecuGenUsbCapture {
             return;
         }
         try {
-            lib.SetLedOn(false);
+            usbSetLedOn(lib, false);
         } catch (Throwable ignored) {
         }
         if (isReaderOpened && activeLib != null) {
@@ -472,14 +476,10 @@ final class SecuGenUsbCapture {
             boolean openedNow = !(isReaderOpened && activeLib != null);
             if (!ensureReaderOpenedForCapture()) {
                 markReaderClosed();
-                return notReadyJson();
+                return captureOpenFailureJson();
             }
             if (openedNow) {
-                try {
-                    Thread.sleep(SENSOR_SETTLE_MS);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                }
+                sleepQuiet(SENSOR_SETTLE_MS);
             }
             JSGFPLib lib = activeLib;
             UsbDevice device = activeDevice;
@@ -487,33 +487,25 @@ final class SecuGenUsbCapture {
                 if (!isReaderOpened || lib == null) {
                     if (!silentReinitOnce()) {
                         markReaderClosed();
-                        return notReadyJson();
+                        return captureOpenFailureJson();
                     }
                     lib = activeLib;
                     device = activeDevice;
-                    try {
-                        Thread.sleep(SENSOR_SETTLE_MS);
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                    }
+                    sleepQuiet(SENSOR_SETTLE_MS);
                 }
                 enableSmartCapture(lib);
                 try {
-                    lib.SetLedOn(true);
+                    usbSetLedOn(lib, true);
                 } catch (Throwable pingFail) {
                     if (!silentReinitOnce() || activeLib == null) {
                         markReaderClosed();
-                        return notReadyJson();
+                        return captureOpenFailureJson();
                     }
                     lib = activeLib;
                     device = activeDevice;
                     enableSmartCapture(lib);
-                    try {
-                        Thread.sleep(SENSOR_SETTLE_MS);
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                    }
-                    lib.SetLedOn(true);
+                    sleepQuiet(SENSOR_SETTLE_MS);
+                    usbSetLedOn(lib, true);
                 }
                 SGDeviceInfoParam info = new SGDeviceInfoParam();
                 lib.GetDeviceInfo(info);
@@ -523,7 +515,7 @@ final class SecuGenUsbCapture {
                 byte[] raw = new byte[Math.max(1, width * height)];
                 long captured = captureImageWithWatchdog(lib, raw, width, height);
                 try {
-                    lib.SetLedOn(false);
+                    usbSetLedOn(lib, false);
                 } catch (Throwable ignored) {
                 }
                 if (abortRequested) {
@@ -551,15 +543,17 @@ final class SecuGenUsbCapture {
                 return statusJson(STATUS_SUCCESS, pngUrl, "تم التقاط البصمة.");
             } catch (Throwable e) {
                 try {
-                    if (lib != null) lib.SetLedOn(false);
+                    if (lib != null) usbSetLedOn(lib, false);
                 } catch (Throwable ignored) {
                 }
-                if (isFatalUsbFailure(e)) {
+                if (isFatalUsbFailure(e) || isAkxusFailure(e)) {
+                    destroyBrokenSession();
+                    sleepQuiet(OTG_RETRY_WAIT_MS);
                     if (silentReinitOnce()) {
                         return readFingerprintAfterReopen();
                     }
                     destroyBrokenSession();
-                    return notReadyJson();
+                    return statusJson(STATUS_ERROR, "", FIELD_CABLE_MSG);
                 }
                 if (isClassNotFound(e)) {
                     destroyBrokenSession();
@@ -573,7 +567,7 @@ final class SecuGenUsbCapture {
     private boolean ensureReaderOpenedForCapture() {
         if (isReaderOpened && activeLib != null) {
             try {
-                activeLib.SetLedOn(false);
+                usbSetLedOn(activeLib, false);
                 return true;
             } catch (Throwable ignored) {
                 return silentReinitOnce();
@@ -586,11 +580,11 @@ final class SecuGenUsbCapture {
         JSGFPLib lib = activeLib;
         UsbDevice device = activeDevice;
         if (!isReaderOpened || lib == null) {
-            return notReadyJson();
+            return statusJson(STATUS_ERROR, "", FIELD_CABLE_MSG);
         }
         try {
             enableSmartCapture(lib);
-            lib.SetLedOn(true);
+            usbSetLedOn(lib, true);
             SGDeviceInfoParam info = new SGDeviceInfoParam();
             lib.GetDeviceInfo(info);
             int[] frame = officialFrameSize(device, info.imageWidth, info.imageHeight);
@@ -599,7 +593,7 @@ final class SecuGenUsbCapture {
             byte[] raw = new byte[Math.max(1, width * height)];
             long captured = captureImageWithWatchdog(lib, raw, width, height);
             try {
-                lib.SetLedOn(false);
+                usbSetLedOn(lib, false);
             } catch (Throwable ignored) {
             }
             if (captured != SGFDxErrorCode.SGFDX_ERROR_NONE) {
@@ -617,7 +611,7 @@ final class SecuGenUsbCapture {
             return statusJson(STATUS_SUCCESS, pngUrl, "تم التقاط البصمة.");
         } catch (Throwable retryFail) {
             destroyBrokenSession();
-            return notReadyJson();
+            return statusJson(STATUS_ERROR, "", FIELD_CABLE_MSG);
         }
     }
 
@@ -632,7 +626,7 @@ final class SecuGenUsbCapture {
         }
         destroyBrokenSession();
         lastInitFailed = false;
-        OpenAttempt opened = openSdkOnce(device);
+        OpenAttempt opened = openSdkWithAkxusRetry(device);
         if (!opened.ok || opened.lib == null) {
             destroyBrokenSession();
             lastOpenDiagnostic = opened.message;
@@ -699,19 +693,12 @@ final class SecuGenUsbCapture {
             synchronized (sessionLock) {
                 closeSessionLocked();
             }
-            OpenAttempt opened = openSdkOnce(device);
-            if (!opened.ok) {
-                lastOpenDiagnostic = opened.message;
-                synchronized (sessionLock) {
-                    closeSessionLocked();
-                }
-                opened = openSdkOnce(device);
-            }
+            OpenAttempt opened = openSdkWithAkxusRetry(device);
             if (!opened.ok || opened.lib == null) {
                 initRequested = false;
                 lastInitFailed = true;
                 lastOpenDiagnostic = opened.message;
-                initStatusJson = statusJson(STATUS_ERROR, "", opened.message);
+                initStatusJson = statusJson(STATUS_ERROR, "", arabicOpenMessage(opened.message));
                 destroyBrokenSession();
                 return;
             }
@@ -730,7 +717,7 @@ final class SecuGenUsbCapture {
                 return;
             }
             try {
-                lib.SetLedOn(false);
+                usbSetLedOn(lib, false);
             } catch (Throwable ignored) {
             }
             readerReady = true;
@@ -743,7 +730,7 @@ final class SecuGenUsbCapture {
             initRequested = false;
             lastInitFailed = true;
             lastOpenDiagnostic = diagnosticMsg(t);
-            initStatusJson = statusJson(STATUS_ERROR, "", "تعذر تشغيل قارئ البصمة: " + diagnosticMsg(t));
+            initStatusJson = statusJson(STATUS_ERROR, "", isAkxusFailure(t) ? FIELD_CABLE_MSG : "تعذر تشغيل قارئ البصمة.");
             destroyBrokenSession();
         }
     }
@@ -866,8 +853,7 @@ final class SecuGenUsbCapture {
         if (device != null) {
             reader += " (USB " + device.getVendorId() + ":" + device.getProductId() + ")";
         }
-        return "عُثر على قارئ " + reader + " عبر UsbManager ومُنح إذن USB، لكن مكتبة الكاميرا غير مكتملة داخل التطبيق"
-                + " (" + missingClass + "). تعذر التقاط البصمة دون إسقاط التطبيق.";
+        return "عُثر على قارئ " + reader + " عبر UsbManager ومُنح إذن USB، لكن مكتبة الكاميرا غير مكتملة داخل التطبيق. تعذر التقاط البصمة.";
     }
 
     private static boolean isClassNotFound(Throwable error) {
@@ -883,9 +869,12 @@ final class SecuGenUsbCapture {
 
     private static String friendlyFailure(Throwable error) {
         if (isClassNotFound(error)) {
-            return "عُثر على قارئ SecuGen عبر UsbManager، لكن مكتبة Alcor المطلوبة لـ Hamster Pro 20 غير محمّلة داخل التطبيق. تعذر التقاط البصمة.";
+            return "عُثر على قارئ SecuGen عبر UsbManager، لكن مكتبة الكاميرا غير محمّلة داخل التطبيق. تعذر التقاط البصمة.";
         }
-        return "تعذر التقاط البصمة من قارئ SecuGen: " + diagnosticMsg(error);
+        if (isAkxusFailure(error) || isFatalUsbFailure(error)) {
+            return FIELD_CABLE_MSG;
+        }
+        return "تعذر التقاط البصمة من قارئ SecuGen.";
     }
 
     private String captureWithSdk(UsbDevice device) {
@@ -894,7 +883,7 @@ final class SecuGenUsbCapture {
                 if (abortRequested) {
                     return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
                 }
-                OpenAttempt opened = openSdkWithRecovery(device);
+                OpenAttempt opened = openSdkWithAkxusRetry(device);
                 if (opened.cancelled) {
                     return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
                 }
@@ -902,7 +891,7 @@ final class SecuGenUsbCapture {
                     return result(opened.errorCode, "", opened.message);
                 }
                 JSGFPLib lib = opened.lib;
-                lib.SetLedOn(true);
+                usbSetLedOn(lib, true);
 
                 SGDeviceInfoParam info = new SGDeviceInfoParam();
                 lib.GetDeviceInfo(info);
@@ -962,11 +951,11 @@ final class SecuGenUsbCapture {
         if (worker.isAlive()) {
             abortRequested = true;
             try {
-                lib.SetLedOn(false);
+                usbSetLedOn(lib, false);
             } catch (Throwable ignored) {
             }
             try {
-                lib.CloseDevice();
+                usbCloseDevice(lib);
             } catch (Throwable ignored) {
             }
             try {
@@ -997,7 +986,7 @@ final class SecuGenUsbCapture {
         double bestStdDev = -1;
         boolean fingerSeen = false;
         while (!abortRequested && SystemClock.elapsedRealtime() < deadline) {
-            long got = lib.GetImage(raw);
+            long got = usbGetImage(lib, raw);
             if (got == SGFDxErrorCode.SGFDX_ERROR_DEV_ALREADY_OPEN) {
                 return got;
             }
@@ -1007,7 +996,7 @@ final class SecuGenUsbCapture {
                     fingerSeen = true;
                     qualityBox[0] = 0;
                     try {
-                        lib.GetImageQuality((long) width, (long) height, raw, qualityBox);
+                        usbGetImageQuality(lib, width, height, raw, qualityBox);
                     } catch (Throwable ignored) {
                         qualityBox[0] = 0;
                     }
@@ -1153,20 +1142,20 @@ final class SecuGenUsbCapture {
             lib = new JSGFPLib(sdkContext, usbManager);
             rememberSession(lib, device);
             try {
-                lib.Open();
+                usbOpen(lib);
             } catch (Throwable ignored) {
             }
-            long init = lib.Init(SGFDxDeviceName.SG_DEV_AUTO);
+            long init = usbInit(lib);
             if (abortRequested) {
                 return OpenAttempt.cancelled();
             }
             if (init != SGFDxErrorCode.SGFDX_ERROR_NONE) {
                 return OpenAttempt.failed(
                         (int) init,
-                        "عُثر على قارئ SecuGen عبر UsbManager، لكن تعذرت تهيئته (رمز " + init + "). أعد توصيل السلك ثم حاول مرة أخرى."
+                        "عُثر على قارئ SecuGen عبر UsbManager، لكن تعذرت تهيئته. أعد توصيل السلك ثم حاول مرة أخرى."
                 );
             }
-            long opened = lib.OpenDevice(0L);
+            long opened = usbOpenDevice(lib);
             rememberSession(lib, device);
             if (abortRequested) {
                 return OpenAttempt.cancelled();
@@ -1174,7 +1163,7 @@ final class SecuGenUsbCapture {
             if (opened != SGFDxErrorCode.SGFDX_ERROR_NONE) {
                 return OpenAttempt.failed(
                         (int) opened,
-                        "تعذر فتح قارئ SecuGen بعد منح إذن USB (رمز " + opened + ")."
+                        "تعذر فتح قارئ SecuGen بعد منح إذن USB."
                 );
             }
             enableSmartCapture(lib);
@@ -1185,6 +1174,9 @@ final class SecuGenUsbCapture {
                         ERR_ALCOR_MISSING,
                         missingLibraryMessage(device, "com.alcorlink.camera.AlDevManager")
                 );
+            }
+            if (isAkxusFailure(e) || isFatalUsbFailure(e)) {
+                return OpenAttempt.failed(ERR_CAPTURE, FIELD_CABLE_MSG);
             }
             return OpenAttempt.failed(ERR_CAPTURE, friendlyFailure(e));
         }
@@ -1236,15 +1228,15 @@ final class SecuGenUsbCapture {
         markReaderClosed();
         if (lib != null) {
             try {
-                lib.SetLedOn(false);
+                usbSetLedOn(lib, false);
             } catch (Throwable ignored) {
             }
             try {
-                lib.CloseDevice();
+                usbCloseDevice(lib);
             } catch (Throwable ignored) {
             }
             try {
-                lib.Close();
+                usbClose(lib);
             } catch (Throwable ignored) {
             }
         }
@@ -1451,5 +1443,122 @@ final class SecuGenUsbCapture {
         String msg = e.getMessage();
         if (msg == null || msg.trim().isEmpty()) return name;
         return name + ": " + msg;
+    }
+
+    private String captureOpenFailureJson() {
+        UsbDevice device = findSecuGenDevice();
+        if (device == null) {
+            return statusJson(STATUS_NO_DEVICE, "", "وصّل سلك البصمة بمنفذ الشحن أولاً");
+        }
+        if (usbManager == null || !usbManager.hasPermission(device)) {
+            return statusJson(STATUS_WAIT_PERMISSION, "", "وافق على إذن USB ثم أعد الضغط");
+        }
+        return statusJson(STATUS_ERROR, "", FIELD_CABLE_MSG);
+    }
+
+    private OpenAttempt openSdkWithAkxusRetry(UsbDevice device) {
+        OpenAttempt first = openSdkOnce(device);
+        if (first.ok || first.cancelled) return first;
+        if (!FIELD_CABLE_MSG.equals(first.message) && !looksLikeAkxusMessage(first.message)) {
+            return first;
+        }
+        destroyBrokenSession();
+        sleepQuiet(OTG_RETRY_WAIT_MS);
+        if (abortRequested) return OpenAttempt.cancelled();
+        return openSdkOnce(device);
+    }
+
+    private static String arabicOpenMessage(String message) {
+        if (message == null || message.trim().isEmpty()) return FIELD_CABLE_MSG;
+        if (looksLikeAkxusMessage(message) || looksLikeEnglish(message)) return FIELD_CABLE_MSG;
+        return message;
+    }
+
+    private static boolean looksLikeAkxusMessage(String message) {
+        if (message == null) return false;
+        String low = message.toLowerCase();
+        return message.contains("SgSetSensorResetInit")
+                || message.contains("AKXUS")
+                || low.contains("nullpointer")
+                || low.contains("alcorlink");
+    }
+
+    private static boolean looksLikeEnglish(String message) {
+        if (message == null) return false;
+        return message.matches(".*[A-Za-z]{4,}.*");
+    }
+
+    private static boolean isAkxusFailure(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof NullPointerException) return true;
+            String msg = current.getMessage();
+            String name = current.getClass().getName();
+            if (looksLikeAkxusMessage(msg) || (name != null && name.toLowerCase().contains("alcorlink"))) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private static void sleepQuiet(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void usbOpen(JSGFPLib lib) {
+        if (lib == null) return;
+        synchronized (USB_LOCK) {
+            lib.Open();
+        }
+    }
+
+    private static long usbInit(JSGFPLib lib) {
+        synchronized (USB_LOCK) {
+            return lib.Init(SGFDxDeviceName.SG_DEV_AUTO);
+        }
+    }
+
+    private static long usbOpenDevice(JSGFPLib lib) {
+        synchronized (USB_LOCK) {
+            return lib.OpenDevice(0L);
+        }
+    }
+
+    private static void usbCloseDevice(JSGFPLib lib) {
+        if (lib == null) return;
+        synchronized (USB_LOCK) {
+            lib.CloseDevice();
+        }
+    }
+
+    private static void usbClose(JSGFPLib lib) {
+        if (lib == null) return;
+        synchronized (USB_LOCK) {
+            lib.Close();
+        }
+    }
+
+    private static void usbSetLedOn(JSGFPLib lib, boolean on) {
+        if (lib == null) return;
+        synchronized (USB_LOCK) {
+            lib.SetLedOn(on);
+        }
+    }
+
+    private static long usbGetImage(JSGFPLib lib, byte[] raw) {
+        synchronized (USB_LOCK) {
+            return lib.GetImage(raw);
+        }
+    }
+
+    private static void usbGetImageQuality(JSGFPLib lib, int width, int height, byte[] raw, int[] qualityBox) {
+        synchronized (USB_LOCK) {
+            lib.GetImageQuality((long) width, (long) height, raw, qualityBox);
+        }
     }
 }
