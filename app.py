@@ -311,7 +311,7 @@ def _inject_khafar_fp_parent_bridge() -> None:
 
 
 # لاحقة كاش لوحة التوقيع بعد إيقاظ قارئ البصمة التلقائي.
-_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v40"
+_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v41"
 
 
 def sig_pad(*args, **kwargs):
@@ -5832,8 +5832,56 @@ def _manager_sig_ink_bbox(img: Image.Image):
     return img.split()[-1].point(lambda v: 255 if v >= 28 else 0).getbbox()
 
 
-def enhance_manager_signature_b64(raw_b64: str, max_w: int = 720, max_h: int = 280) -> str:
-    """قصّ توقيع رئيس/مدير الحوادث وتحسين حبره مع الإبقاء على لونه الأصلي."""
+_SIG_INK_RGB = (10, 48, 130)
+_SIG_PRINT_MAX = (1200, 480)
+_FP_PRINT_MAX = (360, 440)
+
+
+def enhance_signature_ink(img: Image.Image) -> Image.Image:
+    """قوِّ حبر التوقيع الخطي: شفافية صافية، ألفا ممتلئ، ولون أزرق رسمي داكن."""
+    work = ImageOps.exif_transpose(img).convert("RGBA")
+    w, h = work.size
+    if w < 2 or h < 2:
+        return work
+    src = work.load()
+    out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    dst = out.load()
+    ink_count = 0
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = src[x, y]
+            if _manager_sig_is_light_background(r, g, b, a):
+                continue
+            boosted = min(255, int(round(max(a, 1) * 2.0)))
+            if boosted < 18:
+                continue
+            dst[x, y] = (_SIG_INK_RGB[0], _SIG_INK_RGB[1], _SIG_INK_RGB[2], boosted)
+            ink_count += 1
+    if ink_count <= 0:
+        return out
+    alpha = out.getchannel("A").filter(ImageFilter.GaussianBlur(radius=0.55))
+    alpha = alpha.point(lambda v: 0 if v < 16 else min(255, int(round(v * 1.12))))
+    solid = Image.new("RGBA", out.size, (*_SIG_INK_RGB, 0))
+    solid.putalpha(alpha)
+    bbox = solid.getchannel("A").point(lambda v: 255 if v >= 18 else 0).getbbox()
+    if not bbox:
+        return solid
+    bw = max(1, bbox[2] - bbox[0])
+    bh = max(1, bbox[3] - bbox[1])
+    margin_x = max(2, int(round(bw * 0.08)))
+    margin_y = max(2, int(round(bh * 0.08)))
+    left = max(0, bbox[0] - margin_x)
+    top = max(0, bbox[1] - margin_y)
+    right = min(solid.size[0], bbox[2] + margin_x)
+    bottom = min(solid.size[1], bbox[3] + margin_y)
+    cropped = solid.crop((left, top, right, bottom))
+    if cropped.size[0] > _SIG_PRINT_MAX[0] or cropped.size[1] > _SIG_PRINT_MAX[1]:
+        cropped.thumbnail(_SIG_PRINT_MAX, Image.Resampling.LANCZOS)
+    return cropped
+
+
+def enhance_manager_signature_b64(raw_b64: str, max_w: int = 1200, max_h: int = 480) -> str:
+    """قصّ توقيع رئيس/مدير الحوادث وقوِّ حبره قبل المعاينة والطباعة."""
     payload = strip_signature_data_url(raw_b64)
     if not payload:
         return ""
@@ -5841,100 +5889,11 @@ def enhance_manager_signature_b64(raw_b64: str, max_w: int = 720, max_h: int = 2
         return ""
     try:
         img = Image.open(io.BytesIO(base64.b64decode(payload)))
-        img = ImageOps.exif_transpose(img).convert("RGBA")
-        w, h = img.size
-        if w < 2 or h < 2:
-            return ""
-        src = img.load()
-        out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
-        dst = out.load()
-        ink_count = 0
-        ink_rgb = []
-        for y in range(h):
-            for x in range(w):
-                r, g, b, a = src[x, y]
-                if _manager_sig_is_light_background(r, g, b, a):
-                    continue
-                dark = (255 - min(r, g, b)) / 255.0
-                # كثافة أوضح مع الإبقاء على لون الحبر الأصلي كما هو
-                na = max(a, min(255, int(round(a + (255 - a) * (0.35 + 0.45 * dark)))))
-                if na < 28:
-                    continue
-                dst[x, y] = (r, g, b, na)
-                ink_count += 1
-                if na >= 180:
-                    ink_rgb.append((r, g, b))
-        if ink_count <= 0:
-            return ""
-        bbox = _manager_sig_ink_bbox(out)
-        if not bbox:
-            return ""
-        margin = 4
-        already_tight = (
-            bbox[0] <= margin + 1
-            and bbox[1] <= margin + 1
-            and (w - bbox[2]) <= margin + 1
-            and (h - bbox[3]) <= margin + 1
-        )
-        # التوقيع المعالج مسبقاً لا يُعاد تكبيره حتى لا يتغير عند كل تحميل
-        if already_tight and w >= 200 and h >= 120:
-            return payload
-        left = max(0, bbox[0] - margin)
-        top = max(0, bbox[1] - margin)
-        right = min(w, bbox[2] + margin)
-        bottom = min(h, bbox[3] + margin)
-        out = out.crop((left, top, right, bottom))
-        if out.size[0] < 420 or out.size[1] < 160:
-            scale = min(3.0, 420 / max(out.size[0], 1), 180 / max(out.size[1], 1))
-            if scale > 1.05:
-                out = out.resize(
-                    (max(1, int(round(out.size[0] * scale))), max(1, int(round(out.size[1] * scale)))),
-                    Image.Resampling.LANCZOS,
-                )
-        # تنعيم الحواف فقط، ثم إعادة لون الحبر الأصلي حتى لا يبهت عند التكبير
-        alpha = out.getchannel("A").filter(ImageFilter.GaussianBlur(radius=0.6))
-        if ink_rgb:
-            ink_rgb.sort()
-            mid = ink_rgb[len(ink_rgb) // 2]
-        else:
-            mid = (0, 56, 168)
-        solid = Image.new("RGBA", out.size, (mid[0], mid[1], mid[2], 0))
-        solid.putalpha(alpha)
-        out = solid
-        px = out.load()
-        ow, oh = out.size
-        for y in range(oh):
-            for x in range(ow):
-                r, g, b, a = px[x, y]
-                if a < 22:
-                    px[x, y] = (255, 255, 255, 0)
-                elif a < 255:
-                    px[x, y] = (mid[0], mid[1], mid[2], a)
-        bbox = _manager_sig_ink_bbox(out)
-        if bbox:
-            left = max(0, bbox[0] - margin)
-            top = max(0, bbox[1] - margin)
-            right = min(out.size[0], bbox[2] + margin)
-            bottom = min(out.size[1], bbox[3] + margin)
-            out = out.crop((left, top, right, bottom))
-            bbox = _manager_sig_ink_bbox(out)
-        if bbox:
-            pad_l = max(0, margin - bbox[0])
-            pad_t = max(0, margin - bbox[1])
-            pad_r = max(0, margin - (out.size[0] - bbox[2]))
-            pad_b = max(0, margin - (out.size[1] - bbox[3]))
-            if pad_l or pad_t or pad_r or pad_b:
-                padded = Image.new(
-                    "RGBA",
-                    (out.size[0] + pad_l + pad_r, out.size[1] + pad_t + pad_b),
-                    (255, 255, 255, 0),
-                )
-                padded.paste(out, (pad_l, pad_t), out)
-                out = padded
+        out = enhance_signature_ink(img)
         if out.size[0] > max_w or out.size[1] > max_h:
             out.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
         buf = io.BytesIO()
-        out.save(buf, format="PNG", optimize=True)
+        out.save(buf, format="PNG", compress_level=3)
         return base64.b64encode(buf.getvalue()).decode("utf-8")
     except Exception:
         return ""
@@ -5983,26 +5942,19 @@ def prepare_declaration_stamp_b64(raw_b64: str, *, fingerprint: bool | None = No
                         continue
                     dst[x, y] = (r, g, b, na)
             img = out
-        bbox = img.split()[-1].point(lambda v: 255 if v >= 18 else 0).getbbox()
-        if not bbox:
-            return payload
-        margin = 4
-        already_tight = (
-            bbox[0] <= margin + 1
-            and bbox[1] <= margin + 1
-            and (w - bbox[2]) <= margin + 1
-            and (h - bbox[3]) <= margin + 1
-        )
-        if already_tight and not is_fp:
-            return payload
-        left = max(0, bbox[0] - margin)
-        top = max(0, bbox[1] - margin)
-        right = min(img.size[0], bbox[2] + margin)
-        bottom = min(img.size[1], bbox[3] + margin)
-        cropped = img.crop((left, top, right, bottom))
-        if not is_fp:
-            cropped = cropped.filter(ImageFilter.UnsharpMask(radius=1.1, percent=90, threshold=2))
-        cropped = _shrink_print_stamp_image(cropped, fingerprint=is_fp)
+        if is_fp:
+            bbox = img.split()[-1].point(lambda v: 255 if v >= 18 else 0).getbbox()
+            if not bbox:
+                return payload
+            margin = 4
+            left = max(0, bbox[0] - margin)
+            top = max(0, bbox[1] - margin)
+            right = min(img.size[0], bbox[2] + margin)
+            bottom = min(img.size[1], bbox[3] + margin)
+            cropped = img.crop((left, top, right, bottom))
+            cropped = _shrink_print_stamp_image(cropped, fingerprint=True)
+        else:
+            cropped = enhance_signature_ink(img)
         buf = io.BytesIO()
         cropped.save(buf, format="PNG", compress_level=3)
         return base64.b64encode(buf.getvalue()).decode("utf-8")
@@ -6011,15 +5963,16 @@ def prepare_declaration_stamp_b64(raw_b64: str, *, fingerprint: bool | None = No
 
 
 def _shrink_print_stamp_image(img: Image.Image, *, fingerprint: bool) -> Image.Image:
-    """صغّر ختم الطباعة في الذاكرة دون تغيير مقاس الخانة على ورقة A4."""
+    """اضبط دقة ختم الطباعة دون تغيير مقاس الخانة على ورقة A4."""
     if img is None:
         return img
-    max_size = (360, 440) if fingerprint else (500, 220)
     work = img
     if work.mode not in ("RGBA", "RGB"):
         work = work.convert("RGBA")
-    work.thumbnail(max_size, getattr(Image, "Resampling", Image).LANCZOS)
-    return work
+    if fingerprint:
+        work.thumbnail(_FP_PRINT_MAX, getattr(Image, "Resampling", Image).LANCZOS)
+        return work
+    return enhance_signature_ink(work)
 
 
 def _shrink_print_stamp_b64(raw_b64: str) -> str:
