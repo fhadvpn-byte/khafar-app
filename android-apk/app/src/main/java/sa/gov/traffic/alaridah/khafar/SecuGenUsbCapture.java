@@ -73,18 +73,21 @@ final class SecuGenUsbCapture {
     private static final int ERR_ALCOR_MISSING = 1005;
     private static final long PERMISSION_WAIT_MS = 20000L;
     private static final long CAPTURE_TIMEOUT_MS = 10000L;
-    private static final long CAPTURE_QUALITY = 22L;
     private static final long FINGER_POLL_MS = 60L;
-    private static final long BEST_FRAME_FALLBACK_MS = 1400L;
+    private static final long FINGER_SETTLE_MS = 140L;
+    private static final long DRY_SKIN_ACCEPT_MS = 2000L;
     private static final long SENSOR_SETTLE_MS = 200L;
-    private static final long OTG_RETRY_WAIT_MS = 350L;
+    private static final long OTG_RETRY_WAIT_MS = 200L;
     private static final String FIELD_CABLE_MSG =
             "⚠️ افصل سلك البصمة من الجوال وأعد شبكه ثم اضغط الزر";
-    private static final int FINGER_DARK_CUT = 230;
-    private static final double FINGER_DARK_RATIO = 0.02;
-    private static final double FINGER_STDDEV_MIN = 4.8;
-    private static final double FINGER_STDDEV_CLEAR = 15.5;
-    private static final double FINGER_EMPTY_STDDEV = 3.8;
+    private static final String EMPTY_LENS_TIMEOUT_MSG =
+            "انتهت المهلة (10 ثوانٍ) دون لمس العدسة — اضغط الزر ثم ضع الإبهام وسط الضوء الأخضر";
+    private static final int FINGER_QUALITY_MIN = 20;
+    private static final int FINGER_QUALITY_CLEAR = 32;
+    private static final int FINGER_DARK_CUT = 175;
+    private static final int FINGER_LIGHT_CUT = 195;
+    private static final double FINGER_RATIO_MIN = 0.08;
+    private static final double FINGER_STDDEV_MIN = 20.0;
     private static final int DEVICE_RETRY_COUNT = 3;
     private static final long DEVICE_RETRY_MS = 350L;
     private static final long LAUNCH_PREWARM_DELAY_MS = 1000L;
@@ -522,52 +525,39 @@ final class SecuGenUsbCapture {
                 int height = frame[1];
                 byte[] raw = new byte[Math.max(1, width * height)];
                 long captured = captureImageWithWatchdog(lib, raw, width, height);
-                try {
-                    usbSetLedOn(lib, false);
-                } catch (Throwable ignored) {
-                }
                 if (abortRequested) {
                     return statusJson(STATUS_ERROR, "", "أُلغي التقاط البصمة.");
                 }
                 if (captured == SGFDxErrorCode.SGFDX_ERROR_TIME_OUT) {
-                    return statusJson(STATUS_NO_FINGER, "", "انتهت المهلة دون استشعار الإصبع — أعد الضغط واطلب من المواطن وضع إصبعه فور إضاءة العدسة");
+                    return statusJson(STATUS_NO_FINGER, "", EMPTY_LENS_TIMEOUT_MSG);
                 }
                 if (captured == SGFDxErrorCode.SGFDX_ERROR_DEV_ALREADY_OPEN) {
-                    destroyBrokenSession();
-                    return statusJson(STATUS_ERROR, "", "القارئ مشغول — افصل سلك البصمة وأعد شبكه");
+                    return statusJson(STATUS_ERROR, "", "القارئ مشغول — أعد الضغط بعد لحظة.");
                 }
                 if (captured != SGFDxErrorCode.SGFDX_ERROR_NONE) {
                     return statusJson(STATUS_ERROR, "", "فشل التقاط صورة البصمة من قارئ SecuGen.");
                 }
                 if (isBlankImage(raw)) {
-                    return statusJson(STATUS_ERROR, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
+                    return statusJson(STATUS_ERROR, "", EMPTY_LENS_TIMEOUT_MSG);
                 }
                 String pngUrl = grayToBluePngDataUrl(raw, width, height);
                 if (pngUrl == null || pngUrl.trim().isEmpty()) {
-                    return statusJson(STATUS_ERROR, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
+                    return statusJson(STATUS_ERROR, "", "تعذر تجهيز صورة البصمة. أعد الضغط ثم ضع الإبهام وسط العدسة.");
                 }
                 readerReady = true;
                 isReaderOpened = true;
                 return statusJson(STATUS_SUCCESS, pngUrl, "تم التقاط البصمة.");
             } catch (Throwable e) {
-                try {
-                    if (lib != null) usbSetLedOn(lib, false);
-                } catch (Throwable ignored) {
-                }
-                if (isFatalUsbFailure(e) || isAkxusFailure(e)) {
-                    destroyBrokenSession();
-                    sleepQuiet(OTG_RETRY_WAIT_MS);
-                    if (silentReinitOnce()) {
-                        return readFingerprintAfterReopen();
-                    }
-                    destroyBrokenSession();
-                    return statusJson(STATUS_ERROR, "", FIELD_CABLE_MSG);
-                }
                 if (isClassNotFound(e)) {
-                    destroyBrokenSession();
                     return statusJson(STATUS_ERROR, "", missingLibraryMessage(device, "com.alcorlink.camera.AlDevManager"));
                 }
-                return statusJson(STATUS_ERROR, "", friendlyFailure(e));
+                return statusJson(STATUS_ERROR, "", captureCatchMessage(e));
+            } finally {
+                try {
+                    if (lib != null) usbSetLedOn(lib, false);
+                    else keepSessionLedOff();
+                } catch (Throwable ignored) {
+                }
             }
         }
     }
@@ -600,26 +590,29 @@ final class SecuGenUsbCapture {
             int height = frame[1];
             byte[] raw = new byte[Math.max(1, width * height)];
             long captured = captureImageWithWatchdog(lib, raw, width, height);
-            try {
-                usbSetLedOn(lib, false);
-            } catch (Throwable ignored) {
+            if (captured == SGFDxErrorCode.SGFDX_ERROR_TIME_OUT) {
+                return statusJson(STATUS_NO_FINGER, "", EMPTY_LENS_TIMEOUT_MSG);
             }
             if (captured != SGFDxErrorCode.SGFDX_ERROR_NONE) {
                 return statusJson(STATUS_ERROR, "", "فشل التقاط صورة البصمة من قارئ SecuGen.");
             }
             if (isBlankImage(raw)) {
-                return statusJson(STATUS_ERROR, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
+                return statusJson(STATUS_ERROR, "", EMPTY_LENS_TIMEOUT_MSG);
             }
             String pngUrl = grayToBluePngDataUrl(raw, width, height);
             if (pngUrl == null || pngUrl.trim().isEmpty()) {
-                return statusJson(STATUS_ERROR, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
+                return statusJson(STATUS_ERROR, "", "تعذر تجهيز صورة البصمة. أعد الضغط ثم ضع الإبهام وسط العدسة.");
             }
             readerReady = true;
             isReaderOpened = true;
             return statusJson(STATUS_SUCCESS, pngUrl, "تم التقاط البصمة.");
         } catch (Throwable retryFail) {
-            destroyBrokenSession();
-            return statusJson(STATUS_ERROR, "", FIELD_CABLE_MSG);
+            return statusJson(STATUS_ERROR, "", captureCatchMessage(retryFail));
+        } finally {
+            try {
+                if (lib != null) usbSetLedOn(lib, false);
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -888,10 +881,27 @@ final class SecuGenUsbCapture {
         if (isClassNotFound(error)) {
             return "عُثر على قارئ SecuGen عبر UsbManager، لكن مكتبة الكاميرا غير محمّلة داخل التطبيق. تعذر التقاط البصمة.";
         }
-        if (isAkxusFailure(error) || isFatalUsbFailure(error)) {
-            return FIELD_CABLE_MSG;
+        return "تعذر التقاط البصمة من قارئ SecuGen.";
+    }
+
+    private String captureCatchMessage(Throwable error) {
+        if (!hasUsbReaderListed()) {
+            return "وصّل سلك البصمة بمنفذ الشحن أولاً";
+        }
+        if (isClassNotFound(error)) {
+            return "عُثر على قارئ SecuGen عبر UsbManager، لكن مكتبة الكاميرا غير محمّلة داخل التطبيق. تعذر التقاط البصمة.";
         }
         return "تعذر التقاط البصمة من قارئ SecuGen.";
+    }
+
+    private boolean hasUsbReaderListed() {
+        try {
+            if (usbManager == null) return false;
+            HashMap<String, UsbDevice> devices = usbManager.getDeviceList();
+            return devices != null && !devices.isEmpty() && findSecuGenDevice() != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private String captureWithSdk(UsbDevice device) {
@@ -921,10 +931,10 @@ final class SecuGenUsbCapture {
                     return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
                 }
                 if (captured == SGFDxErrorCode.SGFDX_ERROR_TIME_OUT) {
-                    return result(54, "", "انتهت المهلة دون استشعار الإصبع — أعد الضغط واطلب من المواطن وضع إصبعه فور إضاءة العدسة");
+                    return result(54, "", EMPTY_LENS_TIMEOUT_MSG);
                 }
                 if (captured == SGFDxErrorCode.SGFDX_ERROR_DEV_ALREADY_OPEN) {
-                    return result(59, "", "القارئ مشغول — افصل سلك البصمة وأعد شبكه");
+                    return result(59, "", "القارئ مشغول — أعد الضغط بعد لحظة.");
                 }
                 if (captured != SGFDxErrorCode.SGFDX_ERROR_NONE) {
                     return result((int) captured, "", "فشل التقاط صورة البصمة من قارئ SecuGen.");
@@ -961,7 +971,7 @@ final class SecuGenUsbCapture {
         }, "khafar-secugen-getimage");
         worker.start();
         try {
-            worker.join(CAPTURE_TIMEOUT_MS + 4500L);
+            worker.join(CAPTURE_TIMEOUT_MS + DRY_SKIN_ACCEPT_MS + 2500L);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         }
@@ -996,66 +1006,112 @@ final class SecuGenUsbCapture {
         int[] qualityBox = new int[1];
         byte[] bestBuffer = null;
         int bestQuality = -1;
-        double bestStdDev = -1;
-        boolean fingerSeen = false;
         long fingerContactAt = 0L;
         boolean reopenedOnce = false;
-        while (!abortRequested && SystemClock.elapsedRealtime() < deadline) {
-            long got = usbGetImage(lib, raw);
-            if (got != SGFDxErrorCode.SGFDX_ERROR_NONE && !reopenedOnce && !usbCableDetached) {
-                reopenedOnce = true;
-                sleepQuiet(OTG_RETRY_WAIT_MS);
-                try {
-                    usbOpenDevice(lib);
-                } catch (Throwable ignored) {
+        boolean firstFrame = true;
+        try {
+            while (!abortRequested && SystemClock.elapsedRealtime() < deadline) {
+                long got = usbGetImage(lib, raw);
+                if (got != SGFDxErrorCode.SGFDX_ERROR_NONE) {
+                    if (firstFrame && !reopenedOnce && !usbCableDetached) {
+                        reopenedOnce = true;
+                        reopenCaptureDeviceOnce(lib);
+                        firstFrame = false;
+                        continue;
+                    }
+                    if (got == SGFDxErrorCode.SGFDX_ERROR_DEV_ALREADY_OPEN && reopenedOnce) {
+                        return got;
+                    }
+                    sleepQuiet(FINGER_POLL_MS);
+                    continue;
                 }
-                continue;
-            }
-            if (got == SGFDxErrorCode.SGFDX_ERROR_DEV_ALREADY_OPEN) {
-                return got;
-            }
-            if (got == SGFDxErrorCode.SGFDX_ERROR_NONE && !isBlankImage(raw)) {
-                FrameStats stats = analyzeCenterFrame(raw, width, height);
-                if (stats.fingerPresent) {
-                    fingerSeen = true;
-                    if (fingerContactAt == 0L) {
-                        fingerContactAt = SystemClock.elapsedRealtime();
-                        deadline = Math.max(deadline, fingerContactAt + BEST_FRAME_FALLBACK_MS + 200L);
-                    }
+                firstFrame = false;
+                if (isBlankImage(raw)) {
+                    sleepQuiet(FINGER_POLL_MS);
+                    continue;
+                }
+                qualityBox[0] = 0;
+                try {
+                    usbGetImageQuality(lib, width, height, raw, qualityBox);
+                } catch (Throwable ignored) {
                     qualityBox[0] = 0;
-                    try {
-                        usbGetImageQuality(lib, width, height, raw, qualityBox);
-                    } catch (Throwable ignored) {
-                        qualityBox[0] = 0;
-                    }
-                    int quality = qualityBox[0];
-                    if (quality > bestQuality || (quality == bestQuality && stats.stdDev > bestStdDev)) {
-                        bestQuality = quality;
-                        bestStdDev = stats.stdDev;
+                }
+                int quality = qualityBox[0];
+                FrameStats stats = analyzeCenterFrame(raw, width, height);
+                boolean realFinger = quality >= FINGER_QUALITY_MIN
+                        && stats.darkRatio >= FINGER_RATIO_MIN
+                        && stats.lightRatio >= FINGER_RATIO_MIN
+                        && stats.stdDev >= FINGER_STDDEV_MIN;
+                if (!realFinger) {
+                    sleepQuiet(FINGER_POLL_MS);
+                    continue;
+                }
+                if (bestBuffer == null) {
+                    bestBuffer = raw.clone();
+                    bestQuality = quality;
+                    fingerContactAt = SystemClock.elapsedRealtime();
+                    deadline = Math.max(deadline, fingerContactAt + DRY_SKIN_ACCEPT_MS + FINGER_SETTLE_MS + 200L);
+                    sleepQuiet(FINGER_SETTLE_MS);
+                    continue;
+                }
+                if (quality > bestQuality) {
+                    bestQuality = quality;
+                    bestBuffer = raw.clone();
+                }
+                long contactElapsed = SystemClock.elapsedRealtime() - fingerContactAt;
+                if (contactElapsed < FINGER_SETTLE_MS) {
+                    sleepQuiet(FINGER_POLL_MS);
+                    continue;
+                }
+                if (quality >= FINGER_QUALITY_CLEAR && bestBuffer != null) {
+                    if (quality >= bestQuality) {
                         bestBuffer = raw.clone();
                     }
-                    if (quality >= CAPTURE_QUALITY || stats.stdDev >= FINGER_STDDEV_CLEAR) {
-                        return SGFDxErrorCode.SGFDX_ERROR_NONE;
-                    }
-                    if (bestBuffer != null && fingerContactAt > 0L
-                            && (SystemClock.elapsedRealtime() - fingerContactAt) >= BEST_FRAME_FALLBACK_MS) {
-                        System.arraycopy(bestBuffer, 0, raw, 0, Math.min(bestBuffer.length, raw.length));
-                        return SGFDxErrorCode.SGFDX_ERROR_NONE;
-                    }
+                    System.arraycopy(bestBuffer, 0, raw, 0, Math.min(bestBuffer.length, raw.length));
+                    return SGFDxErrorCode.SGFDX_ERROR_NONE;
                 }
+                if (bestBuffer != null && contactElapsed >= DRY_SKIN_ACCEPT_MS) {
+                    System.arraycopy(bestBuffer, 0, raw, 0, Math.min(bestBuffer.length, raw.length));
+                    return SGFDxErrorCode.SGFDX_ERROR_NONE;
+                }
+                sleepQuiet(FINGER_POLL_MS);
             }
+            if (bestBuffer != null) {
+                System.arraycopy(bestBuffer, 0, raw, 0, Math.min(bestBuffer.length, raw.length));
+                return SGFDxErrorCode.SGFDX_ERROR_NONE;
+            }
+            return SGFDxErrorCode.SGFDX_ERROR_TIME_OUT;
+        } finally {
             try {
-                Thread.sleep(FINGER_POLL_MS);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                break;
+                usbSetLedOn(lib, false);
+            } catch (Throwable ignored) {
             }
         }
-        if (fingerSeen && bestBuffer != null) {
-            System.arraycopy(bestBuffer, 0, raw, 0, Math.min(bestBuffer.length, raw.length));
-            return SGFDxErrorCode.SGFDX_ERROR_NONE;
+    }
+
+    private void reopenCaptureDeviceOnce(JSGFPLib lib) {
+        if (lib == null) return;
+        try {
+            usbSetLedOn(lib, false);
+        } catch (Throwable ignored) {
         }
-        return SGFDxErrorCode.SGFDX_ERROR_TIME_OUT;
+        try {
+            usbCloseDevice(lib);
+        } catch (Throwable ignored) {
+        }
+        sleepQuiet(200L);
+        try {
+            usbInit(lib);
+        } catch (Throwable ignored) {
+        }
+        try {
+            usbOpenDevice(lib);
+        } catch (Throwable ignored) {
+        }
+        try {
+            usbSetLedOn(lib, true);
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void enableSmartCapture(JSGFPLib lib) {
@@ -1068,24 +1124,27 @@ final class SecuGenUsbCapture {
     }
 
     private static final class FrameStats {
-        final boolean fingerPresent;
         final double stdDev;
+        final double darkRatio;
+        final double lightRatio;
 
-        FrameStats(boolean fingerPresent, double stdDev) {
-            this.fingerPresent = fingerPresent;
+        FrameStats(double stdDev, double darkRatio, double lightRatio) {
             this.stdDev = stdDev;
+            this.darkRatio = darkRatio;
+            this.lightRatio = lightRatio;
         }
     }
 
     private static FrameStats analyzeCenterFrame(byte[] raw, int width, int height) {
         if (raw == null || width <= 0 || height <= 0) {
-            return new FrameStats(false, 0);
+            return new FrameStats(0, 0, 0);
         }
-        int x0 = Math.max(0, width / 5);
-        int x1 = Math.min(width, width - x0);
-        int y0 = Math.max(0, height / 5);
-        int y1 = Math.min(height, height - y0);
+        int x0 = Math.max(0, width / 4);
+        int x1 = Math.min(width, (width * 3) / 4);
+        int y0 = Math.max(0, height / 4);
+        int y1 = Math.min(height, (height * 3) / 4);
         int dark = 0;
+        int light = 0;
         int count = 0;
         double sum = 0;
         double sumSq = 0;
@@ -1099,16 +1158,14 @@ final class SecuGenUsbCapture {
                 sum += value;
                 sumSq += (double) value * value;
                 if (value < FINGER_DARK_CUT) dark += 1;
+                if (value > FINGER_LIGHT_CUT) light += 1;
             }
         }
-        if (count <= 0) return new FrameStats(false, 0);
+        if (count <= 0) return new FrameStats(0, 0, 0);
         double mean = sum / count;
         double variance = Math.max(0, (sumSq / count) - (mean * mean));
         double stdDev = Math.sqrt(variance);
-        double darkRatio = (double) dark / (double) count;
-        boolean emptyLens = stdDev < FINGER_EMPTY_STDDEV;
-        boolean fingerPresent = !emptyLens && (stdDev >= FINGER_STDDEV_MIN || darkRatio >= FINGER_DARK_RATIO);
-        return new FrameStats(fingerPresent, stdDev);
+        return new FrameStats(stdDev, (double) dark / (double) count, (double) light / (double) count);
     }
 
     private static boolean isBlankImage(byte[] raw) {
@@ -1120,20 +1177,29 @@ final class SecuGenUsbCapture {
     }
 
     static String grayToBluePngDataUrl(byte[] gray, int width, int height) {
-        if (gray == null || width <= 0 || height <= 0) return "";
+        if (gray == null || gray.length == 0 || width <= 0 || height <= 0) return "";
         int count = width * height;
+        if (count <= 0) return "";
         int[] pixels = new int[count];
+        int active = 0;
+        float lightCut = LIGHT_CUT <= 0 ? 1f : (float) LIGHT_CUT;
         for (int i = 0; i < count; i++) {
             int lum = i < gray.length ? (gray[i] & 0xFF) : 255;
             if (lum >= LIGHT_CUT) {
                 pixels[i] = 0;
                 continue;
             }
-            float soft = ((LIGHT_CUT - lum) * 1.18f) / LIGHT_CUT;
+            float soft = ((lightCut - lum) * 1.18f) / lightCut;
             if (soft > 1f) soft = 1f;
             int alpha = Math.round(soft * 255f);
+            if (alpha <= 0) {
+                pixels[i] = 0;
+                continue;
+            }
+            active += 1;
             pixels[i] = (alpha << 24) | (INK_R << 16) | (INK_G << 8) | INK_B;
         }
+        if (active <= 0) return "";
         Bitmap bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try {
