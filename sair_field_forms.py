@@ -2487,7 +2487,7 @@ def render_gated_pdf_action_bar(
         html,
         file_name=file_name,
         key_prefix=prefix,
-        show_preview=False,
+        prepare_now=bool(locked),
     )
     return
 
@@ -2535,13 +2535,6 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
             _reset_sair_draft(form_id, prefix)
             st.rerun()
 
-    show_prev = st.toggle(
-        "👁️ عرض معاينة الوثيقة (A4)",
-        key=f"_sff_show_a4_prev_{form_id}",
-        persist_state="session",
-    )
-    if show_prev:
-        _render_via_existing_print_portal(a4_html)
 
 
 

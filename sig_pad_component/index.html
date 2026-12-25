@@ -191,7 +191,7 @@
   var lastComponentSent = "";
   var initPoll = null;
   var capturePoll = null;
-  var FP_READY_MSG = "✅ البصمة جاهزة";
+  var FP_READY_MSG = "✓ البصمة جاهزة — اضغط اعتماد بالأسفل";
 
   function send(type, data) {
     var msg = Object.assign({ isStreamlitMessage: true, type: type }, data || {});
@@ -993,33 +993,76 @@
     }
   }
 
+  function fingerprintAlreadyBlue(url) {
+    var s = String(url || "");
+    return s.indexOf("data:image/png") === 0;
+  }
+
+  function markFingerprintReady() {
+    statusEl.className = "badge saved";
+    statusEl.textContent = FP_READY_MSG;
+    if (btnCapture) btnCapture.textContent = FP_READY_MSG;
+  }
+
+  function publishFingerprintLater(finalUrl) {
+    fpImageUrl = finalUrl || fpImageUrl || "";
+    persistLocal(fpImageUrl);
+    pendingCommit = true;
+    clearedLocal = false;
+    markFingerprintReady();
+    registerSlot();
+    setHeight();
+    setTimeout(function () {
+      publishComponent(fpImageUrl, "fingerprint");
+    }, 30);
+  }
+
+  function paintReadyFingerprint(url) {
+    var img = new Image();
+    img.onload = function () {
+      requestAnimationFrame(function () {
+        authKind = "fingerprint";
+        fpImageUrl = url;
+        setFingerprintLock(true);
+        paintInkCanvas(img);
+        markFingerprintReady();
+        requestAnimationFrame(function () {
+          publishFingerprintLater(url);
+        });
+      });
+    };
+    img.onerror = function () {
+      restoreFromUrl(url, function () {
+        requestAnimationFrame(function () {
+          publishFingerprintLater(url);
+        });
+      });
+    };
+    img.src = url;
+  }
+
   function showFingerprint(url) {
+    if (fingerprintAlreadyBlue(url)) {
+      paintReadyFingerprint(url);
+      return;
+    }
     blueInkFingerprint(url, function (inkUrl, inkCanvas) {
       authKind = "fingerprint";
       setFingerprintLock(true);
-      var finish = function (finalUrl) {
-        fpImageUrl = finalUrl || inkUrl || url;
-        persistLocal(fpImageUrl);
-        pendingCommit = true;
-        clearedLocal = false;
-        statusEl.className = "badge saved";
-        statusEl.textContent = FP_READY_MSG;
-        registerSlot();
-        setHeight();
-        publishComponent(fpImageUrl, "fingerprint");
-      };
       requestAnimationFrame(function () {
         if (inkCanvas && paintInkCanvas(inkCanvas)) {
+          markFingerprintReady();
           requestAnimationFrame(function () {
             var encoded = "";
             try { encoded = inkCanvas.toDataURL("image/png"); } catch (eEnc) { encoded = inkUrl || url; }
-            finish(encoded || inkUrl || url);
+            publishFingerprintLater(encoded || inkUrl || url);
           });
           return;
         }
         restoreFromUrl(inkUrl || url, function () {
           requestAnimationFrame(function () {
-            finish(inkUrl || url);
+            markFingerprintReady();
+            publishFingerprintLater(inkUrl || url);
           });
         });
       });
@@ -1103,7 +1146,7 @@
       try { payload = parseJson(bridge.getCaptureResultJson()); } catch (e2) { payload = null; }
       var status = payload ? String(payload.status || "") : "";
       if (status === "CAPTURING" || status === "IDLE" || !status) {
-        if (tries < 80) return;
+        if (tries < 160) return;
       }
       clearInterval(capturePoll);
       capturePoll = null;
@@ -1122,7 +1165,7 @@
         return;
       }
       setFpHint((payload && payload.message) ? String(payload.message) : "تعذر التقاط البصمة.");
-    }, 180);
+    }, 70);
   }
 
   if (btnPower) btnPower.onclick = function () {

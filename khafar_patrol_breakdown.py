@@ -710,14 +710,3 @@ def render_patrol_breakdown_ui(
             _reset_draft(cfg, sff)
             st.rerun()
 
-    show_prev = st.toggle(
-        "👁️ عرض معاينة الوثيقة (A4)",
-        key=f"{pfx}show_a4",
-        persist_state="session",
-    )
-    if show_prev:
-        try:
-            sff._render_via_existing_print_portal(a4_html)
-        except Exception:
-            import streamlit.components.v1 as components
-            components.html(a4_html, height=920, scrolling=True)

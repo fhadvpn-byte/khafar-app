@@ -20,6 +20,21 @@ def _cached_pdf_bytes(html_digest: str, html_content: str) -> bytes:
     if not str(html_content or "").strip() or not html_digest:
         return b""
     try:
+        try:
+            import importlib
+            import os
+            import sys
+
+            mod = sys.modules.get("khafar_pdf")
+            mfile = getattr(mod, "__file__", None) if mod is not None else None
+            if mod is not None and mfile and os.path.isfile(mfile):
+                cur_mt = os.path.getmtime(mfile)
+                if getattr(mod, "_KHAFAR_HOT_MTIME", None) != cur_mt:
+                    setattr(mod, "_KHAFAR_HOT_MTIME", cur_mt)
+                    mod = importlib.reload(mod)
+                    setattr(mod, "_KHAFAR_HOT_MTIME", cur_mt)
+        except Exception:
+            pass
         from khafar_pdf import find_pdf_browser, get_or_build_pdf
 
         if find_pdf_browser() is None:
@@ -130,7 +145,7 @@ function khOpenLocalChooser() {{
   overlay.innerHTML = '<div style="background:#111827;color:#fff;border-radius:14px;min-width:240px;max-width:92vw;padding:14px 12px 10px;font-family:Tahoma,Arial,sans-serif;">'
     + '<div style="font-weight:800;font-size:15px;margin:0 4px 10px;">ملف PDF جاهز (طباعة فورية / مشاركة / فتح)</div>'
     + '<button type="button" data-act="print" style="display:block;width:100%;margin:0 0 8px;padding:10px;border:0;border-radius:10px;background:#065F46;color:#fff;font-weight:800;">🖨️ طباعة فورية (A4)</button>'
-    + '<button type="button" data-act="share" style="display:block;width:100%;margin:0 0 8px;padding:10px;border:0;border-radius:10px;background:#1D4ED8;color:#fff;font-weight:800;">📤 مشاركة</button>'
+    + '<button type="button" data-act="share" style="display:block;width:100%;margin:0 0 8px;padding:10px;border:0;border-radius:10px;background:#1D4ED8;color:#fff;font-weight:800;">📤 مشاركة عبر واتساب</button>'
     + '<button type="button" data-act="open" style="display:block;width:100%;margin:0 0 8px;padding:10px;border:0;border-radius:10px;background:#374151;color:#fff;font-weight:800;">📄 فتح وعرض الملف</button>'
     + '<button type="button" data-act="close" style="display:block;width:100%;margin:0;padding:10px;border:0;border-radius:10px;background:#4B5563;color:#fff;font-weight:800;">إغلاق</button>'
     + '</div>';
