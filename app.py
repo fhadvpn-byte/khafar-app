@@ -267,7 +267,7 @@ def _inject_khafar_fp_parent_bridge() -> None:
         }
       } catch (eCap) {}
       var status = payload ? String(payload.status || "") : "";
-      if ((status && status !== "CAPTURING" && status !== "IDLE") || tries > 80) {
+      if ((status && status !== "CAPTURING" && status !== "IDLE") || tries > 170) {
         clearInterval(timer);
         reply(source, nonce, !!(payload && payload.BMPBase64), payload || {}, false);
       }
@@ -311,7 +311,7 @@ def _inject_khafar_fp_parent_bridge() -> None:
 
 
 # لاحقة كاش لوحة التوقيع بعد إيقاظ قارئ البصمة التلقائي.
-_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v48"
+_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v49"
 
 
 def sig_pad(*args, **kwargs):
@@ -6564,7 +6564,7 @@ def render_document_sig_pads(
                 safe_rerun()
             continue
         val = sig_pad(
-            key=f"doc_sig_pad_{form_id}_{pad}_{nonce}",
+            key=f"doc_sig_pad_{form_id}_{pad}",
             title=str(spec.get("pad_title") or f"توقيع {pad}"),
             subtitle=str(spec.get("sub") or ""),
             saved=saved_url,
@@ -16679,7 +16679,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         )
                         _saved_party_url = _sig_pad_image_arg(_saved_party)
                         _party_pad_val = sig_pad(
-                            key=f"party_auth_pad_{fid}_{_sg_pad}_{_party_nonce}",
+                            key=f"party_auth_pad_{fid}_{_sg_pad}",
                             title=str(_sg_signer.get("pad_title") or f"توثيق {_sg_label}"),
                             subtitle=str(_sg_signer.get("sub") or _sg_label),
                             saved=_saved_party_url,
