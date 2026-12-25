@@ -311,7 +311,8 @@ def _inject_khafar_fp_parent_bridge() -> None:
 
 
 # لاحقة كاش لوحة التوقيع بعد إيقاظ قارئ البصمة التلقائي.
-_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v53"
+_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v54"
+_KHAFAR_PDF_REV = "khafar_pdf_v54"
 
 
 def sig_pad(*args, **kwargs):
@@ -5892,9 +5893,132 @@ def _fingerprint_already_official(img: Image.Image) -> bool:
     return ink > 0 and (official / float(ink)) >= 0.85
 
 
+def clean_fingerprint_noise(img: Image.Image) -> Image.Image:
+    """أزل ظل المنشور والنقاط المتطايرة مع إبقاء خطوط البصمة بحبر #0D3E9E."""
+    work = ImageOps.exif_transpose(img).convert("RGBA")
+    w, h = work.size
+    if w < 2 or h < 2:
+        return work
+    src = work.load()
+    alpha = [[0.0] * w for _ in range(h)]
+    for y in range(h):
+        for x in range(w):
+            a = int(src[x, y][3])
+            if a < 78:
+                alpha[y][x] = 0.0
+            else:
+                alpha[y][x] = min(255.0, ((a - 78) / 177.0) * 255.0)
+    top_cut = 0.06 * h
+    top_feather = 0.11 * h
+    side_x = 0.04 * w
+    side_y = 0.04 * h
+    cx = (w - 1) / 2.0
+    cy = (h - 1) / 2.0
+    rx = max(1.0, w * 0.46)
+    ry = max(1.0, h * 0.46)
+    for y in range(h):
+        for x in range(w):
+            edge = 1.0
+            if y < top_cut:
+                edge = 0.0
+            elif y < top_feather:
+                edge = (y - top_cut) / max(1.0, top_feather - top_cut)
+            if x < side_x:
+                edge *= x / max(1.0, side_x)
+            elif x > (w - 1 - side_x):
+                edge *= (w - 1 - x) / max(1.0, side_x)
+            if y > (h - 1 - side_y):
+                edge *= (h - 1 - y) / max(1.0, side_y)
+            nx = (x - cx) / rx
+            ny = (y - cy) / ry
+            ell = nx * nx + ny * ny
+            if ell > 1.08:
+                edge = 0.0
+            elif ell > 0.92:
+                edge *= (1.08 - ell) / 0.16
+            alpha[y][x] *= edge
+    radius = 6
+    y_limit = int(0.22 * h)
+    hat = [row[:] for row in alpha]
+    for y in range(y_limit):
+        for x in range(w):
+            local_min = 255.0
+            for yy in range(max(0, y - radius), min(h, y + radius + 1)):
+                row = alpha[yy]
+                for xx in range(max(0, x - radius), min(w, x + radius + 1)):
+                    if row[xx] < local_min:
+                        local_min = row[xx]
+            hat[y][x] = max(0.0, alpha[y][x] - local_min)
+    alpha = hat
+    active = [[alpha[y][x] >= 28.0 for x in range(w)] for y in range(h)]
+    keep = [[False] * w for _ in range(h)]
+    seen = [[False] * w for _ in range(h)]
+    for y in range(h):
+        for x in range(w):
+            if not active[y][x] or seen[y][x]:
+                continue
+            stack = [(x, y)]
+            seen[y][x] = True
+            cells = []
+            while stack:
+                cx0, cy0 = stack.pop()
+                cells.append((cx0, cy0))
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        if dx == 0 and dy == 0:
+                            continue
+                        nx2, ny2 = cx0 + dx, cy0 + dy
+                        if nx2 < 0 or ny2 < 0 or nx2 >= w or ny2 >= h:
+                            continue
+                        if seen[ny2][nx2] or not active[ny2][nx2]:
+                            continue
+                        seen[ny2][nx2] = True
+                        stack.append((nx2, ny2))
+            if len(cells) >= 10:
+                for cx0, cy0 in cells:
+                    keep[cy0][cx0] = True
+    out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    dst = out.load()
+    for y in range(h):
+        for x in range(w):
+            neighbors = 0
+            if active[y][x]:
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        if dx == 0 and dy == 0:
+                            continue
+                        sx, sy = x + dx, y + dy
+                        if sx < 0 or sy < 0 or sx >= w or sy >= h:
+                            continue
+                        if active[sy][sx]:
+                            neighbors += 1
+            na = alpha[y][x] if keep[y][x] and neighbors >= 3 else 0.0
+            if na < 8:
+                dst[x, y] = (255, 255, 255, 0)
+            else:
+                dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], max(0, min(255, int(round(na)))))
+    return out
+
+
+def clean_fingerprint_noise_b64(raw_b64: str) -> str:
+    payload = str(raw_b64 or "").strip()
+    if payload.startswith("data:") and "," in payload:
+        payload = payload.split(",", 1)[-1].strip()
+    if not payload:
+        return ""
+    try:
+        img = Image.open(io.BytesIO(base64.b64decode(payload)))
+        cleaned = clean_fingerprint_noise(img)
+        buf = io.BytesIO()
+        cleaned.save(buf, format="PNG", compress_level=3)
+        return base64.b64encode(buf.getvalue()).decode("utf-8")
+    except Exception:
+        return payload
+
+
 def enhance_fingerprint_ink(img: Image.Image) -> Image.Image:
     """قوِّ حبر البصمة على مستوى البكسل دون تعريض هندسي، بلون ختم رسمي #0D3E9E."""
-    work = ImageOps.exif_transpose(img).convert("RGBA")
+    work = clean_fingerprint_noise(img)
     w, h = work.size
     if w < 2 or h < 2:
         return work
@@ -8733,6 +8857,9 @@ def _prepare_print_slot_b64(b64: str, slot_id: str) -> str:
         probe = None
     if slot_id == "slot_duty":
         prepared = enhance_manager_signature_b64(raw) or raw
+        saved_manager = str((get_manager_signature_settings() or {}).get("manager_sig_b64") or "").strip()
+        if not prepared and saved_manager:
+            prepared = enhance_manager_signature_b64(saved_manager) or saved_manager
         return prepared
     if slot_id == "slot_officer":
         prepared = prepare_declaration_stamp_b64(raw, fingerprint=False) or raw
@@ -17253,6 +17380,32 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         duty_ev["pad_id"] = "duty"
                         duty_ev["form_id"] = fid
                         _apply_sig_pad_event_to_session("duty", duty_ev)
+                        if str(duty_ev.get("action") or "") != "clear":
+                            st.session_state["_manager_sig_draft"] = strip_signature_data_url(duty_ev.get("data_url") or "")
+                    if st.button(
+                        "💾 حفظ وتثبيت توقيع رئيس وحدة الحوادث",
+                        type="primary",
+                        use_container_width=True,
+                        key=f"duty_sig_pin_btn_{fid}",
+                    ):
+                        draft_sig = str(
+                            st.session_state.get("_manager_sig_draft")
+                            or st.session_state.get("duty_stamp_b64")
+                            or ""
+                        ).strip()
+                        if not draft_sig:
+                            st.warning("ارسم توقيع رئيس وحدة الحوادث ثم ارفع الإصبع، ثم اضغط حفظ.")
+                        else:
+                            _mgr_saved = get_manager_signature_settings()
+                            save_manager_signature_settings(
+                                str(_mgr_saved.get("manager_name") or ""),
+                                str(_mgr_saved.get("manager_title") or DEFAULT_MANAGER_TITLE),
+                                draft_sig,
+                                auto_insert=True,
+                            )
+                            st.session_state.duty_stamp_b64 = draft_sig
+                            st.success("✅ توقيع رئيس وحدة الحوادث محفوظ ومعتمد للطباعة")
+                            safe_rerun()
 
                 if med_ref_missing:
                     st.warning("⚠️ لا يمكن اعتماد الوثيقة الطبية أو إصدار معاينة A4 قبل إدخال الرقم المرجعي من (تنسيق).")
@@ -17262,6 +17415,28 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         officer_label = (st.session_state.get(officer_name_key) or "").strip() or unit_display
                         st.session_state.officer_full_override = officer_label
                         st.session_state.duty_auth_mode = chosen_duty_auth
+                        _drawn_manager = str(
+                            st.session_state.get("_manager_sig_draft")
+                            or st.session_state.get("duty_stamp_b64")
+                            or (st.session_state.get("live_sig_pads") or {}).get("duty")
+                            or ""
+                        ).strip()
+                        if _drawn_manager and not str(manager_cfg_now.get("manager_sig_b64") or "").strip():
+                            save_manager_signature_settings(
+                                str(manager_cfg_now.get("manager_name") or ""),
+                                str(manager_cfg_now.get("manager_title") or DEFAULT_MANAGER_TITLE),
+                                _drawn_manager,
+                                auto_insert=True,
+                            )
+                            manager_auto_now, manager_cfg_now = manager_auto_signature_active()
+                        elif _drawn_manager and bool(st.session_state.get("_manager_sig_editing")):
+                            save_manager_signature_settings(
+                                str(manager_cfg_now.get("manager_name") or ""),
+                                str(manager_cfg_now.get("manager_title") or DEFAULT_MANAGER_TITLE),
+                                _drawn_manager,
+                                auto_insert=True,
+                            )
+                            manager_auto_now, manager_cfg_now = manager_auto_signature_active()
                         if manager_auto_now:
                             st.session_state.duty_stamp_b64 = str(manager_cfg_now.get("manager_sig_b64") or "")
                         else:
@@ -17440,8 +17615,10 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 )
                 duty_b64 = _resolve_stamp_b64(st.session_state.duty_stamp_b64, live_pads.get("duty"))
                 mgr_active, mgr_cfg = manager_auto_signature_active()
+                if not duty_b64:
+                    duty_b64 = str((mgr_cfg or {}).get("manager_sig_b64") or st.session_state.get("manager_sig_b64") or "")
                 if mgr_active:
-                    duty_b64 = str(mgr_cfg.get("manager_sig_b64") or "")
+                    duty_b64 = str(mgr_cfg.get("manager_sig_b64") or duty_b64)
                     st.session_state.duty_stamp_b64 = duty_b64
                     st.session_state.duty_auth_mode = MANAGER_AUTH_MODE
                 if citizen_b64:
@@ -18105,46 +18282,71 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                     st.success("تم تحديث بيانات المدير وخيار الظهور التلقائي.")
                     safe_rerun()
 
-                st.markdown("##### أولاً: ارسم التوقيع — يُعتمد تلقائياً بعد رفع الإصبع")
+                st.markdown("##### أولاً: ارسم التوقيع — يُرسل فور رفع الإصبع")
                 mgr_saved_now = str(mgr_now.get("manager_sig_b64") or "").strip()
-                mgr_pad_val = sig_pad(
-                    key="manager_settings_sig_pad",
-                    title="توقيع مدير وحدة الحوادث (إصبع أو قلم — حبر أزرق رسمي #0038A8)",
-                    subtitle="ارسم ثم ارفع الإصبع أو القلم — يُعتمد التوقيع عند ضغط زر الحفظ.",
-                    saved=_sig_pad_image_arg(mgr_saved_now),
-                    initial_image=_sig_pad_image_arg(mgr_saved_now),
-                    ls_key="khafar_manager_sig",
-                    pad_id="manager",
-                    form_id="settings",
-                    accent="#c9a227",
-                )
+                mgr_editing = bool(st.session_state.get("_manager_sig_editing"))
+                if mgr_saved_now and not mgr_editing:
+                    st.markdown(
+                        "<div style='background:#064E3B;color:#FFFFFF;border-radius:12px;padding:12px 14px;"
+                        "font-weight:800;margin:8px 0;'>✅ توقيع رئيس وحدة الحوادث محفوظ ومعتمد للطباعة</div>",
+                        unsafe_allow_html=True,
+                    )
+                    try:
+                        st.image(base64.b64decode(mgr_saved_now), width=220, caption="معاينة توقيع رئيس وحدة الحوادث")
+                    except Exception:
+                        st.caption("تعذّر عرض معاينة التوقيع المحفوظ.")
+                    if st.button("🔄 تغيير / إعادة رسم التوقيع", use_container_width=True, key="manager_sig_redraw_btn"):
+                        st.session_state["_manager_sig_editing"] = True
+                        st.session_state.pop("_sigpad_ts_manager", None)
+                        safe_rerun()
+                    mgr_pad_val = None
+                else:
+                    mgr_pad_val = sig_pad(
+                        key="manager_settings_sig_pad",
+                        title="توقيع رئيس وحدة الحوادث (إصبع أو قلم — حبر أزرق رسمي #0E3A8A)",
+                        subtitle="ارسم ثم ارفع الإصبع — يُثبَّت التوقيع بزر الحفظ أسفل اللوحة.",
+                        saved=_sig_pad_image_arg(mgr_saved_now),
+                        initial_image=_sig_pad_image_arg(mgr_saved_now),
+                        ls_key="khafar_manager_sig",
+                        pad_id="manager",
+                        form_id="settings",
+                        accent="#c9a227",
+                        allow_fingerprint=False,
+                        show_fingerprint=False,
+                    )
                 mgr_pad_event = consume_sig_pad_result(mgr_pad_val, kind="manager")
                 if mgr_pad_event:
                     action = str(mgr_pad_event.get("action") or "")
                     data_url_raw = str(mgr_pad_event.get("data_url") or "").strip()
                     if action == "clear" or data_url_raw == "__CLEARED__":
-                        mgr_now = save_manager_signature_settings(
-                            mgr_name,
-                            mgr_title or DEFAULT_MANAGER_TITLE,
-                            "",
-                            auto_insert=bool(mgr_auto),
-                        )
+                        st.session_state["_manager_sig_draft"] = ""
                     else:
                         raw_b64 = strip_signature_data_url(mgr_pad_event.get("data_url") or "")
                         if raw_b64:
-                            try:
-                                raw_bytes = base64.b64decode(raw_b64)
-                                saved = ingest_manager_signature_bytes(
-                                    raw_bytes,
-                                    mgr_name,
-                                    mgr_title or DEFAULT_MANAGER_TITLE,
-                                    auto_insert=bool(mgr_auto),
-                                )
-                                mgr_now = saved
-                            except Exception as exc:
-                                st.error(f"تعذّر اعتماد توقيع اللوحة: {exc}")
+                            st.session_state["_manager_sig_draft"] = raw_b64
                         else:
                             st.warning("تعذّر قراءة التوقيع المرسوم — أعد الرسم على اللوحة.")
+                if (not mgr_saved_now) or mgr_editing:
+                    if st.button(
+                        "💾 حفظ وتثبيت توقيع رئيس وحدة الحوادث",
+                        type="primary",
+                        use_container_width=True,
+                        key="manager_sig_pin_btn",
+                    ):
+                        draft_sig = str(st.session_state.get("_manager_sig_draft") or "").strip()
+                        if not draft_sig:
+                            st.warning("ارسم توقيع رئيس وحدة الحوادث ثم ارفع الإصبع، ثم اضغط حفظ.")
+                        else:
+                            mgr_now = save_manager_signature_settings(
+                                mgr_name,
+                                mgr_title or DEFAULT_MANAGER_TITLE,
+                                draft_sig,
+                                auto_insert=True,
+                            )
+                            st.session_state["_manager_sig_editing"] = False
+                            st.session_state.manager_sig_b64 = str(mgr_now.get("manager_sig_b64") or "")
+                            st.success("✅ توقيع رئيس وحدة الحوادث محفوظ ومعتمد للطباعة")
+                            safe_rerun()
                 _mgr_batch = str(st.session_state.pop("_khafar_manager_sig_batch", "") or "").strip()
                 if st.session_state.pop("_khafar_manager_sig_batch_clear", False):
                     mgr_now = save_manager_signature_settings(
