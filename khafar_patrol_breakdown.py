@@ -6,8 +6,6 @@ import hashlib
 import html
 import json
 import sqlite3
-from typing import Any
-
 import streamlit as st
 
 FAULT_OPTIONS = [

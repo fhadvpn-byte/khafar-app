@@ -738,16 +738,6 @@ def sanitize_generated_text(text: Any) -> str:
     return raw
 
 
-def generated_text_issues(text: Any) -> list[str]:
-    raw = str(text or "")
-    issues = []
-    if SELECT_PLACEHOLDER in raw:
-        issues.append("placeholder")
-    if "['" in raw or '["' in raw:
-        issues.append("list_repr")
-    return issues
-
-
 def party_is_pedestrian(role: Any) -> bool:
     text = _plain_choice(role)
     return any(token in text for token in _PEDESTRIAN_TOKENS)

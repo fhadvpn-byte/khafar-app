@@ -10,7 +10,7 @@ except ImportError as exc:  # pragma: no cover
     raise SystemExit("Pillow مطلوب: pip install Pillow") from exc
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC_CANDIDATES = [ROOT / "khafar_app_logo.jpg", ROOT / "logo.jpeg", ROOT / "logo.jpg"]
+SRC_CANDIDATES = [ROOT / "khafar_app_logo.jpg", ROOT / "logo.jpg"]
 DENSITIES = {
     "mipmap-mdpi": 48,
     "mipmap-hdpi": 72,
@@ -25,7 +25,7 @@ def _find_logo() -> Path:
     for p in SRC_CANDIDATES:
         if p.exists():
             return p
-    raise FileNotFoundError("لم يُعثر على khafar_app_logo.jpg أو logo.jpeg")
+    raise FileNotFoundError("لم يُعثر على khafar_app_logo.jpg")
 
 
 def _fit_contain(src: Image.Image, box: int, pad_ratio: float = 0.10) -> Image.Image:

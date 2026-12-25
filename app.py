@@ -1,18 +1,3 @@
-# --- BEGIN_KHAFAR_PDF_HOT_RELOAD ---
-def _khafar_ensure_fresh_pdf_module():
-    try:
-        import importlib as _il, os as _os, sys as _sys
-        _mod = _sys.modules.get('khafar_pdf')
-        _mfile = getattr(_mod, '__file__', None) if _mod is not None else None
-        if _mod is not None and _mfile and _os.path.isfile(_mfile):
-            _cur_mt = _os.path.getmtime(_mfile)
-            if getattr(_mod, '_KHAFAR_HOT_MTIME', None) != _cur_mt:
-                setattr(_mod, '_KHAFAR_HOT_MTIME', _cur_mt)
-                _mod = _il.reload(_mod)
-                setattr(_mod, '_KHAFAR_HOT_MTIME', _cur_mt)
-    except Exception:
-        pass
-# --- END_KHAFAR_PDF_HOT_RELOAD ---
 import streamlit as st
 import streamlit.components.v1 as components
 import sqlite3
@@ -42,12 +27,10 @@ from khafar_choice_rules import (
     ACCIDENT_SEIZE_REASONS,
     MULTISELECT_PLACEHOLDER,
     NO_PLATE_VALUE,
-    NO_VEHICLE_ROLE_TOKENS,
     SELECT_PLACEHOLDER,
     absent_driver_fill,
     annotate_conditional_fields,
     apply_conditional_form_values,
-    choice_is_unset,
     display_choice,
     driver_is_absent,
     no_vehicle_fill,
@@ -91,10 +74,6 @@ def _khafar_stamp_module_mtime(mod_name: str) -> None:
         pass
 
 
-# قبل الاستيراد: إن بقيت النسخة القديمة في sys.modules بعد تحديث GitHub فأعد تحميلها.
-_khafar_ensure_fresh_module("sig_pad_component")
-import sig_pad_component as _sig_pad_module
-_khafar_stamp_module_mtime("sig_pad_component")
 SAIR_FORM_ID = "sair_case_report"
 
 
@@ -122,10 +101,7 @@ def _ensure_preview_studio():
 
 
 _kps = None
-from khafar_print_portal import (
-    KHAFAR_PRINT_PORTAL_CSS,
-    inject_print_portal,
-)
+from khafar_print_portal import KHAFAR_PRINT_PORTAL_CSS
 import importlib, khafar_bail; khafar_bail = importlib.reload(khafar_bail) if getattr(khafar_bail, "_KHAFAR_BAIL_VER", "") != "v5" else khafar_bail; khafar_bail.reset_run_state()
 import importlib, khafar_med_age; khafar_med_age = importlib.reload(khafar_med_age) if getattr(khafar_med_age, "_KHAFAR_MED_AGE_VER", "") != "v5" else khafar_med_age; khafar_med_age.reset_run_state()
 
@@ -209,118 +185,13 @@ except Exception:
     pass
 
 
-def _inject_khafar_fp_parent_bridge() -> None:
-    """جسر خفيف في الصفحة الأم لأوامر البصمة القادمة من iframe لوحة التوقيع."""
-    st.html(
-        """
-<script>
-(function () {
-  if (window.__khafarFpParentBridge) return;
-  window.__khafarFpParentBridge = true;
-  function parseJson(raw) {
-    try { return typeof raw === "string" ? JSON.parse(raw) : raw; } catch (e) { return null; }
-  }
-  function hostBridge() {
-    try { if (window.KhafarAndroid) return window.KhafarAndroid; } catch (e0) {}
-    try { if (window.parent && window.parent.KhafarAndroid) return window.parent.KhafarAndroid; } catch (e1) {}
-    try { if (window.top && window.top.KhafarAndroid) return window.top.KhafarAndroid; } catch (e2) {}
-    return null;
-  }
-  function reply(source, nonce, ok, payload, browser) {
-    try {
-      if (source && source.postMessage) {
-        source.postMessage({
-          type: "khafar_fp_result",
-          nonce: nonce,
-          ok: !!ok,
-          browser: !!browser,
-          payload: payload || {}
-        }, "*");
-      }
-    } catch (eReply) {}
-  }
-  function waitInit(bridge, nonce, source) {
-    var tries = 0;
-    var timer = setInterval(function () {
-      tries += 1;
-      var payload = null;
-      try {
-        if (typeof bridge.getReaderInitStatusJson === "function") {
-          payload = parseJson(bridge.getReaderInitStatusJson());
-        }
-      } catch (eInit) {}
-      var status = payload ? String(payload.status || "") : "";
-      if (status === "READY" || status === "NO_DEVICE" || status === "ERROR" || tries > 40) {
-        clearInterval(timer);
-        reply(source, nonce, status === "READY", payload || {}, false);
-      }
-    }, 250);
-  }
-  function waitCapture(bridge, nonce, source) {
-    var tries = 0;
-    var timer = setInterval(function () {
-      tries += 1;
-      var payload = null;
-      try {
-        if (typeof bridge.getCaptureResultJson === "function") {
-          payload = parseJson(bridge.getCaptureResultJson());
-        }
-      } catch (eCap) {}
-      var status = payload ? String(payload.status || "") : "";
-      if ((status && status !== "CAPTURING" && status !== "IDLE") || tries > 170) {
-        clearInterval(timer);
-        reply(source, nonce, !!(payload && payload.BMPBase64), payload || {}, false);
-      }
-    }, 180);
-  }
-  window.addEventListener("message", function (ev) {
-    var data = ev && ev.data ? ev.data : null;
-    if (!data || (data.type !== "khafar_fp_init" && data.type !== "khafar_fp_capture")) return;
-    var bridge = hostBridge();
-    if (!bridge) {
-      reply(ev.source, data.nonce, false, { message: "يعمل قارئ البصمة من داخل تطبيق الأندرويد عبر منفذ الشحن" }, true);
-      return;
-    }
-    try {
-      if (data.type === "khafar_fp_init") {
-        if (typeof bridge.initSecuGenReader === "function") bridge.initSecuGenReader();
-        else if (typeof bridge.initFingerprintReaderAsync === "function") bridge.initFingerprintReaderAsync();
-        waitInit(bridge, data.nonce, ev.source);
-        return;
-      }
-      if (typeof bridge.startCaptureAsync === "function") {
-        bridge.startCaptureAsync();
-        waitCapture(bridge, data.nonce, ev.source);
-        return;
-      }
-      if (typeof bridge.captureSecuGen === "function") {
-        var captured = parseJson(bridge.captureSecuGen()) || {};
-        reply(ev.source, data.nonce, !!captured.BMPBase64, captured, false);
-        return;
-      }
-      reply(ev.source, data.nonce, false, { message: "تعذر الوصول لجسر البصمة داخل التطبيق" }, false);
-    } catch (eCall) {
-      reply(ev.source, data.nonce, false, { message: "تعذر تشغيل قارئ البصمة من الجسر" }, false);
-    }
-  });
-})();
-</script>
-        """,
-        unsafe_allow_javascript=True,
-    )
-
-
-# لاحقة كاش لوحة التوقيع بعد إيقاظ قارئ البصمة التلقائي.
-_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v57"
 _KHAFAR_PDF_REV = "khafar_pdf_v54"
 
 
 def sig_pad(*args, **kwargs):
     """استدعِ لوحة التوقيع بعد إعادة تحميل الوحدة إذا بقيت نسخة قديمة في الذاكرة."""
-    _inject_khafar_fp_parent_bridge()
     _khafar_ensure_fresh_module("sig_pad_component")
     import sig_pad_component as _fresh_sig_pad_module
-    kwargs.setdefault("_sig_pad_rev", _KHAFAR_SIG_PAD_REV)
     return _fresh_sig_pad_module.sig_pad(*args, **kwargs)
 
 
@@ -356,18 +227,6 @@ def get_khafar_app_logo_b64() -> str:
         return ""
 
 
-@st.cache_data(show_spinner=False)
-def get_splash_logo_jpeg_b64() -> str:
-    """شعار التطبيق الرسمي لشاشة الترحيب فقط (logo.jpeg) — لا يُستخدم في مطبوعات A4."""
-    fpath = Path(__file__).resolve().parent / "logo.jpeg"
-    if not fpath.is_file():
-        return ""
-    try:
-        return base64.b64encode(fpath.read_bytes()).decode("utf-8")
-    except Exception:
-        return ""
-
-
 @st.cache_resource(show_spinner=False)
 def khafar_build_id() -> str:
     """معرّف الإصدار الحي: آخر Git Commit، مع بديل مستقر إن غاب المستودع."""
@@ -395,21 +254,6 @@ def khafar_build_id() -> str:
         return hashlib.sha256(raw).hexdigest()[:16]
     except Exception:
         return "khafar-live"
-
-
-def publish_khafar_build_id() -> str:
-    """ينشر معرّف البناء في ملف ثابت ليقرأه المتصفح دون كاش قديم."""
-    build = khafar_build_id()
-    try:
-        static_dir = Path(_APP_DIR) / "static"
-        static_dir.mkdir(exist_ok=True)
-        target = static_dir / "khafar_build.txt"
-        current = target.read_text(encoding="utf-8").strip() if target.is_file() else ""
-        if current != build:
-            target.write_text(build + "\n", encoding="utf-8")
-    except Exception:
-        pass
-    return build
 
 
 def render_khafar_boot_chrome() -> None:
@@ -473,7 +317,7 @@ def render_khafar_welcome_splash() -> None:
     if now >= float(st.session_state.get("welcome_splash_until") or 0):
         st.session_state["welcome_splash_done"] = True
         return
-    splash_logo = get_khafar_app_logo_b64() or get_splash_logo_jpeg_b64()
+    splash_logo = get_khafar_app_logo_b64()
     splash_img = (
         f"<img src='data:image/jpeg;base64,{splash_logo}' alt='شعار منظومة ميدان الخفر' />"
         if splash_logo
@@ -614,7 +458,7 @@ def render_khafar_welcome_splash() -> None:
 render_khafar_boot_chrome()
 render_khafar_welcome_splash()
 
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 
 
 @st.cache_resource(show_spinner=False)
@@ -630,43 +474,39 @@ def _cached_traffic_logo_file_b64() -> str:
     return ""
 
 
-def get_traffic_logo_b64() -> str:
-    """قراءة شعار المرور الرسمي للتقارير/A4 فقط — لا تُخلط مع شعار التطبيق logo.jpeg."""
-    cached_logo = _cached_traffic_logo_file_b64()
-    if cached_logo:
-        return cached_logo
-    # شعار احتياطي مرسوم محلياً ليظهر دائماً في المعاينة والطباعة كـ data URI
-    try:
-        img = Image.new("RGBA", (180, 180), (255, 255, 255, 0))
-        draw = ImageDraw.Draw(img)
-        draw.ellipse((8, 8, 172, 172), fill=(15, 61, 46, 255), outline=(212, 168, 83, 255), width=6)
-        draw.ellipse((28, 28, 152, 152), outline=(255, 255, 255, 230), width=3)
-        draw.text((52, 68), "المرور", fill=(255, 255, 255, 255))
-        buf = io.BytesIO()
-        img.save(buf, format="PNG", optimize=True)
-        return base64.b64encode(buf.getvalue()).decode("utf-8")
-    except Exception:
-        return ""
-
 _LOGO_OPT_CACHE = {}
-_orig_get_traffic_logo_b64 = get_traffic_logo_b64
-def get_traffic_logo_b64(*args, **kwargs):
-    _ck = (args, tuple(sorted(kwargs.items())))
+
+
+def get_traffic_logo_b64(*args, **kwargs) -> str:
+    """قراءة شعار المرور الرسمي للتقارير/A4 فقط، مع التصغير المعتمد مسبقاً."""
+    _ck = (args, tuple(sorted((kwargs or {}).items())))
     if _ck in _LOGO_OPT_CACHE:
         return _LOGO_OPT_CACHE[_ck]
-    _raw = _orig_get_traffic_logo_b64(*args, **kwargs)
+    cached_logo = _cached_traffic_logo_file_b64()
+    if cached_logo:
+        _raw = cached_logo
+    else:
+        try:
+            img = Image.new("RGBA", (180, 180), (255, 255, 255, 0))
+            draw = ImageDraw.Draw(img)
+            draw.ellipse((8, 8, 172, 172), fill=(15, 61, 46, 255), outline=(212, 168, 83, 255), width=6)
+            draw.ellipse((28, 28, 152, 152), outline=(255, 255, 255, 230), width=3)
+            draw.text((52, 68), "المرور", fill=(255, 255, 255, 255))
+            buf = io.BytesIO()
+            img.save(buf, format="PNG", optimize=True)
+            _raw = base64.b64encode(buf.getvalue()).decode("utf-8")
+        except Exception:
+            _raw = ""
     if not _raw or len(_raw) < 30000:
         _LOGO_OPT_CACHE[_ck] = _raw
         return _raw
     try:
-        import base64 as _b64, io as _io
-        from PIL import Image as _Img
-        _im = _Img.open(_io.BytesIO(_b64.b64decode(_raw)))
-        _rs = getattr(_Img, 'Resampling', _Img).LANCZOS
+        _im = Image.open(io.BytesIO(base64.b64decode(_raw)))
+        _rs = getattr(Image, "Resampling", Image).LANCZOS
         _im.thumbnail((180, 180), _rs)
-        _buf = _io.BytesIO()
-        _im.save(_buf, format='PNG', optimize=True)
-        _res = _b64.b64encode(_buf.getvalue()).decode('ascii')
+        _buf = io.BytesIO()
+        _im.save(_buf, format="PNG", optimize=True)
+        _res = base64.b64encode(_buf.getvalue()).decode("ascii")
     except Exception:
         _res = _raw
     _LOGO_OPT_CACHE[_ck] = _res
@@ -850,13 +690,6 @@ def resolve_record_attachments(rec: dict | None) -> list:
         return items
     fields = rec.get("fields") if isinstance(rec.get("fields"), dict) else {}
     return parse_attachments(fields.get("attachment_b64") or fields.get("attachments"))
-
-
-def _clear_settlement_attachment_state() -> None:
-    """تفريغ مفاتيح صور/مرفقات الجلسة عند نموذج التنازل فقط — دون لمس النماذج الأخرى."""
-    st.session_state.attachments = []
-    st.session_state.attachment_b64 = ""
-    st.session_state.show_attachments_in_print = False
 
 
 def build_attachment_section_html(att_items: list | None, *, show: bool = True) -> tuple[str, int]:
@@ -1117,18 +950,6 @@ img[src*="avatars.githubusercontent.com"] {
     margin: 0 !important;
     padding: 0 !important;
     overflow: hidden !important;
-}
-.stApp textarea[placeholder*="DUTY_SIG_BRIDGE"],
-.stApp div[data-testid="stTextArea"]:has(textarea[placeholder*="DUTY_SIG_BRIDGE"]) {
-    height: 0 !important;
-    min-height: 0 !important;
-    max-height: 0 !important;
-    padding: 0 !important;
-    margin: 0 !important;
-    border: none !important;
-    opacity: 0 !important;
-    overflow: hidden !important;
-    pointer-events: none !important;
 }
 .stApp [data-testid="collapsedControl"] { display: none !important; }
 .stApp section[data-testid="stSidebar"] { display: none !important; }
@@ -2829,162 +2650,6 @@ function khafarWaitImagesThen(fn){
   });
 }
 """
-
-
-def render_print_button(report_html: str, btn_label: str = "🖨️ طباعة / حفظ التقرير PDF") -> None:
-    """زر طباعة آمن للآيفون: بوابة الصفحة الأب أولاً، ثم نافذة منبثقة كاحتياط."""
-    b64_report = base64.b64encode(str(report_html or "").encode("utf-8")).decode("utf-8")
-    safe_label = html.escape(btn_label)
-    ios_css_json = json.dumps(_KHAFAR_IOS_SAFE_PRINT_CSS)
-    ios_js_json = json.dumps(_KHAFAR_IOS_AUTOFIT_JS)
-    portal_css_json = json.dumps(KHAFAR_PRINT_PORTAL_CSS)
-    component_code = f"""
-    <div dir="rtl" style="text-align: center; font-family: Cairo, Tahoma, sans-serif; margin: 5px 0;">
-        <button type="button" onclick="openIosSafePrint()" style="
-            width: 100%;
-            background-color: #14532d;
-            color: #ffffff;
-            border: 1px solid #c5a059;
-            padding: 12px 20px;
-            font-size: 16px;
-            font-weight: bold;
-            border-radius: 8px;
-            cursor: pointer;">
-            {safe_label}
-        </button>
-        <div id="ios-msg" style="display:none; color:#b91c1c; background:#fef2f2; border:1px solid #f87171; padding:8px; margin-top:8px; border-radius:6px; font-size:13px;">
-            ⚠️ المتصفح يمنع فتح صفحة الطباعة: فضلاً افتح الرابط في متصفح <b>Safari</b> (أيقونة البوصلة بالأسفل) وأوقف "حظر النوافذ المنبثقة" من إعدادات سفاري.
-        </div>
-    </div>
-    <script>
-    function khafarInjectParentPortal(fullHtml) {{
-        try {{
-            var parentWin = null;
-            try {{ if (window.parent && window.parent !== window && window.parent.document && window.parent.document.body) parentWin = window.parent; }} catch (e0) {{}}
-            try {{ if (!parentWin && window.top && window.top.document && window.top.document.body) parentWin = window.top; }} catch (e1) {{}}
-            if (!parentWin) return false;
-            var doc = parentWin.document;
-            var portalCss = {portal_css_json};
-            var cssEl = doc.getElementById("khafar-print-portal-css");
-            if (!cssEl) {{
-                cssEl = doc.createElement("style");
-                cssEl.id = "khafar-print-portal-css";
-                (doc.head || doc.documentElement).appendChild(cssEl);
-            }}
-            var tmp = doc.implementation.createHTMLDocument("print");
-            tmp.documentElement.innerHTML = String(fullHtml || "");
-            var reportCss = "";
-            Array.prototype.forEach.call(tmp.querySelectorAll("style"), function(s) {{
-                reportCss += (s.textContent || "") + "\\n";
-            }});
-            // أنماط المحضر تُفعَّل فقط عند الطباعة مع البوابة
-            cssEl.textContent = portalCss + "\\n@media print {{\\n" + reportCss + "\\n}}\\n";
-            var root = tmp.querySelector(".a4-sheet, .a4-page, .a4-paper, #a4Sheet, .a4, .a4-page-frame, .report-container, .print-area") || tmp.body;
-            var portal = doc.getElementById("khafar-print-portal");
-            if (!portal) {{
-                portal = doc.createElement("div");
-                portal.id = "khafar-print-portal";
-                doc.body.appendChild(portal);
-            }}
-            portal.setAttribute("dir", "rtl");
-            portal.innerHTML = root ? root.outerHTML : String(fullHtml || "");
-            try {{ parentWin.focus(); }} catch (eF) {{}}
-            parentWin.print();
-            return true;
-        }} catch (e) {{
-            return false;
-        }}
-    }}
-    function openIosSafePrint() {{
-        try {{
-            const binary = atob("{b64_report}");
-            const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
-            let htmlContent = new TextDecoder("utf-8").decode(bytes);
-            const safeCss = {ios_css_json};
-            const autoFitJs = {ios_js_json};
-            const headPatch = '<meta name="viewport" content="width=794">'
-                + '<style id="khafar-ios-safe-print">' + safeCss + '</style>';
-            if (/<meta[^>]+name=["']viewport["']/i.test(htmlContent)) {{
-                htmlContent = htmlContent.replace(/<meta[^>]+name=["']viewport["'][^>]*>/i, '<meta name="viewport" content="width=794">');
-            }} else if (/<head[^>]*>/i.test(htmlContent)) {{
-                htmlContent = htmlContent.replace(/<head[^>]*>/i, function(m) {{ return m + headPatch; }});
-            }} else {{
-                htmlContent = headPatch + htmlContent;
-            }}
-            if (!/id=["']khafar-ios-safe-print["']/.test(htmlContent) && /<head[^>]*>/i.test(htmlContent)) {{
-                htmlContent = htmlContent.replace(/<head[^>]*>/i, function(m) {{ return m + '<style id="khafar-ios-safe-print">' + safeCss + '</style>'; }});
-            }}
-            const topBar = `
-                <style>
-                    @media print {{ .no-print-bar {{ display: none !important; }} }}
-                    .no-print-bar {{
-                        position: sticky; top: 0; z-index: 9999;
-                        background: #14532d; color: #fff; padding: 12px;
-                        display: flex; justify-content: space-around; align-items: center;
-                        font-family: sans-serif; direction: rtl; margin-bottom: 10px;
-                        font-weight: bold;
-                    }}
-                    .no-print-bar button {{
-                        padding: 8px 16px; border: none; border-radius: 6px;
-                        font-weight: bold; font-size: 15px; cursor: pointer;
-                        background: #eab308; color: #000;
-                    }}
-                </style>
-                <div class="no-print-bar">
-                    <span>جاهز للطباعة أو الحفظ عبر زر المشاركة (⬆️) بالأسفل</span>
-                    <button type="button" onclick="window.print()">🖨️ أمر الطباعة</button>
-                </div>
-            `;
-            if (/<body[^>]*>/i.test(htmlContent)) {{
-                htmlContent = htmlContent.replace(/(<body[^>]*>)/i, "$1" + topBar);
-            }} else {{
-                htmlContent = topBar + htmlContent;
-            }}
-            const autoPrint = "<" + "script>" + autoFitJs
-                + "(function(){{"
-                + "function go(){{khafarWaitImagesThen(function(){{try{{khafarIosAutoFitToOnePage();}}catch(e0){{}}"
-                + "try{{window.focus();}}catch(e1){{}}try{{window.print();}}catch(e2){{}}}});}}"
-                + "window.addEventListener('beforeprint',function(){{try{{khafarIosAutoFitToOnePage();}}catch(e3){{}}}});"
-                + "window.addEventListener('load',function(){{setTimeout(go,350);}});"
-                + "setTimeout(go,700);"
-                + "}})();<" + "/script>";
-            if (/<\\/body>/i.test(htmlContent)) {{
-                htmlContent = htmlContent.replace(/<\\/body>/i, autoPrint + "<" + "/body>");
-            }} else {{
-                htmlContent += autoPrint;
-            }}
-            // المسار الأساسي على iOS: بوابة الصفحة الأب (لا تعتمد على النوافذ المنبثقة)
-            if (khafarInjectParentPortal(htmlContent)) {{
-                document.getElementById("ios-msg").style.display = "none";
-                return;
-            }}
-            // احتياط: فتح نافذة منبثقة داخل ضغطة المستخدم
-            const printWin = window.open("", "_blank");
-            if (printWin && !printWin.closed) {{
-                printWin.document.open();
-                printWin.document.write(htmlContent);
-                printWin.document.close();
-                document.getElementById("ios-msg").style.display = "none";
-                return;
-            }}
-            const blob = new Blob([htmlContent], {{ type: "text/html;charset=utf-8" }});
-            const blobUrl = URL.createObjectURL(blob);
-            const link = document.createElement("a");
-            link.href = blobUrl;
-            link.target = "_blank";
-            link.rel = "noopener";
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            document.getElementById("ios-msg").style.display = "none";
-            setTimeout(function() {{ try {{ URL.revokeObjectURL(blobUrl); }} catch (e) {{}} }}, 8000);
-        }} catch (err) {{
-            document.getElementById("ios-msg").style.display = "block";
-        }}
-    }}
-    </script>
-    """
-    components.html(component_code, height=110)
 
 
 _LEGAL_ADDR_CLS = "legal-addr"
@@ -5255,36 +4920,6 @@ for _form_id, _form_def in TRAFFIC_FORMS.items():
 # =====================================================================
 # 3. محرك البصمة الصوري ورمز التحقق QR
 # =====================================================================
-def generate_fingerprint_png_b64(seed_text: str, ink_rgb=(13, 71, 161)) -> str:
-    w, h = 240, 290
-    img = Image.new("RGBA", (w, h), (255, 255, 255, 0))
-    draw = ImageDraw.Draw(img)
-    rng = random.Random(hashlib.sha256(seed_text.encode("utf-8")).hexdigest())
-
-    cx, cy = w // 2, h // 2 + 4
-    for i in range(1, 23):
-        rx = int(i * 4.3)
-        ry = int(i * 5.5)
-        bbox = [cx - rx, cy - ry, cx + rx, cy + ry]
-        angle = -165 + rng.randint(0, 20)
-        while angle < 165:
-            sweep = rng.randint(24, 62)
-            end_a = min(angle + sweep, 168)
-            alpha = rng.randint(180, 245)
-            draw.arc(bbox, start=angle, end=end_a, fill=(*ink_rgb, alpha), width=2)
-            angle += sweep + rng.randint(6, 15)
-
-    draw.arc([cx - 10, cy - 18, cx + 10, cy + 22], start=190, end=350, fill=(*ink_rgb, 235), width=2)
-    draw.rounded_rectangle([6, 6, w - 6, h - 6], radius=14, outline=(*ink_rgb, 95), width=2)
-
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
-    buf.close()
-    del img
-    return b64
-
-
 @st.cache_data(show_spinner=False, max_entries=32, ttl=300)
 def generate_qr_png_b64(data_text: str) -> str:
     buf = io.BytesIO()
@@ -5796,46 +5431,6 @@ def _signature_is_solid_blue_blob(raw_b64: str) -> bool:
         return False
 
 
-def _signature_needs_ink_repair(raw_b64: str) -> bool:
-    """يكشف التوقيع الباهت أو غير المقصوص لإعادة تعزيزه — مع استثناء المستطيل الأزرق التالف."""
-    payload = str(raw_b64 or "").strip()
-    if not payload:
-        return False
-    if payload.startswith("data:"):
-        payload = payload.split(",", 1)[-1]
-    if _signature_is_solid_blue_blob(payload):
-        return False
-    try:
-        img = Image.open(io.BytesIO(base64.b64decode(payload))).convert("RGBA")
-        w, h = img.size
-        if w * h <= 0:
-            return False
-        alpha = img.split()[-1]
-        bbox = alpha.getbbox()
-        if bbox:
-            bw, bh = bbox[2] - bbox[0], bbox[3] - bbox[1]
-            if w > max(bw * 2.2, bw + 80) or h > max(bh * 2.2, bh + 60):
-                return True
-        if _signature_has_dark_or_teal_bg(payload):
-            return True
-        px = img.load()
-        inkish = 0
-        faded = 0
-        step = max(1, (w * h) // 9000)
-        for i in range(0, w * h, step):
-            x, y = i % w, i // w
-            r, g, b, a = px[x, y]
-            density = _pixel_ink_density(r, g, b, a)
-            if density < _INK_DENSITY_MIN:
-                continue
-            inkish += 1
-            if a < 220 or r > 55 or g > 110:
-                faded += 1
-        return inkish > 0 and (faded / max(inkish, 1)) > 0.12
-    except Exception:
-        return False
-
-
 def _manager_sig_is_light_background(r: int, g: int, b: int, a: int) -> bool:
     """خلفية بيضاء أو رمادية خفيفة تُفرَّغ إلى شفافية."""
     if a < 18:
@@ -5847,10 +5442,6 @@ def _manager_sig_is_light_background(r: int, g: int, b: int, a: int) -> bool:
     if mn >= 208 and (mx - mn) <= 16:
         return True
     return False
-
-
-def _manager_sig_ink_bbox(img: Image.Image):
-    return img.split()[-1].point(lambda v: 255 if v >= 28 else 0).getbbox()
 
 
 _SIG_INK_RGB = (14, 58, 138)  # #0E3A8A
@@ -6050,24 +5641,6 @@ def _fingerprint_darken_ink(img: Image.Image) -> Image.Image:
                 continue
             dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], max(210, min(255, int(a))))
     return out
-
-
-def clean_fingerprint_noise_b64(raw_b64: str) -> str:
-    payload = str(raw_b64 or "").strip()
-    if payload.startswith("data:") and "," in payload:
-        payload = payload.split(",", 1)[-1].strip()
-    if not payload:
-        return ""
-    try:
-        img = Image.open(io.BytesIO(base64.b64decode(payload)))
-        cleaned = clean_fingerprint_noise(img)
-        if _fingerprint_visible_pixels(cleaned) < 40 and _fingerprint_visible_pixels(img) >= 40:
-            cleaned = img.convert("RGBA")
-        buf = io.BytesIO()
-        cleaned.save(buf, format="PNG", compress_level=3)
-        return base64.b64encode(buf.getvalue()).decode("utf-8")
-    except Exception:
-        return payload
 
 
 def enhance_fingerprint_ink(img: Image.Image) -> Image.Image:
@@ -6471,11 +6044,10 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
             st.session_state[state_key_event] = ""
         if form_id_event:
             st.session_state.pop(f"_khafar_auth_kind_{form_id_event}_{pad_id}", None)
-        if pad_id in ("citizen", "p1", "party_1", "guarantor"):
-            if pad_id in ("citizen", "p1", "party_1"):
-                st.session_state.citizen_stamp_b64 = (
-                    party.get("party_1") or party.get("p1") or party.get("citizen") or ""
-                )
+        if pad_id in ("citizen", "p1", "party_1"):
+            st.session_state.citizen_stamp_b64 = (
+                party.get("party_1") or party.get("p1") or party.get("citizen") or ""
+            )
         if pad_id == "officer":
             st.session_state.officer_stamp_b64 = ""
         if pad_id == "duty":
@@ -6502,6 +6074,9 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
         if form_id_event and pad_id not in ("officer", "duty", "manager", "officer_personal", "sair_officer"):
             try:
                 st.session_state[khafar_secugen.party_capture_state_key(form_id_event, pad_id)] = payload
+                legacy_key = khafar_secugen.party_capture_legacy_state_key(form_id_event, pad_id)
+                if legacy_key:
+                    st.session_state[legacy_key] = payload
             except Exception:
                 pass
         if form_id_event:
@@ -6521,7 +6096,6 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
             st.session_state.duty_stamp_b64 = payload
         else:
             party[pad_id] = payload
-            # مرادفات للخانة الأولى / المقر / الكفيل
             if pad_id in ("citizen", "p1", "party_1"):
                 st.session_state.citizen_stamp_b64 = payload
                 if pad_id == "party_1":
@@ -6531,167 +6105,77 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
                     party.setdefault("citizen" if pad_id == "p1" else "p1", payload)
             elif pad_id == "guarantor":
                 party["guarantor"] = payload
-                if not str(st.session_state.get("citizen_stamp_b64") or "").strip():
-                    st.session_state.citizen_stamp_b64 = payload
             elif pad_id == "bailed":
                 party["bailed"] = payload
-            elif not str(st.session_state.get("citizen_stamp_b64") or "").strip():
-                st.session_state.citizen_stamp_b64 = payload
         st.session_state["_khafar_sig_dirty"] = True
     st.session_state.live_sig_pads = live
     st.session_state.party_stamps = party
-
-
-def apply_khafar_sig_batch(payload) -> None:
-    """ادمج دفعة التواقيع والبصمات المحلية في session_state دون إسقاطها عند نقص حقل لاحق."""
-    if not isinstance(payload, dict):
-        return
-    stamp = str(payload.get("nonce") or payload.get("stamp") or "")
-    if stamp and st.session_state.get("_khafar_sig_batch_stamp") == stamp:
-        return
-    if stamp:
-        st.session_state["_khafar_sig_batch_stamp"] = stamp
-    approve_action = str(payload.get("approve_action") or "").strip()
-    if approve_action:
-        st.session_state["_khafar_batch_approve_action"] = approve_action
-        st.session_state["_khafar_batch_approve_nonce"] = stamp or str(payload.get("nonce") or "")
-    items = payload.get("items") or []
-    if isinstance(items, dict):
-        items = list(items.values())
-    if not isinstance(items, list):
-        return
-    for item in items:
-        if not isinstance(item, dict):
-            continue
-        kind = str(item.get("kind") or "")
-        action = str(item.get("action") or "")
-        auth_kind = str(item.get("auth_kind") or "").strip().lower()
-        zoom_raw = item.get("zoom")
-        form_id_item = str(item.get("form_id") or "").strip()
-        pad_for_meta = str(item.get("pad_id") or "").strip()
-        if form_id_item and pad_for_meta:
-            if auth_kind:
-                st.session_state[f"_khafar_auth_kind_{form_id_item}_{pad_for_meta}"] = (
-                    "fingerprint" if auth_kind in ("fingerprint", "fp") else "signature"
-                )
-            if zoom_raw not in (None, ""):
-                try:
-                    st.session_state[f"_khafar_sig_zoom_{form_id_item}_{pad_for_meta}"] = float(zoom_raw)
-                except Exception:
-                    pass
-        if kind == "fp" or auth_kind in ("fingerprint", "fp"):
-            state_key = str(item.get("state_key") or "").strip()
-            raw_fp = item.get("value") or item.get("data_url") or ""
-            if action == "clear" or str(raw_fp) == "__CLEARED__":
-                if state_key:
-                    st.session_state[state_key] = ""
-                if pad_for_meta:
-                    _apply_sig_pad_event_to_session(pad_for_meta, {
-                        "action": "clear",
-                        "data_url": "__CLEARED__",
-                        "pad_id": pad_for_meta,
-                    })
-            else:
-                b64 = khafar_secugen._strip_data_url(raw_fp)
-                if b64:
-                    b64 = prepare_declaration_stamp_b64(b64, fingerprint=True) or b64
-                    if state_key:
-                        st.session_state[state_key] = b64
-                    if pad_for_meta:
-                        live = dict(st.session_state.get("live_sig_pads") or {})
-                        party = dict(st.session_state.get("party_stamps") or {})
-                        live[pad_for_meta] = b64
-                        party[pad_for_meta] = b64
-                        if pad_for_meta in ("citizen", "p1", "party_1"):
-                            st.session_state.citizen_stamp_b64 = b64
-                        st.session_state.live_sig_pads = live
-                        st.session_state.party_stamps = party
-                    if form_id_item:
-                        st.session_state[f"_khafar_form_auth_kind_{form_id_item}"] = "fingerprint"
-            continue
-        if kind == "sair_sig":
-            state_key = str(item.get("state_key") or "").strip()
-            if not state_key:
-                continue
-            raw_sair = item.get("data_url") or item.get("value") or ""
-            if action == "clear" or str(raw_sair) == "__CLEARED__":
-                st.session_state[state_key] = ""
-            else:
-                data_url = str(raw_sair).strip()
-                if data_url.startswith("data:image/"):
-                    st.session_state[state_key] = data_url
-                elif data_url:
-                    st.session_state[state_key] = "data:image/png;base64," + khafar_secugen._strip_data_url(data_url)
-            continue
-        pad_id = str(item.get("pad_id") or "").strip()
-        event = {
-            "action": action or "save",
-            "data_url": item.get("data_url") or "",
-            "pad_id": pad_id,
-            "ts": item.get("ts") or stamp,
-            "auth_kind": item.get("auth_kind") or ("fingerprint" if kind == "fp" else "signature"),
-            "zoom": item.get("zoom"),
-        }
-        if pad_id == "officer_personal":
-            if action == "clear" or str(event["data_url"]) == "__CLEARED__":
-                st.session_state["_duty_sig_draft"] = ""
-            else:
-                raw_b64 = strip_signature_data_url(event["data_url"])
-                compressed = compress_signature_b64(raw_b64) if raw_b64 else ""
-                st.session_state["_duty_sig_draft"] = compressed or raw_b64
-            continue
-        if pad_id == "manager":
-            if action == "clear" or str(event["data_url"]) == "__CLEARED__":
-                st.session_state["_khafar_manager_sig_batch_clear"] = True
-            else:
-                st.session_state["_khafar_manager_sig_batch"] = strip_signature_data_url(event["data_url"])
-            continue
-        if pad_id == "sair_officer":
-            if action == "clear" or str(event["data_url"]) == "__CLEARED__":
-                st.session_state["sair_officer_sig_b64"] = ""
-            else:
-                raw_b64 = strip_signature_data_url(event["data_url"])
-                if raw_b64:
-                    st.session_state["sair_officer_sig_b64"] = raw_b64[:80000]
-            continue
-        _apply_sig_pad_event_to_session(pad_id, event)
-
-
-def sync_khafar_sig_batch() -> None:
-    """استقبل دفعة التواقيع/البصمات عند زر الاعتماد، مع الإبقاء على آخر قيم محفوظة."""
-    try:
-        result = khafar_secugen._sig_batch(key="khafar_sig_batch", default=None, height=0)
-    except Exception:
-        return
-    if result is None:
-        return
-    apply_khafar_sig_batch(result)
 
 
 def consume_batch_approve(*needles: str) -> bool:
     return khafar_secugen.consume_batch_approve(*needles)
 
 
-def _party_auth_marks_ready(form_id: str, values: dict | None) -> bool:
-    """هل وُجدت بصمة أو توقيع لكل طرف مطلوب بعد دفعة الاعتماد؟"""
+def _is_primary_party_pad(pad: str) -> bool:
+    return str(pad or "").strip() in ("p1", "party_1", "citizen")
+
+
+def _session_party_mark(form_id: str, pad: str) -> str:
+    """اقرأ ختم طرف واحد من مفتاحه المستقل دون خلطه بختم طرف آخر."""
+    pad = str(pad or "").strip()
+    party = dict(st.session_state.get("party_stamps") or {})
+    live = dict(st.session_state.get("live_sig_pads") or {})
+    keys = [khafar_secugen.party_capture_state_key(form_id, pad)]
+    legacy = khafar_secugen.party_capture_legacy_state_key(form_id, pad)
+    if legacy:
+        keys.append(legacy)
+    candidates = [
+        party.get(pad),
+        live.get(pad),
+        *[st.session_state.get(key) for key in keys],
+    ]
+    raw = pad.lower()
+    if raw.startswith("p") and raw[1:].isdigit():
+        slot = khafar_secugen.party_capture_slot(pad)
+        candidates.extend([party.get(slot), live.get(slot), party.get(f"party_{raw}"), live.get(f"party_{raw}")])
+    for item in candidates:
+        text = str(item or "").strip()
+        if text:
+            return text
+    if _is_primary_party_pad(pad):
+        return (
+            str(st.session_state.get("citizen_stamp_b64") or "").strip()
+            or str(party.get("party_1") or party.get("p1") or party.get("citizen") or "").strip()
+            or str(live.get("party_1") or live.get("p1") or live.get("citizen") or "").strip()
+        )
+    return ""
+
+
+def _sync_party_marks_from_pads(form_id: str, values: dict | None) -> None:
+    """ثبّت ختم كل طرف في مفتاحه قبل الاعتماد اعتماداً على قيمة اللوحة المباشرة."""
     signers = _waiver_signers(form_id, values or {}) or [{"pad": "party_1"}]
     party = dict(st.session_state.get("party_stamps") or {})
     live = dict(st.session_state.get("live_sig_pads") or {})
     for signer in signers:
         pad = str(signer.get("pad") or "party_1")
-        state_key = khafar_secugen.party_capture_state_key(form_id, pad)
-        mark = (
-            str(party.get(pad) or "").strip()
-            or str(live.get(pad) or "").strip()
-            or str(st.session_state.get(state_key) or "").strip()
-        )
-        if pad in ("party_1", "p1", "citizen") and not mark:
-            mark = (
-                str(st.session_state.get("citizen_stamp_b64") or "").strip()
-                or str(party.get("party_1") or party.get("p1") or party.get("citizen") or "").strip()
-                or str(live.get("party_1") or live.get("p1") or live.get("citizen") or "").strip()
-            )
+        mark = _session_party_mark(form_id, pad)
         if not mark:
+            continue
+        party[pad] = mark
+        live[pad] = mark
+        st.session_state[khafar_secugen.party_capture_state_key(form_id, pad)] = mark
+        if _is_primary_party_pad(pad):
+            st.session_state.citizen_stamp_b64 = mark
+    st.session_state.party_stamps = party
+    st.session_state.live_sig_pads = live
+
+
+def _party_auth_marks_ready(form_id: str, values: dict | None) -> bool:
+    """هل وُجدت بصمة أو توقيع لكل طرف مطلوب من مفتاحه المستقل؟"""
+    signers = _waiver_signers(form_id, values or {}) or [{"pad": "party_1"}]
+    for signer in signers:
+        pad = str(signer.get("pad") or "party_1")
+        if not _session_party_mark(form_id, pad):
             return False
     return True
 
@@ -6804,129 +6288,6 @@ def embed_signatures_in_html(html: str, signatures: dict | None) -> str:
         if re.search(pattern, out, flags=re.I):
             out = re.sub(pattern, img, out, count=1, flags=re.I)
     return out
-
-
-def render_document_sig_pads(
-    *,
-    form_id: str,
-    values: dict,
-    citizen_mode: str,
-    officer_mode: str,
-    duty_mode: str,
-) -> dict:
-    """لوحات توقيع ثنائية الاتجاه (sig_pad) — المصدر الموثوق لتواقيع الأرشيف."""
-    pads_needed: list[dict] = []
-    party_signers = _waiver_signers(form_id, values or {})
-    if "توقيع حي" in str(citizen_mode or ""):
-        if party_signers:
-            pads_needed.extend(party_signers)
-        else:
-            pads_needed.append({
-                "pad": "citizen",
-                "pad_title": "لوحة توقيع: الطرف / المستلم",
-                "sub": str(st.session_state.get("receiver_name") or values.get("party_name") or ""),
-            })
-    if "توقيع حي" in str(officer_mode or ""):
-        pads_needed.append({
-            "pad": "officer",
-            "pad_title": "لوحة توقيع: مستلم الخفر المناوب",
-            "sub": str(st.session_state.get("officer_full_override") or ""),
-        })
-    manager_auto_now, _mgr = manager_auto_signature_active()
-    if (not manager_auto_now) and "توقيع حي" in str(duty_mode or ""):
-        pads_needed.append({
-            "pad": "duty",
-            "pad_title": "لوحة توقيع: وحدة الحوادث / المصادقة",
-            "sub": "",
-        })
-
-    if not pads_needed:
-        return collect_signatures_map()
-
-    st.markdown("#### ✍️ تواقيع التوثيق")
-    st.caption("ارسم بالإصبع أو القلم — يبقى التوقيع داخل الخانة دون تحديث الصفحة، ويُعتمد عند ضغط زر الاعتماد بالأسفل.")
-    inject_party_sig_storage_cleanup()
-    live = dict(st.session_state.get("live_sig_pads") or {})
-    party = dict(st.session_state.get("party_stamps") or {})
-    nonce = ensure_doc_sig_nonce()
-    for spec in pads_needed:
-        pad = str(spec.get("pad") or "").strip()
-        if not pad:
-            continue
-        is_party = pad not in ("officer", "duty", "manager")
-        if is_party:
-            saved = (
-                str(live.get(pad) or "").strip()
-                or str(party.get(pad) or "").strip()
-                or (
-                    str(st.session_state.get("citizen_stamp_b64") or "").strip()
-                    if pad in ("citizen", "p1")
-                    else ""
-                )
-            )
-        else:
-            saved = (
-                str(live.get(pad) or "").strip()
-                or (str(st.session_state.get("officer_stamp_b64") or "").strip() if pad == "officer" else "")
-                or (str(st.session_state.get("duty_stamp_b64") or "").strip() if pad == "duty" else "")
-            )
-        saved_url = _sig_pad_image_arg(saved)
-        officer_edit_key = f"_kh_edit_officer_pad_{form_id}"
-        officer_ready = bool(
-            pad == "officer"
-            and st.session_state.get("officer_approved")
-            and str(saved or "").strip()
-            and not st.session_state.get(officer_edit_key)
-        )
-        if officer_ready:
-            st.markdown("##### ✅ توقيع مستلم الخفر المعتمد")
-            preview_b64 = strip_signature_data_url(saved)
-            if preview_b64:
-                try:
-                    st.image(
-                        base64.b64decode(preview_b64),
-                        width=180,
-                        alt="توقيع مستلم الخفر المعتمد",
-                    )
-                except Exception:
-                    st.caption("التوقيع محفوظ في الأرشيف الرسمي.")
-            if st.button(
-                "✏️ تعديل توقيع مستلم الخفر",
-                key=f"_kh_edit_officer_btn_{form_id}",
-                width="content",
-            ):
-                st.session_state[officer_edit_key] = True
-                safe_rerun()
-            continue
-        val = sig_pad(
-            key=f"doc_sig_pad_{form_id}_{pad}",
-            title=str(spec.get("pad_title") or f"توقيع {pad}"),
-            subtitle=str(spec.get("sub") or ""),
-            saved=saved_url,
-            initial_image=saved_url,
-            ls_key=f"khafar_doc_sig::{nonce}::{form_id}::{pad}",
-            pad_id=pad,
-            form_id=form_id,
-            accent="#0038A8",
-            allow_fingerprint=is_party,
-            show_fingerprint=is_party,
-            state_key=khafar_secugen.party_capture_state_key(form_id, pad) if is_party else "",
-            auth_kind=str(st.session_state.get(f"_khafar_auth_kind_{form_id}_{pad}") or ""),
-            zoom=st.session_state.get(f"_khafar_sig_zoom_{form_id}_{pad}"),
-        )
-        ev = consume_sig_pad_result(val, kind=f"doc_{form_id}_{pad}_{nonce}")
-        if ev:
-            ev = dict(ev)
-            ev["pad_id"] = pad
-            ev["form_id"] = form_id
-            if is_party:
-                ev["state_key"] = khafar_secugen.party_capture_state_key(form_id, pad)
-        _apply_sig_pad_event_to_session(pad, ev)
-        if is_party and ev and str(ev.get("action") or "") != "clear":
-            stored = str((st.session_state.get("party_stamps") or {}).get(pad) or "").strip()
-            if stored:
-                st.session_state[khafar_secugen.party_capture_state_key(form_id, pad)] = stored
-    return collect_signatures_map()
 
 
 def _default_manager_settings() -> dict:
@@ -7229,14 +6590,6 @@ def manager_secrets_snippet(data: dict | None = None) -> str:
         f'MANAGER_TITLE = "{title}"\n'
         f'MANAGER_SIGNATURE_B64 = """{b64}"""\n'
     )
-
-
-def clear_manager_signature_settings(keep_meta: bool = True) -> dict:
-    current = get_manager_signature_settings()
-    name = current.get("manager_name", "") if keep_meta else ""
-    title = current.get("manager_title", DEFAULT_MANAGER_TITLE) if keep_meta else DEFAULT_MANAGER_TITLE
-    auto = current.get("auto_insert", True) if keep_meta else True
-    return save_manager_signature_settings(name, title, "", auto_insert=auto)
 
 
 def export_manager_signature_backup_bytes() -> bytes:
@@ -8100,95 +7453,6 @@ def _khafar_clear_archive_caches():
 def _khafar_arm_manual_save():
     import streamlit as _st
     _st.session_state["_khafar_save_requested"] = True
-
-def _khafar_dry_run_call(_orig_fn, *args, **kwargs):
-    import builtins as _bi, copy as _copy, io as _io, os as _os, pathlib as _pl, sqlite3 as _sq3, streamlit as _st
-    _before_keys = set(_st.session_state.keys())
-    _before_vals = {}
-    for _k in _before_keys:
-        if str(_k).startswith("_khafar_"):
-            continue
-        try:
-            _before_vals[_k] = _copy.deepcopy(_st.session_state[_k])
-        except Exception:
-            pass
-
-    _orig_wt = _pl.Path.write_text
-    _orig_wb = _pl.Path.write_bytes
-    _orig_popen = _pl.Path.open
-    _orig_preplace = _pl.Path.replace
-    _orig_os_replace = _os.replace
-    _orig_bi_open = _bi.open
-    _orig_io_open = _io.open
-    _orig_connect = _sq3.connect
-
-    def _noop(*_a, **_kw):
-        return 0
-
-    def _guarded_open(file, mode="r", *a, **kw):
-        if any(m in str(mode) for m in ("w", "a", "+", "x")):
-            return _io.StringIO() if "b" not in str(mode) else _io.BytesIO()
-        return _orig_bi_open(file, mode, *a, **kw)
-
-    def _guarded_popen(self_p, mode="r", *a, **kw):
-        if any(m in str(mode) for m in ("w", "a", "+", "x")):
-            return _io.StringIO() if "b" not in str(mode) else _io.BytesIO()
-        return _orig_popen(self_p, mode, *a, **kw)
-
-    class _ReadOnlyConnProxy:
-        def __init__(self, real_conn):
-            self._c = real_conn
-        def execute(self, sql, *a, **kw):
-            s_up = str(sql).lstrip().upper()
-            if s_up.startswith(("INSERT", "REPLACE", "UPDATE", "DELETE")):
-                class _DummyCur:
-                    lastrowid = 0
-                    rowcount = 0
-                    def fetchone(self): return None
-                    def fetchall(self): return []
-                return _DummyCur()
-            return self._c.execute(sql, *a, **kw)
-        def commit(self):
-            return None
-        def __getattr__(self, name):
-            return getattr(self._c, name)
-        def __enter__(self):
-            return self
-        def __exit__(self, *exc):
-            try:
-                self._c.close()
-            except Exception:
-                pass
-            return False
-
-    try:
-        _pl.Path.write_text = _noop
-        _pl.Path.write_bytes = _noop
-        _pl.Path.open = _guarded_popen
-        _pl.Path.replace = _noop
-        _os.replace = _noop
-        _bi.open = _guarded_open
-        _io.open = _guarded_open
-        _sq3.connect = lambda *a, **kw: _ReadOnlyConnProxy(_orig_connect(*a, **kw))
-        return _orig_fn(*args, **kwargs)
-    finally:
-        _pl.Path.write_text = _orig_wt
-        _pl.Path.write_bytes = _orig_wb
-        _pl.Path.open = _orig_popen
-        _pl.Path.replace = _orig_preplace
-        _os.replace = _orig_os_replace
-        _bi.open = _orig_bi_open
-        _io.open = _orig_io_open
-        _sq3.connect = _orig_connect
-        for _k in list(_st.session_state.keys()):
-            if not str(_k).startswith("_khafar_") and _k not in _before_keys:
-                _st.session_state.pop(_k, None)
-        for _k, _v in _before_vals.items():
-            try:
-                if _st.session_state.get(_k) != _v:
-                    _st.session_state[_k] = _v
-            except Exception:
-                pass
 
 def _khafar_wrap_manual_archive(_orig_fn, _fn_name=""):
     import sys as _sys
@@ -9081,9 +8345,9 @@ def rotate_doc_sig_nonce(*, clear_party_sigs: bool = True) -> str:
 
 
 def inject_party_sig_storage_cleanup(nonce: str | None = None) -> None:
-    """ينظّف بقايا تواقيع الأطراف من localStorage/sessionStorage دون المساس بتوقيع الخفر/المدير."""
+    """يمسح مسودات الأطراف فقط عند سجل جديد أو إعادة ضبط صريحة، دون مسح جلسة الاعتماد الحالية."""
     nonce = str(nonce or ensure_doc_sig_nonce() or "").strip()
-    if not st.session_state.pop("_doc_sig_storage_purge", False) and st.session_state.get("_doc_sig_purge_nonce") == nonce:
+    if not st.session_state.pop("_doc_sig_storage_purge", False):
         return
     st.session_state["_doc_sig_purge_nonce"] = nonce
     components.html(
@@ -9195,266 +8459,6 @@ def _live_pad_card(pad_id: str, title: str, subtitle: str) -> str:
     """
 
 
-def render_officer_sig_pad_html() -> str:
-    """لوحة توقيع حي لمستلم الخفر المناوب في الإعدادات — تنقل الناتج إلى جسر Streamlit عبر postMessage."""
-    return f"""<!DOCTYPE html>
-<html lang="ar" dir="rtl"><head><meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<style>
-  body{{margin:0;padding:8px;background:#0d1316;font-family:Cairo,Tahoma,sans-serif;color:#e2e8f0}}
-  .wrap{{background:#101820;border:1px solid #1e6b50;border-radius:12px;padding:10px}}
-  .title{{font-weight:800;color:#f3cc7a;font-size:13px;margin-bottom:6px;text-align:center}}
-  canvas{{width:100%;height:180px;border:1.5px dashed #0d47a1;border-radius:8px;background:#fff;touch-action:none;user-select:none;-webkit-user-select:none;cursor:crosshair;display:block}}
-  .actions{{display:flex;gap:8px;justify-content:center;margin-top:8px;flex-wrap:wrap}}
-  button{{border:1px solid #d4a853;background:#112924;color:#fff;border-radius:8px;padding:7px 12px;font-weight:800;cursor:pointer}}
-  .ok{{color:#34d399;font-size:12px;font-weight:700;text-align:center;margin-top:6px;min-height:18px}}
-</style></head><body>
-<div class="wrap">
-  <div class="title">ارسم توقيع مستلم الخفر المناوب هنا (حبر أزرق رسمي #0038A8)</div>
-  <canvas id="pad_officer_settings" width="900" height="220" tabindex="-1"></canvas>
-  <div class="actions">
-    <button type="button" id="btnClear">مسح اللوحة</button>
-    <button type="button" id="btnAdopt">✅ اعتماد التوقيع في الجلسة</button>
-  </div>
-  <div class="ok" id="padStatus"></div>
-</div>
-<script>
-(function(){{
-  var canvas = document.getElementById('pad_officer_settings');
-  var ctx = canvas.getContext('2d');
-  var drawing = false;
-  function fillWhite(){{
-    ctx.save();
-    ctx.setTransform(1,0,0,1,0,0);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0,0,canvas.width,canvas.height);
-    ctx.restore();
-  }}
-  fillWhite();
-  function pos(e){{
-    var r = canvas.getBoundingClientRect();
-    var src = (e.touches && e.touches[0]) ? e.touches[0] : e;
-    return {{ x: (src.clientX - r.left) * (canvas.width / r.width), y: (src.clientY - r.top) * (canvas.height / r.height) }};
-  }}
-  function start(e){{ if (e.cancelable) e.preventDefault(); e.stopPropagation(); drawing = true; var p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); }}
-  function move(e){{
-    if (!drawing) return; if (e.cancelable) e.preventDefault(); e.stopPropagation();
-    var p = pos(e);
-    ctx.lineWidth = 4.0; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#0038A8'; ctx.lineTo(p.x, p.y); ctx.stroke();
-  }}
-  function end(e){{ if (e && e.cancelable) e.preventDefault(); drawing = false; }}
-  canvas.addEventListener('pointerdown', start, {{passive:false}});
-  canvas.addEventListener('pointermove', move, {{passive:false}});
-  canvas.addEventListener('pointerup', end, {{passive:false}});
-  canvas.addEventListener('mousedown', start); canvas.addEventListener('mousemove', move);
-  canvas.addEventListener('mouseup', end); canvas.addEventListener('mouseleave', end);
-  canvas.addEventListener('touchstart', start, {{passive:false}});
-  canvas.addEventListener('touchmove', move, {{passive:false}});
-  canvas.addEventListener('touchend', end, {{passive:false}});
-  document.getElementById('btnClear').onclick = function(){{
-    fillWhite();
-    document.getElementById('padStatus').textContent = '';
-  }};
-  document.getElementById('btnAdopt').onclick = function(){{
-    var probe = document.createElement('canvas');
-    probe.width = canvas.width; probe.height = canvas.height;
-    var pctx = probe.getContext('2d');
-    pctx.fillStyle = '#ffffff'; pctx.fillRect(0,0,probe.width,probe.height);
-    if (canvas.toDataURL() === probe.toDataURL()) {{
-      document.getElementById('padStatus').textContent = 'ارسم التوقيع أولاً';
-      return;
-    }}
-    var out = document.createElement('canvas');
-    out.width = canvas.width; out.height = canvas.height;
-    var octx = out.getContext('2d');
-    octx.fillStyle = '#ffffff';
-    octx.fillRect(0, 0, out.width, out.height);
-    octx.drawImage(canvas, 0, 0);
-    var dataUrl = out.toDataURL('image/png');
-    var b64 = dataUrl.split(',')[1] || '';
-    try {{ localStorage.setItem('{DUTY_SIG_LS_KEY}', b64); }} catch (e) {{}}
-    try {{
-      parent.postMessage({{ type: 'khafar_duty_sig', b64: b64 }}, '*');
-    }} catch (e) {{}}
-    document.getElementById('padStatus').textContent = 'تم اعتماد التوقيع — اضغط حفظ التوقيع بالأسفل إن لزم';
-  }};
-}})();
-</script>
-</body></html>"""
-
-
-def render_manager_sig_pad_html() -> str:
-    """لوحة توقيع المدير: تنزيل PNG شفاف + نسخ Base64 — بدون جسر نصي وبدون كيبورد."""
-    return """<!DOCTYPE html>
-<html lang="ar" dir="rtl"><head><meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<style>
-  body{margin:0;padding:8px;background:#0d1316;font-family:Cairo,Tahoma,sans-serif;color:#e2e8f0}
-  .wrap{background:#101820;border:1px solid #c9a227;border-radius:12px;padding:10px}
-  .title{font-weight:800;color:#f3cc7a;font-size:13px;margin-bottom:6px;text-align:center}
-  .hint{color:#94a3b8;font-size:11px;text-align:center;margin:4px 0 8px;line-height:1.45}
-  canvas{width:100%;height:180px;border:1.5px dashed #c9a227;border-radius:8px;background:#ffffff;touch-action:none;user-select:none;-webkit-user-select:none;cursor:crosshair;display:block}
-  .actions{display:flex;gap:8px;justify-content:center;margin-top:8px;flex-wrap:wrap}
-  button{border:1px solid #d4a853;background:#112924;color:#fff;border-radius:8px;padding:8px 12px;font-weight:800;cursor:pointer;font-size:12px}
-  button.primary{background:#145a48;border-color:#34d399}
-  .ok{color:#34d399;font-size:12px;font-weight:700;text-align:center;margin-top:8px;min-height:34px;line-height:1.4}
-</style></head><body>
-<div class="wrap">
-  <div class="title">توقيع مدير وحدة الحوادث (إصبع أو قلم)</div>
-  <div class="hint">بعد الرسم اضغط «تجهيز وتنزيل» ثم ارفع الملف بالزر أسفل اللوحة لاعتماده فوراً لجميع الأفراد — بدون كيبورد.</div>
-  <canvas id="pad_manager_settings" width="900" height="220" tabindex="-1"></canvas>
-  <div class="actions">
-    <button type="button" id="btnMgrClear">مسح اللوحة</button>
-    <button type="button" class="primary" id="btnMgrExport">✅ تجهيز وتنزيل ملف التوقيع الشفاف</button>
-  </div>
-  <div class="ok" id="mgrPadStatus"></div>
-</div>
-<script>
-(function(){
-  var canvas = document.getElementById('pad_manager_settings');
-  var ctx = canvas.getContext('2d');
-  var drawing = false;
-  function pos(e){
-    var r = canvas.getBoundingClientRect();
-    var src = (e.touches && e.touches[0]) ? e.touches[0] : e;
-    return { x: (src.clientX - r.left) * (canvas.width / r.width), y: (src.clientY - r.top) * (canvas.height / r.height) };
-  }
-  function start(e){ if (e.cancelable) e.preventDefault(); e.stopPropagation(); drawing = true; var p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); }
-  function move(e){
-    if (!drawing) return; if (e.cancelable) e.preventDefault(); e.stopPropagation();
-    var p = pos(e);
-    ctx.lineWidth = 4.0; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#0038A8'; ctx.lineTo(p.x, p.y); ctx.stroke();
-  }
-  function end(e){ if (e && e.cancelable) e.preventDefault(); drawing = false; }
-  canvas.addEventListener('pointerdown', start, {passive:false});
-  canvas.addEventListener('pointermove', move, {passive:false});
-  canvas.addEventListener('pointerup', end, {passive:false});
-  canvas.addEventListener('mousedown', start); canvas.addEventListener('mousemove', move);
-  canvas.addEventListener('mouseup', end); canvas.addEventListener('mouseleave', end);
-  canvas.addEventListener('touchstart', start, {passive:false});
-  canvas.addEventListener('touchmove', move, {passive:false});
-  canvas.addEventListener('touchend', end, {passive:false});
-
-  function isBlank(){
-    var blank = document.createElement('canvas');
-    blank.width = canvas.width; blank.height = canvas.height;
-    return canvas.toDataURL() === blank.toDataURL();
-  }
-
-  function toTransparentPng(srcCanvas, maxW){
-    var w = srcCanvas.width, h = srcCanvas.height;
-    var tmp = document.createElement('canvas');
-    tmp.width = w; tmp.height = h;
-    var tctx = tmp.getContext('2d');
-    tctx.clearRect(0, 0, w, h);
-    tctx.drawImage(srcCanvas, 0, 0);
-    var img = tctx.getImageData(0, 0, w, h);
-    var d = img.data;
-    var inkR = 0, inkG = 56, inkB = 168;
-    var minX = w, minY = h, maxX = -1, maxY = -1, anyInk = false;
-    for (var i = 0; i < d.length; i += 4) {
-      var r = d[i], g = d[i+1], b = d[i+2], a = d[i+3];
-      var dens = (a / 255.0) * (255 - Math.min(r, g, b));
-      if (dens < 25) {
-        d[i] = 255; d[i+1] = 255; d[i+2] = 255; d[i+3] = 0;
-        continue;
-      }
-      anyInk = true;
-      d[i] = inkR; d[i+1] = inkG; d[i+2] = inkB;
-      d[i+3] = Math.min(255, dens * 2.0);
-      var px = (i / 4) | 0;
-      var x = px % w, y = (px / w) | 0;
-      if (x < minX) minX = x; if (y < minY) minY = y;
-      if (x > maxX) maxX = x; if (y > maxY) maxY = y;
-    }
-    if (!anyInk) return '';
-    tctx.putImageData(img, 0, 0);
-    var pad = 8;
-    minX = Math.max(0, minX - pad); minY = Math.max(0, minY - pad);
-    maxX = Math.min(w - 1, maxX + pad); maxY = Math.min(h - 1, maxY + pad);
-    var cw = maxX - minX + 1, ch = maxY - minY + 1;
-    var cropped = document.createElement('canvas');
-    cropped.width = cw; cropped.height = ch;
-    cropped.getContext('2d').drawImage(tmp, minX, minY, cw, ch, 0, 0, cw, ch);
-    if (maxW && cw > maxW) {
-      var scale = maxW / cw;
-      var out = document.createElement('canvas');
-      out.width = Math.round(cw * scale);
-      out.height = Math.round(ch * scale);
-      out.getContext('2d').drawImage(cropped, 0, 0, out.width, out.height);
-      return out.toDataURL('image/png');
-    }
-    return cropped.toDataURL('image/png');
-  }
-
-  document.getElementById('btnMgrClear').onclick = function(){
-    ctx.clearRect(0,0,canvas.width,canvas.height);
-    document.getElementById('mgrPadStatus').textContent = '';
-  };
-
-  document.getElementById('btnMgrExport').onclick = function(){
-    if (isBlank()) {
-      document.getElementById('mgrPadStatus').textContent = 'ارسم التوقيع أولاً على اللوحة.';
-      return;
-    }
-    var dataUrl = toTransparentPng(canvas, 260);
-    var b64 = (dataUrl.split(',')[1] || '');
-    try {
-      var a = document.createElement('a');
-      a.href = dataUrl;
-      a.download = 'manager_signature.png';
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(function(){ a.remove(); }, 200);
-    } catch (e) {}
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(b64).catch(function(){});
-      }
-    } catch (e) {}
-    document.getElementById('mgrPadStatus').textContent =
-      'تم تجهيز manager_signature.png وتنزيله. ارفعه الآن من الزر أسفل اللوحة لاعتماده فوراً لجميع الأفراد.';
-  };
-})();
-</script>
-</body></html>"""
-
-
-def _harden_bridge_textarea_js(placeholder_token: str) -> str:
-    """يمنع كيبورد الجوال على حقول الجسر المخفية: readonly + inputmode=none بدون أي focus."""
-    return f"""
-  function hardenBridgeFields() {{
-    var nodes = document.querySelectorAll('textarea');
-    for (var i = 0; i < nodes.length; i++) {{
-      var ph = (nodes[i].getAttribute('placeholder') || '');
-      if (ph.indexOf({json.dumps(placeholder_token)}) === -1) continue;
-      try {{
-        nodes[i].setAttribute('readonly', 'readonly');
-        nodes[i].setAttribute('inputmode', 'none');
-        nodes[i].setAttribute('autocomplete', 'off');
-        nodes[i].setAttribute('tabindex', '-1');
-        nodes[i].style.caretColor = 'transparent';
-      }} catch (e) {{}}
-    }}
-  }}
-  hardenBridgeFields();
-  setTimeout(hardenBridgeFields, 120);
-  setTimeout(hardenBridgeFields, 600);
-"""
-
-
-def render_manager_sig_bridge_listener() -> None:
-    """مُلغى: اعتماد المدير يتم عبر تنزيل PNG ثم st.file_uploader مباشرة."""
-    return
-
-
-def render_live_sig_bridge_listener() -> None:
-    """مُعطّل عمداً: التواقيع الحية تُزامن محلياً داخل إطار A4 بدون جسر Streamlit."""
-    return
-
-
 def _consume_live_sig_bridge() -> None:
     """مُعطّل عمداً — لا rerun من لوحات التوقيع الحي."""
     if "live_sig_bridge" in st.session_state:
@@ -9480,67 +8484,6 @@ def _signer_id_for_pad(form_id: str, pad: str, values: dict) -> str:
         or values.get("observer_name")
         or ""
     ).strip()
-
-
-def render_officer_sig_bridge_listener(*, allow_ls_restore: bool = False) -> None:
-    """يستقبل توقيع لوحة الإعدادات عند اعتماد صريح فقط — بدون focus وبدون كيبورد جوال."""
-    restore_flag = "true" if allow_ls_restore else "false"
-    st.html(
-        f"""
-<style>
-textarea[placeholder*="DUTY_SIG_BRIDGE"],
-div[data-testid="stTextArea"]:has(textarea[placeholder*="DUTY_SIG_BRIDGE"]) {{
-  height: 0 !important; min-height: 0 !important; max-height: 0 !important;
-  padding: 0 !important; margin: 0 !important; border: none !important;
-  opacity: 0 !important; overflow: hidden !important; pointer-events: none !important;
-}}
-</style>
-<script>
-(function(){{
-  var LS_KEY = {json.dumps(DUTY_SIG_LS_KEY)};
-  var ALLOW_RESTORE = {restore_flag};
-{_harden_bridge_textarea_js("DUTY_SIG_BRIDGE")}
-  function fillBridge(b64) {{
-    if (!b64) return false;
-    hardenBridgeFields();
-    var nodes = document.querySelectorAll('textarea');
-    for (var i = 0; i < nodes.length; i++) {{
-      var ph = (nodes[i].getAttribute('placeholder') || '');
-      if (ph.indexOf('DUTY_SIG_BRIDGE') === -1) continue;
-      var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-      setter.call(nodes[i], String(b64));
-      nodes[i].dispatchEvent(new Event('input', {{ bubbles: true }}));
-      nodes[i].dispatchEvent(new Event('change', {{ bubbles: true }}));
-      return true;
-    }}
-    return false;
-  }}
-  if (!window.__khafarDutySigBridge) {{
-    window.__khafarDutySigBridge = true;
-    window.addEventListener('message', function(ev){{
-      try {{
-        var data = ev.data || {{}};
-        if (!data || data.type !== 'khafar_duty_sig' || !data.b64) return;
-        fillBridge(data.b64);
-      }} catch (e) {{}}
-    }});
-  }}
-  if (ALLOW_RESTORE) {{
-    try {{
-      if (!sessionStorage.getItem('khafar_duty_sig_restored')) {{
-        var saved = localStorage.getItem(LS_KEY) || '';
-        if (saved) {{
-          sessionStorage.setItem('khafar_duty_sig_restored', '1');
-          setTimeout(function(){{ fillBridge(saved); }}, 80);
-        }}
-      }}
-    }} catch (e) {{}}
-  }}
-}})();
-</script>
-""",
-        unsafe_allow_javascript=True,
-    )
 
 
 _WIDE_FIELD_KEYS = {
@@ -14828,18 +13771,6 @@ header_logo_widget = (
     )
 )
 
-# غياب قيمة جسر USB عند الرسم لا يُعامل كفصل للقارئ.
-if st.session_state.get("_hw_usb_connected") is None:
-    _cached_usb = st.session_state.get(khafar_secugen.USB_WATCH_KEY)
-    if isinstance(_cached_usb, dict) and "connected" in _cached_usb:
-        st.session_state["_hw_usb_connected"] = bool(_cached_usb.get("connected"))
-    elif isinstance(_cached_usb, bool):
-        st.session_state["_hw_usb_connected"] = bool(_cached_usb)
-    else:
-        st.session_state["_hw_usb_connected"] = bool(
-            st.session_state.get("_kh_usb_secugen_connected", False)
-        )
-# آلية الزرين المحليين (تشغيل البصمة / التقاط) تغني عن جسر USB المتكرر عند كل رسم.
 if _running_inside_android_apk():
     if str(st.session_state.get("scanner_model") or "").strip() != khafar_secugen.SECUGEN_PROTO:
         try:
@@ -14848,31 +13779,6 @@ if _running_inside_android_apk():
             st.session_state.scanner_model = khafar_secugen.SECUGEN_PROTO
             st.session_state["settings_scanner_model_select"] = khafar_secugen.SECUGEN_PROTO
 scanner_short = khafar_secugen.scanner_badge_label()
-_nav_now = str(st.session_state.get("nav_tab") or "")
-_gate_now = str(st.session_state.get("field_forms_gate") or "")
-_cat_now = str(st.session_state.get("forms_category_tab") or "")
-_on_settings = _nav_now == "الإعدادات والبصمة"
-_settings_needs_sig = _on_settings and (
-    str(st.session_state.get("settings_main") or "sign") == "sign"
-    or bool(st.session_state.get("_settings_fp_test_open"))
-)
-_sig_batch_needed = (
-    bool(st.session_state.get("opened_form_id"))
-    or _gate_now == "السير"
-    or (
-        _nav_now == "النماذج الميدانية"
-        and not st.session_state.get("opened_form_id")
-        and ("السير" in _cat_now or CATEGORY_TAB_MAP.get(_cat_now) == "السير")
-    )
-    or _settings_needs_sig
-)
-if _sig_batch_needed:
-    try:
-        sync_khafar_sig_batch()
-    except Exception:
-        pass
-
-
 def form_short_hint(subtitle: str, max_words: int = 3) -> str:
     words = [w for w in (subtitle or "").split() if w]
     return " ".join(words[:max_words]) if words else ""
@@ -14885,64 +13791,6 @@ _INCIDENT_META_KEYS = (
     "incident_no", "incident_date", "incident_time", "incident_loc", "plate_no",
     "otar_no", "otar", "vehicle_desc", "party_phone", "gps",
 )
-
-
-def load_duty_roster() -> list:
-    """قائمة المناوبين السريعة من قاعدة البيانات الموحدة."""
-    try:
-        conn = db_connect()
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS khafar_stats_meta (key TEXT PRIMARY KEY, value TEXT)"
-        )
-        row = conn.execute(
-            "SELECT value FROM khafar_stats_meta WHERE key=? LIMIT 1",
-            (_DUTY_ROSTER_META_KEY,),
-        ).fetchone()
-        conn.close()
-        if not row or not row[0]:
-            return []
-        data = json.loads(row[0])
-        if isinstance(data, list):
-            return [x for x in data if isinstance(x, dict) and (x.get("name") or x.get("rank"))]
-    except Exception:
-        pass
-    return list(st.session_state.get("_duty_roster_cache") or [])
-
-
-def save_duty_roster(items: list) -> None:
-    clean = []
-    seen = set()
-    for it in items or []:
-        if not isinstance(it, dict):
-            continue
-        rank = str(it.get("rank") or "").strip()
-        name = str(it.get("name") or "").strip()
-        if not name:
-            continue
-        key = f"{rank}|{name}".casefold()
-        if key in seen:
-            continue
-        seen.add(key)
-        clean.append({"rank": rank or "مستلم الخفر المناوب", "name": name})
-    st.session_state["_duty_roster_cache"] = clean
-    try:
-        conn = db_connect()
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS khafar_stats_meta (key TEXT PRIMARY KEY, value TEXT)"
-        )
-        conn.execute(
-            "INSERT INTO khafar_stats_meta(key, value) VALUES(?, ?) "
-            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            (_DUTY_ROSTER_META_KEY, json.dumps(clean, ensure_ascii=False)),
-        )
-        conn.commit()
-        conn.close()
-    except Exception:
-        pass
-    try:
-        khafar_cloud_vault.trigger_vault_backup(immediate=True)
-    except Exception:
-        pass
 
 
 def officer_name_needs_setup(shift_data: dict | None = None) -> bool:
@@ -17012,30 +15860,14 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 auth_radio_key = f"citizen_auth_radio_{fid}"
                 if auth_radio_key in st.session_state and st.session_state.get(auth_radio_key) not in auth_opts:
                     st.session_state.pop(auth_radio_key, None)
-                fingerprint_opt = next((opt for opt in auth_opts if "بصمة منفذ الشحن" in str(opt)), None)
-                _usb_connected_now = bool(st.session_state.get("_hw_usb_connected", False))
-                _usb_just_connected = _usb_connected_now and not bool(
-                    st.session_state.get("_hw_usb_auth_seen_connected", False)
-                )
-                st.session_state["_hw_usb_auth_seen_connected"] = _usb_connected_now
                 _manual_live_key = f"_khafar_auth_manual_live_{fid}"
-                if (
-                    fingerprint_opt
-                    and _usb_connected_now
-                    and not effective_locked
-                    and not (form_def.get("allow_absence") and driver_is_absent(current_values))
-                    and (_usb_just_connected or auth_radio_key not in st.session_state)
-                ):
-                    st.session_state[auth_radio_key] = fingerprint_opt
-                    if _usb_just_connected:
-                        st.session_state.pop(_manual_live_key, None)
                 chosen_auth = st.radio(
                     "وسيلة التوثيق المعتمدة:",
                     auth_opts,
                     key=auth_radio_key,
                     disabled=effective_locked,
                 )
-                if _usb_connected_now and "توقيع حي" in str(chosen_auth or ""):
+                if "توقيع حي" in str(chosen_auth or ""):
                     st.session_state[_manual_live_key] = True
                 elif "بصمة منفذ الشحن" in str(chosen_auth or ""):
                     st.session_state.pop(_manual_live_key, None)
@@ -17044,7 +15876,6 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 _absence_auth_selected = "غياب الطرف" in str(chosen_auth or "")
                 _paper_auth_selected = "ختم وتوقيع" in str(chosen_auth or "")
                 _use_secugen_citizen = (not effective_locked) and (not _absence_auth_selected) and (not _paper_auth_selected)
-                _sg_citizen_ready = True
                 if _use_secugen_citizen:
                     if _fingerprint_auth_selected:
                         st.markdown(
@@ -17070,11 +15901,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         _sg_pad = str(_sg_signer.get("pad") or "party_1")
                         _sg_label = str(_sg_signer.get("label") or _sg_signer.get("name") or _sg_pad)
                         _sg_key = khafar_secugen.party_capture_state_key(fid, _sg_pad)
-                        _saved_party = (
-                            str(_live_now.get(_sg_pad) or "").strip()
-                            or str(_party_now.get(_sg_pad) or "").strip()
-                            or str(st.session_state.get(_sg_key) or "").strip()
-                        )
+                        _saved_party = _session_party_mark(fid, _sg_pad)
                         _saved_party_url = _sig_pad_image_arg(_saved_party)
                         _party_pad_val = sig_pad(
                             key=f"party_auth_pad_{fid}_{_sg_pad}",
@@ -17120,16 +15947,6 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                     st.session_state.party_stamps = _party_alias
                             _live_now = dict(st.session_state.get("live_sig_pads") or {})
                             _party_now = dict(st.session_state.get("party_stamps") or {})
-                        _auth_kind_now = str(st.session_state.get(f"_khafar_auth_kind_{fid}_{_sg_pad}") or "")
-                        _has_party_mark = bool(
-                            str(st.session_state.get(_sg_key) or "").strip()
-                            or str(_party_now.get(_sg_pad) or "").strip()
-                            or str(_live_now.get(_sg_pad) or "").strip()
-                        )
-                        if _auth_kind_now == "fingerprint" and not _has_party_mark:
-                            _sg_citizen_ready = False
-                        elif _fingerprint_auth_selected and not _has_party_mark:
-                            _sg_citizen_ready = False
 
                 if med_ref_missing:
                     st.warning("⚠️ أدخل الرقم المرجعي من (تنسيق) أولاً قبل اعتماد التوثيق أو قفل الحقول.")
@@ -17150,6 +15967,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     _pending_approve = bool(st.session_state.pop(_pending_approve_key, False))
                     if approve_clicked or batch_approve_triggered or _pending_approve:
                         sync_attachments_to_session()
+                        _sync_party_marks_from_pads(fid, current_values)
                         _choice_gaps = required_choice_errors(form_def.get("fields") or [], current_values, fid)
                         if _choice_gaps:
                             st.error("حدد الخيار بدقة قبل الاعتماد والطباعة: " + "، ".join(_choice_gaps))
@@ -17189,50 +16007,22 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             if _pad_auth_kind == "fingerprint" or "بصمة منفذ الشحن" in chosen_auth:
                                 party_signers = _waiver_signers(fid, current_values)
                                 party_stamps = dict(st.session_state.get("party_stamps") or {})
-                                if (
-                                    khafar_secugen.is_secugen_protocol()
-                                    or bool(st.session_state.get("_hw_usb_connected", False))
-                                    or _fingerprint_auth_selected
-                                    or _pad_auth_kind == "fingerprint"
-                                    or _running_inside_android_apk()
-                                ):
-                                    if party_signers:
-                                        for signer in party_signers:
-                                            pad = signer["pad"]
-                                            party_stamps[pad] = (
-                                                str(party_stamps.get(pad) or "").strip()
-                                                or str(st.session_state.get(khafar_secugen.party_capture_state_key(fid, pad)) or "").strip()
-                                                or str((st.session_state.get("live_sig_pads") or {}).get(pad) or "").strip()
-                                            )
-                                        st.session_state.party_stamps = party_stamps
-                                        st.session_state.citizen_stamp_b64 = party_stamps.get(party_signers[0]["pad"], "")
-                                    else:
-                                        st.session_state.citizen_stamp_b64 = _first_visible_stamp_b64(
-                                            st.session_state.get("citizen_stamp_b64"),
-                                            st.session_state.get(khafar_secugen.party_capture_state_key(fid, "party_1")),
-                                            (st.session_state.get("party_stamps") or {}).get("party_1"),
-                                            (st.session_state.get("live_sig_pads") or {}).get("party_1"),
-                                        )
-                                        st.session_state.party_stamps = dict(st.session_state.get("party_stamps") or {})
-                                elif party_signers:
+                                if party_signers:
                                     for signer in party_signers:
                                         pad = signer["pad"]
-                                        sid = _signer_id_for_pad(fid, pad, current_values)
-                                        seed = f"{st.session_state.doc_no}_{sid}_{pad}_CITIZEN"
-                                        party_stamps[pad] = generate_fingerprint_png_b64(seed, ink_rgb=(13, 71, 161))
+                                        party_stamps[pad] = _session_party_mark(fid, pad)
                                     st.session_state.party_stamps = party_stamps
-                                    st.session_state.citizen_stamp_b64 = party_stamps.get(party_signers[0]["pad"], "")
-                                else:
-                                    signer_id = (
-                                        current_values.get("agent_id")
-                                        or current_values.get("party_id")
-                                        or current_values.get("p1_id")
-                                        or current_values.get("observer_name")
-                                        or ""
+                                    primary_pad = next(
+                                        (str(s.get("pad") or "") for s in party_signers if _is_primary_party_pad(str(s.get("pad") or ""))),
+                                        "",
                                     )
-                                    seed = f"{st.session_state.doc_no}_{signer_id}_CITIZEN"
-                                    st.session_state.citizen_stamp_b64 = generate_fingerprint_png_b64(seed, ink_rgb=(13, 71, 161))
-                                    st.session_state.party_stamps = {}
+                                    if primary_pad:
+                                        st.session_state.citizen_stamp_b64 = party_stamps.get(primary_pad, "")
+                                    elif party_signers[0]["pad"] in ("guarantor", "bailed"):
+                                        st.session_state.citizen_stamp_b64 = party_stamps.get(party_signers[0]["pad"], "")
+                                else:
+                                    st.session_state.citizen_stamp_b64 = _session_party_mark(fid, "party_1")
+                                    st.session_state.party_stamps = dict(st.session_state.get("party_stamps") or {})
                                 st.session_state.citizen_auth_mode = "بصمة منفذ الشحن (Type-C)"
                             elif "توقيع حي" in chosen_auth:
                                 _live_party = dict(st.session_state.get("party_stamps") or {})
@@ -17247,7 +16037,9 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                         _party_saved.get("p1")
                                         or _party_saved.get("citizen")
                                         or _party_saved.get("party_1")
-                                        or next(iter(_party_saved.values()), "")
+                                        or _party_saved.get("guarantor")
+                                        or _party_saved.get("bailed")
+                                        or ""
                                     )
                                 st.session_state.citizen_auth_mode = "توقيع حي على الشاشة"
                             elif "ختم وتوقيع" in chosen_auth:
@@ -17375,17 +16167,41 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     )
                     if "بصمة" in str(chosen_officer_auth or ""):
                         st.info("التقط بصمة المناوب عبر SecuGen OTG قبل اعتماد الوثيقة.")
-                        st.session_state["_sg_active_error_slot"] = f"officer_{_auth_sk}"
-                        khafar_secugen.render_secugen_capture(
-                            key=f"_sg_officer_fp_{_auth_sk}",
-                            label="بصمة مستلم الخفر المناوب (SecuGen OTG)",
-                            height=270,
-                            disabled=(
-                                st.session_state.officer_approved
-                                or not st.session_state.citizen_locked
-                                or med_ref_missing
-                            ),
+                        _officer_fp_key = f"_sg_officer_fp_{_auth_sk}"
+                        _officer_fp_saved = str(
+                            st.session_state.get(_officer_fp_key)
+                            or st.session_state.get("officer_stamp_b64")
+                            or ""
+                        ).strip()
+                        _officer_fp_url = _sig_pad_image_arg(_officer_fp_saved)
+                        _officer_fp_val = sig_pad(
+                            key=f"officer_fp_pad_{fid}_{_auth_sk}",
+                            title="بصمة مستلم الخفر المناوب (SecuGen OTG)",
+                            subtitle="",
+                            saved=_officer_fp_url,
+                            initial_image=_officer_fp_url,
+                            ls_key=f"khafar_doc_sig::{ensure_doc_sig_nonce()}::{fid}::officer_fp",
+                            pad_id="officer",
+                            form_id=fid,
+                            accent="#0038A8",
+                            allow_fingerprint=True,
+                            show_fingerprint=True,
+                            state_key=_officer_fp_key,
+                            auth_kind="fingerprint",
                         )
+                        _officer_fp_ev = consume_sig_pad_result(
+                            _officer_fp_val,
+                            kind=f"officer_fp_{fid}_{_auth_sk}",
+                        )
+                        if _officer_fp_ev:
+                            if str(_officer_fp_ev.get("action") or "") == "clear":
+                                st.session_state[_officer_fp_key] = ""
+                                st.session_state.officer_stamp_b64 = ""
+                            else:
+                                _fp_payload = strip_signature_data_url(_officer_fp_ev.get("data_url") or "")
+                                if _fp_payload:
+                                    st.session_state[_officer_fp_key] = _fp_payload
+                                    st.session_state.officer_stamp_b64 = _fp_payload
 
                 _form_sk = _stable_form_session_key()
                 manager_auto_now, manager_cfg_now = manager_auto_signature_active()
@@ -17589,20 +16405,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         else:
                             st.session_state.officer_auth_mode = chosen_officer_auth
                             if "بصمة" in chosen_officer_auth:
-                                if (
-                                    khafar_secugen.is_secugen_protocol()
-                                    or bool(st.session_state.get("_hw_usb_connected", False))
-                                    or ("بصمة" in str(chosen_officer_auth or ""))
-                                ):
-                                    _sg_off = str(st.session_state.get(f"_sg_officer_fp_{_auth_sk}") or "").strip()
-                                    if not _sg_off:
-                                        st.error("التقط بصمة SecuGen للمناوب قبل اعتماد الوثيقة.")
-                                        _officer_ok = False
-                                    else:
-                                        st.session_state.officer_stamp_b64 = _sg_off
+                                _sg_off = str(st.session_state.get(f"_sg_officer_fp_{_auth_sk}") or "").strip()
+                                if not _sg_off:
+                                    st.error("التقط بصمة SecuGen للمناوب قبل اعتماد الوثيقة.")
+                                    _officer_ok = False
                                 else:
-                                    seed_off = f"{st.session_state.doc_no}_{officer_label}_OFFICER"
-                                    st.session_state.officer_stamp_b64 = generate_fingerprint_png_b64(seed_off, ink_rgb=(0, 68, 204))
+                                    st.session_state.officer_stamp_b64 = _sg_off
                             else:
                                 shift_sig = str(st.session_state.get("_khafar_shift_officer_sig") or "").strip()
                                 live_off = str((st.session_state.get("live_sig_pads") or {}).get("officer") or "").strip()
@@ -17764,7 +16572,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     party_stamps.get("party_1"),
                     party_stamps.get("p1"),
                     party_stamps.get("citizen"),
-                    next((v for v in party_stamps.values() if str(v or "").strip()), ""),
+                    party_stamps.get("guarantor"),
+                    party_stamps.get("bailed"),
                 )
                 if citizen_b64:
                     live_pads["citizen"] = citizen_b64
@@ -18684,17 +17493,32 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
             if st.button("🧬 اختبار بصمة تجريبية", use_container_width=True, key="settings_fp_test_btn"):
                 st.session_state["_settings_fp_test_open"] = True
         if st.session_state.get("_settings_fp_test_open"):
-            if khafar_secugen.is_secugen_protocol(selected_hw) or khafar_secugen.is_secugen_protocol():
-                st.info("اختبار القارئ الفعلي SecuGen عبر OTG — الالتقاط عند الطلب فقط بدون سحب بطارية.")
-                khafar_secugen.render_secugen_capture(
-                    key="_settings_secugen_test_fp",
-                    label="اختبار بصمة SecuGen Hamster Pro 20",
-                    height=280,
-                )
-            else:
-                test_b64 = generate_fingerprint_png_b64(f"TEST_{datetime.now().isoformat()}")
-                st.image(base64.b64decode(test_b64), caption="ختم الحبر التجريبي (محاكاة)", width=130)
-                st.session_state["_settings_fp_test_open"] = False
+            st.info("اختبار القارئ الفعلي SecuGen عبر OTG — الالتقاط عند الطلب فقط بدون سحب بطارية.")
+            _test_saved = str(st.session_state.get("_settings_secugen_test_fp") or "").strip()
+            _test_url = _sig_pad_image_arg(_test_saved)
+            _test_val = sig_pad(
+                key="settings_fp_test_pad",
+                title="اختبار بصمة SecuGen Hamster Pro 20",
+                subtitle="",
+                saved=_test_url,
+                initial_image=_test_url,
+                ls_key="khafar_settings_fp_test",
+                pad_id="settings_fp_test",
+                form_id="settings",
+                accent="#0038A8",
+                allow_fingerprint=True,
+                show_fingerprint=True,
+                state_key="_settings_secugen_test_fp",
+                auth_kind="fingerprint",
+            )
+            _test_ev = consume_sig_pad_result(_test_val, kind="settings_fp_test")
+            if _test_ev:
+                if str(_test_ev.get("action") or "") == "clear":
+                    st.session_state["_settings_secugen_test_fp"] = ""
+                else:
+                    _test_payload = strip_signature_data_url(_test_ev.get("data_url") or "")
+                    if _test_payload:
+                        st.session_state["_settings_secugen_test_fp"] = _test_payload
 
     if _settings_show_import:
         st.markdown("### 🗂️ استرداد وإعادة قيد معاملة رسمية سابقة")

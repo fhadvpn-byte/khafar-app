@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""مكوّن Streamlit ثنائي الاتجاه للوحة التوقيع الحي — بدون مكتبات خارجية."""
+"""مكوّن Streamlit ثنائي الاتجاه للوحة التوقيع الحي والبصمة بزر واحد."""
 from pathlib import Path
 
 import streamlit.components.v1 as components
 
 _COMPONENT_DIR = Path(__file__).resolve().parent
-_sig_pad = components.declare_component("khafar_sig_pad_v57", path=str(_COMPONENT_DIR))
+_sig_pad = components.declare_component("khafar_sig_pad_v58", path=str(_COMPONENT_DIR))
 
 
 def sig_pad(
@@ -24,27 +24,11 @@ def sig_pad(
     state_key=None,
     auth_kind=None,
     zoom=None,
-    **_ignored_kwargs,
 ):
-    """لوحة توقيع: البصمة تُرسل فور اكتمالها، والتوقيع بعد هدوء 600ms عبر قيمة المكوّن.
-
-    ``key`` يُقبل موضعياً أولاً أو باسم ``key=``. المعاملات الجديدة لزرّي البصمة
-    مقبولة صراحة، و``**_ignored_kwargs`` يبقى في النهاية حتى لا يسقط أي استدعاء قديم.
-    """
-    # لا تُسقط اللوحة إذا وصل مفتاح قديم مكرر داخل المعاملات المتجاهلة.
-    if (key is None or str(key).strip() == "") and _ignored_kwargs.get("key") not in (None, ""):
-        key = _ignored_kwargs.get("key")
-    _ignored_kwargs.pop("key", None)
-    if "show_fingerprint" in _ignored_kwargs:
-        show_fingerprint = _ignored_kwargs.pop("show_fingerprint")
-    if "allow_fingerprint" in _ignored_kwargs:
-        allow_fingerprint = _ignored_kwargs.pop("allow_fingerprint")
-    # وضع التوقيع الحي يخفي أزرار القارئ حتى لو بقي أحد العلمين قديماً.
+    """لوحة توقيع وبصمة: القيمة تُرسل مباشرة إلى Streamlit بعد الالتقاط أو الرسم."""
     fingerprint_visible = bool(allow_fingerprint) and (show_fingerprint is not False)
     frame_height = 470 if fingerprint_visible else 360
-
     component_key = str(key or "").strip() or None
-    state_key_value = "" if state_key is None else str(state_key)
     saved_image = str(initial_image or saved or "")
     payload = {
         "title": str(title or ""),
@@ -57,7 +41,7 @@ def sig_pad(
         "accent": str(accent or "#0044cc"),
         "allow_fingerprint": bool(fingerprint_visible),
         "show_fingerprint": bool(fingerprint_visible),
-        "state_key": state_key_value,
+        "state_key": "" if state_key is None else str(state_key),
         "auth_kind": "" if auth_kind is None else str(auth_kind),
         "mode": "fingerprint" if fingerprint_visible else "signature",
         "default": default,
@@ -67,20 +51,4 @@ def sig_pad(
             payload["zoom"] = float(zoom)
         except (TypeError, ValueError):
             payload["zoom"] = 1.15
-    # key معامل خاص في Streamlit، ويُمرَّر مرة واحدة فقط حتى لا يحدث multiple values.
-    try:
-        return _sig_pad(key=component_key, height=frame_height, **payload)
-    except TypeError:
-        # أعد المحاولة بالمعاملات التي كانت اللوحة تقبلها قبل وضع زرّي البصمة.
-        legacy = {
-            "title": payload["title"],
-            "subtitle": payload["subtitle"],
-            "saved": payload["saved"],
-            "initial_image": payload["initial_image"],
-            "ls_key": payload["ls_key"],
-            "pad_id": payload["pad_id"],
-            "form_id": payload["form_id"],
-            "accent": payload["accent"],
-            "default": payload["default"],
-        }
-        return _sig_pad(key=component_key, height=frame_height, **legacy)
+    return _sig_pad(key=component_key, height=frame_height, **payload)

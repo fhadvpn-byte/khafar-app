@@ -81,7 +81,7 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
     private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
-    private static final String APP_VERSION_NAME = "1.9.18";
+    private static final String APP_VERSION_NAME = "1.9.29";
     private static final long WEB_CACHE_LIMIT_BYTES = 15L * 1024L * 1024L;
     private static final long WHITE_SCREEN_GUARD_MS = 18000L;
     private static final String APK_USER_AGENT_MARK = "KhafarAndroidAPK";
@@ -1987,23 +1987,6 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public String initFingerprintReaderAsync() {
-            return initSecuGenReader();
-        }
-
-        @JavascriptInterface
-        public String checkReaderStatus() {
-            try {
-                ensureSecuGenCapture();
-                if (secuGenUsbCapture != null) {
-                    return secuGenUsbCapture.checkReaderStatus();
-                }
-            } catch (Throwable ignored) {
-            }
-            return SecuGenUsbCapture.STATUS_NO_DEVICE;
-        }
-
-        @JavascriptInterface
         public String getReaderInitStatusJson() {
             if (secuGenUsbCapture != null) {
                 String json = secuGenUsbCapture.getInitStatusJson();
@@ -2033,15 +2016,6 @@ public class MainActivity extends Activity {
         public String getCaptureResultJson() {
             String json = captureResultJson;
             return json == null ? SecuGenUsbCapture.idleJson() : json;
-        }
-
-        @JavascriptInterface
-        public String captureSecuGen() {
-            String started = startCaptureAsyncInternal();
-            if ("NOT_READY".equals(started) || "NEED_PERMISSION".equals(started)) {
-                return getCaptureResultJson();
-            }
-            return getCaptureResultJson();
         }
 
         @JavascriptInterface

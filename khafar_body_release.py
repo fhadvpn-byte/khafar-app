@@ -24,7 +24,6 @@ from khafar_choice_rules import (
     BODY_RELEASE_BASIS,
     BODY_RELEASE_BASIS_PROSECUTION,
     BODY_RELEASE_PURPOSES,
-    SELECT_PLACEHOLDER,
     choice_is_unset,
     migrate_select_value,
 )

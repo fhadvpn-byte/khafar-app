@@ -13,7 +13,6 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 from khafar_print_portal import KHAFAR_PRINT_PORTAL_CSS
 import khafar_preview_studio as _kps
@@ -886,11 +885,6 @@ def _resolve_case_photo_right_b64(data: dict) -> str:
 def _resolve_case_photo_left_b64(data: dict) -> str:
     """صورة اليسار مستقلة، ولا تُملأ من المفتاح القديم photo."""
     return _photo_payload((data or {}).get("photo_left"))
-
-
-def _resolve_case_photo_b64(data: dict) -> str:
-    """صورة الحالة للتوافق: اليمين أولاً ثم اليسار — لا تقرأ مفتاح التوقيع أبداً."""
-    return _resolve_case_photo_right_b64(data) or _resolve_case_photo_left_b64(data)
 
 
 def _resolve_officer_signature_b64(data: dict) -> str:
@@ -2111,6 +2105,8 @@ def _handle_sig_pad(shift: dict | None = None) -> None:
         pad_id="sair_officer",
         form_id="sair",
         accent="#0038A8",
+        allow_fingerprint=False,
+        show_fingerprint=False,
     )
     if val is None or val == "":
         return

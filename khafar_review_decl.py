@@ -23,7 +23,6 @@ from khafar_choice_rules import (
     REVIEW_SAIR_REASONS,
     REVIEW_SAIR_ROLES,
     REVIEW_WEEKDAYS,
-    SELECT_PLACEHOLDER,
     choice_is_unset,
     format_official_choices,
     migrate_multiselect_value,

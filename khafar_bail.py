@@ -85,7 +85,7 @@ def _cv(d, k, fb="...................."):
     return v if v and v != "None" else fb
 
 def build_bail_legal_body(vals):
-    from khafar_choice_rules import apply_conditional_form_values, party_has_no_vehicle, party_is_pedestrian, party_is_property_owner, plates_are_absent
+    from khafar_choice_rules import apply_conditional_form_values, party_has_no_vehicle, party_is_pedestrian, party_is_property_owner
     d = apply_conditional_form_values("decl_accident_bail", vals or {})
     kind = _cv(d, "bail_kind", "....................")
     gn, gid = _cv(d, "guarantor_name"), _cv(d, "guarantor_id")
@@ -219,69 +219,6 @@ try{fixBail(document);}catch(e){}
 addEventListener('load',function(){try{fixBail(document);}catch(e){}});
 addEventListener('beforeprint',function(){try{fixBail(document);}catch(e){}});
 })();</script>"""
-def _is_veh_dict(d):
-    return isinstance(d, dict) and any(
-        isinstance(v, str) and len(v) < 120 and (
-            ("إقرار" in v and ("تسليم مركبة" in v or "استلام مركبة" in v)) or "إرفاق صور المركبة" in v
-        )
-        for v in d.values()
-    )
-
-def _adapt_fields(proto_fields, all_forms):
-    if not proto_fields: return []
-    f0 = proto_fields[0]
-    if isinstance(f0, dict):
-        kk = next((k for k in ("key", "id", "name", "field", "k") if k in f0), "key")
-        lk = next((k for k in ("label", "title", "caption", "lbl") if k in f0), "label")
-        tk = next((k for k in ("type", "kind", "widget", "input_type") if k in f0), None)
-        dk = next((k for k in ("default", "value", "val", "initial") if k in f0), None)
-        pk = next((k for k in ("placeholder", "hint", "help", "ph") if k in f0), None)
-        ok, sel_t, wk = None, "select", None
-        for fm in all_forms:
-            if not isinstance(fm, dict): continue
-            for fv in fm.values():
-                if isinstance(fv, list):
-                    for fd in fv:
-                        if isinstance(fd, dict):
-                            for cand in ("options", "choices", "items", "opts"):
-                                if cand in fd and isinstance(fd[cand], (list, tuple)):
-                                    ok = cand
-                                    if tk and tk in fd: sel_t = fd[tk]
-                            for wc in ("full", "full_width", "wide", "span", "colspan"):
-                                if fd.get(wc) in (True, 2, 3, 4): wk = (wc, fd[wc])
-        out = []
-        for key, lbl, ftype, dflt, ph_opts, is_full in BAIL_SPECS:
-            it = copy.deepcopy(f0)
-            for k in ("options", "choices", "items", "opts", "full", "full_width", "wide", "span", "colspan", "visible_if", "hide_if"): it.pop(k, None)
-            it[kk], it[lk] = key, lbl
-            if ftype == "select" and ok:
-                if tk: it[tk] = sel_t
-                it[ok] = list(ph_opts)
-                if dk: it[dk] = dflt
-            else:
-                if tk: it[tk] = "textarea" if is_full else "text"
-                if dk: it[dk] = dflt
-                if pk and isinstance(ph_opts, str): it[pk] = ph_opts
-            it["sample"] = dflt if isinstance(dflt, str) else (dflt or "")
-            if key in {"bail_kind", "bail_party_status", "bail_license_status", "bail_plate_status", "bail_insurance_status"}:
-                it["require_choice"] = True
-            if is_full and wk: it[wk[0]] = wk[1]
-            out.append(it)
-        return out
-    if isinstance(f0, (tuple, list)):
-        ln, tp = len(f0), type(f0)
-        has_sel = any(isinstance(x,(tuple,list)) and len(x)>=4 and isinstance(x[3],(list,tuple)) for fm in all_forms if isinstance(fm,dict) for fv in fm.values() if isinstance(fv,list) for x in fv)
-        out = []
-        for key, lbl, ftype, dflt, ph_opts, _ in BAIL_SPECS:
-            b = list(f0); b[0], b[1] = key, lbl
-            if ln >= 3:
-                if b[2] in ("text", "select", "selectbox", "textarea", "number", "date"):
-                    b[2] = "select" if (ftype == "select" and has_sel) else "text"
-                    if ln >= 4: b[3] = list(ph_opts) if b[2] == "select" else dflt
-                else: b[2] = dflt if dflt else (ph_opts if isinstance(ph_opts, str) else "")
-            out.append(tp(b))
-        return out
-    return []
 def _is_veh_dict(d):
     return isinstance(d, dict) and any(
         isinstance(v, str) and len(v) < 120 and (
