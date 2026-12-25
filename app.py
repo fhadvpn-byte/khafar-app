@@ -311,7 +311,7 @@ def _inject_khafar_fp_parent_bridge() -> None:
 
 
 # لاحقة كاش لوحة التوقيع بعد إيقاظ قارئ البصمة التلقائي.
-_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v42"
+_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v43"
 
 
 def sig_pad(*args, **kwargs):
@@ -16582,7 +16582,14 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 _use_secugen_citizen = (not effective_locked) and (not _absence_auth_selected) and (not _paper_auth_selected)
                 _sg_citizen_ready = True
                 if _use_secugen_citizen:
-                    st.caption("وقّع بالإصبع داخل الخانة، أو شغّل البصمة ثم التقطها دون تبديل وسيلة التوثيق.")
+                    if _fingerprint_auth_selected:
+                        st.markdown(
+                            '<div style="background:#F1F5F9;border:1px solid #CBD5E1;border-radius:10px;'
+                            'padding:10px 14px;color:#334155;font-size:13.5px;text-align:right;">'
+                            "اختيار القارئ الفعلي SecuGen عبر OTG — الالتقاط عند الطلب فقط بدون سحب بطارية."
+                            "</div>",
+                            unsafe_allow_html=True,
+                        )
                     inject_party_sig_storage_cleanup()
                     _party_nonce = ensure_doc_sig_nonce()
                     _party_signers_live = _waiver_signers(fid, current_values)
