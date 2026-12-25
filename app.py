@@ -7365,6 +7365,8 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
         or _fid_arch in {"letter_body_release", "decl_review_visit", "min_patrol_breakdown"}
     ):
         archived_html = str(rec.get("archived_html") or "")
+    elif rec.get("_kh_a4_prebuilt") and str(rec.get("archived_html") or "").strip():
+        archived_html = str(rec.get("archived_html") or "")
     else:
         try:
             rec = _refresh_settlement_legal_text(rec)
@@ -8345,10 +8347,84 @@ def _slot_is_party_fingerprint(slot_id: str) -> bool:
     }
 
 
+def _stamp_prep_cache_get(cache_id: str) -> str:
+    try:
+        cache = st.session_state.get("_kh_stamp_prep_cache")
+    except Exception:
+        return ""
+    if not isinstance(cache, dict):
+        return ""
+    return str(cache.get(cache_id) or "")
+
+
+def _stamp_prep_cache_put(cache_id: str, value: str) -> None:
+    if not cache_id or not value:
+        return
+    try:
+        cache = st.session_state.get("_kh_stamp_prep_cache")
+        if not isinstance(cache, dict):
+            cache = {}
+        if len(cache) > 24:
+            cache = {}
+        cache[cache_id] = value
+        st.session_state["_kh_stamp_prep_cache"] = cache
+    except Exception:
+        pass
+
+
+def _approved_document_cache_key(rec: dict) -> str:
+    """بصمة خفيفة لمعرّف الوثيقة وأطوال/تجزئة التواقيع المعتمدة."""
+    parts = [str((rec or {}).get("doc_no") or ""), str((rec or {}).get("form_id") or "")]
+    signatures = collect_signatures_map(rec or {}, include_session=False)
+    for key in sorted(signatures):
+        value = str(signatures.get(key) or "")
+        digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:12] if value else "0"
+        parts.append(f"{key}:{len(value)}:{digest}")
+    parts.append(str(len(str((rec or {}).get("legal_text") or ""))))
+    return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:24]
+
+
+def _cached_active_doc_html(cache_key: str) -> str:
+    try:
+        cached = st.session_state.get("_kh_active_doc_cache")
+    except Exception:
+        return ""
+    if not isinstance(cached, dict) or str(cached.get("key") or "") != str(cache_key or ""):
+        return ""
+    return str(cached.get("html") or "")
+
+
+def _store_active_doc_html(cache_key: str, html: str, doc_no: str = "") -> None:
+    if not cache_key or not str(html or "").strip():
+        return
+    try:
+        previous = st.session_state.get("_kh_active_doc_cache")
+        if isinstance(previous, dict) and str(previous.get("key") or "") != cache_key:
+            st.session_state.pop("_kh_pdf_bytes_acc_live", None)
+            st.session_state.pop("_kh_pdf_bytes_fp_acc_live", None)
+        st.session_state["_kh_active_doc_cache"] = {
+            "key": cache_key,
+            "html": html,
+            "doc_no": str(doc_no or ""),
+        }
+    except Exception:
+        pass
+
+
 def _prepare_print_slot_b64(b64: str, slot_id: str) -> str:
     raw = strip_signature_data_url(b64)
     if not raw:
         return ""
+    cache_id = hashlib.sha256(f"{slot_id}|{raw}".encode("utf-8")).hexdigest()[:20]
+    cached = _stamp_prep_cache_get(cache_id)
+    if cached:
+        return cached
+    prepared_slot = _prepare_print_slot_b64_uncached(raw, slot_id)
+    _stamp_prep_cache_put(cache_id, prepared_slot)
+    return prepared_slot
+
+
+def _prepare_print_slot_b64_uncached(raw: str, slot_id: str) -> str:
     looks_fp = False
     probe = None
     try:
@@ -16746,12 +16822,17 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 # معاينة بلا لوحات canvas فارغة — التواقيع من sig_pad تظهر كـ <img> فقط
                 _sigs_for_html = collect_signatures_map(ready_record)
                 ready_record = _refresh_settlement_legal_text(ready_record)
-                a4_html = build_official_a4_html(
-                    ready_record, form_def, logo_b64_global, interactive_sig=False
-                )
-                a4_html = embed_signatures_in_html(a4_html, _sigs_for_html)
-                ready_record["archived_html"] = a4_html
                 ready_record["signatures_json"] = json.dumps(_sigs_for_html, ensure_ascii=False)
+                _doc_cache_key = _approved_document_cache_key(ready_record)
+                a4_html = _cached_active_doc_html(_doc_cache_key)
+                if not a4_html:
+                    a4_html = build_official_a4_html(
+                        ready_record, form_def, logo_b64_global, interactive_sig=False
+                    )
+                    a4_html = embed_signatures_in_html(a4_html, _sigs_for_html)
+                    _store_active_doc_html(_doc_cache_key, a4_html, str(ready_record.get("doc_no") or ""))
+                ready_record["archived_html"] = a4_html
+                ready_record["_kh_a4_prebuilt"] = True
                 st.write("")
 
                 _, _ens_hash = ensure_device_identity(allow_new=True)
@@ -16796,13 +16877,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         _just_saved_ok = bool(save_record_to_db(ready_record, hash_now))
                         if _just_saved_ok:
                             st.session_state[_fp_sess_key] = _approved_fp
-                            if _sig_dirty:
-                                st.caption(f"✅ تم تحديث تواقيع الوثيقة في الأرشيف ({ref_number}).")
+                            st.session_state["_khafar_pending_archive_rec"] = ready_record
                     except Exception as _sig_save_exc:
                         st.error(f"تعذّر حفظ الوثيقة في الأرشيف: {_sig_save_exc}")
 
                 if _just_saved_ok or (ref_number and doc_exists_in_archive(ref_number, hash_now, fid)):
-                    st.success(f"✅ الوثيقة معتمدة ومحفوظة في الأرشيف الرسمي والسحابة ({ref_number}).")
+                    st.success(f"✅ الوثيقة معتمدة ومحفوظة في الأرشيف المحلي ({ref_number}).")
                 if _just_saved_ok:
                     purge_closed_form_runtime(clear_form_media=False, clear_pdf_keys=False)
                 from khafar_pdf_gate import render_deferred_pdf_and_preview
@@ -16810,7 +16890,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     a4_html,
                     file_name=f"{ref_number or 'محضر_رسمي'}.pdf",
                     key_prefix="acc_live",
-                    prepare_now=True,
+                    prepare_now=False,
                 )
 
 
@@ -17044,7 +17124,7 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                         file_name=f"{_full_prev.get('doc_no') or r.get('doc_no') or 'محضر'}.pdf",
                         key_prefix=f"arch_{r['id']}",
                         show_preview=True,
-                        prepare_now=True,
+                        prepare_now=False,
                     )
 
 

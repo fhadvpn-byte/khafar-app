@@ -529,13 +529,16 @@ def render_deferred_pdf_and_preview(
     cached_pdf = _session_pdf_bytes(prefix, digest)
     locked = bool(prepare_now) or _document_data_locked(prefix)
     pdf_bytes = cached_pdf
-    if html.strip() and locked and not pdf_bytes:
+    # الأزرار تظهر من HTML المخزّن فوراً. بناء PDF يتم عند الضغط أو إذا طُلب التجهيز صراحة.
+    if html.strip() and bool(prepare_now) and not pdf_bytes:
         with st.spinner("جارٍ تجهيز ملف PDF..."):
             pdf_bytes = _ready_pdf_bytes(prefix, digest, html, build=True)
         if pdf_bytes:
             st.session_state[fp_key] = digest
         else:
             st.warning("تعذر تجهيز ملف PDF الآن. أعد فتح الوثيقة للمحاولة.")
+    elif locked:
+        st.session_state[fp_key] = digest
 
     if html.strip():
         c1, c2 = st.columns(2)

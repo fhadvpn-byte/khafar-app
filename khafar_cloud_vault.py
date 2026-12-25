@@ -3799,28 +3799,39 @@ def schedule_record_cloud_delete(
 
 
 def schedule_record_cloud_push(record_id: int, doc_no: str, created_at: str, db_path: str | None = None) -> dict:
-    """يحفظ لقطة المحضر ثم يرفع شهره ومرفقاته في خيط خلفي دون تجميد الواجهة."""
+    """صفّ رفع المحضر في خيط خلفي. اللقطة والشبكة لا تعملان على خيط الواجهة."""
     cfg = dict(get_vault_config() or {})
     if not cfg.get("configured"):
         return {"ok": False, "at": _now_label(), "msg": "unconfigured"}
-    cfg_plain = {
+    payload = {
         "token": str(cfg.get("token") or ""),
         "repo": str(cfg.get("repo") or ""),
         "configured": True,
+        "record_id": int(record_id or 0),
+        "doc_no": str(doc_no or ""),
+        "created_at": str(created_at or ""),
+        "db_path": str(db_path or get_unified_db_path()),
     }
-    dbp = str(db_path or get_unified_db_path())
-    try:
-        _seed_mem_month_docs(dbp)
-        snap = _snapshot_record_shard(dbp, int(record_id or 0), str(doc_no or ""), str(created_at or ""))
-    except Exception as exc:
-        return {"ok": False, "at": _now_label(), "msg": str(exc)}
-    if not snap:
-        return {"ok": False, "at": _now_label(), "msg": "refuse_shrink_month"}
 
-    def _job(box_cfg: dict = cfg_plain, box_snap: dict = snap) -> None:
+    def _job(box: dict = payload) -> None:
+        # الخيط الخلفي يستلم قاموساً صافياً فقط، ولا يقرأ جلسة Streamlit.
+        box_cfg = {
+            "token": str(box.get("token") or ""),
+            "repo": str(box.get("repo") or ""),
+            "configured": True,
+        }
         with _record_push_lock:
             try:
-                _push_one_record_shard(box_cfg, box_snap)
+                dbp = str(box.get("db_path") or "")
+                _seed_mem_month_docs(dbp)
+                snap = _snapshot_record_shard(
+                    dbp,
+                    int(box.get("record_id") or 0),
+                    str(box.get("doc_no") or ""),
+                    str(box.get("created_at") or ""),
+                )
+                if snap:
+                    _push_one_record_shard(box_cfg, snap)
             except Exception:
                 return
 
