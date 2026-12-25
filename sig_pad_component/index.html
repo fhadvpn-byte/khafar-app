@@ -757,6 +757,7 @@
     if (fpTools) fpTools.className = allowFingerprint ? "" : "off";
     setHeight();
     setTimeout(setHeight, 40);
+    if (allowFingerprint) autoStartReader();
     if (args.accent) {
       document.documentElement.style.setProperty("--accent", String(args.accent));
     }
@@ -1032,18 +1033,16 @@
   }
 
   function paintReadyFingerprint(url) {
+    authKind = "fingerprint";
+    fpImageUrl = url;
+    setFingerprintLock(true);
+    publishFingerprintNow(url);
     var img = new Image();
     img.onload = function () {
-      authKind = "fingerprint";
-      fpImageUrl = url;
-      setFingerprintLock(true);
       paintInkCanvas(img);
-      publishFingerprintNow(url);
     };
     img.onerror = function () {
-      restoreFromUrl(url, function () {
-        publishFingerprintNow(url);
-      });
+      restoreFromUrl(url, function () {});
     };
     img.src = url;
   }
@@ -1082,6 +1081,10 @@
   }
 
   var readerWatch = null;
+  var autoWakeTries = 0;
+  var AUTO_WAKE_MS = 1200;
+  var AUTO_WAKE_MAX = 15;
+  var AUTO_WAKE_MSG = "⏳ جاري تهيئة قارئ البصمة تلقائياً...";
 
   function markReaderReadyUi(message) {
     if (initPoll) {
@@ -1129,36 +1132,58 @@
     readerWatch = null;
   }
 
+  function showAutoWakeUi() {
+    if (btnPower) btnPower.textContent = AUTO_WAKE_MSG;
+    setCaptureEnabled(false);
+    setFpHint(AUTO_WAKE_MSG);
+    if (statusEl) {
+      statusEl.className = "badge signing";
+      statusEl.textContent = AUTO_WAKE_MSG;
+    }
+  }
+
   function startReaderWatch(bridge) {
     if (!bridge || readerWatch) return;
+    autoWakeTries = 0;
     readerWatch = setInterval(function () {
       var status = readBridgeStatus(bridge);
       if (status === "READY") {
         markReaderReadyUi("البصمة جاهزة");
         return;
       }
-      if (status === "DEVICE_FOUND_NEED_INIT" || status === "WAIT_PERMISSION" || status === "WAITING_PERMISSION" || status === "NO_DEVICE" || status === "INITIALIZING") {
-        var started = startReaderInitNow(bridge);
-        pollInit(bridge, started);
+      autoWakeTries += 1;
+      if (autoWakeTries > AUTO_WAKE_MAX) {
+        stopReaderWatch();
+        if (btnPower && String(btnPower.textContent || "").indexOf("البصمة جاهزة") < 0) {
+          btnPower.textContent = "🔌 تشغيل البصمة";
+        }
+        return;
       }
-    }, 900);
+      showAutoWakeUi();
+      var started = startReaderInitNow(bridge);
+      if (started && String(started.status || "") === "READY") {
+        markReaderReadyUi(started.message || "البصمة جاهزة");
+      }
+    }, AUTO_WAKE_MS);
   }
 
   function autoStartReader() {
+    if (!allowFingerprint) return;
     var bridge = androidBridge();
     if (!bridge) return;
+    if (btnPower && String(btnPower.textContent || "").indexOf("البصمة جاهزة") >= 0) return;
+    if (readerWatch) return;
     var status = readBridgeStatus(bridge);
     if (status === "READY") {
       markReaderReadyUi("البصمة جاهزة");
       return;
     }
-    if (btnPower) btnPower.textContent = "⏳ جاري التشغيل...";
+    showAutoWakeUi();
     var started = startReaderInitNow(bridge);
-    if (started && String(started.status || "") === "READY") {
-      markReaderReadyUi(started.message || "البصمة جاهزة");
+    if ((started && String(started.status || "") === "READY") || readBridgeStatus(bridge) === "READY") {
+      markReaderReadyUi((started && started.message) || "البصمة جاهزة");
       return;
     }
-    pollInit(bridge, started);
     startReaderWatch(bridge);
   }
 
@@ -1353,7 +1378,7 @@
   setHeight();
   registerSlot();
   setTimeout(setHeight, 40);
-  setTimeout(autoStartReader, 40);
+  autoStartReader();
 })();
   </script>
 </body>
