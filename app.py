@@ -311,7 +311,7 @@ def _inject_khafar_fp_parent_bridge() -> None:
 
 
 # لاحقة كاش لوحة التوقيع بعد إيقاظ قارئ البصمة التلقائي.
-_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v54"
+_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v56"
 _KHAFAR_PDF_REV = "khafar_pdf_v54"
 
 
@@ -5893,6 +5893,38 @@ def _fingerprint_already_official(img: Image.Image) -> bool:
     return ink > 0 and (official / float(ink)) >= 0.85
 
 
+def _fingerprint_visible_pixels(img: Image.Image) -> int:
+    """عدّ بكسلات الحبر الظاهرة حتى لا تُحفظ بصمة فارغة بعد التنظيف."""
+    work = img.convert("RGBA")
+    px = work.load()
+    w, h = work.size
+    visible = 0
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a >= 26 and not _fingerprint_is_glass_gap(r, g, b, a):
+                visible += 1
+    return visible
+
+
+def _fingerprint_ridge_alpha(r: int, g: int, b: int, a: int) -> float:
+    """أبقِ حبر البصمة الأزرق حتى لو كانت شفافيته أقل من عتبة الظل القديمة."""
+    if a < 26:
+        return 0.0
+    official = abs(r - _FP_INK_RGB[0]) <= 18 and abs(g - _FP_INK_RGB[1]) <= 22 and abs(b - _FP_INK_RGB[2]) <= 28
+    if official:
+        return float(a)
+    if a >= 240:
+        lum = _fingerprint_pixel_lum(r, g, b)
+        if lum >= 232:
+            return 0.0
+        norm = (232.0 - float(lum)) / 232.0
+        return float(min(255, max(35, int(round((norm ** 0.70) * 255.0)))))
+    if _fingerprint_is_glass_gap(r, g, b, a):
+        return 0.0
+    return float(a)
+
+
 def clean_fingerprint_noise(img: Image.Image) -> Image.Image:
     """أزل ظل المنشور والنقاط المتطايرة مع إبقاء خطوط البصمة بحبر #0D3E9E."""
     work = ImageOps.exif_transpose(img).convert("RGBA")
@@ -5900,14 +5932,12 @@ def clean_fingerprint_noise(img: Image.Image) -> Image.Image:
     if w < 2 or h < 2:
         return work
     src = work.load()
+    official_src = _fingerprint_already_official(work)
     alpha = [[0.0] * w for _ in range(h)]
     for y in range(h):
         for x in range(w):
-            a = int(src[x, y][3])
-            if a < 78:
-                alpha[y][x] = 0.0
-            else:
-                alpha[y][x] = min(255.0, ((a - 78) / 177.0) * 255.0)
+            r, g, b, a = src[x, y]
+            alpha[y][x] = _fingerprint_ridge_alpha(int(r), int(g), int(b), int(a))
     top_cut = 0.06 * h
     top_feather = 0.11 * h
     side_x = 0.04 * w
@@ -5937,19 +5967,21 @@ def clean_fingerprint_noise(img: Image.Image) -> Image.Image:
             elif ell > 0.92:
                 edge *= (1.08 - ell) / 0.16
             alpha[y][x] *= edge
-    radius = 6
-    y_limit = int(0.22 * h)
-    hat = [row[:] for row in alpha]
-    for y in range(y_limit):
-        for x in range(w):
-            local_min = 255.0
-            for yy in range(max(0, y - radius), min(h, y + radius + 1)):
-                row = alpha[yy]
-                for xx in range(max(0, x - radius), min(w, x + radius + 1)):
-                    if row[xx] < local_min:
-                        local_min = row[xx]
-            hat[y][x] = max(0.0, alpha[y][x] - local_min)
-    alpha = hat
+    # البصمة الزرقاء القادمة من القارئ أُزيل ظلها مسبقاً؛ القبعة العلوية تمسح الخطوط الفاتحة.
+    if not official_src:
+        radius = 6
+        y_limit = int(0.22 * h)
+        hat = [row[:] for row in alpha]
+        for y in range(y_limit):
+            for x in range(w):
+                local_min = 255.0
+                for yy in range(max(0, y - radius), min(h, y + radius + 1)):
+                    row = alpha[yy]
+                    for xx in range(max(0, x - radius), min(w, x + radius + 1)):
+                        if row[xx] < local_min:
+                            local_min = row[xx]
+                hat[y][x] = max(0.0, alpha[y][x] - local_min)
+        alpha = hat
     active = [[alpha[y][x] >= 28.0 for x in range(w)] for y in range(h)]
     keep = [[False] * w for _ in range(h)]
     seen = [[False] * w for _ in range(h)]
@@ -5992,11 +6024,31 @@ def clean_fingerprint_noise(img: Image.Image) -> Image.Image:
                             continue
                         if active[sy][sx]:
                             neighbors += 1
-            na = alpha[y][x] if keep[y][x] and neighbors >= 3 else 0.0
-            if na < 8:
+            # خطوط البصمة رفيعة؛ اشتراط الجيران كان يقطّع الحبر إلى نقاط باهتة.
+            na = alpha[y][x] if keep[y][x] else 0.0
+            if na < 28:
                 dst[x, y] = (255, 255, 255, 0)
             else:
-                dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], max(0, min(255, int(round(na)))))
+                solid = max(210, min(255, int(round(na))))
+                dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], solid)
+    if _fingerprint_visible_pixels(out) < 40 and _fingerprint_visible_pixels(work) >= 40:
+        return _fingerprint_darken_ink(work)
+    return out
+
+
+def _fingerprint_darken_ink(img: Image.Image) -> Image.Image:
+    """ارفع كثافة حبر البصمة إلى أزرق رسمي واضح دون ملء الفراغات."""
+    work = img.convert("RGBA")
+    w, h = work.size
+    src = work.load()
+    out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    dst = out.load()
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = src[x, y]
+            if a < 28 or _fingerprint_is_glass_gap(r, g, b, a):
+                continue
+            dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], max(210, min(255, int(a))))
     return out
 
 
@@ -6009,6 +6061,8 @@ def clean_fingerprint_noise_b64(raw_b64: str) -> str:
     try:
         img = Image.open(io.BytesIO(base64.b64decode(payload)))
         cleaned = clean_fingerprint_noise(img)
+        if _fingerprint_visible_pixels(cleaned) < 40 and _fingerprint_visible_pixels(img) >= 40:
+            cleaned = img.convert("RGBA")
         buf = io.BytesIO()
         cleaned.save(buf, format="PNG", compress_level=3)
         return base64.b64encode(buf.getvalue()).decode("utf-8")
@@ -6024,15 +6078,7 @@ def enhance_fingerprint_ink(img: Image.Image) -> Image.Image:
         return work
     src = work.load()
     if _fingerprint_already_official(work):
-        out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
-        dst = out.load()
-        for y in range(h):
-            for x in range(w):
-                r, g, b, a = src[x, y]
-                if _fingerprint_is_glass_gap(r, g, b, a):
-                    continue
-                dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], a)
-        return out
+        return _fingerprint_darken_ink(work)
     densities: list[float] = []
     for y in range(h):
         for x in range(w):
@@ -6212,7 +6258,10 @@ def prepare_declaration_stamp_b64(raw_b64: str, *, fingerprint: bool | None = No
             return payload
         is_fp = _stamp_looks_like_fingerprint(img) if fingerprint is None else bool(fingerprint)
         if is_fp:
+            source_fp = img
             img = enhance_fingerprint_ink(img)
+            if _fingerprint_visible_pixels(img) < 40 and _fingerprint_visible_pixels(source_fp) >= 40:
+                img = source_fp
             bbox = img.split()[-1].point(lambda v: 255 if v >= 18 else 0).getbbox()
             if not bbox:
                 return payload
@@ -6246,6 +6295,53 @@ def _shrink_print_stamp_image(img: Image.Image, *, fingerprint: bool) -> Image.I
     return enhance_signature_ink(work)
 
 
+def _stamp_b64_visible_pixels(raw_b64: str) -> int:
+    """عدّ حبر الختم الظاهر حتى لا تُدرج في المستند صورة شفافة فارغة."""
+    payload = strip_signature_data_url(raw_b64)
+    if not payload:
+        return 0
+    try:
+        img = Image.open(io.BytesIO(base64.b64decode(payload)))
+        return _fingerprint_visible_pixels(img)
+    except Exception:
+        return 40 if len(payload) > 32 else 0
+
+
+def _first_visible_stamp_b64(*candidates) -> str:
+    """اختر أول ختم فيه حبر ظاهر، مع الإبقاء على أول قيمة غير فارغة إن تعذّر الفحص."""
+    fallback = ""
+    for item in candidates:
+        text = str(item or "").strip()
+        if not text:
+            continue
+        if not fallback:
+            fallback = text
+        if _stamp_b64_visible_pixels(text) >= 40:
+            return text
+    return fallback
+
+
+def _keep_visible_print_stamp(source_b64: str, prepared_b64: str) -> str:
+    """إذا أفرغ تجهيز الطباعة بصمة ظاهرة فأعد المصدر بعد تقوية الحبر."""
+    source = strip_signature_data_url(source_b64)
+    prepared = strip_signature_data_url(prepared_b64)
+    if _stamp_b64_visible_pixels(prepared) >= 40:
+        return prepared
+    if _stamp_b64_visible_pixels(source) < 40:
+        return prepared or source
+    try:
+        img = Image.open(io.BytesIO(base64.b64decode(source)))
+        img = ImageOps.exif_transpose(img).convert("RGBA")
+        kept = _fingerprint_darken_ink(img) if _stamp_looks_like_fingerprint(img) else img
+        if _fingerprint_visible_pixels(kept) < 40:
+            kept = img
+        buf = io.BytesIO()
+        kept.save(buf, format="PNG", compress_level=3)
+        return base64.b64encode(buf.getvalue()).decode("utf-8")
+    except Exception:
+        return source
+
+
 def _shrink_print_stamp_b64(raw_b64: str) -> str:
     payload = strip_signature_data_url(raw_b64)
     if not payload:
@@ -6257,7 +6353,10 @@ def _shrink_print_stamp_b64(raw_b64: str) -> str:
         shrunk = _shrink_print_stamp_image(img, fingerprint=is_fp)
         buf = io.BytesIO()
         shrunk.save(buf, format="PNG", compress_level=3)
-        return base64.b64encode(buf.getvalue()).decode("utf-8")
+        prepared = base64.b64encode(buf.getvalue()).decode("utf-8")
+        if is_fp:
+            return _keep_visible_print_stamp(payload, prepared)
+        return prepared
     except Exception:
         return payload
 
@@ -6644,6 +6743,19 @@ def collect_signatures_map(rec: dict | None = None, *, include_session: bool = T
         _put("citizen", st.session_state.get("citizen_stamp_b64"))
         _put("officer", st.session_state.get("officer_stamp_b64"))
         _put("duty", st.session_state.get("duty_stamp_b64"))
+    receiver = _first_visible_stamp_b64(
+        out.get("citizen"),
+        out.get("p1"),
+        out.get("party_1"),
+    )
+    if not receiver and not any(
+        str(out.get(key) or "").strip()
+        for key in out
+        if key not in ("officer", "duty", "guarantor", "citizen", "p1", "party_1")
+    ):
+        receiver = _first_visible_stamp_b64(out.get("guarantor"))
+    if receiver and _stamp_b64_visible_pixels(out.get("citizen") or "") < 40:
+        out["citizen"] = receiver
     return out
 
 
@@ -6658,6 +6770,14 @@ def embed_signatures_in_html(html: str, signatures: dict | None) -> str:
     out = html
     # مرادفات شائعة: citizen ↔ p1 / guarantor في بعض النماذج
     aliases = dict(signatures)
+    receiver = _first_visible_stamp_b64(
+        aliases.get("citizen"),
+        aliases.get("p1"),
+        aliases.get("party_1"),
+        aliases.get("guarantor"),
+    )
+    if receiver and _stamp_b64_visible_pixels(aliases.get("citizen") or "") < 40:
+        aliases["citizen"] = receiver
     if aliases.get("p1") and not aliases.get("citizen"):
         aliases["citizen"] = aliases["p1"]
     if aliases.get("citizen") and not aliases.get("p1"):
@@ -7739,8 +7859,15 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
     rec = _prepare_archive_record(rec)
     signatures = collect_signatures_map(rec)
     # مزامنة أعمدة التواقيع الفردية من القاموس الشامل
-    if signatures.get("citizen") or signatures.get("p1"):
-        rec["citizen_stamp_b64"] = signatures.get("citizen") or signatures.get("p1") or rec.get("citizen_stamp_b64") or ""
+    receiver_stamp = _first_visible_stamp_b64(
+        signatures.get("citizen"),
+        signatures.get("p1"),
+        signatures.get("party_1"),
+        signatures.get("guarantor"),
+        rec.get("citizen_stamp_b64"),
+    )
+    if receiver_stamp:
+        rec["citizen_stamp_b64"] = receiver_stamp
     if signatures.get("officer"):
         rec["officer_stamp_b64"] = signatures["officer"]
     if signatures.get("duty"):
@@ -8101,10 +8228,15 @@ def _khafar_wrap_manual_archive(_orig_fn, _fn_name=""):
                         for _pk, _pb in _sigs.items():
                             _fields[f"__sig_{_pk}"] = _pb
                         _rec["signatures_json"] = json.dumps(_sigs, ensure_ascii=False)
-                    if _sigs.get("citizen") or _sigs.get("p1") or _sigs.get("guarantor"):
-                        _rec["citizen_stamp_b64"] = (
-                            _sigs.get("citizen") or _sigs.get("p1") or _sigs.get("guarantor") or ""
-                        )
+                    _receiver_stamp = _first_visible_stamp_b64(
+                        _sigs.get("citizen"),
+                        _sigs.get("p1"),
+                        _sigs.get("party_1"),
+                        _sigs.get("guarantor"),
+                        _rec.get("citizen_stamp_b64"),
+                    )
+                    if _receiver_stamp:
+                        _rec["citizen_stamp_b64"] = _receiver_stamp
                     if _sigs.get("officer"):
                         _rec["officer_stamp_b64"] = _sigs["officer"]
                     if _sigs.get("duty"):
@@ -8873,7 +9005,10 @@ def _prepare_print_slot_b64(b64: str, slot_id: str) -> str:
         prepared = prepare_declaration_stamp_b64(raw, fingerprint=True if force_fp else None) or tight_crop_print_stamp_b64(raw)
     else:
         prepared = raw
-    return _shrink_print_stamp_b64(prepared)
+    shrunk = _shrink_print_stamp_b64(prepared)
+    if _slot_is_party_fingerprint(slot_id) or looks_fp:
+        return _keep_visible_print_stamp(raw, shrunk or prepared)
+    return shrunk
 
 
 def _sig_slot_img(b64: str, slot_id: str) -> str:
@@ -8884,7 +9019,10 @@ def _sig_slot_img(b64: str, slot_id: str) -> str:
         "visibility:visible; opacity:1;"
     )
     raw = _prepare_print_slot_b64(b64, slot_id)
-    if raw:
+    party_fp = _slot_is_party_fingerprint(slot_id)
+    if party_fp and _stamp_b64_visible_pixels(raw) < 40 and _stamp_b64_visible_pixels(b64) >= 40:
+        raw = _keep_visible_print_stamp(b64, raw)
+    if raw and (not party_fp or _stamp_b64_visible_pixels(raw) >= 40):
         return (
             f"<img id='{slot_id}' class='sig-slot-img' "
             f"src='data:image/png;base64,{raw}' "
@@ -17067,10 +17205,11 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                         st.session_state.party_stamps = party_stamps
                                         st.session_state.citizen_stamp_b64 = party_stamps.get(party_signers[0]["pad"], "")
                                     else:
-                                        st.session_state.citizen_stamp_b64 = (
-                                            str(st.session_state.get("citizen_stamp_b64") or "").strip()
-                                            or str(st.session_state.get(khafar_secugen.party_capture_state_key(fid, "party_1")) or "").strip()
-                                            or str((st.session_state.get("party_stamps") or {}).get("party_1") or "").strip()
+                                        st.session_state.citizen_stamp_b64 = _first_visible_stamp_b64(
+                                            st.session_state.get("citizen_stamp_b64"),
+                                            st.session_state.get(khafar_secugen.party_capture_state_key(fid, "party_1")),
+                                            (st.session_state.get("party_stamps") or {}).get("party_1"),
+                                            (st.session_state.get("live_sig_pads") or {}).get("party_1"),
                                         )
                                         st.session_state.party_stamps = dict(st.session_state.get("party_stamps") or {})
                                 elif party_signers:
@@ -17154,7 +17293,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                     st.image(
                                         base64.b64decode(strip_signature_data_url(_stamp)),
                                         caption=f"✓ {_label}",
-                                        width=88,
+                                        width=168,
                                         alt=f"بصمة {_label}",
                                     )
                                 except Exception:
@@ -17560,8 +17699,21 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         party_stamps[pad_key] = pad_b64
                 st.session_state.live_sig_pads = live_pads
                 st.session_state.party_stamps = party_stamps
-                if live_pads.get("citizen") or live_pads.get("p1"):
-                    st.session_state.citizen_stamp_b64 = live_pads.get("citizen") or live_pads.get("p1")
+                receiver_live = _first_visible_stamp_b64(
+                    live_pads.get("citizen"),
+                    live_pads.get("p1"),
+                    live_pads.get("party_1"),
+                    party_stamps.get("party_1"),
+                    party_stamps.get("p1"),
+                    party_stamps.get("citizen"),
+                    st.session_state.get("citizen_stamp_b64"),
+                )
+                if receiver_live:
+                    st.session_state.citizen_stamp_b64 = receiver_live
+                    live_pads["citizen"] = receiver_live
+                    party_stamps.setdefault("party_1", receiver_live)
+                    st.session_state.live_sig_pads = live_pads
+                    st.session_state.party_stamps = party_stamps
                 if live_pads.get("officer"):
                     st.session_state.officer_stamp_b64 = live_pads["officer"]
                 if live_pads.get("duty"):
@@ -17602,12 +17754,20 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     for pad_key, pad_b64 in live_pads.items():
                         if pad_b64:
                             fields_for_save[f"__sig_{pad_key}"] = pad_b64
-                citizen_b64 = _resolve_stamp_b64(
+                citizen_b64 = _first_visible_stamp_b64(
                     st.session_state.citizen_stamp_b64,
                     live_pads.get("citizen"),
                     live_pads.get("p1"),
-                    next(iter(party_stamps.values()), "") if party_stamps else "",
+                    live_pads.get("party_1"),
+                    party_stamps.get("party_1"),
+                    party_stamps.get("p1"),
+                    party_stamps.get("citizen"),
+                    next((v for v in party_stamps.values() if str(v or "").strip()), ""),
                 )
+                if citizen_b64:
+                    live_pads["citizen"] = citizen_b64
+                    fields_for_save["__sig_citizen"] = citizen_b64
+                    st.session_state.live_sig_pads = live_pads
                 officer_b64 = _resolve_stamp_b64(
                     st.session_state.officer_stamp_b64,
                     live_pads.get("officer"),
@@ -17814,11 +17974,15 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                 "fields": arch_fields,
                 "party_stamps": merged_party,
                 "live_sig_pads": merged_live,
-                "citizen_stamp_b64": full.get("citizen_stamp_b64")
-                    or arch_sigs.get("citizen")
-                    or arch_sigs.get("p1")
-                    or arch_sigs.get("guarantor")
-                    or "",
+                "citizen_stamp_b64": _first_visible_stamp_b64(
+                    full.get("citizen_stamp_b64"),
+                    arch_sigs.get("citizen"),
+                    arch_sigs.get("p1"),
+                    arch_sigs.get("party_1"),
+                    arch_sigs.get("guarantor"),
+                    merged_party.get("party_1"),
+                    merged_live.get("party_1"),
+                ),
                 "officer_stamp_b64": full.get("officer_stamp_b64") or arch_sigs.get("officer") or "",
                 "duty_stamp_b64": full.get("duty_stamp_b64") or arch_sigs.get("duty") or "",
                 "signatures_json": raw_sigs if isinstance(raw_sigs, str) else json.dumps(arch_sigs, ensure_ascii=False),
