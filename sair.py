@@ -2117,10 +2117,12 @@ def _handle_sig_pad(shift: dict | None = None) -> None:
     if isinstance(val, dict):
         mode = str(val.get("mode") or "").strip().lower()
         action = str(val.get("action") or "")
-        data_url = str(val.get("image") or val.get("data_url") or "").strip()
-        if mode == "cleared" or action == "clear" or data_url in ("", "__CLEARED__"):
+        data_url = str(val.get("image") or val.get("data_url") or val.get("dataUrl") or val.get("b64") or "").strip()
+        if mode == "cleared" or action == "clear" or data_url == "__CLEARED__" or bool(val.get("cleared")):
             st.session_state["sair_officer_sig_b64"] = ""
             st.session_state["_sair_sig_cleared"] = True
+            return
+        if not data_url:
             return
         payload = strip_data_url(data_url)
     else:

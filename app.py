@@ -5979,17 +5979,30 @@ def consume_sig_pad_result(result, *, kind: str) -> dict | None:
         result = {"action": "save", "data_url": result, "ts": ""}
     if not isinstance(result, dict):
         return None
-    if "image" in result or str(result.get("mode") or "") in ("fingerprint", "signature", "cleared"):
-        mode = str(result.get("mode") or "").strip().lower()
-        image = str(result.get("image") or "").strip()
-        cleared = mode == "cleared" or image == cleared_token
+    if (
+        "image" in result
+        or "b64" in result
+        or "dataUrl" in result
+        or "data_url" in result
+        or str(result.get("mode") or "") in ("fingerprint", "signature", "cleared")
+        or bool(result.get("cleared"))
+    ):
+        mode = str(result.get("mode") or result.get("authKind") or result.get("auth_kind") or "").strip().lower()
+        image = str(
+            result.get("image")
+            or result.get("data_url")
+            or result.get("dataUrl")
+            or result.get("b64")
+            or ""
+        ).strip()
+        cleared = mode == "cleared" or image == cleared_token or bool(result.get("cleared"))
         if not cleared and not image:
             return None
         result = {
             "action": "clear" if cleared else "save",
             "data_url": cleared_token if cleared else image,
-            "auth_kind": "fingerprint" if mode == "fingerprint" else "signature",
-            "mode": mode or ("cleared" if cleared else "signature"),
+            "auth_kind": "fingerprint" if mode in ("fingerprint", "fp") else "signature",
+            "mode": "cleared" if cleared else ("fingerprint" if mode in ("fingerprint", "fp") else (mode or "signature")),
             "scale": result.get("scale"),
             "pad_id": result.get("pad_id") or "",
             "form_id": result.get("form_id") or "",
@@ -6036,34 +6049,52 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
     live = dict(st.session_state.get("live_sig_pads") or {})
     party = dict(st.session_state.get("party_stamps") or {})
     if action == "clear":
-        live.pop(pad_id, None)
-        party.pop(pad_id, None)
+        for alias in khafar_secugen.party_stamp_aliases(pad_id) or (pad_id,):
+            live.pop(alias, None)
+            party.pop(alias, None)
         state_key_event = str(event.get("state_key") or "").strip()
         form_id_event = str(event.get("form_id") or "").strip()
         if state_key_event:
             st.session_state[state_key_event] = ""
         if form_id_event:
             st.session_state.pop(f"_khafar_auth_kind_{form_id_event}_{pad_id}", None)
+            try:
+                st.session_state[khafar_secugen.party_capture_state_key(form_id_event, pad_id)] = ""
+                legacy_clear = khafar_secugen.party_capture_legacy_state_key(form_id_event, pad_id)
+                if legacy_clear:
+                    st.session_state[legacy_clear] = ""
+            except Exception:
+                pass
         if pad_id in ("citizen", "p1", "party_1"):
             st.session_state.citizen_stamp_b64 = (
                 party.get("party_1") or party.get("p1") or party.get("citizen") or ""
             )
+            st.session_state.citizen_sig_b64 = st.session_state.citizen_stamp_b64
         if pad_id == "officer":
             st.session_state.officer_stamp_b64 = ""
         if pad_id == "duty":
             st.session_state.duty_stamp_b64 = ""
         st.session_state["_khafar_sig_dirty"] = True
     else:
-        payload = compress_signature_b64(strip_signature_data_url(event.get("data_url") or ""))
-        is_fp = str(event.get("auth_kind") or "").strip().lower() in ("fingerprint", "fp")
-        if payload and not is_fp and pad_id not in ("officer", "duty", "manager", "officer_personal", "sair_officer"):
+        raw_payload = strip_signature_data_url(
+            event.get("data_url") or event.get("image") or event.get("dataUrl") or event.get("b64") or ""
+        )
+        is_fp = str(event.get("auth_kind") or event.get("authKind") or event.get("mode") or "").strip().lower() in (
+            "fingerprint",
+            "fp",
+        )
+        if raw_payload and not is_fp and pad_id not in ("officer", "duty", "manager", "officer_personal", "sair_officer"):
             try:
-                probe = Image.open(io.BytesIO(base64.b64decode(payload)))
+                probe = Image.open(io.BytesIO(base64.b64decode(raw_payload)))
                 is_fp = _stamp_looks_like_fingerprint(probe)
             except Exception:
                 is_fp = False
-        if payload:
-            payload = prepare_declaration_stamp_b64(payload, fingerprint=is_fp) or payload
+        if is_fp:
+            payload = prepare_declaration_stamp_b64(raw_payload, fingerprint=True) or raw_payload
+        else:
+            payload = compress_signature_b64(raw_payload) or raw_payload
+            if payload:
+                payload = prepare_declaration_stamp_b64(payload, fingerprint=False) or payload
         if not payload:
             return
         live[pad_id] = payload
@@ -6095,18 +6126,18 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
         elif pad_id == "duty":
             st.session_state.duty_stamp_b64 = payload
         else:
-            party[pad_id] = payload
+            for alias in khafar_secugen.party_stamp_aliases(pad_id) or (pad_id,):
+                party[alias] = payload
+                live[alias] = payload
             if pad_id in ("citizen", "p1", "party_1"):
                 st.session_state.citizen_stamp_b64 = payload
-                if pad_id == "party_1":
-                    party.setdefault("p1", payload)
-                    party.setdefault("citizen", payload)
-                else:
-                    party.setdefault("citizen" if pad_id == "p1" else "p1", payload)
+                st.session_state.citizen_sig_b64 = payload
             elif pad_id == "guarantor":
                 party["guarantor"] = payload
+                live["guarantor"] = payload
             elif pad_id == "bailed":
                 party["bailed"] = payload
+                live["bailed"] = payload
         st.session_state["_khafar_sig_dirty"] = True
     st.session_state.live_sig_pads = live
     st.session_state.party_stamps = party
@@ -6134,10 +6165,8 @@ def _session_party_mark(form_id: str, pad: str) -> str:
         live.get(pad),
         *[st.session_state.get(key) for key in keys],
     ]
-    raw = pad.lower()
-    if raw.startswith("p") and raw[1:].isdigit():
-        slot = khafar_secugen.party_capture_slot(pad)
-        candidates.extend([party.get(slot), live.get(slot), party.get(f"party_{raw}"), live.get(f"party_{raw}")])
+    for alias in khafar_secugen.party_stamp_aliases(pad):
+        candidates.extend([party.get(alias), live.get(alias)])
     for item in candidates:
         text = str(item or "").strip()
         if text:
@@ -6145,6 +6174,7 @@ def _session_party_mark(form_id: str, pad: str) -> str:
     if _is_primary_party_pad(pad):
         return (
             str(st.session_state.get("citizen_stamp_b64") or "").strip()
+            or str(st.session_state.get("citizen_sig_b64") or "").strip()
             or str(party.get("party_1") or party.get("p1") or party.get("citizen") or "").strip()
             or str(live.get("party_1") or live.get("p1") or live.get("citizen") or "").strip()
         )
@@ -6161,23 +6191,47 @@ def _sync_party_marks_from_pads(form_id: str, values: dict | None) -> None:
         mark = _session_party_mark(form_id, pad)
         if not mark:
             continue
-        party[pad] = mark
-        live[pad] = mark
+        for alias in khafar_secugen.party_stamp_aliases(pad) or (pad,):
+            party[alias] = mark
+            live[alias] = mark
         st.session_state[khafar_secugen.party_capture_state_key(form_id, pad)] = mark
+        legacy_sync = khafar_secugen.party_capture_legacy_state_key(form_id, pad)
+        if legacy_sync:
+            st.session_state[legacy_sync] = mark
         if _is_primary_party_pad(pad):
             st.session_state.citizen_stamp_b64 = mark
+            st.session_state.citizen_sig_b64 = mark
     st.session_state.party_stamps = party
     st.session_state.live_sig_pads = live
 
 
 def _party_auth_marks_ready(form_id: str, values: dict | None) -> bool:
     """هل وُجدت بصمة أو توقيع لكل طرف مطلوب من مفتاحه المستقل؟"""
-    signers = _waiver_signers(form_id, values or {}) or [{"pad": "party_1"}]
-    for signer in signers:
+    return not _party_auth_missing_labels(form_id, values)
+
+
+def _party_signer_label(signer: dict, index: int) -> str:
+    label = str(signer.get("label") or signer.get("header") or "").strip()
+    if label:
+        return label.replace("توقيع ", "").replace("وبصمة ", "").strip() or label
+    pad = str(signer.get("pad") or "")
+    if pad.startswith("p") and pad[1:].isdigit():
+        ordinal_index = int(pad[1:])
+        if 0 < ordinal_index < len(_PARTY_ORDINALS):
+            return f"الطرف {_PARTY_ORDINALS[ordinal_index]}"
+    name = str(signer.get("name") or "").strip()
+    return name or f"الطرف {index}"
+
+
+def _party_auth_missing_labels(form_id: str, values: dict | None) -> list[str]:
+    """أسماء الأطراف التي لم يصل ختمها إلى مفتاح الجلسة الذي يفحصه الاعتماد."""
+    signers = _waiver_signers(form_id, values or {}) or [{"pad": "party_1", "label": "الطرف المعني"}]
+    missing: list[str] = []
+    for index, signer in enumerate(signers, start=1):
         pad = str(signer.get("pad") or "party_1")
         if not _session_party_mark(form_id, pad):
-            return False
-    return True
+            missing.append(_party_signer_label(signer, index))
+    return missing
 
 
 def collect_signatures_map(rec: dict | None = None, *, include_session: bool = True) -> dict:
@@ -15982,10 +16036,14 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         ):
                             if (approve_clicked or batch_approve_triggered) and not _pending_approve:
                                 st.session_state[_pending_approve_key] = True
-                                st.info("⏳ جاري تثبيت البصمة...")
+                                st.info("⏳ جاري تثبيت التوقيع...")
                                 safe_rerun()
                             else:
-                                st.error("التقط بصمة كل طرف مطلوب أو وقّع داخل الخانة قبل الاعتماد.")
+                                _missing_parties = _party_auth_missing_labels(fid, current_values)
+                                if _missing_parties:
+                                    st.error("بانتظار استكمال توقيع أو بصمة: " + "، ".join(_missing_parties))
+                                else:
+                                    st.error("بانتظار استكمال توقيع أو بصمة الأطراف قبل الاعتماد.")
                         else:
                             if is_med_form or is_letter_form:
                                 rk_name, rk_role = _receiver_widget_keys(fid)
