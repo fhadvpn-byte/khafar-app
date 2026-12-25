@@ -311,7 +311,7 @@ def _inject_khafar_fp_parent_bridge() -> None:
 
 
 # لاحقة كاش لوحة التوقيع بعد إيقاظ قارئ البصمة التلقائي.
-_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v45"
+_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v46"
 
 
 def sig_pad(*args, **kwargs):
@@ -5686,7 +5686,8 @@ def _harden_signature_ink_rgba(img: Image.Image, ink: tuple[int, int, int] = OFF
             if density < _INK_DENSITY_MIN:
                 px[x, y] = (255, 255, 255, 0)
             else:
-                px[x, y] = (ink[0], ink[1], ink[2], min(255, int(density * 2.0)))
+                alpha_norm = min(1.0, max(0.0, density / 255.0))
+                px[x, y] = (ink[0], ink[1], ink[2], min(255, int(round((alpha_norm ** 1.35) * 255.0))))
     return out
 
 
@@ -5716,7 +5717,8 @@ def make_ink_transparent_b64(raw_b64: str, max_w: int = 520, max_h: int = 180) -
                 if density < _INK_DENSITY_MIN:
                     out_px[x, y] = (255, 255, 255, 0)
                     continue
-                out_px[x, y] = (ink[0], ink[1], ink[2], min(255, int(density * 2.0)))
+                alpha_norm = min(1.0, max(0.0, density / 255.0))
+                out_px[x, y] = (ink[0], ink[1], ink[2], min(255, int(round((alpha_norm ** 1.35) * 255.0))))
                 ink_count += 1
 
         if ink_count <= 0:
@@ -5832,13 +5834,13 @@ def _manager_sig_ink_bbox(img: Image.Image):
     return img.split()[-1].point(lambda v: 255 if v >= 28 else 0).getbbox()
 
 
-_SIG_INK_RGB = (10, 48, 130)
+_SIG_INK_RGB = (18, 60, 138)  # #123C8A
 _SIG_PRINT_MAX = (1200, 480)
 _FP_PRINT_MAX = (360, 440)
 
 
 def enhance_signature_ink(img: Image.Image) -> Image.Image:
-    """قوِّ حبر التوقيع الخطي: شفافية صافية، ألفا ممتلئ، ولون أزرق رسمي داكن."""
+    """نحّف حبر التوقيع: خلفية شفافة، حواف أنعم، ولون أزرق رسمي #123C8A."""
     work = ImageOps.exif_transpose(img).convert("RGBA")
     w, h = work.size
     if w < 2 or h < 2:
@@ -5852,24 +5854,24 @@ def enhance_signature_ink(img: Image.Image) -> Image.Image:
             r, g, b, a = src[x, y]
             if _manager_sig_is_light_background(r, g, b, a):
                 continue
-            boosted = min(255, int(round(max(a, 1) * 2.0)))
-            if boosted < 18:
+            alpha_norm = min(1.0, max(0.0, float(a) / 255.0))
+            thinned = int(round((alpha_norm ** 1.35) * 255.0))
+            if thinned < 14:
                 continue
-            dst[x, y] = (_SIG_INK_RGB[0], _SIG_INK_RGB[1], _SIG_INK_RGB[2], boosted)
+            dst[x, y] = (_SIG_INK_RGB[0], _SIG_INK_RGB[1], _SIG_INK_RGB[2], thinned)
             ink_count += 1
     if ink_count <= 0:
         return out
-    alpha = out.getchannel("A").filter(ImageFilter.GaussianBlur(radius=0.55))
-    alpha = alpha.point(lambda v: 0 if v < 16 else min(255, int(round(v * 1.12))))
+    alpha = out.getchannel("A").filter(ImageFilter.GaussianBlur(radius=0.35))
     solid = Image.new("RGBA", out.size, (*_SIG_INK_RGB, 0))
     solid.putalpha(alpha)
-    bbox = solid.getchannel("A").point(lambda v: 255 if v >= 18 else 0).getbbox()
+    bbox = solid.getchannel("A").point(lambda v: 255 if v >= 14 else 0).getbbox()
     if not bbox:
         return solid
     bw = max(1, bbox[2] - bbox[0])
     bh = max(1, bbox[3] - bbox[1])
-    margin_x = max(2, int(round(bw * 0.08)))
-    margin_y = max(2, int(round(bh * 0.08)))
+    margin_x = max(2, int(round(bw * 0.16)))
+    margin_y = max(2, int(round(bh * 0.16)))
     left = max(0, bbox[0] - margin_x)
     top = max(0, bbox[1] - margin_y)
     right = min(solid.size[0], bbox[2] + margin_x)
@@ -5928,20 +5930,6 @@ def prepare_declaration_stamp_b64(raw_b64: str, *, fingerprint: bool | None = No
                     r, g, b, a = px[x, y]
                     if a < 18 or (min(r, g, b) >= 242 and max(r, g, b) - min(r, g, b) <= 18):
                         px[x, y] = (255, 255, 255, 0)
-        else:
-            out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
-            dst = out.load()
-            for y in range(h):
-                for x in range(w):
-                    r, g, b, a = px[x, y]
-                    if _manager_sig_is_light_background(r, g, b, a):
-                        continue
-                    dark = (255 - min(r, g, b)) / 255.0
-                    na = max(a, min(255, int(round(a + (255 - a) * (0.28 + 0.42 * dark)))))
-                    if na < 24:
-                        continue
-                    dst[x, y] = (r, g, b, na)
-            img = out
         if is_fp:
             bbox = img.split()[-1].point(lambda v: 255 if v >= 18 else 0).getbbox()
             if not bbox:
