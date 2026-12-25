@@ -930,7 +930,7 @@
   }
 
   function blueInkFingerprint(url, done) {
-    if (!url) { done(url); return; }
+    if (!url) { done(url, null); return; }
     var img = new Image();
     img.onload = function () {
       try {
@@ -939,18 +939,20 @@
         var off = document.createElement("canvas");
         off.width = w;
         off.height = h;
-        var octx = off.getContext("2d", { willReadFrequently: true });
+        var octx = off.getContext("2d", { willReadFrequently: true, alpha: true });
         octx.drawImage(img, 0, 0, w, h);
         var pix = octx.getImageData(0, 0, w, h);
         var data = pix.data;
+        var len = data.length;
         var lightCut = 208;
-        for (var i = 0; i < data.length; i += 4) {
+        var inkR = INK_RGB.r, inkG = INK_RGB.g, inkB = INK_RGB.b;
+        for (var i = 0; i < len; i += 4) {
           var alpha = data[i + 3];
           if (alpha < 16) {
             data[i + 3] = 0;
             continue;
           }
-          var lum = (data[i] * 0.299) + (data[i + 1] * 0.587) + (data[i + 2] * 0.114);
+          var lum = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
           if (lum >= lightCut) {
             data[i] = 0;
             data[i + 1] = 0;
@@ -958,37 +960,68 @@
             data[i + 3] = 0;
             continue;
           }
-          var ink = (lightCut - lum) / lightCut;
-          var soft = Math.max(0, Math.min(1, ink * 1.18));
-          data[i] = INK_RGB.r;
-          data[i + 1] = INK_RGB.g;
-          data[i + 2] = INK_RGB.b;
-          data[i + 3] = Math.round(soft * 255);
+          var soft = ((lightCut - lum) * 1.18) / lightCut;
+          if (soft > 1) soft = 1;
+          data[i] = inkR;
+          data[i + 1] = inkG;
+          data[i + 2] = inkB;
+          data[i + 3] = (soft * 255 + 0.5) | 0;
         }
         octx.putImageData(pix, 0, 0);
-        done(off.toDataURL("image/png"));
+        done("", off);
       } catch (eInk) {
-        done(url);
+        done(url, null);
       }
     };
-    img.onerror = function () { done(url); };
+    img.onerror = function () { done(url, null); };
     img.src = url;
   }
 
+  function paintInkCanvas(src) {
+    if (!src) return false;
+    try {
+      restoring = true;
+      ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+      ctx.drawImage(src, 0, 0, CANVAS_W, CANVAS_H);
+      hasInk = true;
+      lastSentFp = "";
+      restoring = false;
+      return true;
+    } catch (ePaint) {
+      restoring = false;
+      return false;
+    }
+  }
+
   function showFingerprint(url) {
-    blueInkFingerprint(url, function (inkUrl) {
+    blueInkFingerprint(url, function (inkUrl, inkCanvas) {
       authKind = "fingerprint";
-      fpImageUrl = inkUrl;
       setFingerprintLock(true);
-      restoreFromUrl(inkUrl, function () {
-        persistLocal(inkUrl);
+      var finish = function (finalUrl) {
+        fpImageUrl = finalUrl || inkUrl || url;
+        persistLocal(fpImageUrl);
         pendingCommit = true;
         clearedLocal = false;
         statusEl.className = "badge saved";
         statusEl.textContent = FP_READY_MSG;
         registerSlot();
         setHeight();
-        publishComponent(inkUrl, "fingerprint");
+        publishComponent(fpImageUrl, "fingerprint");
+      };
+      requestAnimationFrame(function () {
+        if (inkCanvas && paintInkCanvas(inkCanvas)) {
+          requestAnimationFrame(function () {
+            var encoded = "";
+            try { encoded = inkCanvas.toDataURL("image/png"); } catch (eEnc) { encoded = inkUrl || url; }
+            finish(encoded || inkUrl || url);
+          });
+          return;
+        }
+        restoreFromUrl(inkUrl || url, function () {
+          requestAnimationFrame(function () {
+            finish(inkUrl || url);
+          });
+        });
       });
     });
   }
