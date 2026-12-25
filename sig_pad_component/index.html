@@ -267,6 +267,8 @@
   var fingerprintSyncPending = false;
   var captureBusy = false;
   var capturePollTimer = null;
+  var heldFingerprint = "";
+  var captureCooldownUntil = 0;
   var usbBusySafetyTimer = null;
 
   function send(type, data) {
@@ -496,6 +498,7 @@
     lastX = pt.x; lastY = pt.y; midX = nextMidX; midY = nextMidY;
   }
   function endDraw() {
+    if (!drawing) return;
     drawing = false;
     commitAutoSave();
   }
@@ -708,7 +711,13 @@
             ts: Date.now()
           };
         }
-        var dataUrl = (authKind === "fingerprint" && fpImageUrl) ? fpImageUrl : (exportPng() || readDraft());
+        var previewEl = document.getElementById("fpPreview");
+        var previewSrc = previewEl ? String(previewEl.getAttribute("src") || "") : "";
+        var visibleFp = fpImageUrl || heldFingerprint || previewSrc;
+        var dataUrl = visibleFp || exportPng() || readDraft();
+        if (visibleFp) {
+          authKind = "fingerprint";
+        }
         if (!dataUrl) return null;
         return {
           kind: authKind === "fingerprint" ? "fp" : "sig",
@@ -741,6 +750,7 @@
   function commitAutoSave() {
     saveTimer = null;
     if (drawing || restoring) return;
+    if (authKind === "fingerprint" && (fpImageUrl || heldFingerprint)) return;
     if (!hasInk && !canvasHasInk()) return;
     var fp = inkFingerprint();
     var dataUrl = exportPng();
@@ -946,6 +956,8 @@
     pendingCommit = true;
     clearedLocal = true;
     fpImageUrl = "";
+    heldFingerprint = "";
+    captureCooldownUntil = 0;
     clearParentFpStore();
     if (allowFingerprint) {
       authKind = "fingerprint";
@@ -1012,6 +1024,12 @@
     }
     purgeStaleDocSigKeys();
     if (drawing || saveTimer) return;
+    if (captureBusy) {
+      if (fpImageUrl || heldFingerprint) showFpPreview(fpImageUrl || heldFingerprint);
+      registerSlot();
+      setHeight();
+      return;
+    }
     if (args.zoom !== undefined && args.zoom !== null && args.zoom !== "") {
       var zoomArg = Number(args.zoom);
       if (zoomArg > 0) {
@@ -1331,6 +1349,8 @@
 
   function publishFingerprintNow(finalUrl) {
     fpImageUrl = finalUrl || fpImageUrl || "";
+    heldFingerprint = fpImageUrl;
+    captureCooldownUntil = Date.now() + 1600;
     writeParentFpStore(fpImageUrl);
     persistLocal(fpImageUrl);
     pendingCommit = true;
@@ -1615,9 +1635,28 @@
     try { return !!parentUsbHost().__khafarUsbBusy; } catch (eRead) { return false; }
   }
 
+  function visibleFingerprintUrl() {
+    var preview = document.getElementById("fpPreview");
+    var previewSrc = preview ? String(preview.getAttribute("src") || "") : "";
+    return fpImageUrl || heldFingerprint || previewSrc || readParentFpStore() || "";
+  }
+
+  function restoreHeldFingerprint() {
+    var kept = visibleFingerprintUrl();
+    if (!kept || kept.indexOf("data:image/") !== 0) return false;
+    authKind = "fingerprint";
+    fpImageUrl = kept;
+    heldFingerprint = kept;
+    setFingerprintLock(true);
+    showFpPreview(kept);
+    publishFingerprintNow(kept);
+    return true;
+  }
+
   function finishCaptureUi(message) {
     setUsbBusy(false);
     resetCaptureButton();
+    if (restoreHeldFingerprint()) return;
     if (message) setFpHint(message);
   }
 
@@ -1645,10 +1684,12 @@
 
   if (btnCapture) btnCapture.onclick = function () {
     if (captureBusy || btnCapture.disabled) return;
+    if (Date.now() < captureCooldownUntil) return;
     if (usbBusyNow()) {
       setFpHint(FP_BUSY_OTHER_MSG);
       return;
     }
+    heldFingerprint = visibleFingerprintUrl() || heldFingerprint;
     clearFpStatus();
     setCaptureWaiting();
     setUsbBusy(true);
