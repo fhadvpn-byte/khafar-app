@@ -13,7 +13,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 
-_PDF_CACHE_SALT = "sig-ink-v2-1200x480"
+_PDF_CACHE_SALT = "sig-ink-v3-thin-123C8A"
 
 
 def _html_fingerprint(html_content: str) -> str:
@@ -76,29 +76,30 @@ def _enhance_signature_ink_image(img):
     out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
     dst = out.load()
     ink_count = 0
+    ink = (18, 60, 138)
     for y in range(h):
         for x in range(w):
             r, g, b, a = src[x, y]
             if _is_light_sig_background(r, g, b, a):
                 continue
-            boosted = min(255, int(round(max(a, 1) * 2.0)))
-            if boosted < 18:
+            alpha_norm = min(1.0, max(0.0, float(a) / 255.0))
+            thinned = int(round((alpha_norm ** 1.35) * 255.0))
+            if thinned < 14:
                 continue
-            dst[x, y] = (10, 48, 130, boosted)
+            dst[x, y] = (ink[0], ink[1], ink[2], thinned)
             ink_count += 1
     if ink_count <= 0:
         return out
-    alpha = out.getchannel("A").filter(ImageFilter.GaussianBlur(radius=0.55))
-    alpha = alpha.point(lambda v: 0 if v < 16 else min(255, int(round(v * 1.12))))
-    solid = Image.new("RGBA", out.size, (10, 48, 130, 0))
+    alpha = out.getchannel("A").filter(ImageFilter.GaussianBlur(radius=0.35))
+    solid = Image.new("RGBA", out.size, (*ink, 0))
     solid.putalpha(alpha)
-    bbox = solid.getchannel("A").point(lambda v: 255 if v >= 18 else 0).getbbox()
+    bbox = solid.getchannel("A").point(lambda v: 255 if v >= 14 else 0).getbbox()
     if not bbox:
         return solid
     bw = max(1, bbox[2] - bbox[0])
     bh = max(1, bbox[3] - bbox[1])
-    margin_x = max(2, int(round(bw * 0.08)))
-    margin_y = max(2, int(round(bh * 0.08)))
+    margin_x = max(2, int(round(bw * 0.16)))
+    margin_y = max(2, int(round(bh * 0.16)))
     cropped = solid.crop((
         max(0, bbox[0] - margin_x),
         max(0, bbox[1] - margin_y),

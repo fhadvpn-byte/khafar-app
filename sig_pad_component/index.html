@@ -412,10 +412,10 @@
     }
     var speed = dist / dt;
     var t = Math.max(0, Math.min(1, speed / 1.35));
-    var screenTarget = 3.8 - t * (3.8 - 2.2);
+    var screenTarget = 2.1 - t * (2.1 - 1.2);
     var w = screenTarget * scaleX;
-    if (w < 2.2) w = 2.2;
-    if (w > 3.8 * Math.max(1, scaleX)) w = 3.8 * Math.max(1, scaleX);
+    if (w < 1.2) w = 1.2;
+    if (w > 2.1 * Math.max(1, scaleX)) w = 2.1 * Math.max(1, scaleX);
     return w;
   }
   function inkDensity(r, g, b, a) {
