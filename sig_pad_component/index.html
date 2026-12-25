@@ -1166,6 +1166,7 @@
   }
 
   function enhanceFingerprintInk(pix) {
+    if (!pix || !pix.data || !pix.data.length) return pix;
     var data = pix.data;
     var len = data.length;
     var densities = [];
@@ -1175,12 +1176,12 @@
       if (fingerprintIsGlassGap(r, g, b, a)) continue;
       densities.push((a / 255) * (255 - fingerprintPixelLum(r, g, b)));
     }
+    if (!densities.length) return pix;
     densities.sort(function (x, y) { return x - y; });
     var peak = 95;
-    if (densities.length) {
-      var p90 = densities[Math.round(0.90 * (densities.length - 1))];
-      if (p90 > peak) peak = p90;
-    }
+    var p90 = densities[Math.max(0, Math.min(densities.length - 1, Math.round(0.90 * (densities.length - 1))))];
+    if (p90 > peak) peak = p90;
+    if (!(peak > 0)) peak = 95;
     for (i = 0; i < len; i += 4) {
       var rr = data[i], gg = data[i + 1], bb = data[i + 2], aa = data[i + 3];
       if (fingerprintIsGlassGap(rr, gg, bb, aa)) {
@@ -1191,7 +1192,7 @@
         continue;
       }
       var density = (aa / 255) * (255 - fingerprintPixelLum(rr, gg, bb));
-      var normalized = Math.min(1, density / peak);
+      var normalized = Math.min(1, Math.max(0, density / peak));
       var boosted = Math.pow(normalized, 0.68) * 255;
       data[i] = FP_INK_RGB.r;
       data[i + 1] = FP_INK_RGB.g;
@@ -1411,7 +1412,7 @@
   function javaStatusMessage(payload, fallback) {
     var message = payload && payload.message ? String(payload.message) : "";
     if (!message || looksEnglish(message) || message.indexOf("اضغط تشغيل البصمة") >= 0) {
-      return fallback || CABLE_RETRY_MSG;
+      return fallback || "تعذر التقاط البصمة.";
     }
     return message;
   }
@@ -1533,7 +1534,7 @@
             self.beginInitThenCapture(jobId, panel);
             return;
           }
-          if (panel && panel.onError) panel.onError(CABLE_RETRY_MSG);
+          if (panel && panel.onError) panel.onError(javaStatusMessage(null, "تعذر التقاط البصمة. أعد الضغط ثم ضع الإبهام وسط العدسة."));
           self.finishJob(jobId);
           return;
         }
@@ -1618,7 +1619,7 @@
             return;
           }
           if (status === "NO_DEVICE" || status === "ERROR" || (Date.now() - startedAt) > 20000) {
-            if (panel && panel.onError) panel.onError(javaStatusMessage(payload, status === "NO_DEVICE" ? "وصّل سلك البصمة بمنفذ الشحن أولاً" : CABLE_RETRY_MSG));
+            if (panel && panel.onError) panel.onError(javaStatusMessage(payload, status === "NO_DEVICE" ? "وصّل سلك البصمة بمنفذ الشحن أولاً" : "تعذر تشغيل قارئ البصمة. أعد الضغط ثم ضع الإبهام وسط العدسة."));
             self.finishJob(jobId);
           }
         }, 400);
