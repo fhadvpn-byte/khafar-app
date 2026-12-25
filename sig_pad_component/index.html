@@ -77,6 +77,30 @@
       -ms-touch-action: pan-y;
       cursor: default;
     }
+    #fpPreviewBox {
+      display: none;
+      width: 100%;
+      min-height: 170px;
+      height: 170px;
+      border: 1px solid #E2E8F0;
+      border-radius: 8px;
+      background: #FFFFFF;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
+      overflow: hidden;
+    }
+    #padCard.fp-mode #fpPreviewBox { display: flex; }
+    #padCard.fp-mode canvas { display: none; }
+    #fpPreview {
+      display: none;
+      max-height: 170px;
+      width: auto;
+      max-width: 100%;
+      object-fit: contain;
+      object-position: center;
+    }
+    #fpPreview[src]:not([src=""]) { display: block; }
     .actions {
       display: flex;
       flex-wrap: wrap;
@@ -182,6 +206,7 @@
       </div>
     </div>
     <canvas id="pad" width="900" height="220" tabindex="-1"></canvas>
+    <div id="fpPreviewBox"><img id="fpPreview" alt="" /></div>
   </div>
   <script>
 (function () {
@@ -823,6 +848,18 @@
     };
   }
 
+  function showFpPreview(url) {
+    var preview = document.getElementById("fpPreview");
+    if (!preview) return;
+    if (url) {
+      preview.src = url;
+      preview.style.display = "block";
+    } else {
+      preview.removeAttribute("src");
+      preview.style.display = "none";
+    }
+  }
+
   function drawFingerprintContain(targetCtx, src) {
     var size = fingerprintSourceSize(src);
     var zoom = zoomLevel || 1.15;
@@ -842,8 +879,10 @@
       try {
         ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
         if (authKind === "fingerprint" || (allowFingerprint && fpImageUrl)) {
+          showFpPreview(url);
           drawFingerprintContain(ctx, img);
         } else {
+          showFpPreview("");
           ctx.drawImage(img, 0, 0, CANVAS_W, CANVAS_H);
         }
         hasInk = canvasHasInk();
@@ -863,6 +902,7 @@
   document.getElementById("btnClear").onclick = function () {
     cancelAutoSave();
     ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+    showFpPreview("");
     hasInk = false;
     drawing = false;
     lastSentFp = "";
@@ -1190,6 +1230,7 @@
     try {
       restoring = true;
       ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+      showFpPreview(fpImageUrl || (src && src.src) || "");
       drawFingerprintContain(ctx, src);
       hasInk = true;
       lastSentFp = "";
@@ -1332,8 +1373,8 @@
   var BROWSER_FP_MSG = "يعمل قارئ البصمة من داخل تطبيق الأندرويد عبر منفذ الشحن";
   var captureBusy = false;
   var CABLE_RETRY_MSG = "⚠️ افصل سلك البصمة من الجوال وأعد شبكه ثم اضغط الزر";
-  var JAVA_CAPTURE_TIMEOUT_MS = 8000;
-  var JS_CAPTURE_GUARD_MS = JAVA_CAPTURE_TIMEOUT_MS + 4000;
+  var JAVA_CAPTURE_TIMEOUT_MS = 10000;
+  var JS_CAPTURE_GUARD_MS = 15000;
   var PANEL_SWITCH_SETTLE_MS = 450;
   var localJobId = 0;
 

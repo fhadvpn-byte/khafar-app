@@ -41,7 +41,8 @@ canvas{touch-action:none!important;-ms-touch-action:none!important;-webkit-user-
 table:not(.sig-dock-tbl):not(.sig-tbl){width:100%!important;max-width:100%!important;table-layout:fixed!important;border-collapse:collapse!important}
 table:not(.sig-tbl) th,table:not(.sig-tbl) td{box-sizing:border-box!important;overflow:hidden!important;white-space:normal!important;word-break:normal!important;overflow-wrap:break-word!important;padding-left:2px!important;padding-right:2px!important}
 table.sig-tbl,table.sig-tbl th,table.sig-tbl td,.sig-cell,.sig-footer{overflow:visible!important;height:auto!important;max-height:none!important;white-space:normal!important}
-table.sig-tbl img.sig-slot-img,table.sig-tbl img[id^="slot_"]{height:38px!important;max-height:40px!important;max-width:92%!important;object-fit:contain!important;display:block!important;margin:2px auto!important;visibility:visible!important;opacity:1!important}
+table.sig-tbl img.sig-slot-img,table.sig-tbl img[id^="slot_"]{height:auto!important;max-height:44px!important;max-width:145px!important;object-fit:contain!important;display:block!important;margin:2px auto!important;visibility:visible!important;opacity:1!important}
+table.sig-tbl img[id^="slot_p"],table.sig-tbl img#slot_citizen,table.sig-tbl img#slot_guarantor,table.sig-tbl img#slot_bailed{height:66px!important;max-height:66px!important;max-width:92%!important;object-fit:contain!important}
 </style><script id="kh-box-js">(function(){function fit(d){
 d.querySelectorAll('table').forEach(function(t){
 if(t.closest('.live-sig-dock')||t.matches('.data-tbl,.sig-tbl')||!t.rows.length||(t.tHead&&t.tHead.rows.length>1))return;

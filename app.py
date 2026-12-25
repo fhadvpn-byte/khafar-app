@@ -311,7 +311,7 @@ def _inject_khafar_fp_parent_bridge() -> None:
 
 
 # لاحقة كاش لوحة التوقيع بعد إيقاظ قارئ البصمة التلقائي.
-_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v49"
+_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v51"
 
 
 def sig_pad(*args, **kwargs):
@@ -5665,7 +5665,7 @@ def shift_light_payload(data: dict | None) -> dict:
 
 
 # حبر أزرق رسمي غامق وحاد لتواقيع المناوب ومدير وحدة الحوادث
-OFFICIAL_INK_RGB = (0, 56, 168)  # #0038A8
+OFFICIAL_INK_RGB = (14, 58, 138)  # #0E3A8A
 _INK_DENSITY_MIN = 25.0
 
 
@@ -5686,8 +5686,8 @@ def _harden_signature_ink_rgba(img: Image.Image, ink: tuple[int, int, int] = OFF
             if density < _INK_DENSITY_MIN:
                 px[x, y] = (255, 255, 255, 0)
             else:
-                alpha_norm = min(1.0, max(0.0, density / 255.0))
-                px[x, y] = (ink[0], ink[1], ink[2], min(255, int(round((alpha_norm ** 1.35) * 255.0))))
+                kept = min(255, max(18, int(round(density))))
+                px[x, y] = (ink[0], ink[1], ink[2], kept)
     return out
 
 
@@ -5717,8 +5717,8 @@ def make_ink_transparent_b64(raw_b64: str, max_w: int = 520, max_h: int = 180) -
                 if density < _INK_DENSITY_MIN:
                     out_px[x, y] = (255, 255, 255, 0)
                     continue
-                alpha_norm = min(1.0, max(0.0, density / 255.0))
-                out_px[x, y] = (ink[0], ink[1], ink[2], min(255, int(round((alpha_norm ** 1.35) * 255.0))))
+                kept = min(255, max(18, int(round(density))))
+                out_px[x, y] = (ink[0], ink[1], ink[2], kept)
                 ink_count += 1
 
         if ink_count <= 0:
@@ -5834,7 +5834,7 @@ def _manager_sig_ink_bbox(img: Image.Image):
     return img.split()[-1].point(lambda v: 255 if v >= 28 else 0).getbbox()
 
 
-_SIG_INK_RGB = (18, 60, 138)  # #123C8A
+_SIG_INK_RGB = (14, 58, 138)  # #0E3A8A
 _FP_INK_RGB = (13, 62, 158)  # #0D3E9E
 _SIG_PRINT_MAX = (1200, 480)
 _FP_PRINT_MAX = (360, 440)
@@ -5921,7 +5921,7 @@ def enhance_fingerprint_ink(img: Image.Image) -> Image.Image:
 
 
 def enhance_signature_ink(img: Image.Image) -> Image.Image:
-    """نحّف حبر التوقيع: خلفية شفافة، حواف أنعم، ولون أزرق رسمي #123C8A."""
+    """فرّغ الخلفية البيضاء وأبقِ كثافة خط القلم بلون أزرق رسمي #0E3A8A."""
     work = ImageOps.exif_transpose(img).convert("RGBA")
     w, h = work.size
     if w < 2 or h < 2:
@@ -5937,18 +5937,19 @@ def enhance_signature_ink(img: Image.Image) -> Image.Image:
             r, g, b, a = src[x, y]
             if _manager_sig_is_light_background(r, g, b, a):
                 continue
-            alpha_norm = min(1.0, max(0.0, float(a) / 255.0))
-            thinned = int(round((alpha_norm ** 1.35) * 255.0))
-            if thinned < 14:
+            kept = min(255, max(0, int(a)))
+            if kept < 18:
+                kept = min(255, max(kept, 255 - min(r, g, b)))
+            if kept < 18:
                 continue
-            dst[x, y] = (_SIG_INK_RGB[0], _SIG_INK_RGB[1], _SIG_INK_RGB[2], thinned)
+            dst[x, y] = (_SIG_INK_RGB[0], _SIG_INK_RGB[1], _SIG_INK_RGB[2], kept)
             ink_count += 1
     if ink_count <= 0:
         return out
-    alpha = out.getchannel("A").filter(ImageFilter.GaussianBlur(radius=0.35))
+    alpha = out.getchannel("A")
     solid = Image.new("RGBA", out.size, (*_SIG_INK_RGB, 0))
     solid.putalpha(alpha)
-    bbox = solid.getchannel("A").point(lambda v: 255 if v >= 14 else 0).getbbox()
+    bbox = solid.getchannel("A").point(lambda v: 255 if v >= 18 else 0).getbbox()
     if not bbox:
         return solid
     bw = max(1, bbox[2] - bbox[0])
@@ -5985,13 +5986,26 @@ def enhance_manager_signature_b64(raw_b64: str, max_w: int = 1200, max_h: int = 
 
 
 def _stamp_looks_like_fingerprint(img: Image.Image) -> bool:
-    """يميّز ختم البصمة الطويل عن توقيع القلم دون تغيير عتبة الحبر المقفلة."""
+    """يميّز ختم البصمة عن توقيع القلم حتى لو كانت الصورة أعرض من طولها."""
     w, h = img.size
     if w < 2 or h < 2:
         return False
     if h >= int(w * 1.12):
         return True
-    return False
+    work = img.convert("RGBA")
+    px = work.load()
+    ink = 0
+    official = 0
+    step = max(1, (w * h) // 6000)
+    for i in range(0, w * h, step):
+        x, y = i % w, i // w
+        r, g, b, a = px[x, y]
+        if a < 24:
+            continue
+        ink += 1
+        if abs(r - 13) <= 18 and abs(g - 62) <= 22 and abs(b - 158) <= 28:
+            official += 1
+    return ink > 12 and (official / float(ink)) >= 0.55
 
 
 def prepare_declaration_stamp_b64(raw_b64: str, *, fingerprint: bool | None = None) -> str:
@@ -6178,6 +6192,12 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
     else:
         payload = compress_signature_b64(strip_signature_data_url(event.get("data_url") or ""))
         is_fp = str(event.get("auth_kind") or "").strip().lower() in ("fingerprint", "fp")
+        if payload and not is_fp and pad_id not in ("officer", "duty", "manager", "officer_personal", "sair_officer"):
+            try:
+                probe = Image.open(io.BytesIO(base64.b64decode(payload)))
+                is_fp = _stamp_looks_like_fingerprint(probe)
+            except Exception:
+                is_fp = False
         if payload:
             payload = prepare_declaration_stamp_b64(payload, fingerprint=is_fp) or payload
         if not payload:
@@ -6203,6 +6223,8 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
                 st.session_state[f"_khafar_sig_zoom_{form_id_event}_{pad_id}"] = zoom_value
         if pad_id == "officer":
             st.session_state.officer_stamp_b64 = payload
+            if bool(st.session_state.get("_khafar_pin_officer_shift", True)):
+                st.session_state["_khafar_shift_officer_sig"] = payload
         elif pad_id == "duty":
             st.session_state.duty_stamp_b64 = payload
         else:
@@ -6508,7 +6530,7 @@ def render_document_sig_pads(
     if not pads_needed:
         return collect_signatures_map()
 
-    st.markdown("#### ✍️ تواقيع الأطراف (تُحفظ في الأرشيف مع ورقة A4)")
+    st.markdown("#### ✍️ تواقيع التوثيق")
     st.caption("ارسم بالإصبع أو القلم — يبقى التوقيع داخل الخانة دون تحديث الصفحة، ويُعتمد عند ضغط زر الاعتماد بالأسفل.")
     inject_party_sig_storage_cleanup()
     live = dict(st.session_state.get("live_sig_pads") or {})
@@ -8619,17 +8641,39 @@ def tight_crop_print_stamp_b64(raw_b64: str, *, margin: int = 4) -> str:
         return payload
 
 
+def _slot_is_party_fingerprint(slot_id: str) -> bool:
+    slot = str(slot_id or "")
+    return slot.startswith("slot_p") or slot in {
+        "slot_citizen",
+        "slot_guarantor",
+        "slot_bailed",
+        "slot_party",
+    }
+
+
 def _prepare_print_slot_b64(b64: str, slot_id: str) -> str:
     raw = strip_signature_data_url(b64)
     if not raw:
         return ""
-    if slot_id == "slot_duty":
-        enhanced = enhance_manager_signature_b64(raw)
+    looks_fp = False
+    probe = None
+    try:
+        probe = Image.open(io.BytesIO(base64.b64decode(raw)))
+        looks_fp = _stamp_looks_like_fingerprint(probe)
+    except Exception:
+        looks_fp = False
+        probe = None
+    if slot_id in ("slot_duty", "slot_officer"):
+        enhanced = enhance_manager_signature_b64(raw) if slot_id == "slot_duty" else raw
         prepared = prepare_declaration_stamp_b64(enhanced or raw, fingerprint=False) or enhanced or raw
-    elif slot_id == "slot_officer":
-        prepared = prepare_declaration_stamp_b64(raw) or raw
-    elif slot_id in _PRINT_CROP_SLOTS:
-        prepared = prepare_declaration_stamp_b64(raw) or tight_crop_print_stamp_b64(raw)
+    elif _slot_is_party_fingerprint(slot_id) or slot_id in _PRINT_CROP_SLOTS:
+        wide_pen = False
+        try:
+            wide_pen = bool(probe) and probe.size[0] > int(probe.size[1] * 1.35) and not looks_fp
+        except Exception:
+            wide_pen = False
+        force_fp = looks_fp or (_slot_is_party_fingerprint(slot_id) and not wide_pen)
+        prepared = prepare_declaration_stamp_b64(raw, fingerprint=True if force_fp else None) or tight_crop_print_stamp_b64(raw)
     else:
         prepared = raw
     return _shrink_print_stamp_b64(prepared)
@@ -13980,10 +14024,10 @@ img#slot_duty.sig-slot-img,
 #a4Sheet img#slot_officer,
 #a4Sheet img#slot_officer.sig-slot-img,
 img#slot_officer.sig-slot-img {
-  max-width: 92% !important;
+  max-width: 145px !important;
   width: auto !important;
   height: auto !important;
-  max-height: 74px !important;
+  max-height: 44px !important;
   object-fit: contain !important;
   object-position: center center !important;
   display: block !important;
@@ -13993,15 +14037,21 @@ img#slot_officer.sig-slot-img {
 #a4Sheet img#slot_citizen,
 #a4Sheet img#slot_p1,
 #a4Sheet img#slot_p2,
+#a4Sheet img#slot_p3,
+#a4Sheet img#slot_p4,
+#a4Sheet img#slot_p5,
 #a4Sheet img#slot_guarantor,
 #a4Sheet img#slot_bailed,
 img#slot_citizen.sig-slot-img,
 img#slot_p1.sig-slot-img,
-img#slot_p2.sig-slot-img {
+img#slot_p2.sig-slot-img,
+img#slot_p3.sig-slot-img,
+img#slot_p4.sig-slot-img,
+img#slot_p5.sig-slot-img {
   max-width: 92% !important;
   width: auto !important;
-  height: auto !important;
-  max-height: 74px !important;
+  height: 66px !important;
+  max-height: 66px !important;
   object-fit: contain !important;
   object-position: center center !important;
   display: block !important;
@@ -14013,16 +14063,23 @@ table.sig-tbl-tox img#slot_duty,
 .a4-tier-dense img#slot_officer,
 .a4-dense-print img#slot_officer,
 table.sig-tbl-tox img#slot_officer {
-  max-height: 74px !important;
-  max-width: 92% !important;
+  max-height: 44px !important;
+  max-width: 145px !important;
 }
 .a4-tier-dense img#slot_citizen,
 .a4-tier-dense img#slot_p1,
 .a4-tier-dense img#slot_p2,
+.a4-tier-dense img#slot_p3,
+.a4-tier-dense img#slot_p4,
+.a4-tier-dense img#slot_p5,
 .a4-dense-print img#slot_citizen,
 .a4-dense-print img#slot_p1,
-.a4-dense-print img#slot_p2 {
-  max-height: 70px !important;
+.a4-dense-print img#slot_p2,
+.a4-dense-print img#slot_p3,
+.a4-dense-print img#slot_p4,
+.a4-dense-print img#slot_p5 {
+  height: 66px !important;
+  max-height: 66px !important;
   max-width: 92% !important;
 }
 #a4Sheet .sig-cell:has(img#slot_duty[src^="data:image"]) .sig-approved-badge,
@@ -14034,8 +14091,8 @@ table.sig-tbl-tox img#slot_officer {
   #a4Sheet img#slot_duty.sig-slot-img,
   #a4Sheet img#slot_officer,
   #a4Sheet img#slot_officer.sig-slot-img {
-    max-width: 92% !important;
-    max-height: 74px !important;
+    max-width: 145px !important;
+    max-height: 44px !important;
     height: auto !important;
     object-fit: contain !important;
     transform: none !important;
@@ -14046,14 +14103,18 @@ table.sig-tbl-tox img#slot_officer {
   .a4-tier-dense img#slot_officer,
   .a4-dense-print img#slot_officer,
   table.sig-tbl-tox img#slot_officer {
-    max-height: 74px !important;
+    max-height: 44px !important;
+    max-width: 145px !important;
   }
   #a4Sheet img#slot_citizen,
   #a4Sheet img#slot_p1,
-  #a4Sheet img#slot_p2 {
-    max-height: 74px !important;
+  #a4Sheet img#slot_p2,
+  #a4Sheet img#slot_p3,
+  #a4Sheet img#slot_p4,
+  #a4Sheet img#slot_p5 {
+    max-height: 66px !important;
+    height: 66px !important;
     max-width: 92% !important;
-    height: auto !important;
     object-fit: contain !important;
   }
 }
@@ -14061,13 +14122,13 @@ table.sig-tbl-tox img#slot_officer {
 <script id="kh-manager-sig-fit-js">(function(){
   function fitManagerSig(){
     try {
-      var partyImgs = document.querySelectorAll('img#slot_citizen, img#slot_p1, img#slot_p2, img#slot_guarantor, img#slot_bailed');
+      var partyImgs = document.querySelectorAll('img#slot_citizen, img#slot_p1, img#slot_p2, img#slot_p3, img#slot_p4, img#slot_p5, img#slot_guarantor, img#slot_bailed');
       partyImgs.forEach(function(pimg){
         var psrc = String(pimg.getAttribute('src') || pimg.src || '');
         if (psrc.indexOf('data:image') !== 0) return;
         pimg.style.setProperty('max-width', '92%', 'important');
-        pimg.style.setProperty('max-height', '76px', 'important');
-        pimg.style.setProperty('height', 'auto', 'important');
+        pimg.style.setProperty('max-height', '66px', 'important');
+        pimg.style.setProperty('height', '66px', 'important');
         pimg.style.setProperty('object-fit', 'contain', 'important');
         pimg.style.setProperty('margin', '1px auto', 'important');
       });
@@ -14076,8 +14137,8 @@ table.sig-tbl-tox img#slot_officer {
         var osrc = String(officer.getAttribute('src') || officer.src || '');
         if (osrc.indexOf('data:image') === 0) {
           officer.style.setProperty('transform', 'none', 'important');
-          officer.style.setProperty('max-width', '92%', 'important');
-          officer.style.setProperty('max-height', '74px', 'important');
+          officer.style.setProperty('max-width', '145px', 'important');
+          officer.style.setProperty('max-height', '44px', 'important');
           officer.style.setProperty('height', 'auto', 'important');
           officer.style.setProperty('object-fit', 'contain', 'important');
           officer.style.setProperty('margin', '1px auto', 'important');
@@ -14088,8 +14149,8 @@ table.sig-tbl-tox img#slot_officer {
       var src = String(img.getAttribute('src') || img.src || '');
       if (src.indexOf('data:image') !== 0) return;
       img.style.setProperty('transform', 'none', 'important');
-      img.style.setProperty('max-width', '92%', 'important');
-      img.style.setProperty('max-height', '74px', 'important');
+      img.style.setProperty('max-width', '145px', 'important');
+      img.style.setProperty('max-height', '44px', 'important');
       img.style.setProperty('height', 'auto', 'important');
       img.style.setProperty('object-fit', 'contain', 'important');
       img.style.setProperty('margin-left', 'auto', 'important');
@@ -16867,8 +16928,42 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         shown_recv = st.session_state.receiver_name or "—"
                         recv_caption = "المختص المستلم بحجز أبو عريش" if is_letter_form else "المناوب المستلم"
                         st.caption(f"{recv_caption}: {shown_recv} | {st.session_state.receiver_role or '—'}")
-                    if st.session_state.citizen_stamp_b64:
-                        st.image(base64.b64decode(st.session_state.citizen_stamp_b64), caption="ختم البصمة الصوري المعتمد", width=105)
+                    _locked_party = dict(st.session_state.get("party_stamps") or {})
+                    _locked_live = dict(st.session_state.get("live_sig_pads") or {})
+                    _locked_signers = _waiver_signers(fid, current_values) or []
+                    if not _locked_signers:
+                        _locked_signers = [{"pad": "party_1", "label": "الطرف الأول"}]
+                    _stamp_cols = st.columns(min(5, max(1, len(_locked_signers))))
+                    for _si, _sg in enumerate(_locked_signers):
+                        _pad = str(_sg.get("pad") or f"party_{_si + 1}")
+                        _ord = _si + 1
+                        _label = str(_sg.get("label") or "").strip() or (
+                            f"الطرف {_PARTY_ORDINALS[_ord] if _ord < len(_PARTY_ORDINALS) else _ord}"
+                            if str(_sg.get("pad") or "").startswith("p")
+                            else str(_sg.get("name") or f"الطرف {_ord}")
+                        )
+                        _stamp = (
+                            str(_locked_live.get(_pad) or "").strip()
+                            or str(_locked_party.get(_pad) or "").strip()
+                            or (
+                                str(st.session_state.get("citizen_stamp_b64") or "").strip()
+                                if _pad in ("party_1", "p1", "citizen")
+                                else ""
+                            )
+                        )
+                        with _stamp_cols[_si % len(_stamp_cols)]:
+                            if _stamp:
+                                try:
+                                    st.image(
+                                        base64.b64decode(strip_signature_data_url(_stamp)),
+                                        caption=f"✓ {_label}",
+                                        width=88,
+                                        alt=f"بصمة {_label}",
+                                    )
+                                except Exception:
+                                    st.caption(f"✓ {_label}")
+                            else:
+                                st.caption(f"✓ {_label}")
                 st.markdown("</div>", unsafe_allow_html=True)
 
             with s2_col:
@@ -17008,6 +17103,87 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         disabled=st.session_state.officer_approved or not st.session_state.citizen_locked or med_ref_missing,
                     )
 
+                if (
+                    st.session_state.citizen_locked
+                    and not st.session_state.officer_approved
+                    and not med_ref_missing
+                    and not use_saved_officer_sig
+                    and "توقيع حي" in str(chosen_officer_auth or "")
+                ):
+                    pin_key = f"pin_officer_shift_{_auth_sk}"
+                    if pin_key not in st.session_state:
+                        st.session_state[pin_key] = True
+                    st.checkbox(
+                        "تثبيت توقيع مستلم الخفر طوال المناوبة الحالية",
+                        key=pin_key,
+                    )
+                    st.session_state["_khafar_pin_officer_shift"] = bool(st.session_state.get(pin_key, True))
+                    shift_sig = str(st.session_state.get("_khafar_shift_officer_sig") or "").strip()
+                    if st.session_state["_khafar_pin_officer_shift"] and shift_sig and not str(st.session_state.get("officer_stamp_b64") or "").strip():
+                        st.session_state.officer_stamp_b64 = shift_sig
+                        live_now = dict(st.session_state.get("live_sig_pads") or {})
+                        live_now["officer"] = shift_sig
+                        st.session_state.live_sig_pads = live_now
+                    officer_saved = str(
+                        st.session_state.get("officer_stamp_b64")
+                        or (st.session_state.get("live_sig_pads") or {}).get("officer")
+                        or ""
+                    ).strip()
+                    officer_url = _sig_pad_image_arg(officer_saved)
+                    officer_nonce = ensure_doc_sig_nonce()
+                    officer_val = sig_pad(
+                        key=f"officer_preapprove_pad_{fid}_{_auth_sk}",
+                        title="لوحة توقيع: مستلم الخفر المناوب",
+                        subtitle=str(st.session_state.get(officer_name_key) or unit_display),
+                        saved=officer_url,
+                        initial_image=officer_url,
+                        ls_key=f"khafar_doc_sig::{officer_nonce}::{fid}::officer",
+                        pad_id="officer",
+                        form_id=fid,
+                        accent="#0038A8",
+                        allow_fingerprint=False,
+                        show_fingerprint=False,
+                    )
+                    officer_ev = consume_sig_pad_result(officer_val, kind=f"officer_pre_{fid}_{officer_nonce}")
+                    if officer_ev:
+                        officer_ev = dict(officer_ev)
+                        officer_ev["pad_id"] = "officer"
+                        officer_ev["form_id"] = fid
+                        _apply_sig_pad_event_to_session("officer", officer_ev)
+
+                if (
+                    st.session_state.citizen_locked
+                    and not st.session_state.officer_approved
+                    and not med_ref_missing
+                    and (not manager_auto_now)
+                    and "توقيع حي" in str(chosen_duty_auth or st.session_state.duty_auth_mode or "")
+                ):
+                    duty_saved = str(
+                        st.session_state.get("duty_stamp_b64")
+                        or (st.session_state.get("live_sig_pads") or {}).get("duty")
+                        or ""
+                    ).strip()
+                    duty_url = _sig_pad_image_arg(duty_saved)
+                    duty_nonce = ensure_doc_sig_nonce()
+                    duty_val = sig_pad(
+                        key=f"duty_preapprove_pad_{fid}_{_auth_sk}",
+                        title="لوحة توقيع: وحدة الحوادث / المصادقة",
+                        saved=duty_url,
+                        initial_image=duty_url,
+                        ls_key=f"khafar_doc_sig::{duty_nonce}::{fid}::duty",
+                        pad_id="duty",
+                        form_id=fid,
+                        accent="#0038A8",
+                        allow_fingerprint=False,
+                        show_fingerprint=False,
+                    )
+                    duty_ev = consume_sig_pad_result(duty_val, kind=f"duty_pre_{fid}_{duty_nonce}")
+                    if duty_ev:
+                        duty_ev = dict(duty_ev)
+                        duty_ev["pad_id"] = "duty"
+                        duty_ev["form_id"] = fid
+                        _apply_sig_pad_event_to_session("duty", duty_ev)
+
                 if med_ref_missing:
                     st.warning("⚠️ لا يمكن اعتماد الوثيقة الطبية أو إصدار معاينة A4 قبل إدخال الرقم المرجعي من (تنسيق).")
                 elif not st.session_state.officer_approved:
@@ -17042,7 +17218,18 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                     seed_off = f"{st.session_state.doc_no}_{officer_label}_OFFICER"
                                     st.session_state.officer_stamp_b64 = generate_fingerprint_png_b64(seed_off, ink_rgb=(0, 68, 204))
                             else:
-                                st.session_state.officer_stamp_b64 = ""
+                                shift_sig = str(st.session_state.get("_khafar_shift_officer_sig") or "").strip()
+                                live_off = str((st.session_state.get("live_sig_pads") or {}).get("officer") or "").strip()
+                                kept_off = str(st.session_state.get("officer_stamp_b64") or "").strip() or live_off
+                                if (not kept_off) and bool(st.session_state.get("_khafar_pin_officer_shift", True)) and shift_sig:
+                                    kept_off = shift_sig
+                                if not kept_off:
+                                    st.error("وقّع مستلم الخفر المناوب قبل اعتماد الوثيقة.")
+                                    _officer_ok = False
+                                else:
+                                    st.session_state.officer_stamp_b64 = kept_off
+                                    if bool(st.session_state.get("_khafar_pin_officer_shift", True)):
+                                        st.session_state["_khafar_shift_officer_sig"] = kept_off
                         _choice_gaps_final = required_choice_errors(form_def.get("fields") or [], current_values, fid)
                         if _choice_gaps_final:
                             st.error("حدد الخيار بدقة قبل الاعتماد والطباعة: " + "، ".join(_choice_gaps_final))
@@ -17117,13 +17304,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 _consume_live_sig_bridge()
 
                 # التقاط التواقيع عبر sig_pad ثنائي الاتجاه قبل بناء A4 والحفظ
-                collected_sigs = render_document_sig_pads(
-                    form_id=fid,
-                    values=current_values,
-                    citizen_mode=str(st.session_state.citizen_auth_mode or ""),
-                    officer_mode=str(st.session_state.officer_auth_mode or ""),
-                    duty_mode=str(st.session_state.duty_auth_mode or ""),
-                )
+                collected_sigs = collect_signatures_map()
                 live_pads = dict(st.session_state.get("live_sig_pads") or {})
                 party_stamps = dict(st.session_state.get("party_stamps") or {})
                 for pad_key, pad_b64 in (collected_sigs or {}).items():
@@ -17295,16 +17476,6 @@ if st.session_state.nav_tab == "النماذج الميدانية":
 
                 if _just_saved_ok or (ref_number and doc_exists_in_archive(ref_number, hash_now, fid)):
                     st.success(f"✅ الوثيقة معتمدة ومحفوظة في الأرشيف الرسمي والسحابة ({ref_number}).")
-                if st.button(
-                    "🔄 تحديث / تأكيد حفظ الوثيقة في الأرشيف الرسمي",
-                    key=f"_khafar_force_resave_{fid}_{ref_number}",
-                    use_container_width=True,
-                ):
-                    if save_record_to_db(ready_record, hash_now):
-                        st.session_state[_fp_sess_key] = _approved_fp
-                        st.toast(f"✅ تم تحديث الوثيقة ({ref_number}) في الأرشيف الرسمي!")
-                        safe_rerun()
-
                 if _just_saved_ok:
                     purge_closed_form_runtime(clear_form_media=False, clear_pdf_keys=False)
                 from khafar_pdf_gate import render_deferred_pdf_and_preview
