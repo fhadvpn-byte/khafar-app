@@ -60,10 +60,18 @@ final class SecuGenUsbCapture {
     private static final long GET_IMAGE_QUALITY = 28L;
     private static final long REOPEN_WAIT_MS = 250L;
     private static final long USB_CALL_WAIT_MS = 25000L;
-    private static final int GLASS_CUT = 232;
     private static final int INK_R = 13;
     private static final int INK_G = 62;
     private static final int INK_B = 158;
+    private static final int LENS_EDGE_PX = 3;
+    private static final int LENS_TOP_PX = 4;
+    private static final int RIDGE_RADIUS = 7;
+    private static final int TEXTURE_RADIUS = 15;
+    private static final int RIDGE_DELTA = 6;
+    private static final double NOISE_STD = 4.8;
+    private static final double TEXTURE_STD = 5.6;
+    private static final double MIN_STD = 6.0;
+    private static final int RIDGE_MAX_THICKNESS = 8;
 
     static final String MSG_NO_DEVICE =
             "وصّل سلك البصمة بمنفذ الشحن (OTG) أولاً ثم اضغط الزر";
@@ -554,20 +562,8 @@ final class SecuGenUsbCapture {
         if (gray == null || width <= 0 || height <= 0) return "";
         int count = width * height;
         if (count <= 0 || gray.length < count) return "";
-        int[] pixels = new int[count];
-        int ink = 0;
-        for (int i = 0; i < count; i++) {
-            int value = gray[i] & 0xFF;
-            if (value >= GLASS_CUT) {
-                pixels[i] = 0;
-                continue;
-            }
-            double norm = (GLASS_CUT - value) / (double) GLASS_CUT;
-            int alpha = Math.min(255, Math.max(35, (int) Math.round(Math.pow(norm, 0.70) * 255.0)));
-            pixels[i] = (alpha << 24) | (INK_R << 16) | (INK_G << 8) | INK_B;
-            ink += 1;
-        }
-        if (ink <= 0) return "";
+        int[] pixels = extractOfficialBlueRidges(gray, width, height);
+        if (pixels == null) return "";
         Bitmap bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try {
@@ -577,6 +573,258 @@ final class SecuGenUsbCapture {
             return "data:image/png;base64," + b64;
         } finally {
             bitmap.recycle();
+        }
+    }
+
+    /**
+     * يفصل خطوط البصمة عن الوديان محلياً بعد GetImageEx، ويبقي حبر القلب أزرق كامل الكثافة.
+     */
+    static int[] extractOfficialBlueRidges(byte[] grayBytes, int width, int height) {
+        int count = width * height;
+        int[] gray = new int[count];
+        for (int i = 0; i < count; i++) gray[i] = grayBytes[i] & 0xFF;
+
+        int stride = width + 1;
+        long[] sum = new long[(height + 1) * stride];
+        long[] sumSq = new long[(height + 1) * stride];
+        buildIntegral(gray, width, height, sum, sumSq, stride);
+
+        boolean[] ridge = new boolean[count];
+        boolean[] finger = new boolean[count];
+        int[] alpha = new int[count];
+        int topTip = Math.max(LENS_TOP_PX + 1, (int) Math.round(height * 0.30));
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int index = y * width + x;
+                if (x < LENS_EDGE_PX || y < LENS_TOP_PX || x >= width - LENS_EDGE_PX || y >= height - LENS_EDGE_PX) {
+                    continue;
+                }
+                double[] local = windowStats(sum, sumSq, stride, width, height, x, y, RIDGE_RADIUS);
+                double[] texture = windowStats(sum, sumSq, stride, width, height, x, y, TEXTURE_RADIUS);
+                double localMean = local[0];
+                double localStd = local[1];
+                double textureStd = texture[1];
+                int value = gray[index];
+                double ridgeDiff = localMean - value;
+                if (localStd >= NOISE_STD && textureStd >= TEXTURE_STD) finger[index] = true;
+                if (ridgeDiff <= RIDGE_DELTA) continue;
+                if (localStd < NOISE_STD || textureStd < TEXTURE_STD) continue;
+                if (y < topTip && localStd < NOISE_STD + 1.2 && textureStd < TEXTURE_STD + 1.0) continue;
+                double score = ridgeDiff / Math.max(localStd, MIN_STD);
+                if (score < 0.42) continue;
+                ridge[index] = true;
+                alpha[index] = 255;
+            }
+        }
+
+        suppressSolidBlotch(gray, ridge, alpha, width, height, topTip);
+        clearLensInk(ridge, alpha, width, height);
+        keepRidgesInsideFingerMass(finger, ridge, alpha, width, height);
+        softenRidgeEdge(ridge, alpha, width, height);
+
+        int[] pixels = new int[count];
+        int ink = 0;
+        for (int i = 0; i < count; i++) {
+            if (!ridge[i] || alpha[i] <= 0) {
+                pixels[i] = 0;
+                continue;
+            }
+            int a = Math.max(0, Math.min(255, alpha[i]));
+            pixels[i] = (a << 24) | (INK_R << 16) | (INK_G << 8) | INK_B;
+            ink += 1;
+        }
+        return ink > 0 ? pixels : null;
+    }
+
+    private static void clearLensInk(boolean[] ridge, int[] alpha, int width, int height) {
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                if (x < LENS_EDGE_PX || y < LENS_TOP_PX || x >= width - LENS_EDGE_PX || y >= height - LENS_EDGE_PX) {
+                    int index = y * width + x;
+                    ridge[index] = false;
+                    alpha[index] = 0;
+                }
+            }
+        }
+    }
+
+    private static void buildIntegral(int[] gray, int width, int height, long[] sum, long[] sumSq, int stride) {
+        for (int y = 0; y < height; y++) {
+            long rowSum = 0L;
+            long rowSq = 0L;
+            for (int x = 0; x < width; x++) {
+                int value = gray[y * width + x];
+                rowSum += value;
+                rowSq += (long) value * (long) value;
+                int index = (y + 1) * stride + (x + 1);
+                sum[index] = sum[index - stride] + rowSum;
+                sumSq[index] = sumSq[index - stride] + rowSq;
+            }
+        }
+    }
+
+    private static double[] windowStats(
+            long[] sum, long[] sumSq, int stride, int width, int height, int x, int y, int radius) {
+        int x0 = Math.max(0, x - radius);
+        int y0 = Math.max(0, y - radius);
+        int x1 = Math.min(width, x + radius + 1);
+        int y1 = Math.min(height, y + radius + 1);
+        int n = Math.max(1, (x1 - x0) * (y1 - y0));
+        long total = rectSum(sum, stride, x0, y0, x1, y1);
+        long totalSq = rectSum(sumSq, stride, x0, y0, x1, y1);
+        double mean = total / (double) n;
+        double variance = (totalSq / (double) n) - (mean * mean);
+        if (variance < 0) variance = 0;
+        return new double[] {mean, Math.sqrt(variance)};
+    }
+
+    private static long rectSum(long[] integral, int stride, int x0, int y0, int x1, int y1) {
+        return integral[y1 * stride + x1]
+                - integral[y0 * stride + x1]
+                - integral[y1 * stride + x0]
+                + integral[y0 * stride + x0];
+    }
+
+    private static void suppressSolidBlotch(
+            int[] gray, boolean[] ridge, int[] alpha, int width, int height, int topTip) {
+        boolean[] drop = new boolean[ridge.length];
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int index = y * width + x;
+                if (!ridge[index]) continue;
+                int runX = inkRun(ridge, width, height, x, y, 1, 0);
+                int runY = inkRun(ridge, width, height, x, y, 0, 1);
+                boolean thick = Math.min(runX, runY) > RIDGE_MAX_THICKNESS;
+                boolean flatTop = y < topTip && localInkFill(ridge, width, height, x, y, 6) > 0.78;
+                if (thick || flatTop) {
+                    drop[index] = true;
+                }
+            }
+        }
+        for (int i = 0; i < ridge.length; i++) {
+            if (!drop[i]) continue;
+            ridge[i] = false;
+            alpha[i] = 0;
+        }
+    }
+
+    private static int inkRun(boolean[] ridge, int width, int height, int x, int y, int dx, int dy) {
+        int run = 1;
+        int cx = x - dx;
+        int cy = y - dy;
+        while (cx >= 0 && cy >= 0 && cx < width && cy < height && ridge[cy * width + cx]) {
+            run += 1;
+            cx -= dx;
+            cy -= dy;
+        }
+        cx = x + dx;
+        cy = y + dy;
+        while (cx >= 0 && cy >= 0 && cx < width && cy < height && ridge[cy * width + cx]) {
+            run += 1;
+            cx += dx;
+            cy += dy;
+        }
+        return run;
+    }
+
+    private static double localInkFill(boolean[] ridge, int width, int height, int x, int y, int radius) {
+        int ink = 0;
+        int total = 0;
+        for (int yy = Math.max(0, y - radius); yy <= Math.min(height - 1, y + radius); yy++) {
+            for (int xx = Math.max(0, x - radius); xx <= Math.min(width - 1, x + radius); xx++) {
+                total += 1;
+                if (ridge[yy * width + xx]) ink += 1;
+            }
+        }
+        return total <= 0 ? 0 : ink / (double) total;
+    }
+
+    private static void keepRidgesInsideFingerMass(
+            boolean[] finger, boolean[] ridge, int[] alpha, int width, int height) {
+        int count = width * height;
+        int[] labels = new int[count];
+        int[] sizes = new int[count + 1];
+        int label = 0;
+        int[] stack = new int[count];
+        for (int i = 0; i < count; i++) {
+            if (!finger[i] || labels[i] != 0) continue;
+            label += 1;
+            int top = 0;
+            stack[top++] = i;
+            labels[i] = label;
+            int size = 0;
+            while (top > 0) {
+                int cur = stack[--top];
+                size += 1;
+                int cx = cur % width;
+                int cy = cur / width;
+                for (int dy = -1; dy <= 1; dy++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        if (dx == 0 && dy == 0) continue;
+                        int nx = cx + dx;
+                        int ny = cy + dy;
+                        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+                        int ni = ny * width + nx;
+                        if (!finger[ni] || labels[ni] != 0) continue;
+                        labels[ni] = label;
+                        stack[top++] = ni;
+                    }
+                }
+            }
+            sizes[label] = size;
+        }
+        int best = 0;
+        int bestSize = 0;
+        for (int i = 1; i <= label; i++) {
+            if (sizes[i] > bestSize) {
+                bestSize = sizes[i];
+                best = i;
+            }
+        }
+        for (int i = 0; i < count; i++) {
+            if (!ridge[i]) continue;
+            boolean inside = labels[i] == best && best != 0;
+            if (!inside) {
+                int cx = i % width;
+                int cy = i / width;
+                for (int dy = -1; dy <= 1 && !inside; dy++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        int nx = cx + dx;
+                        int ny = cy + dy;
+                        if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+                        if (labels[ny * width + nx] == best && best != 0) {
+                            inside = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!inside) {
+                ridge[i] = false;
+                alpha[i] = 0;
+            }
+        }
+    }
+
+    private static void softenRidgeEdge(boolean[] ridge, int[] alpha, int width, int height) {
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int index = y * width + x;
+                if (!ridge[index]) continue;
+                boolean edge = false;
+                for (int dy = -1; dy <= 1 && !edge; dy++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        if (dx == 0 && dy == 0) continue;
+                        int nx = x + dx;
+                        int ny = y + dy;
+                        if (nx < 0 || ny < 0 || nx >= width || ny >= height || !ridge[ny * width + nx]) {
+                            edge = true;
+                            break;
+                        }
+                    }
+                }
+                alpha[index] = edge ? 220 : 255;
+            }
         }
     }
 
