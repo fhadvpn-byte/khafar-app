@@ -311,7 +311,7 @@ def _inject_khafar_fp_parent_bridge() -> None:
 
 
 # لاحقة كاش لوحة التوقيع بعد إيقاظ قارئ البصمة التلقائي.
-_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v47"
+_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v48"
 
 
 def sig_pad(*args, **kwargs):
@@ -5835,8 +5835,89 @@ def _manager_sig_ink_bbox(img: Image.Image):
 
 
 _SIG_INK_RGB = (18, 60, 138)  # #123C8A
+_FP_INK_RGB = (13, 62, 158)  # #0D3E9E
 _SIG_PRINT_MAX = (1200, 480)
 _FP_PRINT_MAX = (360, 440)
+
+
+def _fingerprint_pixel_lum(r: int, g: int, b: int) -> int:
+    return (int(r) * 77 + int(g) * 150 + int(b) * 29) >> 8
+
+
+def _fingerprint_is_glass_gap(r: int, g: int, b: int, a: int) -> bool:
+    if a < 26:
+        return True
+    lum = _fingerprint_pixel_lum(r, g, b)
+    if lum >= 242:
+        return True
+    mn = min(r, g, b)
+    mx = max(r, g, b)
+    return mn >= 236 and (mx - mn) <= 18
+
+
+def _fingerprint_already_official(img: Image.Image) -> bool:
+    """البصمة المحسّنة مسبقاً لا تُعاد عليها منحنى التقوية حتى لا يتكتل الحبر."""
+    work = img.convert("RGBA")
+    px = work.load()
+    w, h = work.size
+    ink = 0
+    official = 0
+    step = max(1, (w * h) // 8000)
+    for i in range(0, w * h, step):
+        x, y = i % w, i // w
+        r, g, b, a = px[x, y]
+        if _fingerprint_is_glass_gap(r, g, b, a):
+            continue
+        ink += 1
+        if abs(r - _FP_INK_RGB[0]) <= 8 and abs(g - _FP_INK_RGB[1]) <= 8 and abs(b - _FP_INK_RGB[2]) <= 8:
+            official += 1
+    return ink > 0 and (official / float(ink)) >= 0.85
+
+
+def enhance_fingerprint_ink(img: Image.Image) -> Image.Image:
+    """قوِّ حبر البصمة على مستوى البكسل دون تعريض هندسي، بلون ختم رسمي #0D3E9E."""
+    work = ImageOps.exif_transpose(img).convert("RGBA")
+    w, h = work.size
+    if w < 2 or h < 2:
+        return work
+    src = work.load()
+    if _fingerprint_already_official(work):
+        out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+        dst = out.load()
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = src[x, y]
+                if _fingerprint_is_glass_gap(r, g, b, a):
+                    continue
+                dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], a)
+        return out
+    densities: list[float] = []
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = src[x, y]
+            if _fingerprint_is_glass_gap(r, g, b, a):
+                continue
+            densities.append((float(a) / 255.0) * float(255 - _fingerprint_pixel_lum(r, g, b)))
+    peak = 95.0
+    if densities:
+        ordered = sorted(densities)
+        p90 = ordered[int(round(0.90 * (len(ordered) - 1)))]
+        if p90 > peak:
+            peak = float(p90)
+    out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    dst = out.load()
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = src[x, y]
+            if _fingerprint_is_glass_gap(r, g, b, a):
+                continue
+            density = (float(a) / 255.0) * float(255 - _fingerprint_pixel_lum(r, g, b))
+            normalized = min(1.0, max(0.0, density / peak))
+            boosted = int(round((normalized ** 0.68) * 255.0))
+            if boosted <= 0:
+                continue
+            dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], min(255, boosted))
+    return out
 
 
 def enhance_signature_ink(img: Image.Image) -> Image.Image:
@@ -5845,6 +5926,8 @@ def enhance_signature_ink(img: Image.Image) -> Image.Image:
     w, h = work.size
     if w < 2 or h < 2:
         return work
+    if _stamp_looks_like_fingerprint(work):
+        return enhance_fingerprint_ink(work)
     src = work.load()
     out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
     dst = out.load()
@@ -5923,14 +6006,8 @@ def prepare_declaration_stamp_b64(raw_b64: str, *, fingerprint: bool | None = No
         if w < 2 or h < 2:
             return payload
         is_fp = _stamp_looks_like_fingerprint(img) if fingerprint is None else bool(fingerprint)
-        px = img.load()
         if is_fp:
-            for y in range(h):
-                for x in range(w):
-                    r, g, b, a = px[x, y]
-                    if a < 18 or (min(r, g, b) >= 242 and max(r, g, b) - min(r, g, b) <= 18):
-                        px[x, y] = (255, 255, 255, 0)
-        if is_fp:
+            img = enhance_fingerprint_ink(img)
             bbox = img.split()[-1].point(lambda v: 255 if v >= 18 else 0).getbbox()
             if not bbox:
                 return payload
@@ -5958,6 +6035,7 @@ def _shrink_print_stamp_image(img: Image.Image, *, fingerprint: bool) -> Image.I
     if work.mode not in ("RGBA", "RGB"):
         work = work.convert("RGBA")
     if fingerprint:
+        work = enhance_fingerprint_ink(work)
         work.thumbnail(_FP_PRINT_MAX, getattr(Image, "Resampling", Image).LANCZOS)
         return work
     return enhance_signature_ink(work)
