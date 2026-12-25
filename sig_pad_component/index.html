@@ -722,25 +722,62 @@
     publishComponent(dataUrl, "signature");
   }
 
+  var pendingTouchPt = null;
+  var lastTouchPt = null;
+  var touchPathPx = 0;
+  var touchStrokeArmed = false;
+  var TOUCH_SCROLL_PATH_PX = 16;
+
+  function touchDistance(a, b) {
+    if (!a || !b) return 0;
+    var dx = b.x - a.x;
+    var dy = b.y - a.y;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  function resetTouchStroke() {
+    pendingTouchPt = null;
+    lastTouchPt = null;
+    touchPathPx = 0;
+    touchStrokeArmed = false;
+  }
+
   function onTouchStart(ev) {
     lastTouchTs = Date.now();
     if (fingerprintModeActive()) return;
-    if (ev.cancelable) ev.preventDefault();
-    ev.stopPropagation();
-    beginDraw(posFromEvent(ev));
+    pendingTouchPt = posFromEvent(ev);
+    lastTouchPt = pendingTouchPt;
+    touchPathPx = 0;
+    touchStrokeArmed = false;
   }
   function onTouchMove(ev) {
     lastTouchTs = Date.now();
-    if (fingerprintModeActive() || !drawing) return;
+    if (fingerprintModeActive() || !pendingTouchPt) return;
+    var pt = posFromEvent(ev);
+    if (!touchStrokeArmed) {
+      touchPathPx += touchDistance(lastTouchPt, pt);
+      lastTouchPt = pt;
+      if (touchPathPx < TOUCH_SCROLL_PATH_PX) return;
+      if (ev.cancelable) ev.preventDefault();
+      ev.stopPropagation();
+      beginDraw(pendingTouchPt);
+      touchStrokeArmed = true;
+    }
+    if (!drawing) return;
     if (ev.cancelable) ev.preventDefault();
     ev.stopPropagation();
-    moveDraw(posFromEvent(ev));
+    moveDraw(pt);
   }
   function onTouchEnd(ev) {
     lastTouchTs = Date.now();
     if (fingerprintModeActive()) return;
+    if (!touchStrokeArmed) {
+      resetTouchStroke();
+      return;
+    }
     if (ev.cancelable) ev.preventDefault();
     ev.stopPropagation();
+    resetTouchStroke();
     endDraw();
   }
 
@@ -779,6 +816,24 @@
     endDraw();
   });
 
+  function fingerprintSourceSize(src) {
+    return {
+      w: (src && (src.naturalWidth || src.width)) || 1,
+      h: (src && (src.naturalHeight || src.height)) || 1
+    };
+  }
+
+  function drawFingerprintContain(targetCtx, src) {
+    var size = fingerprintSourceSize(src);
+    var zoom = zoomLevel || 1.15;
+    var fit = Math.min(CANVAS_W / size.w, CANVAS_H / size.h);
+    var dw = size.w * fit * zoom;
+    var dh = size.h * fit * zoom;
+    var dx = (CANVAS_W - dw) / 2;
+    var dy = (CANVAS_H - dh) / 2;
+    targetCtx.drawImage(src, dx, dy, dw, dh);
+  }
+
   function restoreFromUrl(url, done) {
     if (!url) { if (done) done(false); return; }
     restoring = true;
@@ -786,7 +841,11 @@
     img.onload = function () {
       try {
         ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
-        ctx.drawImage(img, 0, 0, CANVAS_W, CANVAS_H);
+        if (authKind === "fingerprint" || (allowFingerprint && fpImageUrl)) {
+          drawFingerprintContain(ctx, img);
+        } else {
+          ctx.drawImage(img, 0, 0, CANVAS_W, CANVAS_H);
+        }
         hasInk = canvasHasInk();
         lastSentFp = inkFingerprint();
         if (hasInk) setStatus("saved");
@@ -865,9 +924,8 @@
       setFingerprintLock(true);
       if (!fpImageUrl && !captureBusy && statusEl && statusEl.textContent.indexOf("البصمة جاهزة") < 0 && statusEl.textContent.indexOf("القارئ جاهز") < 0) {
         statusEl.className = "badge ready";
-        statusEl.textContent = readerReady ? FP_READER_READY_MSG : FP_IDLE_MSG;
+        statusEl.textContent = FP_IDLE_MSG;
       }
-      autoStartReader();
     } else {
       setFingerprintLock(authKind === "fingerprint");
     }
@@ -1031,12 +1089,19 @@
       btn.className = Math.abs(zoomLevel - ids[i][1]) < 0.001 ? "size-btn active" : "size-btn";
     }
     canvas.style.transformOrigin = "center center";
-    canvas.style.transform = "scale(" + (zoomLevel / 1.15) + ")";
+    if (fingerprintModeActive() && (fpImageUrl || authKind === "fingerprint")) {
+      canvas.style.transform = "none";
+    } else {
+      canvas.style.transform = "scale(" + (zoomLevel / 1.15) + ")";
+    }
   }
 
   function setZoom(z) {
     zoomLevel = z;
     applyZoomButtons();
+    if (fpImageUrl && authKind === "fingerprint") {
+      restoreFromUrl(fpImageUrl, function () {});
+    }
     if (fpImageUrl || hasInk || canvasHasInk()) {
       var zoomImage = fpImageUrl || exportPng() || readDraft();
       persistDraft(zoomImage);
@@ -1099,7 +1164,7 @@
     try {
       restoring = true;
       ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
-      ctx.drawImage(src, 0, 0, CANVAS_W, CANVAS_H);
+      drawFingerprintContain(ctx, src);
       hasInk = true;
       lastSentFp = "";
       restoring = false;
@@ -1184,8 +1249,46 @@
   var BROWSER_FP_MSG = "يعمل قارئ البصمة من داخل تطبيق الأندرويد عبر منفذ الشحن";
   var captureBusy = false;
 
+  var captureAttemptId = 0;
+  var activeAttemptId = 0;
+  var CABLE_RETRY_MSG = "⚠️ افصل سلك البصمة من الجوال وأعد شبكه ثم اضغط الزر";
+
+  function parentFpHost() {
+    try { if (window.parent) return window.parent; } catch (eParent) {}
+    return window;
+  }
+
+  function acquireFpLock() {
+    var host = parentFpHost();
+    try {
+      if (host.__khafarFpBusy) return false;
+      host.__khafarFpBusy = true;
+      return true;
+    } catch (eLock) {
+      return true;
+    }
+  }
+
+  function releaseFpLock() {
+    try { parentFpHost().__khafarFpBusy = false; } catch (eUnlock) {}
+  }
+
+  function looksEnglish(text) {
+    return /[A-Za-z]{4,}/.test(String(text || ""))
+      || String(text || "").indexOf("NullPointer") >= 0
+      || String(text || "").indexOf("Exception") >= 0
+      || String(text || "").indexOf("AKXUS") >= 0;
+  }
+
+  function clearFpStatus() {
+    if (!statusEl) return;
+    statusEl.className = "badge ready";
+    statusEl.textContent = FP_IDLE_MSG;
+  }
+
   function resetCaptureButton() {
     captureBusy = false;
+    releaseFpLock();
     if (!btnCapture) return;
     btnCapture.disabled = false;
     btnCapture.textContent = FP_CAPTURE_LABEL;
@@ -1211,7 +1314,10 @@
 
   function javaStatusMessage(payload, fallback) {
     var message = payload && payload.message ? String(payload.message) : "";
-    return message || fallback || "";
+    if (!message || looksEnglish(message) || message.indexOf("اضغط تشغيل البصمة") >= 0) {
+      return fallback || CABLE_RETRY_MSG;
+    }
+    return message;
   }
 
   function markReaderReadyUi(message) {
@@ -1324,7 +1430,13 @@
     if (initPoll) clearInterval(initPoll);
     var startedAt = Date.now();
     var waitStartedAt = 0;
+    var myAttempt = activeAttemptId;
     initPoll = setInterval(function () {
+      if (myAttempt !== activeAttemptId) {
+        clearInterval(initPoll);
+        initPoll = null;
+        return;
+      }
       var payload = started;
       try {
         if (bridge && typeof bridge.getReaderInitStatusJson === "function") {
@@ -1372,7 +1484,7 @@
         if (captureAfterInit) {
           captureAfterInit = false;
           resetCaptureButton();
-          setFpHint(message || status);
+          setFpHint(message || CABLE_RETRY_MSG);
         }
         return;
       }
@@ -1395,14 +1507,23 @@
       var started = "";
       try { started = String(bridge.startCaptureAsync() || ""); } catch (eStart) { started = ""; }
       if (started === "NOT_READY" || started === "NEED_PERMISSION") {
-        resetCaptureButton();
-        var failPayload = null;
-        try { failPayload = parseJson(bridge.getCaptureResultJson()); } catch (eFail) { failPayload = null; }
         if (started === "NEED_PERMISSION") {
-          setFpHint(javaStatusMessage(failPayload, "وافق على إذن USB ثم أعد الضغط"));
-        } else {
-          setFpHint(javaStatusMessage(failPayload, "⚠️ القارئ غير مرصود بالمنفذ — افصل سلك البصمة وأعد شبكه"));
+          resetCaptureButton();
+          var permPayload = null;
+          try { permPayload = parseJson(bridge.getCaptureResultJson()); } catch (ePerm) { permPayload = null; }
+          setFpHint(javaStatusMessage(permPayload, "وافق على إذن USB ثم أعد الضغط"));
+          return;
         }
+        captureAfterInit = true;
+        var initStarted = startReaderInitNow(bridge);
+        if ((initStarted && String(initStarted.status || "") === "READY") || readBridgeStatus(bridge) === "READY") {
+          markReaderReadyUi((initStarted && initStarted.message) || "البصمة جاهزة");
+          return;
+        }
+        if (initStarted && isWaitPermission(String(initStarted.status || ""))) {
+          setFpHint(javaStatusMessage(initStarted, "وافق على إذن USB ثم سيشتغل تلقائياً..."));
+        }
+        pollInit(bridge, initStarted);
         return;
       }
       pollCapture(bridge);
@@ -1445,7 +1566,13 @@
   function pollCapture(bridge) {
     if (capturePoll) clearInterval(capturePoll);
     var tries = 0;
+    var myAttempt = activeAttemptId;
     capturePoll = setInterval(function () {
+      if (myAttempt !== activeAttemptId) {
+        clearInterval(capturePoll);
+        capturePoll = null;
+        return;
+      }
       tries += 1;
       var payload = null;
       try { payload = parseJson(bridge.getCaptureResultJson()); } catch (e2) { payload = null; }
@@ -1455,22 +1582,44 @@
       }
       clearInterval(capturePoll);
       capturePoll = null;
-      resetCaptureButton();
       if ((status === "SUCCESS" || Number(payload && payload.ErrorCode) === 0) && payload && payload.BMPBase64) {
+        resetCaptureButton();
         showFingerprint(imageDataUrl(payload.BMPBase64));
         setHeight();
         return;
       }
-      if (status === "NOT_READY") {
-        setFpHint(javaStatusMessage(payload, "⚠️ القارئ غير مرصود بالمنفذ — افصل سلك البصمة وأعد شبكه"));
+      if (status === "NOT_READY" || status === "IDLE") {
+        captureAfterInit = true;
+        var initStarted = startReaderInitNow(bridge);
+        if ((initStarted && String(initStarted.status || "") === "READY") || readBridgeStatus(bridge) === "READY") {
+          markReaderReadyUi((initStarted && initStarted.message) || "البصمة جاهزة");
+          return;
+        }
+        pollInit(bridge, initStarted);
         return;
       }
-      setFpHint((payload && payload.message) ? String(payload.message) : "تعذر التقاط البصمة.");
+      resetCaptureButton();
+      setFpHint(javaStatusMessage(payload, "تعذر التقاط البصمة."));
     }, 70);
   }
 
   if (btnCapture) btnCapture.onclick = function () {
     if (captureBusy || btnCapture.disabled) return;
+    clearFpStatus();
+    if (!acquireFpLock()) {
+      setFpHint("القارئ مشغول بلوحة أخرى — انتظر انتهاء الالتقاط");
+      return;
+    }
+    captureAttemptId += 1;
+    activeAttemptId = captureAttemptId;
+    if (capturePoll) {
+      clearInterval(capturePoll);
+      capturePoll = null;
+    }
+    if (initPoll) {
+      clearInterval(initPoll);
+      initPoll = null;
+    }
     var bridge = androidBridge();
     if (!bridge) {
       captureBusy = true;
@@ -1489,16 +1638,16 @@
       });
       return;
     }
+    captureBusy = true;
+    if (btnCapture) {
+      btnCapture.disabled = true;
+      btnCapture.textContent = FP_CAPTURE_LABEL;
+    }
     var live = readBridgeStatus(bridge);
     if (readerReady || live === "READY") {
       readerReady = true;
       beginCaptureNow(bridge);
       return;
-    }
-    captureBusy = true;
-    if (btnCapture) {
-      btnCapture.disabled = true;
-      btnCapture.textContent = FP_CAPTURE_LABEL;
     }
     captureAfterInit = true;
     var started = startReaderInitNow(bridge);
@@ -1509,7 +1658,7 @@
     if (started && isWaitPermission(String(started.status || ""))) {
       setFpHint(javaStatusMessage(started, "وافق على إذن USB ثم سيشتغل تلقائياً..."));
     } else if (started && (String(started.status || "") === "NO_DEVICE" || String(started.status || "") === "ERROR")) {
-      setFpHint(javaStatusMessage(started, "⚠️ القارئ غير مرصود بالمنفذ — افصل سلك البصمة وأعد شبكه"));
+      setFpHint(javaStatusMessage(started, CABLE_RETRY_MSG));
     }
     pollInit(bridge, started);
   };
@@ -1523,7 +1672,6 @@
   setHeight();
   registerSlot();
   setTimeout(setHeight, 40);
-  setTimeout(autoStartReader, 40);
 })();
   </script>
 </body>
