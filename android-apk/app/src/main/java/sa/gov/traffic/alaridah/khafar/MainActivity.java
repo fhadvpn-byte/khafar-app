@@ -43,6 +43,7 @@ import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.animation.ValueAnimator;
 import android.graphics.Typeface;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.TextView;
@@ -80,14 +81,11 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
-    private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
-    private static final String APP_VERSION_NAME = "1.9.20";
-    private static final long WEB_CACHE_LIMIT_BYTES = 15L * 1024L * 1024L;
-    private static final long WHITE_SCREEN_GUARD_MS = 20000L;
-    private static final String APK_USER_AGENT_MARK = "KhafarAndroidAPK";
+    private static final String APP_VERSION_NAME = "1.9.21";
     private static final long SPLASH_POLL_MS = 400L;
-    private static final long SPLASH_HARD_HIDE_MS = 9000L;
+    private static final long SPLASH_HARD_HIDE_MS = 8000L;
     private static final long SPLASH_PROGRESS_HIDE_MS = 2500L;
+    private static final long RECONNECT_OFFER_MS = 25000L;
     private static final int SECUGEN_VENDOR_ID = 4450;
     private static final int ALCOR_VENDOR_ID = 1423;
     private static final int ALCORLINK_VENDOR_ID = 11391;
@@ -100,25 +98,23 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private LinearLayout offlinePanel;
+    private Button reconnectBtn;
     private View splashPanel;
     private View splashFill;
     private boolean splashPageFinished;
     private long splashPageFinishedAt;
     private int splashProgress;
     private boolean splashHidden;
-    private boolean recoveryAttempted;
     private ValueAnimator splashFillAnimator;
     private long splashShownAt;
     private boolean splashHidePosted;
     private boolean splashProbeRunning;
-    private boolean whiteScreenRecovered;
-    private boolean splashClosedAfterUiReady;
-    private boolean purgeServiceWorkerCaches;
-    private boolean firstBootUrlPending = true;
-    private final Runnable whiteScreenGuard = this::recoverBlankPageIfNeeded;
+    private boolean reconnectProbeRunning;
     private final Runnable splashHideTick = this::maybeHideSplash;
     private final Runnable splashProbeTick = this::probeSplashReady;
     private final Runnable splashHardHideTick = this::forceHideSplashOverlay;
+    private final Runnable reconnectOfferTick = this::offerManualReconnectIfNeeded;
+    private final Runnable reconnectProbeTick = this::probeReconnectReady;
     private GeolocationPermissions.Callback pendingGeoCallback;
     private String pendingGeoOrigin;
     private ValueCallback<Uri[]> mUploadCallback;
@@ -180,6 +176,7 @@ public class MainActivity extends Activity {
         btnRetry.setOnClickListener(v -> loadApp(true));
 
         setupWebView();
+        ensureReconnectButton();
         mainHandler = new Handler(Looper.getMainLooper());
         try {
             // لا تُفتح جلسة USB ولا يُهيَّأ القارئ عند فتح التطبيق أو تركيب الكابل.
@@ -267,16 +264,15 @@ public class MainActivity extends Activity {
         s.setAllowContentAccess(true);
         try {
             String currentUa = s.getUserAgentString();
-            if (currentUa == null) currentUa = "";
-            if (!currentUa.contains(APK_USER_AGENT_MARK)) {
-                s.setUserAgentString((currentUa + " " + APK_USER_AGENT_MARK).trim());
+            if (currentUa != null && currentUa.contains("; wv")) {
+                s.setUserAgentString(currentUa.replace("; wv", ""));
             }
         } catch (Exception ignored) {
         }
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+            s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         }
 
         CookieManager cm = CookieManager.getInstance();
@@ -284,19 +280,19 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             cm.setAcceptThirdPartyCookies(webView, true);
         }
+        cm.flush();
 
         webView.addJavascriptInterface(new KhafarAndroidBridge(), "KhafarAndroid");
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (request == null || request.getUrl() == null) return false;
-                String u = request.getUrl().toString();
-                if (isPdfMediaUrl(u)) {
-                    String ua = view.getSettings() != null ? view.getSettings().getUserAgentString() : "";
-                    downloadHttpPdfInApp(u, ua, null);
-                    return true;
-                }
-                return false;
+                return handleUrlLoading(request.getUrl().toString());
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return handleUrlLoading(url);
             }
 
             @Override
@@ -318,16 +314,10 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 // لا تُغلق جلسة القارئ من خيط الواجهة أثناء عمل libAlCamera.so.
-                injectServiceWorkerPurge(view);
-                injectApkChromeCss();
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
-                try {
-                    injectServiceWorkerPurge(view);
-                } catch (Throwable ignored) {
-                }
                 try {
                     injectPdfBridge();
                 } catch (Throwable ignored) {
@@ -355,8 +345,6 @@ public class MainActivity extends Activity {
             @Override
             public void onReceivedError(WebView view, int errorCode, String description, String failingUrl) {
                 if (failingUrl != null && failingUrl.startsWith(APP_URL)) {
-                    purgeServiceWorkerCaches = true;
-                    injectServiceWorkerPurge(view);
                     showOffline(true);
                     hideSplashNow();
                 }
@@ -367,8 +355,6 @@ public class MainActivity extends Activity {
                 if (request != null && request.isForMainFrame()) {
                     String failingUrl = request.getUrl() != null ? request.getUrl().toString() : "";
                     if (failingUrl.startsWith(APP_URL)) {
-                        purgeServiceWorkerCaches = true;
-                        injectServiceWorkerPurge(view);
                         showOffline(true);
                         hideSplashNow();
                     }
@@ -738,13 +724,21 @@ public class MainActivity extends Activity {
         if (!forceReload && webView.getUrl() != null) {
             return;
         }
-        splashClosedAfterUiReady = false;
         showSplash();
-        webView.loadUrl(buildAppLoadUrl(firstBootUrlPending));
-        firstBootUrlPending = false;
+        hideReconnectButton();
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            cm.setAcceptCookie(true);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                cm.setAcceptThirdPartyCookies(webView, true);
+            }
+            cm.flush();
+        } catch (Exception ignored) {
+        }
+        webView.loadUrl(APP_URL);
         scheduleSplashHardHide();
         startSplashProbe();
-        scheduleWhiteScreenGuard();
+        scheduleReconnectOffer();
     }
 
     private int currentVersionCode() {
@@ -759,142 +753,172 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String buildAppLoadUrl(boolean firstBoot) {
-        if (!firstBoot) return APP_LOAD_URL;
-        return APP_LOAD_URL + "&_app_boot=" + currentVersionCode();
-    }
-
-    private void injectServiceWorkerPurge(WebView view) {
-        if (view == null || !purgeServiceWorkerCaches) return;
-        try {
-            view.evaluateJavascript(
-                    "(function(){try{if(navigator.serviceWorker){navigator.serviceWorker.getRegistrations().then(function(rs){rs.forEach(function(r){try{r.unregister();}catch(e){}});});}if(window.caches&&caches.keys){caches.keys().then(function(keys){keys.forEach(function(k){try{caches.delete(k);}catch(e){}});});}}catch(e){}})()",
-                    ignored -> {
-                    }
-            );
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void clearServiceWorkerDirs() {
-        try {
-            File dataDir = getDataDir();
-            deleteRecursively(new File(dataDir, "app_webview/Default/Service Worker"));
-            deleteRecursively(new File(dataDir, "app_webview/Default/Cache"));
-            deleteRecursively(new File(dataDir, "app_webview/Default/Code Cache"));
-            deleteRecursively(new File(dataDir, "app_webview/Service Worker"));
-        } catch (Exception ignored) {
-        }
-    }
-
     private void maybeCleanWebCacheOnLaunch() {
         if (webView == null) return;
         try {
             SharedPreferences sp = getSharedPreferences("khafar_app", MODE_PRIVATE);
             int currentCode = currentVersionCode();
             int savedCode = sp.getInt("installed_version_code", -1);
-            boolean updated = savedCode != currentCode;
-            File dataDir = getDataDir();
-            long cacheBytes = directorySize(getCacheDir())
-                    + directorySize(new File(dataDir, "app_webview/Default/Cache"))
-                    + directorySize(new File(dataDir, "app_webview/Default/Service Worker"))
-                    + directorySize(new File(dataDir, "app_webview/Cache"))
-                    + directorySize(new File(dataDir, "app_webview/Code Cache"));
-            boolean oversized = cacheBytes > WEB_CACHE_LIMIT_BYTES;
-            if (updated || oversized) {
-                // clearCache ومجلدات Service Worker لا تمس Local Storage ولا توقيع المناوب.
-                purgeServiceWorkerCaches = true;
-                webView.clearCache(true);
-                clearDirectoryContents(getCacheDir());
-                clearServiceWorkerDirs();
-            }
-            if (updated) {
+            if (savedCode != currentCode) {
+                webView.clearCache(false);
                 sp.edit().putInt("installed_version_code", currentCode).apply();
             }
         } catch (Exception ignored) {
         }
     }
 
-    private long directorySize(File dir) {
-        if (dir == null || !dir.exists()) return 0L;
-        if (dir.isFile()) return dir.length();
-        long total = 0L;
-        File[] children = dir.listFiles();
-        if (children == null) return 0L;
-        for (File child : children) {
-            total += directorySize(child);
-        }
-        return total;
-    }
-
-    private void clearDirectoryContents(File dir) {
-        if (dir == null || !dir.isDirectory()) return;
-        File[] children = dir.listFiles();
-        if (children == null) return;
-        for (File child : children) {
-            deleteRecursively(child);
-        }
-    }
-
-    private void deleteRecursively(File file) {
-        if (file == null || !file.exists()) return;
-        if (file.isDirectory()) {
-            File[] children = file.listFiles();
-            if (children != null) {
-                for (File child : children) deleteRecursively(child);
-            }
-        }
-        //noinspection ResultOfMethodCallIgnored
-        file.delete();
-    }
-
-    private void cancelWhiteScreenGuard() {
-        if (webView != null) {
-            webView.removeCallbacks(whiteScreenGuard);
-        }
-    }
-
-    private void markUiReadyAndCancelGuard() {
-        splashClosedAfterUiReady = true;
-        cancelWhiteScreenGuard();
-    }
-
-    private void scheduleWhiteScreenGuard() {
-        if (webView == null || recoveryAttempted || whiteScreenRecovered || splashClosedAfterUiReady) return;
-        webView.removeCallbacks(whiteScreenGuard);
-        webView.postDelayed(whiteScreenGuard, WHITE_SCREEN_GUARD_MS);
-    }
-
-    private void recoverBlankPageIfNeeded() {
-        if (webView == null || recoveryAttempted || whiteScreenRecovered) return;
-        if (!splashHidden && splashPanel != null && splashPanel.getVisibility() == View.VISIBLE) {
-            scheduleWhiteScreenGuard();
-            return;
-        }
-        recoveryAttempted = true;
+    private boolean isStreamlitHost(String url) {
+        if (url == null) return false;
+        String host = "";
         try {
-            webView.evaluateJavascript(
-                    "(function(){try{var nodes=document.querySelectorAll('button,[data-testid],.stApp,#root *');if(nodes&&nodes.length>0)return '0';var ifs=document.querySelectorAll('iframe');for(var i=0;i<ifs.length;i++){try{var d=ifs[i].contentDocument;if(d&&d.querySelectorAll('button,[data-testid],.stApp,#root *').length>0)return '0';}catch(e2){}}return '1';}catch(e){return '0';}})()",
-                    value -> {
-                        if (webView == null) return;
-                        if (value == null || !value.contains("1")) {
-                            markUiReadyAndCancelGuard();
-                            return;
-                        }
-                        whiteScreenRecovered = true;
-                        purgeServiceWorkerCaches = true;
-                        injectServiceWorkerPurge(webView);
-                        clearServiceWorkerDirs();
-                        try {
-                            webView.clearCache(true);
-                        } catch (Exception ignored) {
-                        }
-                        String bust = buildAppLoadUrl(false) + "&v=" + System.currentTimeMillis();
-                        webView.loadUrl(bust);
-                    }
-            );
+            host = Uri.parse(url).getHost();
         } catch (Exception ignored) {
         }
+        if (host == null) return false;
+        String low = host.toLowerCase(Locale.US);
+        return low.equals("streamlit.app")
+                || low.endsWith(".streamlit.app")
+                || low.equals("streamlit.io")
+                || low.endsWith(".streamlit.io")
+                || low.equals("share.streamlit.io");
+    }
+
+    private boolean handleUrlLoading(String url) {
+        if (url == null || url.trim().isEmpty()) return false;
+        String low = url.toLowerCase(Locale.US);
+        if (isStreamlitHost(url)
+                || low.startsWith(APP_URL)
+                || low.startsWith("https://khafar-app.streamlit.app")
+                || low.startsWith("about:")
+                || low.startsWith("blob:")
+                || low.startsWith("data:")
+                || low.startsWith("javascript:")) {
+            return false;
+        }
+        if (isPdfMediaUrl(url) && (low.startsWith("http://") || low.startsWith("https://"))) {
+            String ua = webView != null && webView.getSettings() != null
+                    ? webView.getSettings().getUserAgentString()
+                    : "";
+            downloadHttpPdfInApp(url, ua, null);
+            return true;
+        }
+        if (low.startsWith("whatsapp:")
+                || low.startsWith("tel:")
+                || low.startsWith("mailto:")
+                || low.startsWith("sms:")
+                || low.startsWith("intent:")
+                || low.startsWith("market:")) {
+            openExternalUrl(url);
+            return true;
+        }
+        // توجيهات المصادقة وCloudflare وأي http/https تبقى داخل نفس WebView.
+        return false;
+    }
+
+    private void openExternalUrl(String url) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void ensureReconnectButton() {
+        if (reconnectBtn != null) return;
+        FrameLayout root = findViewById(R.id.root);
+        if (root == null) return;
+        reconnectBtn = new Button(this);
+        reconnectBtn.setText("🔄 تحديث الاتصال");
+        reconnectBtn.setAllCaps(false);
+        reconnectBtn.setTextColor(Color.WHITE);
+        reconnectBtn.setBackgroundColor(Color.parseColor("#0F5C3A"));
+        reconnectBtn.setVisibility(View.GONE);
+        int padH = Math.round(18 * getResources().getDisplayMetrics().density);
+        int padV = Math.round(10 * getResources().getDisplayMetrics().density);
+        reconnectBtn.setPadding(padH, padV, padH, padV);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+        );
+        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        lp.bottomMargin = Math.round(28 * getResources().getDisplayMetrics().density);
+        reconnectBtn.setOnClickListener(v -> reloadAppManually());
+        root.addView(reconnectBtn, lp);
+    }
+
+    private void hideReconnectButton() {
+        if (reconnectBtn != null) reconnectBtn.setVisibility(View.GONE);
+        reconnectProbeRunning = false;
+        if (mainHandler != null) {
+            mainHandler.removeCallbacks(reconnectOfferTick);
+            mainHandler.removeCallbacks(reconnectProbeTick);
+        }
+    }
+
+    private void scheduleReconnectOffer() {
+        Handler handler = mainHandler != null ? mainHandler : new Handler(Looper.getMainLooper());
+        handler.removeCallbacks(reconnectOfferTick);
+        handler.postDelayed(reconnectOfferTick, RECONNECT_OFFER_MS);
+        startReconnectProbe();
+    }
+
+    private void startReconnectProbe() {
+        if (reconnectProbeRunning) return;
+        reconnectProbeRunning = true;
+        Handler handler = mainHandler != null ? mainHandler : new Handler(Looper.getMainLooper());
+        handler.removeCallbacks(reconnectProbeTick);
+        handler.post(reconnectProbeTick);
+    }
+
+    private void offerManualReconnectIfNeeded() {
+        probeStreamlitUiReady(ready -> {
+            if (ready) {
+                hideReconnectButton();
+                return;
+            }
+            if (reconnectBtn != null) {
+                reconnectBtn.setVisibility(View.VISIBLE);
+            }
+        });
+    }
+
+    private void probeReconnectReady() {
+        if (!reconnectProbeRunning) return;
+        probeStreamlitUiReady(ready -> {
+            if (ready) {
+                hideReconnectButton();
+                return;
+            }
+            Handler handler = mainHandler != null ? mainHandler : new Handler(Looper.getMainLooper());
+            handler.postDelayed(reconnectProbeTick, 800L);
+        });
+    }
+
+    private void probeStreamlitUiReady(java.util.function.Consumer<Boolean> done) {
+        if (webView == null || done == null) {
+            if (done != null) done.accept(false);
+            return;
+        }
+        try {
+            webView.evaluateJavascript(
+                    "(function(){try{var r=document.querySelector('.stApp,[data-testid=\"stAppViewContainer\"]');return r?'1':'0';}catch(e){return '0';}})()",
+                    value -> done.accept("\"1\"".equals(value) || "1".equals(value))
+            );
+        } catch (Exception ignored) {
+            done.accept(false);
+        }
+    }
+
+    private void reloadAppManually() {
+        if (webView == null) return;
+        hideReconnectButton();
+        showOffline(false);
+        showSplash();
+        scheduleSplashHardHide();
+        startSplashProbe();
+        scheduleReconnectOffer();
+        webView.reload();
     }
 
     private void showOffline(boolean show) {
@@ -1040,7 +1064,7 @@ public class MainActivity extends Activity {
             return;
         }
         webView.evaluateJavascript(
-                "(function(){ try { var r = document.querySelector('[data-testid=\"stAppViewContainer\"], .stApp, button'); return r && r.getBoundingClientRect().height > 80 ? '1' : '0'; } catch(e){ return '0'; } })()",
+                "(function(){ try { var r = document.querySelector('.stApp, [data-testid=\"stAppViewContainer\"]'); return r ? '1' : '0'; } catch(e){ return '0'; } })()",
                 value -> {
                     if (splashHidden) {
                         splashProbeRunning = false;
@@ -1048,7 +1072,7 @@ public class MainActivity extends Activity {
                     }
                     if ("\"1\"".equals(value) || "1".equals(value)) {
                         hideSplashNow();
-                        markUiReadyAndCancelGuard();
+                        hideReconnectButton();
                         return;
                     }
                     maybeHideSplashAfterProgress();
@@ -1530,6 +1554,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        hideReconnectButton();
         unregisterUsbWatch();
         requestSecuGenAbort();
         closeSecuGenSession("destroy");
