@@ -219,7 +219,7 @@
   var FRAME_H_FP = 470;
   var FRAME_H_MAX = 520;
   var lastSentHeight = 0;
-  var DEBOUNCE_MS = 600;
+  var DEBOUNCE_MS = 0;
   var CROP_PAD = 12;
   var canvas = document.getElementById("pad");
   var ctx = canvas.getContext("2d", { willReadFrequently: true });
@@ -485,7 +485,7 @@
   }
   function endDraw() {
     drawing = false;
-    scheduleAutoSave();
+    commitAutoSave();
   }
 
   function scheduleAutoSave() {
@@ -1304,27 +1304,164 @@
   }
 
   function paintReadyFingerprint(url) {
-    authKind = "fingerprint";
-    fpImageUrl = url;
-    setFingerprintLock(true);
-    publishFingerprintNow(url);
+    cleanFingerprintNoise(url, function (cleaned) {
+      authKind = "fingerprint";
+      fpImageUrl = cleaned;
+      setFingerprintLock(true);
+      publishFingerprintNow(cleaned);
+      var img = new Image();
+      img.onload = function () {
+        paintInkCanvas(img);
+      };
+      img.onerror = function () {
+        restoreFromUrl(cleaned, function () {});
+      };
+      img.src = cleaned;
+    });
+  }
+
+  function cleanFingerprintNoise(dataUrl, done) {
     var img = new Image();
     img.onload = function () {
-      paintInkCanvas(img);
+      try {
+        var w = img.naturalWidth || img.width || 1;
+        var h = img.naturalHeight || img.height || 1;
+        var canvasClean = document.createElement("canvas");
+        canvasClean.width = w;
+        canvasClean.height = h;
+        var cctx = canvasClean.getContext("2d", { willReadFrequently: true });
+        cctx.drawImage(img, 0, 0, w, h);
+        var imageData = cctx.getImageData(0, 0, w, h);
+        var d = imageData.data;
+        var alpha = new Float32Array(w * h);
+        var i, x, y, a, na;
+        for (i = 0; i < w * h; i++) {
+          a = d[i * 4 + 3];
+          if (a < 78) {
+            alpha[i] = 0;
+          } else {
+            alpha[i] = Math.min(255, ((a - 78) / 177) * 255);
+          }
+        }
+        var topCut = 0.06 * h;
+        var topFeather = 0.11 * h;
+        var sideCutX = 0.04 * w;
+        var sideCutY = 0.04 * h;
+        var cx = (w - 1) / 2;
+        var cy = (h - 1) / 2;
+        var rx = Math.max(1, w * 0.46);
+        var ry = Math.max(1, h * 0.46);
+        for (y = 0; y < h; y++) {
+          for (x = 0; x < w; x++) {
+            i = y * w + x;
+            var edge = 1;
+            if (y < topCut) edge = 0;
+            else if (y < topFeather) edge = (y - topCut) / Math.max(1, topFeather - topCut);
+            if (x < sideCutX) edge *= x / Math.max(1, sideCutX);
+            else if (x > w - 1 - sideCutX) edge *= (w - 1 - x) / Math.max(1, sideCutX);
+            if (y > h - 1 - sideCutY) edge *= (h - 1 - y) / Math.max(1, sideCutY);
+            var nx = (x - cx) / rx;
+            var ny = (y - cy) / ry;
+            var ell = nx * nx + ny * ny;
+            if (ell > 1.08) edge = 0;
+            else if (ell > 0.92) edge *= (1.08 - ell) / 0.16;
+            alpha[i] *= edge;
+          }
+        }
+        var hat = new Float32Array(alpha);
+        var radius = 6;
+        var yLimit = Math.floor(0.22 * h);
+        for (y = 0; y < yLimit; y++) {
+          for (x = 0; x < w; x++) {
+            var localMin = 255;
+            var yy, xx;
+            for (yy = Math.max(0, y - radius); yy <= Math.min(h - 1, y + radius); yy++) {
+              for (xx = Math.max(0, x - radius); xx <= Math.min(w - 1, x + radius); xx++) {
+                var av = alpha[yy * w + xx];
+                if (av < localMin) localMin = av;
+              }
+            }
+            hat[y * w + x] = Math.max(0, alpha[y * w + x] - localMin);
+          }
+        }
+        alpha = hat;
+        var active = new Uint8Array(w * h);
+        for (i = 0; i < w * h; i++) active[i] = alpha[i] >= 28 ? 1 : 0;
+        var keep = new Uint8Array(w * h);
+        var seen = new Uint8Array(w * h);
+        var stack = [];
+        for (i = 0; i < w * h; i++) {
+          if (!active[i] || seen[i]) continue;
+          stack.length = 0;
+          stack.push(i);
+          seen[i] = 1;
+          var cells = [];
+          while (stack.length) {
+            var cur = stack.pop();
+            cells.push(cur);
+            var cx0 = cur % w;
+            var cy0 = (cur / w) | 0;
+            var dy, dx;
+            for (dy = -1; dy <= 1; dy++) {
+              for (dx = -1; dx <= 1; dx++) {
+                if (!dx && !dy) continue;
+                var nx2 = cx0 + dx;
+                var ny2 = cy0 + dy;
+                if (nx2 < 0 || ny2 < 0 || nx2 >= w || ny2 >= h) continue;
+                var ni = ny2 * w + nx2;
+                if (!active[ni] || seen[ni]) continue;
+                seen[ni] = 1;
+                stack.push(ni);
+              }
+            }
+          }
+          if (cells.length >= 10) {
+            for (var c = 0; c < cells.length; c++) keep[cells[c]] = 1;
+          }
+        }
+        for (y = 0; y < h; y++) {
+          for (x = 0; x < w; x++) {
+            i = y * w + x;
+            var neighbors = 0;
+            if (active[i]) {
+              for (dy = -1; dy <= 1; dy++) {
+                for (dx = -1; dx <= 1; dx++) {
+                  if (!dx && !dy) continue;
+                  var sx = x + dx;
+                  var sy = y + dy;
+                  if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+                  if (active[sy * w + sx]) neighbors++;
+                }
+              }
+            }
+            na = (keep[i] && neighbors >= 3) ? alpha[i] : 0;
+            var p = i * 4;
+            if (na < 8) {
+              d[p] = 255; d[p + 1] = 255; d[p + 2] = 255; d[p + 3] = 0;
+            } else {
+              d[p] = 13; d[p + 1] = 62; d[p + 2] = 158; d[p + 3] = Math.max(0, Math.min(255, Math.round(na)));
+            }
+          }
+        }
+        cctx.putImageData(imageData, 0, 0);
+        done(canvasClean.toDataURL("image/png"));
+      } catch (eClean) {
+        done(dataUrl);
+      }
     };
-    img.onerror = function () {
-      restoreFromUrl(url, function () {});
-    };
-    img.src = url;
+    img.onerror = function () { done(dataUrl); };
+    img.src = dataUrl;
   }
 
   function showFingerprint(url) {
-    authKind = "fingerprint";
-    fpImageUrl = url;
-    setFingerprintLock(true);
-    showFpPreview(url);
-    publishFingerprintNow(url);
-    restoreFromUrl(url, function () {});
+    cleanFingerprintNoise(url, function (cleaned) {
+      authKind = "fingerprint";
+      fpImageUrl = cleaned;
+      setFingerprintLock(true);
+      showFpPreview(cleaned);
+      publishFingerprintNow(cleaned);
+      restoreFromUrl(cleaned, function () {});
+    });
   }
 
   var btnCapture = document.getElementById("btn-fp-capture");
