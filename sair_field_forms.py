@@ -867,12 +867,22 @@ def render_accidents_style_signatures_section(
                     pad_mode = ""
                     pad_image = ""
                     if isinstance(pad_val, dict):
-                        pad_mode = str(pad_val.get("mode") or "").strip().lower()
-                        pad_image = str(pad_val.get("image") or pad_val.get("data_url") or "").strip()
-                        if pad_mode == "cleared" or pad_image in ("", "__CLEARED__") or str(pad_val.get("action") or "") == "clear":
+                        pad_mode = str(pad_val.get("mode") or pad_val.get("authKind") or pad_val.get("auth_kind") or "").strip().lower()
+                        pad_image = str(
+                            pad_val.get("image")
+                            or pad_val.get("data_url")
+                            or pad_val.get("dataUrl")
+                            or pad_val.get("b64")
+                            or ""
+                        ).strip()
+                        if pad_mode == "cleared" or pad_image == "__CLEARED__" or str(pad_val.get("action") or "") == "clear" or bool(pad_val.get("cleared")):
                             pad_val = "__CLEARED__"
                         elif pad_image.startswith("data:image/"):
                             pad_val = pad_image
+                        elif len(pad_image) > 32:
+                            pad_val = "data:image/png;base64," + pad_image
+                        else:
+                            pad_val = None
                     if pad_val == "__CLEARED__":
                         if current_uri:
                             st.session_state[sig_uri_key] = ""

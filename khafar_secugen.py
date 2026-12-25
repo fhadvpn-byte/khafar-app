@@ -120,6 +120,33 @@ def party_capture_slot(pad: str) -> str:
     return f"party_{key or 'unknown'}"
 
 
+def party_stamp_aliases(pad: str) -> tuple[str, ...]:
+    """مرادفات ختم طرف واحد فقط، دون إدخال ختم طرف آخر."""
+    key = str(pad or "").strip()
+    if not key:
+        return ()
+    aliases: list[str] = [key]
+    slot = party_capture_slot(key)
+    if slot and slot not in aliases:
+        aliases.append(slot)
+    lowered = key.lower()
+    if lowered in ("p1", "citizen", "party_1", "1"):
+        for item in ("p1", "party_1", "citizen"):
+            if item not in aliases:
+                aliases.append(item)
+        return tuple(aliases)
+    number = 0
+    if slot.startswith("party_") and slot[6:].isdigit():
+        number = int(slot[6:])
+    elif lowered.startswith("p") and lowered[1:].isdigit():
+        number = int(lowered[1:])
+    if number >= 2:
+        for item in (f"p{number}", f"party_{number}", f"party_p{number}"):
+            if item not in aliases:
+                aliases.append(item)
+    return tuple(aliases)
+
+
 def party_capture_state_key(form_id: str, pad: str) -> str:
     return f"_sg_party_fp_{form_id}_{party_capture_slot(pad)}"
 
