@@ -7,6 +7,8 @@ from typing import Callable, Optional
 
 import streamlit as st
 
+_KHAFAR_SECUGEN_VER = "v59-aliases"
+
 SECUGEN_PROTO = "SecuGen Hamster Pro 20 (Type-C OTG)"
 SECUGEN_BADGE = "SecuGen Hamster Pro 20"
 SIM_PROTO = "وضع المحاكاة متصل (معزول العتاد)"

@@ -18,7 +18,9 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 import khafar_preview_studio as _kps
+import importlib
 import khafar_secugen
+khafar_secugen = importlib.reload(khafar_secugen)
 from khafar_choice_rules import (
     MULTISELECT_PLACEHOLDER,
     NO_PLATE_VALUE,
