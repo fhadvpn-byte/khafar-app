@@ -13,7 +13,7 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 
-_PDF_CACHE_SALT = "fp-ink-v5-party-0E3A8A"
+_PDF_CACHE_SALT = "fp-ink-v6-mgr-sig-0A3282"
 
 
 def _html_fingerprint(html_content: str) -> str:
@@ -65,7 +65,9 @@ def _stamp_looks_like_fingerprint(width: int, height: int, img=None) -> bool:
         if a < 24:
             continue
         ink += 1
-        if abs(r - 13) <= 18 and abs(g - 62) <= 22 and abs(b - 158) <= 28:
+        near_new = abs(r - 10) <= 18 and abs(g - 50) <= 22 and abs(b - 130) <= 28
+        near_old = abs(r - 13) <= 18 and abs(g - 62) <= 22 and abs(b - 158) <= 28
+        if near_new or near_old:
             official += 1
     return ink > 12 and (official / float(ink)) >= 0.55
 
@@ -110,9 +112,18 @@ def _fingerprint_already_official(img) -> bool:
         if _fp_is_glass_gap(r, g, b, a):
             continue
         ink += 1
-        if abs(r - 13) <= 8 and abs(g - 62) <= 8 and abs(b - 158) <= 8:
+        near_new = abs(r - 10) <= 8 and abs(g - 50) <= 8 and abs(b - 130) <= 8
+        near_old = abs(r - 13) <= 8 and abs(g - 62) <= 8 and abs(b - 158) <= 8
+        if near_new or near_old:
             official += 1
     return ink > 0 and (official / float(ink)) >= 0.85
+
+
+def _boost_fingerprint_print_alpha(alpha: int) -> int:
+    kept = min(255, max(0, int(alpha)))
+    if kept <= 0:
+        return 0
+    return min(255, max(48, int(round(kept * 1.20))))
 
 
 def _enhance_fingerprint_ink_image(img):
@@ -123,7 +134,7 @@ def _enhance_fingerprint_ink_image(img):
     if w < 2 or h < 2:
         return work
     src = work.load()
-    ink = (13, 62, 158)
+    ink = (10, 50, 130)
     if _fingerprint_already_official(work):
         out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
         dst = out.load()
@@ -132,7 +143,10 @@ def _enhance_fingerprint_ink_image(img):
                 r, g, b, a = src[x, y]
                 if _fp_is_glass_gap(r, g, b, a):
                     continue
-                dst[x, y] = (ink[0], ink[1], ink[2], a)
+                boosted = _boost_fingerprint_print_alpha(a)
+                if boosted <= 0:
+                    continue
+                dst[x, y] = (ink[0], ink[1], ink[2], boosted)
         return out
     densities = []
     for y in range(h):
@@ -156,11 +170,62 @@ def _enhance_fingerprint_ink_image(img):
                 continue
             density = (float(a) / 255.0) * float(255 - _fp_pixel_lum(r, g, b))
             normalized = min(1.0, max(0.0, density / peak))
-            boosted = int(round((normalized ** 0.68) * 255.0))
+            boosted = _boost_fingerprint_print_alpha(int(round((normalized ** 0.68) * 255.0)))
             if boosted <= 0:
                 continue
-            dst[x, y] = (ink[0], ink[1], ink[2], min(255, boosted))
+            dst[x, y] = (ink[0], ink[1], ink[2], boosted)
     return out
+
+
+def _enhance_manager_signature_ink_image(img):
+    from PIL import Image, ImageOps
+
+    work = ImageOps.exif_transpose(img).convert("RGBA")
+    w, h = work.size
+    if w < 2 or h < 2:
+        return work
+    src = work.load()
+    ink_pixels = []
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = src[x, y]
+            if _is_light_sig_background(r, g, b, a):
+                continue
+            kept = min(255, max(0, int(a)))
+            if kept < 18:
+                kept = min(255, max(kept, 255 - min(r, g, b)))
+            if kept < 18:
+                continue
+            ink_pixels.append((x, y, kept))
+    out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    if not ink_pixels:
+        return out
+    alphas = [item[2] for item in ink_pixels]
+    amin = min(alphas)
+    amax = max(alphas)
+    span = max(1, amax - amin)
+    dst = out.load()
+    ink = (14, 58, 138)
+    for x, y, kept in ink_pixels:
+        norm = (kept - amin) / float(span)
+        alpha = int(round(210 + (norm * 45.0)))
+        dst[x, y] = (ink[0], ink[1], ink[2], min(255, max(210, alpha)))
+    bbox = out.getchannel("A").point(lambda v: 255 if v >= 18 else 0).getbbox()
+    if not bbox:
+        return out
+    bw = max(1, bbox[2] - bbox[0])
+    bh = max(1, bbox[3] - bbox[1])
+    margin_x = max(2, int(round(bw * 0.06)))
+    margin_y = max(2, int(round(bh * 0.06)))
+    cropped = out.crop((
+        max(0, bbox[0] - margin_x),
+        max(0, bbox[1] - margin_y),
+        min(out.size[0], bbox[2] + margin_x),
+        min(out.size[1], bbox[3] + margin_y),
+    ))
+    if cropped.size[0] > 1200 or cropped.size[1] > 480:
+        cropped.thumbnail((1200, 480), Image.Resampling.LANCZOS)
+    return cropped
 
 
 def _enhance_signature_ink_image(img):
@@ -212,7 +277,7 @@ def _enhance_signature_ink_image(img):
     return cropped
 
 
-def _shrink_print_stamp_b64(raw_b64: str) -> str:
+def _shrink_print_stamp_b64(raw_b64: str, *, manager_sig: bool = False) -> str:
     payload = str(raw_b64 or "").strip()
     if payload.startswith("data:") and "," in payload:
         payload = payload.split(",", 1)[-1].strip()
@@ -223,7 +288,9 @@ def _shrink_print_stamp_b64(raw_b64: str) -> str:
 
         img = Image.open(io.BytesIO(base64.b64decode(payload)))
         img = ImageOps.exif_transpose(img).convert("RGBA")
-        if _stamp_looks_like_fingerprint(*img.size, img):
+        if manager_sig:
+            img = _enhance_manager_signature_ink_image(img)
+        elif _stamp_looks_like_fingerprint(*img.size, img):
             img = _enhance_fingerprint_ink_image(img)
             img.thumbnail((360, 440), getattr(Image, "Resampling", Image).LANCZOS)
         else:
@@ -241,9 +308,11 @@ def _shrink_html_print_stamps(html_content: str) -> str:
         return html
 
     def _replace(match: re.Match) -> str:
-        prefix, b64, suffix = match.group(1), match.group(2), match.group(3)
-        shrunk = _shrink_print_stamp_b64(b64) or b64
-        return prefix + shrunk + suffix
+        tag = match.group(0)
+        b64 = match.group(2)
+        manager_sig = bool(re.search(r'\bid=["\']slot_duty["\']', tag, flags=re.I))
+        shrunk = _shrink_print_stamp_b64(b64, manager_sig=manager_sig) or b64
+        return match.group(1) + shrunk + match.group(3)
 
     return re.sub(
         r'(<img\b[^>]*class=["\'][^"\']*sig-slot-img[^"\']*["\'][^>]*src=["\']data:image/[^;]+;base64,)([^"\']+)(["\'])',

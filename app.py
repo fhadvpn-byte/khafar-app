@@ -3827,7 +3827,8 @@ def _settlement_legal(values: dict) -> str:
             )
         clauses.append(clause)
     compensation = ""
-    if "عوض" in str(values.get("settlement_basis") or ""):
+    compensation_raw = str((values or {}).get("compensation") or "").strip()
+    if compensation_raw and compensation_raw not in {"-", "—", "...................."}:
         compensation = f" وتفاصيل العوض أو الإصلاح: ({_val(values, 'compensation')})."
     if count <= 1:
         opener = (
@@ -3852,6 +3853,23 @@ def _settlement_legal(values: dict) -> str:
             "وأمام الجهات القضائية، ونُبرئ ذمة بعضنا فيما شمله هذا الصلح من التلفيات المادية."
         )
     return opener + "؛ ".join(clauses) + closer
+
+
+def _refresh_settlement_legal_text(rec: dict) -> dict:
+    """أعد توليد متن إقرار الصلح من الحقول حتى يدخل العوض في الفقرة القانونية."""
+    out = dict(rec or {})
+    if str(out.get("form_id") or "") != "decl_settlement":
+        return out
+    fields = out.get("fields") if isinstance(out.get("fields"), dict) else {}
+    if not fields:
+        try:
+            fields = json.loads(out.get("fields_json") or "{}")
+        except Exception:
+            fields = {}
+    if not isinstance(fields, dict):
+        fields = {}
+    out["legal_text"] = normalize_official_legal_text(_settlement_legal(fields))
+    return out
 
 
 def _flee_is_present(values: dict) -> bool:
@@ -5966,6 +5984,55 @@ def enhance_signature_ink(img: Image.Image) -> Image.Image:
     return cropped
 
 
+def enhance_manager_signature_image(img: Image.Image) -> Image.Image:
+    """اقصص فراغ توقيع رئيس وحدة الحوادث وطبّع كثافة خط القلم للطباعة."""
+    work = ImageOps.exif_transpose(img).convert("RGBA")
+    w, h = work.size
+    if w < 2 or h < 2:
+        return work
+    src = work.load()
+    ink_pixels: list[tuple[int, int, int]] = []
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = src[x, y]
+            if _manager_sig_is_light_background(r, g, b, a):
+                continue
+            kept = min(255, max(0, int(a)))
+            if kept < 18:
+                kept = min(255, max(kept, 255 - min(r, g, b)))
+            if kept < 18:
+                continue
+            ink_pixels.append((x, y, kept))
+    out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    if not ink_pixels:
+        return out
+    alphas = [item[2] for item in ink_pixels]
+    amin = min(alphas)
+    amax = max(alphas)
+    span = max(1, amax - amin)
+    dst = out.load()
+    for x, y, kept in ink_pixels:
+        norm = (kept - amin) / float(span)
+        alpha = int(round(210 + (norm * 45.0)))
+        dst[x, y] = (_SIG_INK_RGB[0], _SIG_INK_RGB[1], _SIG_INK_RGB[2], min(255, max(210, alpha)))
+    bbox = out.getchannel("A").point(lambda v: 255 if v >= 18 else 0).getbbox()
+    if not bbox:
+        return out
+    bw = max(1, bbox[2] - bbox[0])
+    bh = max(1, bbox[3] - bbox[1])
+    margin_x = max(2, int(round(bw * 0.06)))
+    margin_y = max(2, int(round(bh * 0.06)))
+    cropped = out.crop((
+        max(0, bbox[0] - margin_x),
+        max(0, bbox[1] - margin_y),
+        min(out.size[0], bbox[2] + margin_x),
+        min(out.size[1], bbox[3] + margin_y),
+    ))
+    if cropped.size[0] > _SIG_PRINT_MAX[0] or cropped.size[1] > _SIG_PRINT_MAX[1]:
+        cropped.thumbnail(_SIG_PRINT_MAX, Image.Resampling.LANCZOS)
+    return cropped
+
+
 def enhance_manager_signature_b64(raw_b64: str, max_w: int = 1200, max_h: int = 480) -> str:
     """قصّ توقيع رئيس/مدير الحوادث وقوِّ حبره قبل المعاينة والطباعة."""
     payload = strip_signature_data_url(raw_b64)
@@ -5975,7 +6042,7 @@ def enhance_manager_signature_b64(raw_b64: str, max_w: int = 1200, max_h: int = 
         return ""
     try:
         img = Image.open(io.BytesIO(base64.b64decode(payload)))
-        out = enhance_signature_ink(img)
+        out = enhance_manager_signature_image(img)
         if out.size[0] > max_w or out.size[1] > max_h:
             out.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
         buf = io.BytesIO()
@@ -7590,6 +7657,7 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
         archived_html = str(rec.get("archived_html") or "")
     else:
         try:
+            rec = _refresh_settlement_legal_text(rec)
             archived_html = build_official_a4_html(rec, form_def, logo, interactive_sig=False)
             archived_html = embed_signatures_in_html(archived_html, signatures)
         except Exception:
@@ -8663,9 +8731,11 @@ def _prepare_print_slot_b64(b64: str, slot_id: str) -> str:
     except Exception:
         looks_fp = False
         probe = None
-    if slot_id in ("slot_duty", "slot_officer"):
-        enhanced = enhance_manager_signature_b64(raw) if slot_id == "slot_duty" else raw
-        prepared = prepare_declaration_stamp_b64(enhanced or raw, fingerprint=False) or enhanced or raw
+    if slot_id == "slot_duty":
+        prepared = enhance_manager_signature_b64(raw) or raw
+        return prepared
+    if slot_id == "slot_officer":
+        prepared = prepare_declaration_stamp_b64(raw, fingerprint=False) or raw
     elif _slot_is_party_fingerprint(slot_id) or slot_id in _PRINT_CROP_SLOTS:
         wide_pen = False
         try:
@@ -17419,6 +17489,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
 
                 # معاينة بلا لوحات canvas فارغة — التواقيع من sig_pad تظهر كـ <img> فقط
                 _sigs_for_html = collect_signatures_map(ready_record)
+                ready_record = _refresh_settlement_legal_text(ready_record)
                 a4_html = build_official_a4_html(
                     ready_record, form_def, logo_b64_global, interactive_sig=False
                 )
@@ -17607,6 +17678,7 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                 )
                 arch_html = arch_html.replace("</head>", _sair_hdr_patch + "</head>", 1) if "</head>" in arch_html else (_sair_hdr_patch + arch_html)
         else:
+            full = _refresh_settlement_legal_text(full)
             arch_html = build_official_a4_html(full, f_def, logo_b64_global, interactive_sig=False)
             arch_html = embed_signatures_in_html(arch_html, arch_sigs_only)
         return full, arch_html
