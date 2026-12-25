@@ -12,7 +12,6 @@ def _khafar_ensure_fresh_pdf_module():
                 setattr(_mod, '_KHAFAR_HOT_MTIME', _cur_mt)
     except Exception:
         pass
-_khafar_ensure_fresh_pdf_module()
 # --- END_KHAFAR_PDF_HOT_RELOAD ---
 import streamlit as st
 import streamlit.components.v1 as components
@@ -341,7 +340,6 @@ def safe_rerun():
 
 
 @st.cache_resource(show_spinner=False)
-@st.cache_data(show_spinner=False)
 def get_khafar_app_logo_b64() -> str:
     """هوية التطبيق فقط (khafar_app_logo.jpg) — لا تُستخدم في تقارير/طباعة المرور."""
     if not os.path.exists(_KHAFAR_APP_LOGO_PATH):
@@ -5198,7 +5196,12 @@ import khafar_bail; khafar_bail.register_catalog(locals(), globals())
 
 # المحضر الخامس داخل قائمة المحاضر الرسمية — البيانات من ABU_ARISH_IMPOUND_TEMPLATE
 TRAFFIC_FORMS[ABU_ARISH_IMPOUND_TEMPLATE["id"]] = _minutes_form_from_template(ABU_ARISH_IMPOUND_TEMPLATE)
-TRAFFIC_FORMS.update(_load_takmeel_module().TAKMEEL_FORMS)
+
+
+def _ensure_takmeel_forms_registered() -> None:
+    if any(str((TRAFFIC_FORMS.get(k) or {}).get("category") or "") == "تكميل" for k in TRAFFIC_FORMS):
+        return
+    TRAFFIC_FORMS.update(_load_takmeel_module().TAKMEEL_FORMS)
 
 _REQUIRE_CHOICE_KEYS = {
     "driver_license_status",
@@ -8186,7 +8189,7 @@ def get_record_by_id(rec_id: int) -> dict | None:
         conn.close()
 
 
-@st.cache_data(ttl=20, show_spinner=False)
+@st.cache_data(ttl=25, show_spinner=False)
 def count_records_db() -> int:
     """عدّ خفيف لزر الأرشيف دون تحميل صفوف السجلات أو الصور."""
     conn = db_connect()
@@ -14649,6 +14652,7 @@ def consume_pending_archive_recall() -> None:
     if not isinstance(rec, dict):
         return
 
+    _ensure_takmeel_forms_registered()
     fid = _resolve_form_id_from_archive_rec(rec)
     _rec_fid = str(rec.get("form_id") or fid or "")
     _rec_cat = str(rec.get("category") or "")
@@ -15514,6 +15518,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     logo_b64_global = get_traffic_logo_b64()
                 _load_sair_module().render_sair_section(logo_b64_global, shift, DEVICE_HASH)
             else:
+                _ensure_takmeel_forms_registered()
                 forms_quick_q = st.text_input(
                     "بحث سريع في النماذج",
                     key="forms_quick_search",
@@ -15563,6 +15568,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     f"📊 التكميل · {html.escape(form_def['title'])}</div>",
                     unsafe_allow_html=True,
                 )
+            _ensure_takmeel_forms_registered()
             _cached_init_takmeel_db()
             _ensure_archive_savers_registered()
             if not logo_b64_global:
@@ -17242,6 +17248,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
 # القسم الثاني: الأرشيف المحلي
 # =====================================================================
 elif st.session_state.nav_tab == "الأرشيف المحلي":
+    _ensure_takmeel_forms_registered()
     try:
         khafar_cloud_vault.run_archive_maintenance_once(DB_PATH)
     except Exception:
@@ -17449,7 +17456,11 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                         st.session_state[confirm_key] = True
                         safe_rerun()
 
-                if st.checkbox("عرض معاينة الوثيقة الرسمية (A4)", key=f"chk_prev_{r['id']}"):
+                if st.toggle(
+                    "👁️ عرض معاينة الوثيقة (A4)",
+                    key=f"chk_prev_{r['id']}",
+                    persist_state="session",
+                ):
                     st.session_state["_arch_active_prev"] = f"chk_prev_{r['id']}"
                     _full_prev, arch_html = _prepare_archive_a4(r)
                     from khafar_pdf_gate import render_deferred_pdf_and_preview
@@ -17457,10 +17468,9 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                         arch_html,
                         file_name=f"{_full_prev.get('doc_no') or r.get('doc_no') or 'محضر'}.pdf",
                         key_prefix=f"arch_{r['id']}",
-                        show_preview=False,
+                        show_preview=True,
                         prepare_now=True,
                     )
-                    components.html(arch_html, height=920, scrolling=True)
 
 
 # =====================================================================

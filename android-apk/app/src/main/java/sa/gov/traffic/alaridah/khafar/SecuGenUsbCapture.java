@@ -6,6 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Bitmap;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbInterface;
@@ -18,6 +19,7 @@ import android.util.Base64;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
@@ -64,7 +66,12 @@ final class SecuGenUsbCapture {
     private static final int ERR_ALCOR_MISSING = 1005;
     private static final long PERMISSION_WAIT_MS = 20000L;
     private static final long CAPTURE_TIMEOUT_MS = 10000L;
-    private static final long CAPTURE_QUALITY = 50L;
+    private static final long CAPTURE_QUALITY = 45L;
+    private static final long FINGER_POLL_MS = 70L;
+    private static final int INK_R = 0;
+    private static final int INK_G = 56;
+    private static final int INK_B = 168;
+    private static final int LIGHT_CUT = 208;
 
     private static final int ERR_CANCELLED = 1006;
     private static final long CAMERA_CLOSE_WAIT_MS = 2500L;
@@ -356,7 +363,7 @@ final class SecuGenUsbCapture {
                 int width = frame[0];
                 int height = frame[1];
                 byte[] raw = new byte[Math.max(1, width * height)];
-                long captured = captureImageWithWatchdog(lib, raw);
+                long captured = captureImageWithWatchdog(lib, raw, width, height);
                 try {
                     lib.SetLedOn(false);
                 } catch (Throwable ignored) {
@@ -377,14 +384,13 @@ final class SecuGenUsbCapture {
                 if (isBlankImage(raw)) {
                     return statusJson(STATUS_ERROR, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
                 }
-                byte[] bmp = grayToBmp(raw, width, height);
-                String b64 = Base64.encodeToString(bmp, Base64.NO_WRAP);
-                if (b64 == null || b64.trim().isEmpty()) {
+                String pngUrl = grayToBluePngDataUrl(raw, width, height);
+                if (pngUrl == null || pngUrl.trim().isEmpty()) {
                     return statusJson(STATUS_ERROR, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
                 }
                 readerReady = true;
                 isReaderOpened = true;
-                return statusJson(STATUS_SUCCESS, b64, "تم التقاط البصمة.");
+                return statusJson(STATUS_SUCCESS, pngUrl, "تم التقاط البصمة.");
             } catch (Throwable e) {
                 try {
                     if (lib != null) lib.SetLedOn(false);
@@ -658,7 +664,7 @@ final class SecuGenUsbCapture {
                 int width = frame[0];
                 int height = frame[1];
                 byte[] raw = new byte[Math.max(1, width * height)];
-                long captured = captureImageWithWatchdog(lib, raw);
+                long captured = captureImageWithWatchdog(lib, raw, width, height);
                 if (abortRequested) {
                     return result(ERR_CANCELLED, "", "أُلغي التقاط البصمة وأُغلق القارئ.");
                 }
@@ -674,12 +680,11 @@ final class SecuGenUsbCapture {
                 if (isBlankImage(raw)) {
                     return result(ERR_CAPTURE, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
                 }
-                byte[] bmp = grayToBmp(raw, width, height);
-                String b64 = Base64.encodeToString(bmp, Base64.NO_WRAP);
-                if (b64 == null || b64.trim().isEmpty()) {
+                String pngUrl = grayToBluePngDataUrl(raw, width, height);
+                if (pngUrl == null || pngUrl.trim().isEmpty()) {
                     return result(ERR_CAPTURE, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
                 }
-                return result(0, b64, "تم التقاط البصمة.");
+                return result(0, pngUrl, "تم التقاط البصمة.");
             } catch (Throwable e) {
                 if (isClassNotFound(e)) {
                     return result(ERR_ALCOR_MISSING, "", missingLibraryMessage(device, "com.alcorlink.camera.AlDevManager"));
@@ -691,12 +696,12 @@ final class SecuGenUsbCapture {
         }
     }
 
-    private long captureImageWithWatchdog(JSGFPLib lib, byte[] raw) {
+    private long captureImageWithWatchdog(JSGFPLib lib, byte[] raw, int width, int height) {
         final long[] box = {SGFDxErrorCode.SGFDX_ERROR_TIME_OUT};
         final Throwable[] thrown = {null};
         Thread worker = new Thread(() -> {
             try {
-                box[0] = lib.GetImageEx(raw, CAPTURE_TIMEOUT_MS, CAPTURE_QUALITY);
+                box[0] = pollFingerImage(lib, raw, width, height);
             } catch (Throwable captureError) {
                 thrown[0] = captureError;
                 box[0] = SGFDxErrorCode.SGFDX_ERROR_TIME_OUT;
@@ -737,12 +742,96 @@ final class SecuGenUsbCapture {
         return box[0];
     }
 
+    private long pollFingerImage(JSGFPLib lib, byte[] raw, int width, int height) {
+        long deadline = SystemClock.elapsedRealtime() + CAPTURE_TIMEOUT_MS;
+        int[] qualityBox = new int[1];
+        byte[] best = null;
+        int bestQuality = -1;
+        while (!abortRequested && SystemClock.elapsedRealtime() < deadline) {
+            long got = lib.GetImage(raw);
+            if (got == SGFDxErrorCode.SGFDX_ERROR_DEV_ALREADY_OPEN) {
+                return got;
+            }
+            if (got == SGFDxErrorCode.SGFDX_ERROR_NONE && !isBlankImage(raw) && hasFingerprintContrast(raw)) {
+                qualityBox[0] = 0;
+                try {
+                    lib.GetImageQuality((long) width, (long) height, raw, qualityBox);
+                } catch (Throwable ignored) {
+                    qualityBox[0] = 0;
+                }
+                int quality = qualityBox[0];
+                if (quality >= CAPTURE_QUALITY || quality <= 0) {
+                    return SGFDxErrorCode.SGFDX_ERROR_NONE;
+                }
+                if (quality > bestQuality) {
+                    bestQuality = quality;
+                    best = raw.clone();
+                }
+            }
+            try {
+                Thread.sleep(FINGER_POLL_MS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        if (best != null && bestQuality >= CAPTURE_QUALITY) {
+            System.arraycopy(best, 0, raw, 0, Math.min(best.length, raw.length));
+            return SGFDxErrorCode.SGFDX_ERROR_NONE;
+        }
+        return SGFDxErrorCode.SGFDX_ERROR_TIME_OUT;
+    }
+
+    private static boolean hasFingerprintContrast(byte[] raw) {
+        if (raw == null || raw.length == 0) return false;
+        int min = 255;
+        int max = 0;
+        int dark = 0;
+        int step = Math.max(1, raw.length / 2400);
+        for (int i = 0; i < raw.length; i += step) {
+            int value = raw[i] & 0xFF;
+            if (value < min) min = value;
+            if (value > max) max = value;
+            if (value < LIGHT_CUT) dark += 1;
+        }
+        return (max - min) >= 28 && dark >= 12;
+    }
+
     private static boolean isBlankImage(byte[] raw) {
         if (raw == null || raw.length == 0) return true;
         for (byte value : raw) {
             if (value != 0) return false;
         }
         return true;
+    }
+
+    static String grayToBluePngDataUrl(byte[] gray, int width, int height) {
+        if (gray == null || width <= 0 || height <= 0) return "";
+        int count = width * height;
+        int[] pixels = new int[count];
+        for (int i = 0; i < count; i++) {
+            int lum = i < gray.length ? (gray[i] & 0xFF) : 255;
+            if (lum >= LIGHT_CUT) {
+                pixels[i] = 0;
+                continue;
+            }
+            float soft = ((LIGHT_CUT - lum) * 1.18f) / LIGHT_CUT;
+            if (soft > 1f) soft = 1f;
+            int alpha = Math.round(soft * 255f);
+            pixels[i] = (alpha << 24) | (INK_R << 16) | (INK_G << 8) | INK_B;
+        }
+        Bitmap bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try {
+            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                return "";
+            }
+            String b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+            if (b64 == null || b64.trim().isEmpty()) return "";
+            return "data:image/png;base64," + b64;
+        } finally {
+            bitmap.recycle();
+        }
     }
 
     private OpenAttempt openSdkWithRecovery(UsbDevice device) {
