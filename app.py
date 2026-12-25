@@ -311,7 +311,7 @@ def _inject_khafar_fp_parent_bridge() -> None:
 
 
 # لاحقة كاش لوحة التوقيع بعد إيقاظ قارئ البصمة التلقائي.
-_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v55"
+_KHAFAR_SIG_PAD_REV = "khafar_sig_pad_v56"
 _KHAFAR_PDF_REV = "khafar_pdf_v54"
 
 
@@ -6024,14 +6024,31 @@ def clean_fingerprint_noise(img: Image.Image) -> Image.Image:
                             continue
                         if active[sy][sx]:
                             neighbors += 1
-            min_neighbors = 2 if official_src else 3
-            na = alpha[y][x] if keep[y][x] and neighbors >= min_neighbors else 0.0
-            if na < 8:
+            # خطوط البصمة رفيعة؛ اشتراط الجيران كان يقطّع الحبر إلى نقاط باهتة.
+            na = alpha[y][x] if keep[y][x] else 0.0
+            if na < 28:
                 dst[x, y] = (255, 255, 255, 0)
             else:
-                dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], max(0, min(255, int(round(na)))))
+                solid = max(210, min(255, int(round(na))))
+                dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], solid)
     if _fingerprint_visible_pixels(out) < 40 and _fingerprint_visible_pixels(work) >= 40:
-        return work
+        return _fingerprint_darken_ink(work)
+    return out
+
+
+def _fingerprint_darken_ink(img: Image.Image) -> Image.Image:
+    """ارفع كثافة حبر البصمة إلى أزرق رسمي واضح دون ملء الفراغات."""
+    work = img.convert("RGBA")
+    w, h = work.size
+    src = work.load()
+    out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+    dst = out.load()
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = src[x, y]
+            if a < 28 or _fingerprint_is_glass_gap(r, g, b, a):
+                continue
+            dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], max(210, min(255, int(a))))
     return out
 
 
@@ -6061,15 +6078,7 @@ def enhance_fingerprint_ink(img: Image.Image) -> Image.Image:
         return work
     src = work.load()
     if _fingerprint_already_official(work):
-        out = Image.new("RGBA", (w, h), (255, 255, 255, 0))
-        dst = out.load()
-        for y in range(h):
-            for x in range(w):
-                r, g, b, a = src[x, y]
-                if _fingerprint_is_glass_gap(r, g, b, a):
-                    continue
-                dst[x, y] = (_FP_INK_RGB[0], _FP_INK_RGB[1], _FP_INK_RGB[2], a)
-        return out
+        return _fingerprint_darken_ink(work)
     densities: list[float] = []
     for y in range(h):
         for x in range(w):
@@ -17194,7 +17203,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                     st.image(
                                         base64.b64decode(strip_signature_data_url(_stamp)),
                                         caption=f"✓ {_label}",
-                                        width=88,
+                                        width=168,
                                         alt=f"بصمة {_label}",
                                     )
                                 except Exception:
