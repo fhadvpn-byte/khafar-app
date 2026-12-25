@@ -1836,7 +1836,8 @@ public class MainActivity extends Activity {
     private String startCaptureAsyncInternal() {
         try {
             ensureSecuGenCapture();
-            if (!isReaderReady && !secuGenUsbCapture.isReaderReady()) {
+            if (!isReaderReady && !secuGenUsbCapture.isReaderReady()
+                    && !secuGenUsbCapture.hasConnectedReader()) {
                 captureResultJson = SecuGenUsbCapture.notReadyJson();
                 return "NOT_READY";
             }

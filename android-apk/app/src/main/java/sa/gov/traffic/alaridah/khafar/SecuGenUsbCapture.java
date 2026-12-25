@@ -71,8 +71,9 @@ final class SecuGenUsbCapture {
     private static final long CAPTURE_TIMEOUT_MS = 10000L;
     private static final long CAPTURE_QUALITY = 45L;
     private static final long FINGER_POLL_MS = 70L;
-    private static final long DEVICE_WAIT_MS = 3200L;
-    private static final long DEVICE_POLL_MS = 400L;
+    private static final int DEVICE_RETRY_COUNT = 3;
+    private static final long DEVICE_RETRY_MS = 350L;
+    private static final long LAUNCH_PREWARM_DELAY_MS = 1000L;
     private static final int INK_R = 0;
     private static final int INK_G = 56;
     private static final int INK_B = 168;
@@ -91,6 +92,7 @@ final class SecuGenUsbCapture {
     private boolean receiverRegistered;
     private boolean usbWatchRegistered;
     private final AtomicBoolean deviceWaitRunning = new AtomicBoolean(false);
+    private final AtomicBoolean launchPreWarmScheduled = new AtomicBoolean(false);
     private volatile boolean abortRequested;
     private JSGFPLib activeLib;
     private UsbDevice activeDevice;
@@ -141,14 +143,9 @@ final class SecuGenUsbCapture {
             if (intent == null) return;
             String action = intent.getAction();
             if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
-                UsbDevice attached = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
-                if (attached != null && !looksLikeFingerprintDevice(attached) && findSecuGenDevice() == null) {
-                    return;
-                }
-                postOnMain(SecuGenUsbCapture.this::prewarmReaderAfterAttach);
+                preWarmIfConnected();
             } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
-                UsbDevice detached = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
-                if (detached != null && !looksLikeFingerprintDevice(detached) && findSecuGenDevice() != null) {
+                if (findSecuGenDevice() != null) {
                     return;
                 }
                 isReaderOpened = false;
@@ -172,6 +169,7 @@ final class SecuGenUsbCapture {
             receiverRegistered = true;
         }
         registerUsbWatch();
+        scheduleLaunchPreWarm();
     }
 
     private void registerUsbWatch() {
@@ -303,7 +301,11 @@ final class SecuGenUsbCapture {
     }
 
     boolean isReaderReady() {
-        return isReaderOpened && readerReady && activeLib != null && findSecuGenDevice() != null;
+        return isReaderOpened && readerReady && activeLib != null;
+    }
+
+    boolean hasConnectedReader() {
+        return findSecuGenDevice() != null || (isReaderOpened && activeLib != null);
     }
 
     private void markReaderClosed() {
@@ -342,13 +344,27 @@ final class SecuGenUsbCapture {
      * لا تنتظر الإذن بحاجز، وتعيد حالة فورية ثم تكمل الفتح على الخيط الرئيسي.
      */
     String checkReaderStatus() {
-        if (isReaderOpened && readerReady && activeLib != null && findSecuGenDevice() != null) {
+        if (isReaderOpened && readerReady && activeLib != null) {
             return STATUS_READY;
         }
         UsbDevice device = findSecuGenDevice();
         if (device == null) return STATUS_NO_DEVICE;
         if (usbManager == null || !usbManager.hasPermission(device)) return STATUS_WAIT_PERMISSION;
         return STATUS_DEVICE_FOUND_NEED_INIT;
+    }
+
+    void preWarmIfConnected() {
+        new Thread(() -> {
+            UsbDevice device = findReaderDeviceWithRetry();
+            if (device == null || abortRequested) return;
+            postOnMain(SecuGenUsbCapture.this::startReaderInit);
+        }, "khafar-secugen-prewarm").start();
+    }
+
+    private void scheduleLaunchPreWarm() {
+        if (!launchPreWarmScheduled.compareAndSet(false, true)) return;
+        Handler handler = mainHandler != null ? mainHandler : new Handler(Looper.getMainLooper());
+        handler.postDelayed(this::preWarmIfConnected, LAUNCH_PREWARM_DELAY_MS);
     }
 
     String checkReaderStatusJson() {
@@ -365,34 +381,14 @@ final class SecuGenUsbCapture {
         return statusJson(STATUS_NO_DEVICE, "", "وصّل سلك البصمة بمنفذ الشحن أولاً");
     }
 
-    private void prewarmReaderAfterAttach() {
-        if (isReaderOpened && readerReady && findSecuGenDevice() != null) {
-            initStatusJson = statusJson(STATUS_READY, "", "البصمة جاهزة");
-            return;
-        }
-        startReaderInit();
-    }
-
     private void startDeviceWaitThenInit() {
         if (!deviceWaitRunning.compareAndSet(false, true)) return;
         initRequested = true;
         initStatusJson = statusJson(STATUS_INITIALIZING, "", "جاري البحث عن قارئ البصمة...");
         new Thread(() -> {
-            long deadline = SystemClock.elapsedRealtime() + DEVICE_WAIT_MS;
             try {
-                while (!abortRequested && SystemClock.elapsedRealtime() < deadline) {
-                    if (findSecuGenDevice() != null) {
-                        postOnMain(SecuGenUsbCapture.this::startReaderInit);
-                        return;
-                    }
-                    try {
-                        Thread.sleep(DEVICE_POLL_MS);
-                    } catch (InterruptedException interrupted) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
-                }
-                if (findSecuGenDevice() != null) {
+                UsbDevice device = findReaderDeviceWithRetry();
+                if (device != null) {
                     postOnMain(SecuGenUsbCapture.this::startReaderInit);
                     return;
                 }
@@ -407,7 +403,7 @@ final class SecuGenUsbCapture {
     String startReaderInit() {
         register();
         abortRequested = false;
-        if (isReaderOpened && readerReady && activeLib != null && findSecuGenDevice() != null) {
+        if (isReaderOpened && readerReady && activeLib != null) {
             initStatusJson = statusJson(STATUS_READY, "", "البصمة جاهزة");
             return initStatusJson;
         }
@@ -474,11 +470,25 @@ final class SecuGenUsbCapture {
             JSGFPLib lib = activeLib;
             UsbDevice device = activeDevice;
             try {
-                if (!isReaderOpened || lib == null || findSecuGenDevice() == null) {
-                    markReaderClosed();
-                    return notReadyJson();
+                if (!isReaderOpened || lib == null) {
+                    if (!silentReinitOnce()) {
+                        markReaderClosed();
+                        return notReadyJson();
+                    }
+                    lib = activeLib;
+                    device = activeDevice;
                 }
-                lib.SetLedOn(true);
+                try {
+                    lib.SetLedOn(true);
+                } catch (Throwable pingFail) {
+                    if (!silentReinitOnce() || activeLib == null) {
+                        markReaderClosed();
+                        return notReadyJson();
+                    }
+                    lib = activeLib;
+                    device = activeDevice;
+                    lib.SetLedOn(true);
+                }
                 SGDeviceInfoParam info = new SGDeviceInfoParam();
                 lib.GetDeviceInfo(info);
                 int[] frame = officialFrameSize(device, info.imageWidth, info.imageHeight);
@@ -519,6 +529,9 @@ final class SecuGenUsbCapture {
                 } catch (Throwable ignored) {
                 }
                 if (isFatalUsbFailure(e)) {
+                    if (silentReinitOnce()) {
+                        return readFingerprintAfterReopen();
+                    }
                     destroyBrokenSession();
                     return notReadyJson();
                 }
@@ -532,14 +545,60 @@ final class SecuGenUsbCapture {
     }
 
     private boolean ensureReaderOpenedForCapture() {
-        if (isReaderOpened && activeLib != null && findSecuGenDevice() != null) {
-            return true;
+        if (isReaderOpened && activeLib != null) {
+            try {
+                activeLib.SetLedOn(false);
+                return true;
+            } catch (Throwable ignored) {
+                return silentReinitOnce();
+            }
         }
         return silentReinitOnce();
     }
 
+    private String readFingerprintAfterReopen() {
+        JSGFPLib lib = activeLib;
+        UsbDevice device = activeDevice;
+        if (!isReaderOpened || lib == null) {
+            return notReadyJson();
+        }
+        try {
+            lib.SetLedOn(true);
+            SGDeviceInfoParam info = new SGDeviceInfoParam();
+            lib.GetDeviceInfo(info);
+            int[] frame = officialFrameSize(device, info.imageWidth, info.imageHeight);
+            int width = frame[0];
+            int height = frame[1];
+            byte[] raw = new byte[Math.max(1, width * height)];
+            long captured = captureImageWithWatchdog(lib, raw, width, height);
+            try {
+                lib.SetLedOn(false);
+            } catch (Throwable ignored) {
+            }
+            if (captured != SGFDxErrorCode.SGFDX_ERROR_NONE) {
+                return statusJson(STATUS_ERROR, "", "فشل التقاط صورة البصمة من قارئ SecuGen.");
+            }
+            if (isBlankImage(raw)) {
+                return statusJson(STATUS_ERROR, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
+            }
+            String pngUrl = grayToBluePngDataUrl(raw, width, height);
+            if (pngUrl == null || pngUrl.trim().isEmpty()) {
+                return statusJson(STATUS_ERROR, "", "عادت صورة البصمة فارغة بسبب تعليق منفذ القارئ.");
+            }
+            readerReady = true;
+            isReaderOpened = true;
+            return statusJson(STATUS_SUCCESS, pngUrl, "تم التقاط البصمة.");
+        } catch (Throwable retryFail) {
+            destroyBrokenSession();
+            return notReadyJson();
+        }
+    }
+
     private boolean silentReinitOnce() {
         UsbDevice device = findSecuGenDevice();
+        if (device == null) {
+            device = findReaderDeviceWithRetry();
+        }
         if (device == null || usbManager == null || !usbManager.hasPermission(device)) {
             destroyBrokenSession();
             return false;
@@ -711,22 +770,40 @@ final class SecuGenUsbCapture {
             blob = String.valueOf(device.getDeviceName());
         }
         String low = blob.toLowerCase();
-        return low.contains("secugen") || low.contains("alcor");
+        return low.contains("secugen") || low.contains("alcor") || low.contains("biometric");
     }
 
     private UsbDevice findSecuGenDevice() {
         if (usbManager == null) return null;
         HashMap<String, UsbDevice> devices = usbManager.getDeviceList();
         if (devices == null || devices.isEmpty()) return null;
-        UsbDevice fallback = null;
+        UsbDevice namedFallback = null;
+        UsbDevice anyUsb = null;
         for (UsbDevice device : devices.values()) {
+            if (device == null) continue;
+            if (anyUsb == null) anyUsb = device;
             if (!looksLikeFingerprintDevice(device)) continue;
             if (device.getVendorId() == VENDOR_ID && device.getProductId() == PRODUCT_U20_AL) {
                 return device;
             }
-            if (fallback == null) fallback = device;
+            if (namedFallback == null) namedFallback = device;
         }
-        return fallback;
+        return namedFallback != null ? namedFallback : anyUsb;
+    }
+
+    private UsbDevice findReaderDeviceWithRetry() {
+        for (int attempt = 0; attempt < DEVICE_RETRY_COUNT; attempt++) {
+            UsbDevice device = findSecuGenDevice();
+            if (device != null) return device;
+            if (attempt + 1 >= DEVICE_RETRY_COUNT) break;
+            try {
+                Thread.sleep(DEVICE_RETRY_MS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return findSecuGenDevice();
     }
 
     private boolean ensurePermission(UsbDevice device) throws InterruptedException {

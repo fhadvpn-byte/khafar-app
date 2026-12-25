@@ -192,7 +192,7 @@
   var initPoll = null;
   var capturePoll = null;
   var FP_READY_MSG = "✅ البصمة جاهزة للاعتماد";
-  var FP_SYNC_MSG = "⏳ جاري تثبيت البصمة بالسيرفر...";
+  var FP_SYNC_MSG = "⏳ جاري تثبيت البصمة...";
   var fingerprintSyncPending = false;
 
   function send(type, data) {
@@ -1137,11 +1137,11 @@
         markReaderReadyUi("البصمة جاهزة");
         return;
       }
-      if (status === "DEVICE_FOUND_NEED_INIT" || status === "WAIT_PERMISSION" || status === "WAITING_PERMISSION") {
+      if (status === "DEVICE_FOUND_NEED_INIT" || status === "WAIT_PERMISSION" || status === "WAITING_PERMISSION" || status === "NO_DEVICE" || status === "INITIALIZING") {
         var started = startReaderInitNow(bridge);
         pollInit(bridge, started);
       }
-    }, 1000);
+    }, 900);
   }
 
   function autoStartReader() {
@@ -1152,12 +1152,13 @@
       markReaderReadyUi("البصمة جاهزة");
       return;
     }
-    if (status === "DEVICE_FOUND_NEED_INIT" || status === "WAIT_PERMISSION" || status === "WAITING_PERMISSION" || status === "INITIALIZING") {
-      if (btnPower) btnPower.textContent = "⏳ جاري التشغيل...";
-      var started = startReaderInitNow(bridge);
-      pollInit(bridge, started);
+    if (btnPower) btnPower.textContent = "⏳ جاري التشغيل...";
+    var started = startReaderInitNow(bridge);
+    if (started && String(started.status || "") === "READY") {
+      markReaderReadyUi(started.message || "البصمة جاهزة");
       return;
     }
+    pollInit(bridge, started);
     startReaderWatch(bridge);
   }
 
