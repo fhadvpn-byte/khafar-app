@@ -40,17 +40,17 @@ from khafar_choice_rules import (
 )
 
 _APP_DIR = Path(__file__).resolve().parent
-_SIG_PAD_DIR = _APP_DIR / "sair_sig_pad"
 _SHEET_CLASSES = "page a4-page print-page doc-page sheet a4-sheet"
-_OFFICER_NAME_KEYS = ['sair_officer_name', 'duty_officer_name', 'officer_name', 'officer_stamp_b64', 'duty_stamp_b64', 'receiver_name', '_khafar_save_requested', '_khafar_pending_archive_rec', '_khafar_manual_save_flash', '_khafar_manual_save_err', '_khafar_last_op', '_duty_roster_cache', '_officer_upload_token']
+_OFFICER_NAME_KEYS = ['sair_officer_name', 'duty_officer_name', 'officer_name']
 _OFFICER_RANK_KEYS = ['sair_officer_rank', 'duty_officer_rank', 'officer_rank']
 
 try:
-    _sair_sig_pad = components.declare_component("sair_sig_pad_v3", path=str(_SIG_PAD_DIR))
+    import sig_pad_component as _sig_pad_module
+    _sair_sig_pad = _sig_pad_module.sig_pad
 except Exception:
     _sair_sig_pad = None
 
-_ARABIC_INDIC = ("", "", "", "", "", "", "", "", "", "")
+_ARABIC_INDIC = ("٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩")
 
 VIOLATION_TAKMEEL_ITEMS: list[tuple[str, str]] = [
     ("", "مخالفة عدم وجود رخصة قيادة"),
@@ -524,41 +524,6 @@ def _clean_uploaded_signature_bytes(raw_bytes: bytes) -> str:
         return "data:image/png;base64," + base64.b64encode(raw_bytes).decode("ascii")
 
 
-def _generate_fingerprint_svg_uri(seed_text: str) -> tuple[str, str]:
-    digest = hashlib.sha256(seed_text.encode("utf-8")).hexdigest().upper()
-    fp_code = f"FP-{digest[:4]}-{digest[4:8]}"
-    try:
-        from PIL import Image, ImageDraw
-        im = Image.new("RGBA", (180, 210), (255, 255, 255, 0))
-        dr = ImageDraw.Draw(im)
-        col = (6, 78, 59, 235)
-        rings = [
-            (18, 16, 162, 194, 195, 345),
-            (28, 28, 152, 184, 175, 5),
-            (38, 40, 142, 174, 185, 355),
-            (48, 52, 132, 164, 165, 15),
-            (58, 64, 122, 152, 175, 5),
-            (68, 76, 112, 140, 180, 360),
-            (78, 88, 102, 126, 170, 10),
-        ]
-        for x0, y0, x1, y1, a0, a1 in rings:
-            dr.arc([x0, y0, x1, y1], start=a0, end=a1, fill=col, width=4)
-            dr.arc([x0, y0 + 10, x1, y1 + 8], start=20, end=160, fill=col, width=3)
-        buf = io.BytesIO()
-        im.save(buf, format="PNG")
-        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii"), fp_code
-    except Exception:
-        svg = (
-            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 90 105" width="90" height="105">'
-            '<g fill="none" stroke="#064E3B" stroke-width="2.2" stroke-linecap="round">'
-            '<path d="M16 46 C22 10, 68 10, 74 46 C76 62, 71 78, 63 91"/>'
-            '<path d="M27 58 C29 30, 61 30, 63 58 C64 71, 59 83, 50 95"/>'
-            '<path d="M39 61 C39 46, 51 46, 51 61 C51 73, 46 83, 37 93"/>'
-            "</g></svg>"
-        )
-        return "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode("ascii"), fp_code
-
-
 
 
 def _sff_clean_photo_list(raw) -> list[dict]:
@@ -882,18 +847,22 @@ def render_accidents_style_signatures_section(
                 saved_for_role = _load_reusable_signature(role_save_tag)
                 if callable(_sair_sig_pad):
                     _saved_sair_uri = current_uri if current_uri.startswith("data:image/") else ""
+                    _officer_slot = "officer" in str(role_save_tag)
+                    _fp_mode = (mode == _AUTH_FP) and (not _officer_slot)
                     pad_val = _sair_sig_pad(
-                        label=f"{role_title}  وقّع هنا بالإصبع أو الماوس",
-                        initial_sig=_saved_sair_uri,
-                        initial_image=_saved_sair_uri,
-                        disabled=bool(is_locked and not st.session_state.get(officer_edit_key)),
-                        clear_token=str(st.session_state.get(clr_tok_key) or "t0"),
-                        draft_form=str(form_id),
-                        draft_party=str(sig_uri_key),
-                        allow_fingerprint=("officer" not in str(role_save_tag)),
-                        auth_kind="fingerprint" if isinstance(st.session_state.get(fp_meta_key), dict) else "signature",
                         key=f"_sff_pad_{slot_id}",
-                        default=None,
+                        title=f"{role_title}  وقّع هنا بالإصبع أو الماوس",
+                        subtitle="",
+                        saved=_saved_sair_uri,
+                        initial_image=_saved_sair_uri,
+                        ls_key=f"khafar_doc_sig::sff::{form_id}::{sig_uri_key}",
+                        pad_id="sair_officer" if _officer_slot else str(sig_uri_key),
+                        form_id=str(form_id),
+                        accent="#0038A8",
+                        allow_fingerprint=_fp_mode,
+                        show_fingerprint=_fp_mode,
+                        state_key=str(sig_uri_key),
+                        auth_kind="fingerprint" if _fp_mode else "signature",
                     )
                     pad_mode = ""
                     pad_image = ""
@@ -940,55 +909,6 @@ def render_accidents_style_signatures_section(
                 if current_uri.startswith("data:image/"):
                     sig_meta = {"mode": "sig", "data_uri": current_uri, "badge": "توقيع إلكتروني معتمد"}
                     any_signed = True
-
-            elif False and mode == _AUTH_FP:
-                fp_saved = st.session_state.get(fp_meta_key)
-                if (
-                    khafar_secugen.is_secugen_protocol()
-                    or bool(st.session_state.get("_hw_usb_connected", False))
-                ):
-                    st.info("قارئ SecuGen نشط — التقاط عند الطلب عبر OTG بدون سحب بطارية بالخلفية.")
-                    _sg_state_key = f"_sff_sg_raw_{slot_id}"
-                    if isinstance(fp_saved, dict) and fp_saved.get("uri") and not st.session_state.get(_sg_state_key):
-                        _prev_uri = str(fp_saved.get("uri") or "")
-                        if _prev_uri.startswith("data:image/") and "," in _prev_uri:
-                            st.session_state[_sg_state_key] = _prev_uri.split(",", 1)[1]
-                        elif _prev_uri:
-                            st.session_state[_sg_state_key] = _prev_uri
-                    _sg_b64 = khafar_secugen.render_secugen_capture(
-                        key=_sg_state_key,
-                        label=f"بصمة {role_title} (SecuGen OTG)",
-                        height=270,
-                        disabled=is_locked,
-                    )
-                    if _sg_b64 and not is_locked:
-                        fp_uri = f"data:image/png;base64,{_sg_b64}"
-                        fp_code = hashlib.sha1(f"{ref_no}|{slot_id}|{_sg_b64[:48]}".encode("utf-8")).hexdigest()[:8].upper()
-                        fp_saved = {"uri": fp_uri, "code": fp_code, "ts": _ksa_now().strftime("%H:%M:%S")}
-                        st.session_state[fp_meta_key] = fp_saved
-                    elif not _sg_b64 and isinstance(fp_saved, dict) and not is_locked:
-                        st.session_state.pop(fp_meta_key, None)
-                        fp_saved = None
-                    if isinstance(fp_saved, dict) and fp_saved.get("uri"):
-                        st.success(f" تم توثيق البصمة بنجاح  الرمز: ({fp_saved['code']}) الساعة {fp_saved['ts']}")
-                        sig_meta = {"mode": "fp", "data_uri": fp_saved["uri"], "badge": f"بصمة موثقة ({fp_saved['code']})"}
-                        any_signed = True
-                else:
-                    st.info(" ضع الإصبع على مستشعر البصمة المتصل بمنفذ الشحن (USB Type-C) أو اضغط زر المسح لاعتماد البصمة الرقمية.")
-                    fb1, fb2 = st.columns([2, 1])
-                    if not is_locked and fb1.button(" مسح واعتماد البصمة الرقمية الآن", use_container_width=True, key=f"_sff_fpgo_{slot_id}"):
-                        seed = f"{ref_no}|{role_title}|{person_line}|{_ksa_now().isoformat()}"
-                        fp_uri, fp_code = _generate_fingerprint_svg_uri(seed)
-                        fp_saved = {"uri": fp_uri, "code": fp_code, "ts": _ksa_now().strftime("%H:%M:%S")}
-                        st.session_state[fp_meta_key] = fp_saved
-                        st.rerun()
-                    if isinstance(fp_saved, dict) and fp_saved.get("uri"):
-                        if not is_locked and fb2.button(" مسح البصمة", use_container_width=True, key=f"_sff_fpclr_{slot_id}"):
-                            st.session_state.pop(fp_meta_key, None)
-                            st.rerun()
-                        st.success(f" تم توثيق البصمة بنجاح  الرمز: ({fp_saved['code']}) الساعة {fp_saved['ts']}")
-                        sig_meta = {"mode": "fp", "data_uri": fp_saved["uri"], "badge": f"بصمة موثقة ({fp_saved['code']})"}
-                        any_signed = True
 
             elif mode == _AUTH_UPLOAD:
                 saved_for_role = _load_reusable_signature(role_save_tag)
@@ -1041,8 +961,23 @@ def render_accidents_style_signatures_section(
             )
             if sair_lock_clicked or sair_batch_approve:
                 _gaps = _sair_choice_gaps(form_id)
+                _missing_marks = []
+                for _idx, _sg in enumerate(signatories):
+                    _slot = f"{form_id}_s{_idx}"
+                    _mode_now = str(st.session_state.get(f"_sff_mode_{_slot}") or "")
+                    if _mode_now == _AUTH_PAPER:
+                        continue
+                    _uri_now = str(st.session_state.get(f"_sff_uri_{_slot}") or "")
+                    if not _uri_now.startswith("data:image/"):
+                        _role = str(_sg.get("role_title") or _slot)
+                        if _mode_now == _AUTH_FP:
+                            _missing_marks.append(f"بصمة {_role}")
+                        else:
+                            _missing_marks.append(f"توقيع {_role}")
                 if _gaps:
                     st.error("حدد الخيار بدقة قبل الاعتماد والطباعة: " + "، ".join(_gaps))
+                elif _missing_marks:
+                    st.error("أكمل التوثيق قبل القفل: " + "، ".join(_missing_marks))
                 else:
                     raw_hash = hashlib.sha256(f"{form_id}|{ref_no}|{_ksa_now().isoformat()}".encode("utf-8")).hexdigest().upper()[:10]
                     st.session_state[lock_key] = True
@@ -2306,10 +2241,6 @@ var B64_A4_DOC = "__B64_A4__";
     return btn_doc.replace("__B64_A4__", b64_a4)
 
 
-def _render_instant_top_print_button(a4_html: str) -> None:
-    components.html(build_sair_print_component_html(a4_html), height=132, scrolling=False)
-
-
 def _extract_print_area_html(html_doc: str) -> str:
     """يستخرج كتلة #print-area كاملة مع احترام التداخل."""
     raw = str(html_doc or "")
@@ -2376,10 +2307,6 @@ def _wrap_sair_preview_shell(html_doc: str) -> str:
     )
 
 
-def _render_via_existing_print_portal(html_doc: str) -> None:
-    components.html(_wrap_sair_preview_shell(html_doc), height=920, scrolling=True)
-
-
 def _sair_doc_has_real_data(doc_pack: dict, a4_html: str = "") -> bool:
     """يمنع حفظ المسودات الفارغة قبل إدخال بيانات الحالة."""
     pack = doc_pack if isinstance(doc_pack, dict) else {}
@@ -2444,20 +2371,6 @@ def _clear_gated_pdf_bar_state(key_prefix: str) -> None:
     st.session_state.pop(f"_kh_pdf_bar_ready_{prefix}", None)
     st.session_state.pop(f"_kh_pdf_bar_fp_{prefix}", None)
     st.session_state.pop(f"_kh_pdf_bar_lock_fp_{prefix}", None)
-
-
-@st.cache_data(max_entries=8, ttl=120, show_spinner=False)
-def _gated_pdf_bytes_ready(html_digest: str, a4_html: str) -> bool:
-    html = str(a4_html or "")
-    if not html.strip() or not html_digest:
-        return False
-    try:
-        from khafar_pdf import find_pdf_browser, get_or_build_pdf
-        if find_pdf_browser() is None:
-            return False
-        return bool(get_or_build_pdf(html))
-    except Exception:
-        return False
 
 
 def render_gated_pdf_action_bar(

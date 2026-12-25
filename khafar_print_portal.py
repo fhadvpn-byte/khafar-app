@@ -348,13 +348,3 @@ def inject_print_portal(html_doc: str) -> str:
     return html + script
 
 
-def portal_print_fallback_js() -> str:
-    """مقتطف قصير لاستدعاء البوابة من مسارات الطباعة في app.py عند فشل window.open."""
-    return (
-        "try{"
-        "if(typeof window.khafarSyncPrintPortalHtml==='function'){window.khafarSyncPrintPortalHtml(arguments[0]);}"
-        "else if(typeof window.khafarSyncPrintPortal==='function'){window.khafarSyncPrintPortal();}"
-        "var __p=null;try{__p=window.parent&&window.parent!==window?window.parent:window.top;}catch(e){__p=null;}"
-        "if(__p&&__p.print){try{__p.focus();}catch(e2){}__p.print();return true;}"
-        "}catch(e3){}return false;"
-    )

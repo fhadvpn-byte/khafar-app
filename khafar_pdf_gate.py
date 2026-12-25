@@ -229,7 +229,7 @@ def _enhance_manager_signature_ink_image(img):
 
 
 def _enhance_signature_ink_image(img):
-    from PIL import Image, ImageFilter, ImageOps
+    from PIL import Image, ImageOps
 
     work = ImageOps.exif_transpose(img).convert("RGBA")
     w, h = work.size

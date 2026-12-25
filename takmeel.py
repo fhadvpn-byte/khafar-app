@@ -12,7 +12,6 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import streamlit as st
-import streamlit.components.v1 as components
 import khafar_box_fix
 import khafar_preview_studio as _kps
 from khafar_choice_rules import apply_takmeel_accident_row, takmeel_driver_absent
@@ -392,10 +391,6 @@ def _i(v, default=0) -> int:
         return int(str(v).strip() or default)
     except Exception:
         return default
-
-
-def _sum_map(d: dict, keys: list[str]) -> int:
-    return sum(_i(d.get(k)) for k in keys)
 
 
 # ---------- قاعدة البيانات ----------
@@ -1008,10 +1003,6 @@ def compute_monthly_stats(cases: list[dict]) -> dict:
 # ---------- طباعة A4 ----------
 _FONT_STACK = '"Cairo","Tajawal","Segoe UI",Tahoma,Arial,sans-serif'
 _FONT_IMPORT = "@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700;800;900&family=Tajawal:wght@500;600;700;800;900&display=swap');"
-
-
-def _zoom_controls_html() -> str:
-    return _kps.studio_bar_html()
 
 
 def _zoom_script() -> str:
@@ -2668,20 +2659,6 @@ def _khafar_riyadh_slash_now():
     from datetime import datetime, timedelta, timezone
     _tz = timezone(timedelta(hours=3))
     return datetime.now(_tz).strftime("%Y/%m/%d - %H:%M")
-
-
-def _khafar_normalize_slash_ts(_val):
-    import re as _re
-    _s = str(_val or "").strip()
-    if not _s:
-        return _khafar_riyadh_slash_now()
-    _m = _re.match(r"^(\d{4})[-./](\d{1,2})[-./](\d{1,2})(?:[T\s\-]+(\d{1,2}:\d{2}))?", _s)
-    if _m:
-        _y, _mo, _d, _hm = _m.group(1), _m.group(2).zfill(2), _m.group(3).zfill(2), _m.group(4)
-        if not _hm:
-            _hm = _khafar_riyadh_slash_now().split(" - ")[-1]
-        return f"{_y}/{_mo}/{_d} - {_hm}"
-    return _khafar_riyadh_slash_now()
 
 
 def _khafar_locate_main_app_and_db():

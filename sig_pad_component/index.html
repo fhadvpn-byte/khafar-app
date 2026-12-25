@@ -992,10 +992,10 @@
     var liveSignatureOnly = (
       args.show_fingerprint === false
       || args.allow_fingerprint === false
-      || padId === "officer"
       || padId === "duty"
       || padId === "manager"
       || padId === "officer_personal"
+      || padId === "sair_officer"
     );
     if (liveSignatureOnly || (padMode && padMode !== "fingerprint" && padMode !== "fp" && args.show_fingerprint === false)) {
       allowFingerprint = false;
@@ -1007,15 +1007,17 @@
     if (sizeTools) sizeTools.className = allowFingerprint ? "" : "off";
     if (padCard) padCard.className = allowFingerprint ? "fp-mode" : "sig-mode";
     if (allowFingerprint) {
-      authKind = fpImageUrl ? "fingerprint" : authKind;
-      if (!fpImageUrl) authKind = "fingerprint";
+      authKind = fpImageUrl ? "fingerprint" : "fingerprint";
       setFingerprintLock(true);
       if (!fpImageUrl && !captureBusy && statusEl) {
         statusEl.className = "badge ready";
         statusEl.textContent = FP_IDLE_MSG;
       }
     } else {
-      setFingerprintLock(authKind === "fingerprint");
+      authKind = "signature";
+      fpImageUrl = "";
+      showFpPreview("");
+      setFingerprintLock(false);
     }
     setHeight();
     setTimeout(setHeight, 40);
@@ -1038,9 +1040,10 @@
       }
     }
     var saved = normalizeImageArg(args.initial_image || args.saved || "");
-    var storedFp = readParentFpStore();
+    var storedFp = allowFingerprint ? readParentFpStore() : "";
     if (!saved && storedFp) saved = storedFp;
     var savedKind = String(args.auth_kind || "").toLowerCase();
+    if (!allowFingerprint) savedKind = "signature";
     if (justCleared) {
       if (!saved) justCleared = false;
       registerSlot();
@@ -1052,7 +1055,7 @@
     if (draftRec && (draftRec.auth_kind === "fingerprint" || draftRec.kind === "fp")) draftKind = "fingerprint";
     else if (draftRec) draftKind = "signature";
     if (saved) {
-      var savedIsFp = savedKind === "fingerprint" || savedKind === "fp" || (!savedKind && draftKind === "fingerprint") || !!storedFp;
+      var savedIsFp = allowFingerprint && (savedKind === "fingerprint" || savedKind === "fp" || (!savedKind && draftKind === "fingerprint") || !!storedFp);
       if (savedIsFp) {
         lastSavedArg = saved;
         restoreSavedMark(saved, "fingerprint");
@@ -1060,7 +1063,7 @@
       } else if (!hasInk && !canvasHasInk()) {
         lastSavedArg = saved;
         restoreSavedMark(saved, "signature");
-      } else if (authKind === "fingerprint") {
+      } else if (allowFingerprint && authKind === "fingerprint") {
         authKind = "fingerprint";
         fpImageUrl = fpImageUrl || saved;
         setFingerprintLock(true);
@@ -1075,7 +1078,7 @@
     }
     if (draft) {
       if (draftRec && draftRec.zoom) zoomLevel = Number(draftRec.zoom) || zoomLevel;
-      if (draftKind === "fingerprint" || authKind === "fingerprint") {
+      if (allowFingerprint && (draftKind === "fingerprint" || authKind === "fingerprint")) {
         restoreSavedMark(draft, "fingerprint");
       } else if (!hasInk && !canvasHasInk()) {
         restoreSavedMark(draft, "signature");
@@ -1270,12 +1273,6 @@
   function fingerprintAlreadyBlue(url) {
     var s = String(url || "");
     return s.indexOf("data:image/png") === 0;
-  }
-
-  function markFingerprintSyncing() {
-    fingerprintSyncPending = true;
-    statusEl.className = "badge signing";
-    statusEl.textContent = FP_SYNC_MSG;
   }
 
   function markFingerprintReady() {
@@ -1701,7 +1698,6 @@
     var started = "";
     try {
       if (typeof bridge.startCaptureAsync === "function") started = String(bridge.startCaptureAsync() || "");
-      else if (typeof bridge.captureSecuGen === "function") started = String(bridge.captureSecuGen() || "");
     } catch (eStart) { started = ""; }
     if (started === "NOT_READY") {
       var notReady = null;

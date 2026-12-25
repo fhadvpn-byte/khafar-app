@@ -8,7 +8,7 @@ import json
 import os
 import re
 import sqlite3
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -356,48 +356,6 @@ def _detect_device_type(ua_override: str = '') -> str:
         return "جوال ميداني (Android/iOS)"
     return "حاسب مكتبي (PC)"
 
-
-def log_session_visit() -> None:
-    try:
-        init_stats_db()
-        _sync_clean_all_dbs(extra_db=_STATS_DB, push_vault=False)
-        if st.session_state.get('_khafar_visit_counted'):
-            return
-        ua = ''
-        try:
-            headers = getattr(getattr(st, 'context', None), 'headers', None)
-            if headers: ua = str(headers.get('User-Agent') or headers.get('user-agent') or '')[:400]
-        except Exception:
-            ua = ''
-        if _is_bot_ua(ua):
-            st.session_state['_khafar_visit_counted'] = True
-            return
-        device = _detect_device_type(ua)
-        now_dt = _now_ksa()
-        c = _conn()
-        c.row_factory = sqlite3.Row
-        recent = c.execute('SELECT visited_at, device_type, user_agent FROM khafar_visits ORDER BY id DESC LIMIT 25').fetchall()
-        for r in recent:
-            pdt = _parse_created(str(r['visited_at'] or ''))
-            if pdt and str(r['device_type'] or '') == device and str(r['user_agent'] or '')[:180] == ua[:180]:
-                if abs((now_dt - pdt).total_seconds()) < 300:
-                    c.close()
-                    st.session_state['_khafar_visit_counted'] = True
-                    return
-        token = f"v-{now_dt.strftime('%Y%m%d%H%M%S')}-{os.getpid()}"
-        st.session_state['_khafar_visit_token'] = token
-        c.execute('INSERT INTO khafar_visits (visited_at, device_type, user_agent, session_token) VALUES (?, ?, ?, ?)', (_fmt_dt(now_dt), device, ua, token))
-        c.commit()
-        c.close()
-        st.session_state['_khafar_visit_counted'] = True
-        try:
-            import khafar_cloud_vault as _vault
-            _vault.trigger_vault_backup(immediate=False, from_visit=True)
-        except Exception:
-            pass
-    except Exception:
-        try: st.session_state['_khafar_visit_counted'] = True
-        except Exception: pass
 
 def _truthy_b64(val: Any) -> bool:
     s = str(val or "").strip()
@@ -771,16 +729,6 @@ def _load_meta() -> dict:
         return {str(k): str(v) for k, v in rows}
     except Exception:
         return {}
-
-
-def _set_meta(key: str, value: str) -> None:
-    c = _conn()
-    c.execute(
-        "INSERT INTO khafar_stats_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        (key, value),
-    )
-    c.commit()
-    c.close()
 
 
 def restore_stats_backup(raw: bytes | str) -> tuple[bool, str]:

@@ -1,6 +1,5 @@
-import re, streamlit as st
+import re
 import streamlit.components.v1 as comp
-from streamlit.delta_generator import DeltaGenerator as DG
 CAUSES = [
 "انحراف مفاجئ","دوران غير نظامي","تجاوز غير نظامي",
 "عدم التقيد بالإشارة","السرعة الزائدة","السائق تحت تأثير المخدر",
