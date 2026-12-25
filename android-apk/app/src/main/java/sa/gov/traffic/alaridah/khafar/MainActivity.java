@@ -80,10 +80,10 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
-    private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1&embed=true&embed_options=light_theme";
-    private static final String APP_VERSION_NAME = "1.9.17";
+    private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
+    private static final String APP_VERSION_NAME = "1.9.18";
     private static final long WEB_CACHE_LIMIT_BYTES = 15L * 1024L * 1024L;
-    private static final long WHITE_SCREEN_GUARD_MS = 8000L;
+    private static final long WHITE_SCREEN_GUARD_MS = 18000L;
     private static final String APK_USER_AGENT_MARK = "KhafarAndroidAPK";
     private static final long SPLASH_POLL_MS = 120L;
     private static final long SPLASH_MAX_MS = 8000L;
@@ -109,6 +109,7 @@ public class MainActivity extends Activity {
     private boolean splashHidePosted;
     private boolean splashProbeRunning;
     private boolean whiteScreenRecovered;
+    private boolean splashClosedAfterUiReady;
     private boolean purgeServiceWorkerCaches;
     private boolean firstBootUrlPending = true;
     private final Runnable whiteScreenGuard = this::recoverBlankPageIfNeeded;
@@ -714,6 +715,7 @@ public class MainActivity extends Activity {
         if (!forceReload && webView.getUrl() != null) {
             return;
         }
+        splashClosedAfterUiReady = false;
         showSplash();
         webView.loadUrl(buildAppLoadUrl(firstBootUrlPending));
         firstBootUrlPending = false;
@@ -821,20 +823,34 @@ public class MainActivity extends Activity {
         file.delete();
     }
 
+    private void cancelWhiteScreenGuard() {
+        if (webView != null) {
+            webView.removeCallbacks(whiteScreenGuard);
+        }
+    }
+
+    private void markUiReadyAndCancelGuard() {
+        splashClosedAfterUiReady = true;
+        cancelWhiteScreenGuard();
+    }
+
     private void scheduleWhiteScreenGuard() {
-        if (webView == null || whiteScreenRecovered) return;
+        if (webView == null || whiteScreenRecovered || splashClosedAfterUiReady) return;
         webView.removeCallbacks(whiteScreenGuard);
         webView.postDelayed(whiteScreenGuard, WHITE_SCREEN_GUARD_MS);
     }
 
     private void recoverBlankPageIfNeeded() {
-        if (webView == null || whiteScreenRecovered) return;
+        if (webView == null || whiteScreenRecovered || splashClosedAfterUiReady) return;
         try {
             webView.evaluateJavascript(
-                    "(function(){try{function blank(doc){try{return !doc||doc.body==null||String(doc.body.innerText||'').trim().length===0;}catch(e){return false;}}if(document.body==null||String(document.body.innerText||'').trim().length===0)return '1';var ifs=document.querySelectorAll('iframe');for(var i=0;i<ifs.length;i++){try{if(blank(ifs[i].contentDocument))return '1';}catch(e2){}}return '0';}catch(e){return '1';}})()",
+                    "(function(){try{function healthy(doc){try{if(!doc)return false;if(doc.querySelectorAll('button,[data-testid=\"stAppViewContainer\"]').length>0)return true;var root=doc.querySelector('#root');return !!(root&&root.querySelectorAll('button,[data-testid]').length>0);}catch(e){return false;}}if(healthy(document))return '0';var ifs=document.querySelectorAll('iframe');for(var i=0;i<ifs.length;i++){try{if(healthy(ifs[i].contentDocument))return '0';}catch(e2){}}function blank(doc){try{return !doc||doc.body==null||String(doc.body.innerText||'').trim().length===0;}catch(e){return false;}}if(blank(document))return '1';return '0';}catch(e){return '1';}})()",
                     value -> {
-                        if (whiteScreenRecovered || webView == null) return;
-                        if (value == null || !value.contains("1")) return;
+                        if (whiteScreenRecovered || webView == null || splashClosedAfterUiReady) return;
+                        if (value == null || !value.contains("1")) {
+                            markUiReadyAndCancelGuard();
+                            return;
+                        }
                         whiteScreenRecovered = true;
                         purgeServiceWorkerCaches = true;
                         injectServiceWorkerPurge(webView);
@@ -984,6 +1000,7 @@ public class MainActivity extends Activity {
                     }
                     if ("\"1\"".equals(value) || "1".equals(value)) {
                         hideSplashNow();
+                        markUiReadyAndCancelGuard();
                         return;
                     }
                     if (splashPanel != null && !splashHidden) {
