@@ -44,12 +44,15 @@ import SecuGen.FDxSDKPro.SGFDxErrorCode;
 final class SecuGenUsbCapture {
     static final int VENDOR_ID = 0x1162;
     static final int PRODUCT_U20_AL = 0x2370;
+    static final int ALCOR_VENDOR_ID = 1423;
+    static final int ALCORLINK_VENDOR_ID = 11391;
     static final String ACTION_USB_PERMISSION = "sa.gov.traffic.alaridah.khafar.USB_PERMISSION";
 
     static final String STATUS_IDLE = "IDLE";
     static final String STATUS_INITIALIZING = "INITIALIZING";
     static final String STATUS_READY = "READY";
     static final String STATUS_NO_DEVICE = "NO_DEVICE";
+    static final String STATUS_DEVICE_FOUND_NEED_INIT = "DEVICE_FOUND_NEED_INIT";
     static final String STATUS_WAITING_PERMISSION = "WAITING_PERMISSION";
     static final String STATUS_WAIT_PERMISSION = "WAIT_PERMISSION";
     static final String STATUS_NOT_READY = "NOT_READY";
@@ -68,6 +71,8 @@ final class SecuGenUsbCapture {
     private static final long CAPTURE_TIMEOUT_MS = 10000L;
     private static final long CAPTURE_QUALITY = 45L;
     private static final long FINGER_POLL_MS = 70L;
+    private static final long DEVICE_WAIT_MS = 3200L;
+    private static final long DEVICE_POLL_MS = 400L;
     private static final int INK_R = 0;
     private static final int INK_G = 56;
     private static final int INK_B = 168;
@@ -84,6 +89,8 @@ final class SecuGenUsbCapture {
     private final Object captureLock = new Object();
     private CountDownLatch permissionLatch;
     private boolean receiverRegistered;
+    private boolean usbWatchRegistered;
+    private final AtomicBoolean deviceWaitRunning = new AtomicBoolean(false);
     private volatile boolean abortRequested;
     private JSGFPLib activeLib;
     private UsbDevice activeDevice;
@@ -128,18 +135,70 @@ final class SecuGenUsbCapture {
         if (handler != null) this.mainHandler = handler;
     }
 
-    void register() {
-        if (receiverRegistered) return;
-        IntentFilter filter = new IntentFilter(ACTION_USB_PERMISSION);
-        if (Build.VERSION.SDK_INT >= 33) {
-            activity.registerReceiver(permissionReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            activity.registerReceiver(permissionReceiver, filter);
+    private final BroadcastReceiver usbAttachReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null) return;
+            String action = intent.getAction();
+            if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
+                UsbDevice attached = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                if (attached != null && !looksLikeFingerprintDevice(attached) && findSecuGenDevice() == null) {
+                    return;
+                }
+                postOnMain(SecuGenUsbCapture.this::prewarmReaderAfterAttach);
+            } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
+                UsbDevice detached = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+                if (detached != null && !looksLikeFingerprintDevice(detached) && findSecuGenDevice() != null) {
+                    return;
+                }
+                isReaderOpened = false;
+                readerReady = false;
+                initRequested = false;
+                initStatusJson = statusJson(STATUS_NO_DEVICE, "", "وصّل سلك البصمة بمنفذ الشحن أولاً");
+                abortPendingSession();
+                markReaderClosed();
+            }
         }
-        receiverRegistered = true;
+    };
+
+    void register() {
+        if (!receiverRegistered) {
+            IntentFilter filter = new IntentFilter(ACTION_USB_PERMISSION);
+            if (Build.VERSION.SDK_INT >= 33) {
+                activity.registerReceiver(permissionReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                activity.registerReceiver(permissionReceiver, filter);
+            }
+            receiverRegistered = true;
+        }
+        registerUsbWatch();
+    }
+
+    private void registerUsbWatch() {
+        if (usbWatchRegistered) return;
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
+        filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                activity.registerReceiver(usbAttachReceiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                activity.registerReceiver(usbAttachReceiver, filter);
+            }
+            usbWatchRegistered = true;
+        } catch (Exception ignored) {
+            usbWatchRegistered = false;
+        }
     }
 
     void unregister() {
+        if (usbWatchRegistered) {
+            try {
+                activity.unregisterReceiver(usbAttachReceiver);
+            } catch (Exception ignored) {
+            }
+            usbWatchRegistered = false;
+        }
         if (!receiverRegistered) return;
         try {
             activity.unregisterReceiver(permissionReceiver);
@@ -282,15 +341,79 @@ final class SecuGenUsbCapture {
      * تهيئة القارئ عند ضغط زر التشغيل فقط.
      * لا تنتظر الإذن بحاجز، وتعيد حالة فورية ثم تكمل الفتح على الخيط الرئيسي.
      */
+    String checkReaderStatus() {
+        if (isReaderOpened && readerReady && activeLib != null && findSecuGenDevice() != null) {
+            return STATUS_READY;
+        }
+        UsbDevice device = findSecuGenDevice();
+        if (device == null) return STATUS_NO_DEVICE;
+        if (usbManager == null || !usbManager.hasPermission(device)) return STATUS_WAIT_PERMISSION;
+        return STATUS_DEVICE_FOUND_NEED_INIT;
+    }
+
+    String checkReaderStatusJson() {
+        String status = checkReaderStatus();
+        if (STATUS_READY.equals(status)) {
+            return statusJson(STATUS_READY, "", "البصمة جاهزة");
+        }
+        if (STATUS_WAIT_PERMISSION.equals(status)) {
+            return statusJson(STATUS_WAIT_PERMISSION, "", "وافق على إذن USB ثم سيشتغل تلقائياً...");
+        }
+        if (STATUS_DEVICE_FOUND_NEED_INIT.equals(status)) {
+            return statusJson(STATUS_DEVICE_FOUND_NEED_INIT, "", "عُثر على قارئ البصمة وجارٍ التهيئة");
+        }
+        return statusJson(STATUS_NO_DEVICE, "", "وصّل سلك البصمة بمنفذ الشحن أولاً");
+    }
+
+    private void prewarmReaderAfterAttach() {
+        if (isReaderOpened && readerReady && findSecuGenDevice() != null) {
+            initStatusJson = statusJson(STATUS_READY, "", "البصمة جاهزة");
+            return;
+        }
+        startReaderInit();
+    }
+
+    private void startDeviceWaitThenInit() {
+        if (!deviceWaitRunning.compareAndSet(false, true)) return;
+        initRequested = true;
+        initStatusJson = statusJson(STATUS_INITIALIZING, "", "جاري البحث عن قارئ البصمة...");
+        new Thread(() -> {
+            long deadline = SystemClock.elapsedRealtime() + DEVICE_WAIT_MS;
+            try {
+                while (!abortRequested && SystemClock.elapsedRealtime() < deadline) {
+                    if (findSecuGenDevice() != null) {
+                        postOnMain(SecuGenUsbCapture.this::startReaderInit);
+                        return;
+                    }
+                    try {
+                        Thread.sleep(DEVICE_POLL_MS);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+                if (findSecuGenDevice() != null) {
+                    postOnMain(SecuGenUsbCapture.this::startReaderInit);
+                    return;
+                }
+                initRequested = false;
+                initStatusJson = statusJson(STATUS_NO_DEVICE, "", "وصّل سلك البصمة بمنفذ الشحن أولاً");
+            } finally {
+                deviceWaitRunning.set(false);
+            }
+        }, "khafar-secugen-wait-device").start();
+    }
+
     String startReaderInit() {
         register();
         abortRequested = false;
+        if (isReaderOpened && readerReady && activeLib != null && findSecuGenDevice() != null) {
+            initStatusJson = statusJson(STATUS_READY, "", "البصمة جاهزة");
+            return initStatusJson;
+        }
         UsbDevice device = findSecuGenDevice();
         if (device == null) {
-            // لا تُنشأ JSGFPLib ولا تُلمس إذا لم يكن القارئ موصولاً فعلياً.
-            destroyBrokenSession();
-            initRequested = false;
-            initStatusJson = statusJson(STATUS_NO_DEVICE, "", "وصّل سلك البصمة بمنفذ الشحن أولاً");
+            startDeviceWaitThenInit();
             return initStatusJson;
         }
         if (usbManager == null || !usbManager.hasPermission(device)) {
@@ -304,7 +427,6 @@ final class SecuGenUsbCapture {
             );
             return initStatusJson;
         }
-        // كل ضغطة تشغيل تغلق الجلسة القديمة وتنشئ JSGFPLib نظيفة. لا يُعاد استخدام كائن تالف.
         destroyBrokenSession();
         lastInitFailed = false;
         initRequested = true;
@@ -574,14 +696,34 @@ final class SecuGenUsbCapture {
         }
     }
 
+    private boolean looksLikeFingerprintDevice(UsbDevice device) {
+        if (device == null) return false;
+        int vendor = device.getVendorId();
+        if (vendor == VENDOR_ID || vendor == ALCOR_VENDOR_ID || vendor == ALCORLINK_VENDOR_ID) {
+            return true;
+        }
+        String blob = "";
+        try {
+            blob = String.valueOf(device.getDeviceName()) + " "
+                    + String.valueOf(device.getManufacturerName()) + " "
+                    + String.valueOf(device.getProductName());
+        } catch (Throwable ignored) {
+            blob = String.valueOf(device.getDeviceName());
+        }
+        String low = blob.toLowerCase();
+        return low.contains("secugen") || low.contains("alcor");
+    }
+
     private UsbDevice findSecuGenDevice() {
         if (usbManager == null) return null;
         HashMap<String, UsbDevice> devices = usbManager.getDeviceList();
         if (devices == null || devices.isEmpty()) return null;
         UsbDevice fallback = null;
         for (UsbDevice device : devices.values()) {
-            if (device == null || device.getVendorId() != VENDOR_ID) continue;
-            if (device.getProductId() == PRODUCT_U20_AL) return device;
+            if (!looksLikeFingerprintDevice(device)) continue;
+            if (device.getVendorId() == VENDOR_ID && device.getProductId() == PRODUCT_U20_AL) {
+                return device;
+            }
             if (fallback == null) fallback = device;
         }
         return fallback;
