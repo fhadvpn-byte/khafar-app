@@ -114,8 +114,10 @@
       padding: 10px 8px;
     }
     button:disabled {
-      opacity: 0.55;
+      opacity: 0.38;
       cursor: not-allowed;
+      filter: grayscale(0.25);
+      pointer-events: none;
     }
     #fpTools { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; width: 100%; }
     #fpTools.off { display: none; }
@@ -139,7 +141,7 @@
     <div class="actions">
       <div id="fpTools">
         <button type="button" class="fp-btn" id="btn-fp-init">🔌 تشغيل البصمة</button>
-        <button type="button" class="fp-btn" id="btn-fp-capture">👆 التقاط البصمة</button>
+        <button type="button" class="fp-btn" id="btn-fp-capture" disabled>👆 التقاط البصمة</button>
         <div id="fpHint"></div>
       </div>
       <button type="button" id="btnClear">🧹 مسح التوقيع</button>
@@ -995,11 +997,21 @@
   var btnCapture = document.getElementById("btn-fp-capture");
   var BROWSER_FP_MSG = "يعمل قارئ البصمة من داخل تطبيق الأندرويد عبر منفذ الشحن";
 
+  function setCaptureEnabled(ready) {
+    if (!btnCapture) return;
+    btnCapture.disabled = !ready;
+  }
+
+  function isWaitPermission(status) {
+    return status === "WAIT_PERMISSION" || status === "WAITING_PERMISSION" || status === "NEED_PERMISSION";
+  }
+
   function pollInit(bridge, started) {
     if (initPoll) clearInterval(initPoll);
-    var tries = 0;
+    var startedAt = Date.now();
+    var waitStartedAt = 0;
+    setCaptureEnabled(false);
     initPoll = setInterval(function () {
-      tries += 1;
       var payload = started;
       try {
         if (bridge && typeof bridge.getReaderInitStatusJson === "function") {
@@ -1012,27 +1024,41 @@
         clearInterval(initPoll);
         initPoll = null;
         btnPower.textContent = "✅ البصمة جاهزة";
-        btnCapture.disabled = false;
+        setCaptureEnabled(true);
         statusEl.className = "badge ready";
         statusEl.textContent = message || "البصمة جاهزة";
         setFpHint("");
         setHeight();
         return;
       }
-      if (status === "NO_DEVICE" || status === "ERROR" || status === "WAITING_PERMISSION") {
-        setFpHint(message || status);
-        if (status !== "WAITING_PERMISSION") {
+      if (isWaitPermission(status)) {
+        if (!waitStartedAt) waitStartedAt = Date.now();
+        btnPower.textContent = "⏳ بانتظار إذن USB...";
+        setCaptureEnabled(false);
+        setFpHint("وافق على إذن USB ثم سيشتغل تلقائياً...");
+        if ((Date.now() - waitStartedAt) >= 8000) {
           clearInterval(initPoll);
           initPoll = null;
           btnPower.textContent = "🔌 تشغيل البصمة";
+          setCaptureEnabled(false);
         }
+        return;
       }
-      if (tries > 80) {
+      if (status === "NO_DEVICE" || status === "ERROR") {
+        setFpHint(message || status);
         clearInterval(initPoll);
         initPoll = null;
         btnPower.textContent = "🔌 تشغيل البصمة";
+        setCaptureEnabled(false);
+        return;
       }
-    }, 250);
+      if ((Date.now() - startedAt) > 20000) {
+        clearInterval(initPoll);
+        initPoll = null;
+        btnPower.textContent = "🔌 تشغيل البصمة";
+        setCaptureEnabled(false);
+      }
+    }, 600);
   }
 
   function pollCapture(bridge) {
@@ -1049,14 +1075,17 @@
       clearInterval(capturePoll);
       capturePoll = null;
       btnCapture.textContent = "👆 التقاط البصمة";
-      btnCapture.disabled = false;
+      var stillReady = btnPower && String(btnPower.textContent || "").indexOf("البصمة جاهزة") >= 0;
+      setCaptureEnabled(stillReady);
       if ((status === "SUCCESS" || Number(payload && payload.ErrorCode) === 0) && payload && payload.BMPBase64) {
         showFingerprint(imageDataUrl(payload.BMPBase64));
         setHeight();
         return;
       }
       if (status === "NOT_READY") {
-        setFpHint("اضغط تشغيل البصمة أولاً");
+        setCaptureEnabled(false);
+        if (btnPower) btnPower.textContent = "🔌 تشغيل البصمة";
+        setFpHint("اضغط تشغيل البصمة أولاً بعد توصيل السلك");
         return;
       }
       setFpHint((payload && payload.message) ? String(payload.message) : "تعذر التقاط البصمة.");
@@ -1067,10 +1096,14 @@
     var bridge = androidBridge();
     if (bridge && (typeof bridge.initSecuGenReader === "function" || typeof bridge.initFingerprintReaderAsync === "function")) {
       btnPower.textContent = "⏳ جاري التشغيل...";
+      setCaptureEnabled(false);
       var started = null;
       try {
         started = parseJson(typeof bridge.initSecuGenReader === "function" ? bridge.initSecuGenReader() : bridge.initFingerprintReaderAsync());
       } catch (e) { started = null; }
+      if (started && isWaitPermission(String(started.status || ""))) {
+        setFpHint("وافق على إذن USB ثم سيشتغل تلقائياً...");
+      }
       pollInit(bridge, started);
       return;
     }
@@ -1093,14 +1126,23 @@
     });
   };
   if (btnCapture) btnCapture.onclick = function () {
+    if (btnCapture.disabled) return;
+    if (!btnPower || String(btnPower.textContent || "").indexOf("البصمة جاهزة") < 0) {
+      setCaptureEnabled(false);
+      setFpHint("اضغط تشغيل البصمة أولاً بعد توصيل السلك");
+      return;
+    }
     var bridge = androidBridge();
     if (bridge && typeof bridge.startCaptureAsync === "function") {
       btnCapture.textContent = "🟢 ضع الإبهام على العدسة...";
+      btnCapture.disabled = true;
       var started = "";
       try { started = String(bridge.startCaptureAsync() || ""); } catch (e) { started = ""; }
       if (started === "NOT_READY") {
         btnCapture.textContent = "👆 التقاط البصمة";
-        setFpHint("اضغط تشغيل البصمة أولاً");
+        setCaptureEnabled(false);
+        if (btnPower) btnPower.textContent = "🔌 تشغيل البصمة";
+        setFpHint("اضغط تشغيل البصمة أولاً بعد توصيل السلك");
         return;
       }
       pollCapture(bridge);

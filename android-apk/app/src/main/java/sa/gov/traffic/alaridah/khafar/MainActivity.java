@@ -81,12 +81,12 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
     private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
-    private static final String APP_VERSION_NAME = "1.9.18";
+    private static final String APP_VERSION_NAME = "1.9.19";
     private static final long WEB_CACHE_LIMIT_BYTES = 15L * 1024L * 1024L;
     private static final long WHITE_SCREEN_GUARD_MS = 18000L;
     private static final String APK_USER_AGENT_MARK = "KhafarAndroidAPK";
     private static final long SPLASH_POLL_MS = 120L;
-    private static final long SPLASH_MAX_MS = 8000L;
+    private static final long SPLASH_MAX_MS = 22000L;
     private static final int SECUGEN_VENDOR_ID = 4450;
     private static final int ALCOR_VENDOR_ID = 1423;
     private static final int ALCORLINK_VENDOR_ID = 11391;
@@ -315,6 +315,7 @@ public class MainActivity extends Activity {
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 // لا تُغلق جلسة القارئ من خيط الواجهة أثناء عمل libAlCamera.so.
                 injectServiceWorkerPurge(view);
+                injectApkChromeCss();
             }
 
             @Override
@@ -986,8 +987,8 @@ public class MainActivity extends Activity {
         }
         webView.evaluateJavascript(
                 "(function(){try{"
-                        + "function textOf(doc){try{return String((doc.body&& (doc.body.innerText||doc.body.textContent))||'');}catch(e){return '';}}"
-                        + "function ready(doc){var t=textOf(doc);return t.indexOf('منظومة ميدان الخفر')>=0||t.indexOf('اختر الوحدة')>=0;}"
+                        + "function textOf(doc){try{var root=doc.querySelector('#root')||doc.body;return String((root&&(root.innerText||root.textContent))||'');}catch(e){return '';}}"
+                        + "function ready(doc){var t=textOf(doc);return t.indexOf('منظومة ميدان الخفر')>=0||t.indexOf('اختر الوحدة')>=0||t.indexOf('وحدة الحوادث')>=0;}"
                         + "if(ready(document))return '1';"
                         + "var ifs=document.querySelectorAll('iframe');"
                         + "for(var i=0;i<ifs.length;i++){try{if(ifs[i].contentDocument&&ready(ifs[i].contentDocument))return '1';}catch(e){}}"
@@ -1777,17 +1778,32 @@ public class MainActivity extends Activity {
         String js =
                 "(function(){"
                         + "try{"
+                        + "var css='a[href*=\"streamlit.io/cloud\"],[class*=\"viewerBadge\"],[class*=\"_viewerBadge_\"],[data-testid=\"stStatusWidget\"],[data-testid=\"stDecoration\"],footer,[data-testid=\"stFooter\"],#GithubIcon{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;height:0!important;max-height:0!important;overflow:hidden!important;}';"
+                        + "function plant(doc){"
+                        + "try{"
+                        + "if(!doc)return;"
                         + "var id='khafar-apk-chrome';"
-                        + "if(!document.getElementById(id)){"
-                        + "var s=document.createElement('style');s.id=id;"
-                        + "s.textContent='header,[data-testid=\"stHeader\"],[data-testid=\"stToolbar\"],footer,[data-testid=\"stDecoration\"],.stApp > header{display:none!important;visibility:hidden!important;height:0!important;min-height:0!important;}';"
-                        + "(document.head||document.documentElement).appendChild(s);"
-                        + "}"
-                        + "var nodes=document.querySelectorAll('a,span,div,footer');"
+                        + "var s=doc.getElementById(id);"
+                        + "if(!s){s=doc.createElement('style');s.id=id;(doc.head||doc.documentElement).appendChild(s);}"
+                        + "s.textContent=css;"
+                        + "var nodes=doc.querySelectorAll('a,span,div,footer,img');"
                         + "for(var i=0;i<nodes.length;i++){"
-                        + "var t=String(nodes[i].textContent||'');"
-                        + "if(t.indexOf('Hosted with Streamlit')>=0){nodes[i].style.setProperty('display','none','important');}"
+                        + "var t=String(nodes[i].textContent||nodes[i].getAttribute('alt')||'');"
+                        + "var href=String(nodes[i].getAttribute('href')||'');"
+                        + "if(t.indexOf('Hosted with Streamlit')>=0||t.indexOf('Created by')>=0||href.indexOf('streamlit.io/cloud')>=0){"
+                        + "nodes[i].style.setProperty('display','none','important');"
+                        + "nodes[i].style.setProperty('visibility','hidden','important');"
+                        + "nodes[i].style.setProperty('opacity','0','important');"
                         + "}"
+                        + "}"
+                        + "if(!doc.__khApkChromeMo&&doc.documentElement){"
+                        + "doc.__khApkChromeMo=new MutationObserver(function(){plant(doc);});"
+                        + "doc.__khApkChromeMo.observe(doc.documentElement,{childList:true,subtree:true});"
+                        + "}"
+                        + "}catch(ePlant){}"
+                        + "}"
+                        + "plant(document);"
+                        + "try{var ifs=document.querySelectorAll('iframe');for(var j=0;j<ifs.length;j++){try{plant(ifs[j].contentDocument);}catch(eIf){}}}catch(eFrames){}"
                         + "}catch(e){}"
                         + "})();";
         try {
