@@ -4893,6 +4893,45 @@ def _ensure_takmeel_forms_registered() -> None:
         return
     TRAFFIC_FORMS.update(_load_takmeel_module().TAKMEEL_FORMS)
 
+
+def _normalize_opened_form_id(fid) -> str:
+    return str(fid or "").strip()
+
+
+def _is_sair_form_id(fid) -> bool:
+    fid_s = _normalize_opened_form_id(fid)
+    return bool(fid_s) and (fid_s == SAIR_FORM_ID or fid_s.startswith("sair_"))
+
+
+def _is_takmeel_form_id(fid) -> bool:
+    fid_s = _normalize_opened_form_id(fid)
+    if not fid_s:
+        return False
+    if fid_s.startswith("tak_"):
+        return True
+    _ensure_takmeel_forms_registered()
+    return str((TRAFFIC_FORMS.get(fid_s) or {}).get("category") or "") == "تكميل"
+
+
+def _lookup_traffic_form(fid):
+    """فحص آمن لقاموس النماذج بعد تسجيل وحدات التكميل."""
+    _ensure_takmeel_forms_registered()
+    fid_s = _normalize_opened_form_id(fid)
+    if not fid_s:
+        return None
+    form_def = TRAFFIC_FORMS.get(fid_s)
+    return form_def if isinstance(form_def, dict) else None
+
+
+def _redirect_unknown_form_to_catalog(*, gate: str = "") -> None:
+    st.session_state.opened_form_id = None
+    st.session_state.nav_tab = "النماذج الميدانية"
+    if gate in ("الحوادث", "السير"):
+        st.session_state.field_forms_gate = gate
+    st.session_state["_kh_home_runtime_clean"] = False
+    st.session_state["_unknown_form_redirect"] = True
+    safe_rerun()
+
 _REQUIRE_CHOICE_KEYS = {
     "driver_license_status",
     "vehicle_plate_status",
@@ -13803,6 +13842,7 @@ if "opened_form_id" not in st.session_state:
 
 
 # === KHAFAR_PHASE1_NAV_RESTORE ===
+_ensure_takmeel_forms_registered()
 _p1_nav = str(st.session_state.pop('_kh_stash_nav', '') or st.query_params.get('kh_nav') or '').strip()
 _p1_cat = str(st.session_state.pop('_kh_stash_cat', '') or st.query_params.get('kh_cat') or '').strip()
 _p1_tool = str(st.session_state.pop('_kh_stash_tool', '') or st.query_params.get('kh_tool') or '').strip()
@@ -13817,8 +13857,17 @@ if not st.session_state.get('_kh_p1_nav_restored') and (_p1_nav or _p1_cat or _p
                 st.session_state.forms_category_tab = _c_lbl
                 st.session_state.active_category_tab = _c_lbl
                 break
-    if _p1_form and _p1_form in TRAFFIC_FORMS:
-        st.session_state.opened_form_id = _p1_form
+    if _p1_form:
+        if _is_sair_form_id(_p1_form):
+            st.session_state.nav_tab = "النماذج الميدانية"
+            st.session_state.field_forms_gate = "السير"
+            st.session_state.opened_form_id = None
+            st.session_state["_kh_home_runtime_clean"] = False
+        elif _is_takmeel_form_id(_p1_form) or _lookup_traffic_form(_p1_form):
+            st.session_state.opened_form_id = _p1_form
+            st.session_state.nav_tab = "النماذج الميدانية"
+            st.session_state.field_forms_gate = "الحوادث"
+            st.session_state["_kh_home_runtime_clean"] = False
     if _p1_tool:
         st.session_state['_sff_active_tool'] = _p1_tool
     for _qk in ('kh_nav', 'kh_cat', 'kh_tool', 'kh_form'):
@@ -14066,8 +14115,9 @@ _ARCHIVE_RECALL_SKIP_KEYS = {
 
 def _resolve_form_id_from_archive_rec(rec: dict) -> str:
     """استخراج form_id من سجل الأرشيف مع دعم العنوان/الكفالة."""
+    _ensure_takmeel_forms_registered()
     fid = str((rec or {}).get("form_id") or "").strip()
-    if fid and fid in TRAFFIC_FORMS:
+    if fid and (fid in TRAFFIC_FORMS or _is_takmeel_form_id(fid) or _is_sair_form_id(fid)):
         return fid
     title_blob = " ".join(
         str((rec or {}).get(k) or "")
@@ -14139,7 +14189,7 @@ def consume_pending_archive_recall() -> None:
     fid = _resolve_form_id_from_archive_rec(rec)
     _rec_fid = str(rec.get("form_id") or fid or "")
     _rec_cat = str(rec.get("category") or "")
-    if _rec_fid.startswith("sair_") or _rec_fid == SAIR_FORM_ID or _rec_cat == "السير":
+    if _is_sair_form_id(_rec_fid) or _is_sair_form_id(fid) or _rec_cat == "السير":
         st.session_state.field_forms_gate = "السير"
         st.session_state["_kh_home_runtime_clean"] = False
         _ensure_archive_savers_registered()
@@ -14148,12 +14198,45 @@ def consume_pending_archive_recall() -> None:
         _load_sair_module().apply_sair_archive_recall(rec)
         return
 
-    if not fid or fid not in TRAFFIC_FORMS:
+    if _is_takmeel_form_id(_rec_fid) or _is_takmeel_form_id(fid) or _rec_cat == "تكميل":
+        tak_forms = _load_takmeel_module().TAKMEEL_FORMS
+        tak_fid = ""
+        for _cand in (_rec_fid, str(fid or "").strip()):
+            if _cand in tak_forms:
+                tak_fid = _cand
+                break
+        if not tak_fid:
+            title_blob = " ".join(
+                str((rec or {}).get(k) or "")
+                for k in ("form_title", "title", "official_title", "form_name")
+            )
+            title_cf = title_blob.casefold()
+            for cand_id, fdef in tak_forms.items():
+                t = str((fdef or {}).get("title") or "").strip()
+                if t and (t == title_blob or t.casefold() in title_cf or title_cf in t.casefold()):
+                    tak_fid = cand_id
+                    break
+        if not tak_fid:
+            st.session_state["_recall_flash_err"] = True
+            st.session_state.nav_tab = "النماذج الميدانية"
+            st.session_state.field_forms_gate = "الحوادث"
+            return
+        st.session_state.nav_tab = "النماذج الميدانية"
+        st.session_state.field_forms_gate = "الحوادث"
+        st.session_state["forms_quick_search"] = ""
+        st.session_state.forms_category_tab = "📊 التكميل (4)"
+        st.session_state.active_category_tab = "📊 التكميل (4)"
+        st.session_state.opened_form_id = tak_fid
+        st.session_state["_kh_home_runtime_clean"] = False
+        reset_doc_state()
+        st.session_state["_recall_flash_ok"] = True
+        return
+
+    form_def = _lookup_traffic_form(fid)
+    if not fid or not form_def:
         st.session_state["_recall_flash_err"] = True
         st.session_state.nav_tab = "النماذج الميدانية"
         return
-
-    form_def = TRAFFIC_FORMS[fid]
 
     # 1) تبويب النماذج + مسح البحث السريع
     st.session_state.nav_tab = "النماذج الميدانية"
@@ -14326,7 +14409,9 @@ def render_compact_form_buttons(category: str | None = None, primary: bool = Fal
             if i + j >= len(keys):
                 break
             fid = keys[i + j]
-            f_item = TRAFFIC_FORMS[fid]
+            f_item = TRAFFIC_FORMS.get(fid) or {}
+            if not f_item:
+                continue
             hint = form_short_hint(f_item.get("subtitle", ""), 3)
             label = f"{f_item['icon']}  {f_item['title']}"
             if hint:
@@ -14695,6 +14780,7 @@ def _plain_html_text(fragment: str) -> str:
 
 
 def _match_recovered_form(title: str) -> tuple[str, str, str]:
+    _ensure_takmeel_forms_registered()
     needle = re.sub(r"\s+", " ", str(title or "")).strip()
     if needle:
         for fid, fdef in TRAFFIC_FORMS.items():
@@ -14957,6 +15043,8 @@ def _compress_retro_paper(uploaded) -> tuple[str, str]:
 if st.session_state.nav_tab == "النماذج الميدانية":
 
     if st.session_state.opened_form_id is None:
+        if st.session_state.pop("_unknown_form_redirect", None):
+            st.warning("تعذّر فتح النموذج المطلوب، وتمت إعادتك إلى قائمة النماذج.")
         if not st.session_state.get("_kh_home_runtime_clean"):
             purge_closed_form_runtime()
             st.session_state["_kh_home_runtime_clean"] = True
@@ -15024,12 +15112,29 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         render_compact_form_buttons("تكميل", primary=False)
 
     else:
-        fid = st.session_state.opened_form_id
+        fid = _normalize_opened_form_id(st.session_state.opened_form_id)
         if st.session_state.get("_sg_error_form_seen") != fid:
             khafar_secugen.clear_capture_errors()
             st.session_state["_sg_error_form_seen"] = fid
-        form_def = TRAFFIC_FORMS[fid]
-        if form_def.get("category") == "تكميل":
+        _ensure_takmeel_forms_registered()
+
+        # عزل وحدات السير والتكميل قبل أي فهرسة لقاموس محاضر الحوادث
+        if _is_sair_form_id(fid):
+            st.session_state.opened_form_id = None
+            st.session_state.field_forms_gate = "السير"
+            st.session_state["_kh_home_runtime_clean"] = False
+            _ensure_archive_savers_registered()
+            if not logo_b64_global:
+                logo_b64_global = get_traffic_logo_b64()
+            _load_sair_module().render_sair_section(logo_b64_global, shift, DEVICE_HASH)
+            st.stop()
+
+        form_def = _lookup_traffic_form(fid)
+        if _is_takmeel_form_id(fid):
+            if not form_def:
+                form_def = (_load_takmeel_module().TAKMEEL_FORMS.get(fid) or {})
+            if not form_def:
+                _redirect_unknown_form_to_catalog(gate="الحوادث")
             if st.session_state.pop("_recall_flash_ok", None):
                 st.success(
                     "✅ تم استدعاء بيانات الوثيقة من الأرشيف — يمكنك الآن تعديل الحقول واعتمادها كسجل جديد"
@@ -15048,15 +15153,16 @@ if st.session_state.nav_tab == "النماذج الميدانية":
             with top_bar2:
                 st.markdown(
                     f"<div class='badge-tak' style='display:inline-block;margin-top:8px'>"
-                    f"📊 التكميل · {html.escape(form_def['title'])}</div>",
+                    f"📊 التكميل · {html.escape(str(form_def.get('title') or fid))}</div>",
                     unsafe_allow_html=True,
                 )
-            _ensure_takmeel_forms_registered()
             _cached_init_takmeel_db()
             _ensure_archive_savers_registered()
             if not logo_b64_global:
                 logo_b64_global = get_traffic_logo_b64()
             _load_takmeel_module().render_takmeel_form(fid, logo_b64_global, shift)
+        elif not form_def:
+            _redirect_unknown_form_to_catalog(gate="الحوادث")
         elif fid == "min_patrol_breakdown":
             if st.session_state.pop("_recall_flash_ok", None):
                 st.success(
