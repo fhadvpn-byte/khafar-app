@@ -290,8 +290,43 @@ NO_VEHICLE_ROLE_TOKENS = (
     "صاحب محل تجاري متضرر",
     "صاحب ممتلكات ثابتة متضررة",
     "ممثل جهة حكومية متضررة",
+    "مالك سور منزل متضرر",
+    "ممثل سور منشأة تجارية متضرر",
     REVIEW_REPRESENTED_PROPERTY,
     "عين متضررة",
+)
+WALL_HOME_WAIVER = "تنازل عن تلفيات سور منزل"
+WALL_SHOP_WAIVER = "تنازل عن تلفيات سور تجاري"
+WALL_HOME_ROLE = "مالك سور منزل متضرر"
+WALL_SHOP_ROLE = "ممثل سور منشأة تجارية متضرر"
+WALL_WAIVER_SUBJECTS = (
+    "تنازل بين مركبات الأطراف",
+    WALL_HOME_WAIVER,
+    WALL_SHOP_WAIVER,
+)
+WALL_CAPACITY_OPTIONS = (
+    "مالك العقار أصالة عن نفسه",
+    "وكيل شرعي بموجب وكالة سارية",
+    "مفوض رسمي معتمد عن المنشأة",
+)
+WALL_OWNERSHIP_OPTIONS = (
+    "صك ملكية عقاري",
+    "حجة استحكام",
+    "عقد إيجار موثق متضمن تفويض المالك",
+    "مشهد ملكية معتمد",
+)
+WALL_DAMAGE_OPTIONS = (
+    "تضرر البلوك واللياسة",
+    "سقوط جزء من السور",
+    "تضرر الواجهة والدهان",
+    "تضرر أعمدة خرسانية",
+    "تضرر البوابة الملحقة بالسور",
+)
+WALL_BASIS_OPTIONS = (
+    "تنازل تام لوجه الله تعالى دون مقابل",
+    "تنازل بعد استلام قيمة الإصلاح نقداً",
+    "تنازل بعد استلام قيمة الإصلاح بحوالة بنكية",
+    "تنازل مقابل التزام الطرف المتسبب بإصلاح السور وإعادته لحالته السابقة",
 )
 PROPERTY_OWNER_NA = "لا ينطبق (طرف صاحب عين متضررة بدون مركبة)"
 REVIEW_ATTENDANCE_TIMES = [
@@ -752,6 +787,8 @@ def party_is_property_owner(role: Any) -> bool:
             "صاحب محل تجاري متضرر",
             "صاحب ممتلكات ثابتة متضررة",
             "ممثل جهة حكومية متضررة",
+            "مالك سور منزل متضرر",
+            "ممثل سور منشأة تجارية متضرر",
             REVIEW_REPRESENTED_PROPERTY,
             "عين متضررة",
         )
@@ -769,6 +806,70 @@ def no_vehicle_fill(role: Any) -> str:
     if party_is_property_owner(role):
         return PROPERTY_OWNER_NA
     return PEDESTRIAN_NA
+
+
+def wall_waiver_kind(values: dict | None) -> str:
+    values = values or {}
+    subject = _plain_choice(values.get("waiver_subject"))
+    if WALL_HOME_WAIVER in subject or "سور منزل" in subject:
+        return "home"
+    if WALL_SHOP_WAIVER in subject or "سور تجاري" in subject:
+        return "shop"
+    for index in range(1, 6):
+        role = _plain_choice(values.get(f"p{index}_role"))
+        if WALL_HOME_ROLE in role or "سور منزل" in role:
+            return "home"
+        if WALL_SHOP_ROLE in role or "سور منشأة" in role or "سور تجاري" in role:
+            return "shop"
+    return ""
+
+
+def wall_waiving_party_index(values: dict | None) -> int:
+    values = values or {}
+    for index in range(1, 6):
+        role = _plain_choice(values.get(f"p{index}_role"))
+        if WALL_HOME_ROLE in role or WALL_SHOP_ROLE in role or "سور منزل" in role or "سور منشأة" in role:
+            return index
+    if wall_waiver_kind(values):
+        return 1
+    return 0
+
+
+def wall_party_has_no_vehicle(values: dict | None, index: int) -> bool:
+    values = values or {}
+    role = values.get(f"p{index}_role")
+    if party_has_no_vehicle(role):
+        return True
+    return bool(wall_waiver_kind(values)) and index == wall_waiving_party_index(values)
+
+
+def wall_waiver_missing_fields(values: dict | None) -> list[str]:
+    values = values or {}
+    kind = wall_waiver_kind(values)
+    if not kind:
+        return []
+    missing: list[str] = []
+    if not str(values.get("wall_location") or "").strip():
+        missing.append("موقع السور المتضرر (الحي - الشارع - المعلم القريب)")
+    if choice_is_unset(values.get("wall_capacity")):
+        missing.append("صفة المتنازل النظامية")
+    capacity = _plain_choice(values.get("wall_capacity"))
+    if ("وكيل" in capacity or "مفوض" in capacity) and not str(values.get("wall_auth_doc") or "").strip():
+        missing.append("رقم الوكالة وخطاب التفويض وتاريخه")
+    if choice_is_unset(values.get("wall_ownership")):
+        missing.append("مستند إثبات الملكية والإشغال")
+    if kind == "shop" and not str(values.get("wall_shop_name") or "").strip():
+        missing.append("اسم المنشأة التجارية والعقار التجاري")
+    if choice_is_unset(values.get("wall_damage")):
+        missing.append("وصف التلفيات اللاحقة بالسور")
+    if choice_is_unset(values.get("wall_waiver_basis")):
+        missing.append("أساس التنازل")
+    cause_index = 2 if wall_waiving_party_index(values) == 1 else 1
+    if not str(values.get(f"p{cause_index}_vehicle") or "").strip():
+        missing.append("نوع المركبة ورقم لوحتها للطرف المتسبب")
+    if not str(values.get(f"p{cause_index}_name") or "").strip():
+        missing.append("الاسم الرباعي لقائد المركبة المتسببة")
+    return missing
 
 
 def review_case_mode(role: Any, represented: Any = "") -> str:
@@ -911,11 +1012,26 @@ def apply_conditional_form_values(
         if "bailed_vehicle" in out or form_id == "decl_accident_bail" or _form_has_key(form_def, "bailed_vehicle"):
             out["bailed_vehicle"] = plate_text_when_absent(out.get("bailed_vehicle"), combined=True)
 
+    wall_kind = wall_waiver_kind(out) if form_id == "decl_settlement" else ""
+    if wall_kind:
+        wall_index = wall_waiving_party_index(out) or 1
+        wall_role = WALL_HOME_ROLE if wall_kind == "home" else WALL_SHOP_ROLE
+        role_key = f"p{wall_index}_role"
+        if role_key in out or _form_has_key(form_def, role_key) or form_id == "decl_settlement":
+            current_role = _plain_choice(out.get(role_key))
+            if wall_role not in current_role:
+                out[role_key] = wall_role
+        if not _plain_choice(out.get("waiver_subject")):
+            out["waiver_subject"] = WALL_HOME_WAIVER if wall_kind == "home" else WALL_SHOP_WAIVER
+
     for index in range(1, 6):
         role_key = f"p{index}_role"
         vehicle_key = f"p{index}_vehicle"
-        if party_has_no_vehicle(out.get(role_key)) and (vehicle_key in out or _form_has_key(form_def, vehicle_key)):
-            out[vehicle_key] = no_vehicle_fill(out.get(role_key))
+        no_vehicle = party_has_no_vehicle(out.get(role_key)) or (
+            form_id == "decl_settlement" and wall_party_has_no_vehicle(out, index)
+        )
+        if no_vehicle and (vehicle_key in out or _form_has_key(form_def, vehicle_key) or form_id == "decl_settlement"):
+            out[vehicle_key] = no_vehicle_fill(out.get(role_key) or (WALL_HOME_ROLE if wall_kind == "home" else WALL_SHOP_ROLE))
 
     if party_has_no_vehicle(out.get("bail_party_status")) or party_has_no_vehicle(out.get("reporter_role")):
         fill_role = out.get("bail_party_status") if party_has_no_vehicle(out.get("bail_party_status")) else out.get("reporter_role")
