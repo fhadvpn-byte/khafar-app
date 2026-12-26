@@ -328,6 +328,156 @@ def print_portal_script_tag() -> str:
     return f"<script>\n{js}\n</script>"
 
 
+def build_responsive_a4_preview_html(html_doc: str = "", page_png_b64: list[str] | None = None) -> str:
+    """معاينة شاشة معزولة لورقة A4: HTML عبر srcdoc، أو صفحات PDF كصور عند غياب HTML."""
+    import json
+
+    html = str(html_doc or "")
+    pages = [str(p or "").strip() for p in (page_png_b64 or []) if str(p or "").strip()]
+    html_json = json.dumps(html, ensure_ascii=False).replace("</", "<\\/")
+    pages_json = json.dumps(pages, ensure_ascii=False).replace("</", "<\\/")
+    return f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html, body {{
+    margin: 0; padding: 0; background: #e5e7eb; color: #111827;
+    font-family: Tahoma, Arial, sans-serif;
+  }}
+  #khA4PreviewHost {{
+    box-sizing: border-box; width: 100%; padding: 10px 8px 16px;
+    background: #e5e7eb;
+  }}
+  #khA4PreviewSizer {{
+    margin: 0 auto; overflow: hidden; position: relative;
+  }}
+  #khA4PreviewDoc {{
+    display: block; width: 794px; border: 0; background: #fff;
+    transform-origin: top right; box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+  }}
+  .kh-a4-page-img {{
+    display: block; width: 794px; max-width: none; height: auto;
+    margin: 0 auto 12px; background: #fff;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+  }}
+  #khA4PreviewEmpty {{
+    padding: 18px; text-align: center; color: #374151; font-weight: 700;
+  }}
+</style>
+</head>
+<body>
+<div id="khA4PreviewHost">
+  <div id="khA4PreviewSizer"></div>
+  <div id="khA4PreviewEmpty" hidden>لا توجد معاينة جاهزة لهذه الوثيقة.</div>
+</div>
+<script>
+(function () {{
+  var HTML_DOC = {html_json};
+  var PAGES = {pages_json};
+  var host = document.getElementById("khA4PreviewHost");
+  var sizer = document.getElementById("khA4PreviewSizer");
+  var empty = document.getElementById("khA4PreviewEmpty");
+  var A4W = 794;
+
+  function expandParent(px) {{
+    try {{
+      var frame = window.frameElement;
+      if (!frame) return;
+      var h = Math.max(420, Math.ceil(px));
+      frame.style.setProperty("height", h + "px", "important");
+      frame.style.setProperty("min-height", h + "px", "important");
+      frame.style.setProperty("max-height", "none", "important");
+      frame.setAttribute("height", String(h));
+    }} catch (e) {{}}
+  }}
+
+  function fitFrame(iframe) {{
+    if (!iframe) return;
+    var docH = 1123;
+    try {{
+      var idoc = iframe.contentDocument;
+      if (idoc) {{
+        docH = Math.max(
+          1123,
+          idoc.documentElement ? idoc.documentElement.scrollHeight : 0,
+          idoc.body ? idoc.body.scrollHeight : 0
+        );
+      }}
+    }} catch (e0) {{}}
+    iframe.style.height = docH + "px";
+    var avail = Math.max(240, (host.clientWidth || window.innerWidth || A4W) - 16);
+    var scale = Math.min(1, avail / A4W);
+    iframe.style.transform = "scale(" + scale + ")";
+    sizer.style.width = Math.round(A4W * scale) + "px";
+    sizer.style.height = Math.round(docH * scale) + "px";
+    expandParent(sizer.offsetHeight + 28);
+  }}
+
+  function fitImages() {{
+    var avail = Math.max(240, (host.clientWidth || window.innerWidth || A4W) - 16);
+    var scale = Math.min(1, avail / A4W);
+    var total = 0;
+    Array.prototype.forEach.call(sizer.querySelectorAll("img.kh-a4-page-img"), function (img) {{
+      img.style.width = A4W + "px";
+      img.style.transformOrigin = "top right";
+      img.style.transform = "scale(" + scale + ")";
+      var h = Math.round((img.naturalHeight || 1123) * scale);
+      img.style.marginBottom = "12px";
+      total += h + 12;
+    }});
+    sizer.style.width = Math.round(A4W * scale) + "px";
+    sizer.style.height = Math.max(420, total) + "px";
+    expandParent(sizer.offsetHeight + 28);
+  }}
+
+  if (HTML_DOC && String(HTML_DOC).trim()) {{
+    var iframe = document.createElement("iframe");
+    iframe.id = "khA4PreviewDoc";
+    iframe.title = "معاينة الوثيقة A4";
+    iframe.setAttribute("sandbox", "allow-scripts allow-same-origin allow-modals allow-popups");
+    iframe.srcdoc = HTML_DOC;
+    sizer.appendChild(iframe);
+    iframe.addEventListener("load", function () {{
+      fitFrame(iframe);
+      setTimeout(function () {{ fitFrame(iframe); }}, 120);
+      setTimeout(function () {{ fitFrame(iframe); }}, 400);
+      try {{
+        var idoc = iframe.contentDocument;
+        if (idoc && window.ResizeObserver) {{
+          new ResizeObserver(function () {{ fitFrame(iframe); }}).observe(idoc.documentElement);
+        }}
+      }} catch (e1) {{}}
+    }});
+    window.addEventListener("resize", function () {{ fitFrame(iframe); }});
+    if (window.ResizeObserver) {{
+      try {{ new ResizeObserver(function () {{ fitFrame(iframe); }}).observe(host); }} catch (e2) {{}}
+    }}
+  }} else if (PAGES.length) {{
+    PAGES.forEach(function (b64) {{
+      var img = document.createElement("img");
+      img.className = "kh-a4-page-img";
+      img.alt = "صفحة الوثيقة";
+      img.src = "data:image/png;base64," + b64;
+      img.addEventListener("load", fitImages);
+      sizer.appendChild(img);
+    }});
+    window.addEventListener("resize", fitImages);
+    if (window.ResizeObserver) {{
+      try {{ new ResizeObserver(fitImages).observe(host); }} catch (e3) {{}}
+    }}
+    fitImages();
+  }} else {{
+    empty.hidden = false;
+    expandParent(120);
+  }}
+}})();
+</script>
+</body>
+</html>"""
+
+
 def inject_print_portal(html_doc: str) -> str:
     """حقن سكربت البوابة وإعادة توجيه أزرار window.print إلى khafarPortalPrint."""
     html = str(html_doc or "")

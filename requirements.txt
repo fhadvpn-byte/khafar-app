@@ -4,3 +4,4 @@ pillow-heif>=0.16.0
 qrcode>=7.4.2
 weasyprint>=62.0
 pypdf>=5.1.0
+pypdfium2>=4.30.0

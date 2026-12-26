@@ -14,6 +14,7 @@ import streamlit.components.v1 as components
 
 
 _PDF_CACHE_SALT = "fp-ink-v6-mgr-sig-0A3282"
+_OFFICIAL_PDF_ENGINE_OK = None
 
 
 def _html_fingerprint(html_content: str) -> str:
@@ -346,10 +347,24 @@ def _cached_pdf_bytes(html_digest: str, html_content: str) -> bytes:
             pass
         from khafar_pdf import find_pdf_browser, get_or_build_pdf
 
-        if find_pdf_browser() is None:
-            return b""
         prepared_html = _shrink_html_print_stamps(html_content)
-        return bytes(get_or_build_pdf(prepared_html) or b"")
+        pdf_bytes = b""
+        global _OFFICIAL_PDF_ENGINE_OK
+        if find_pdf_browser() is not None and _OFFICIAL_PDF_ENGINE_OK is not False:
+            try:
+                pdf_bytes = bytes(get_or_build_pdf(prepared_html) or b"")
+            except Exception:
+                pdf_bytes = b""
+            _OFFICIAL_PDF_ENGINE_OK = bool(pdf_bytes)
+        if pdf_bytes:
+            return pdf_bytes
+        try:
+            from weasyprint import HTML
+
+            pdf_bytes = bytes(HTML(string=prepared_html, base_url=str(Path(__file__).resolve().parent)).write_pdf() or b"")
+        except Exception:
+            pdf_bytes = b""
+        return pdf_bytes
     except Exception:
         return b""
 
@@ -406,96 +421,189 @@ def _ready_pdf_bytes(prefix: str, digest: str, html: str, *, build: bool) -> byt
     return pdf_bytes
 
 
-def _render_ready_pdf_share_button(pdf_bytes: bytes, file_name: str) -> None:
-    """زر HTML واحد يفتح نافذة الطباعة/المشاركة محلياً دون rerun."""
-    b64 = base64.b64encode(pdf_bytes).decode("ascii")
+def _pdf_pages_png_b64(pdf_bytes: bytes) -> list[str]:
+    """حوّل صفحات PDF إلى صور PNG لمعاينة الأجهزة التي لا تعرض PDF داخل iframe."""
+    raw = bytes(pdf_bytes or b"")
+    if len(raw) < 20:
+        return []
+    try:
+        import pypdfium2 as pdfium
+    except Exception:
+        return []
+    pages: list[str] = []
+    try:
+        doc = pdfium.PdfDocument(raw)
+        for idx in range(len(doc)):
+            page = doc[idx]
+            bitmap = page.render(scale=1.6)
+            image = bitmap.to_pil()
+            buf = io.BytesIO()
+            image.save(buf, format="PNG", optimize=True)
+            pages.append(base64.b64encode(buf.getvalue()).decode("ascii"))
+        doc.close()
+    except Exception:
+        return []
+    return pages
+
+
+def _render_unified_pdf_action_bar(html_content: str, pdf_bytes: bytes, file_name: str) -> None:
+    """ثلاثة أزرار تعمل من أول ضغطة: طباعة A4، مشاركة PDF، تنزيل PDF."""
+    b64 = base64.b64encode(pdf_bytes).decode("ascii") if pdf_bytes else ""
     safe_name = json.dumps(
         (str(file_name or "محضر_رسمي.pdf").strip() or "محضر_رسمي.pdf"),
         ensure_ascii=False,
     )
+    print_html = str(html_content or "")
+    try:
+        from khafar_print_portal import inject_print_portal
+
+        if print_html.strip():
+            print_html = inject_print_portal(print_html)
+    except Exception:
+        pass
     doc = f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <style>
   html, body {{
-    margin: 0; padding: 0; background: transparent; height: 46px; overflow: hidden;
+    margin: 0; padding: 0; background: transparent;
     font-family: Tajawal, Cairo, Arial, sans-serif;
   }}
+  .kh-pdf-actions {{ display: flex; flex-direction: column; gap: 8px; }}
   button {{
-    display: block; width: 100%; height: 46px; margin: 0; padding: 0 12px;
+    display: block; width: 100%; min-height: 46px; margin: 0; padding: 0 12px;
     box-sizing: border-box; border-radius: 12px; border: 2px solid #FACC15;
     cursor: pointer; font-family: inherit; font-size: 14px; font-weight: 900;
-    line-height: 1.2; color: #fff;
-    background: linear-gradient(135deg, #059669 0%, #0E7A5B 100%);
-    touch-action: manipulation; white-space: nowrap; overflow: hidden;
+    line-height: 1.2; color: #fff; touch-action: manipulation;
   }}
+  #khPdfPrintA4 {{ background: linear-gradient(135deg, #059669 0%, #0E7A5B 100%); }}
+  #khPdfShareOfficial {{ background: linear-gradient(135deg, #1D4ED8 0%, #1E40AF 100%); }}
+  #khPdfDownloadOfficial {{ background: linear-gradient(135deg, #0F766E 0%, #115E59 100%); }}
+  button:disabled {{ opacity: 0.55; cursor: not-allowed; }}
+  iframe#khPrintFrame {{ position: fixed; width: 794px; height: 1123px; left: -10000px; top: 0; border: 0; }}
 </style></head><body>
-<button type="button" id="khPdfReady">🖨️ طباعة / مشاركة PDF رسمي</button>
+<div class="kh-pdf-actions">
+  <button type="button" id="khPdfPrintA4">🖨️ طباعة رسمية A4</button>
+  <button type="button" id="khPdfShareOfficial">📤 مشاركة PDF رسمي</button>
+  <button type="button" id="khPdfDownloadOfficial">📥 تنزيل ملف PDF</button>
+</div>
+<iframe id="khPrintFrame" title="إطار طباعة A4" aria-hidden="true"></iframe>
 <script>
-var B64 = {json.dumps(b64)};
-var NAME = {safe_name};
+var B64 = {json.dumps(b64).replace("</", "<\\/")};
+var NAME = {safe_name.replace("</", "<\\/")};
+var PRINT_HTML = {json.dumps(print_html, ensure_ascii=False).replace("</", "<\\/")};
+var pdfBlob = null;
+var pdfFile = null;
+var pdfUrl = "";
 function khHostAndroid() {{
   try {{ if (window.top && window.top.KhafarAndroid) return window.top.KhafarAndroid; }} catch (e0) {{}}
   try {{ if (window.parent && window.parent.KhafarAndroid) return window.parent.KhafarAndroid; }} catch (e1) {{}}
   try {{ if (window.KhafarAndroid) return window.KhafarAndroid; }} catch (e2) {{}}
   return null;
 }}
-function khPdfBlob() {{
+function khPrepPdf() {{
+  if (!B64 || pdfFile) return;
   var bin = atob(B64);
   var bytes = new Uint8Array(bin.length);
   for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new Blob([bytes], {{ type: "application/pdf" }});
+  pdfBlob = new Blob([bytes], {{ type: "application/pdf" }});
+  pdfFile = new File([pdfBlob], NAME, {{ type: "application/pdf" }});
+  pdfUrl = URL.createObjectURL(pdfBlob);
 }}
-function khOpenLocalChooser() {{
-  var blob = khPdfBlob();
-  var url = URL.createObjectURL(blob);
-  var file = new File([blob], NAME, {{ type: "application/pdf" }});
-  var overlay = document.createElement("div");
-  overlay.setAttribute("dir", "rtl");
-  overlay.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:16px;";
-  overlay.innerHTML = '<div style="background:#111827;color:#fff;border-radius:14px;min-width:240px;max-width:92vw;padding:14px 12px 10px;font-family:Tahoma,Arial,sans-serif;">'
-    + '<div style="font-weight:800;font-size:15px;margin:0 4px 10px;">ملف PDF جاهز (طباعة فورية / مشاركة / فتح)</div>'
-    + '<button type="button" data-act="print" style="display:block;width:100%;margin:0 0 8px;padding:10px;border:0;border-radius:10px;background:#065F46;color:#fff;font-weight:800;">🖨️ طباعة فورية (A4)</button>'
-    + '<button type="button" data-act="share" style="display:block;width:100%;margin:0 0 8px;padding:10px;border:0;border-radius:10px;background:#1D4ED8;color:#fff;font-weight:800;">📤 مشاركة عبر واتساب</button>'
-    + '<button type="button" data-act="open" style="display:block;width:100%;margin:0 0 8px;padding:10px;border:0;border-radius:10px;background:#374151;color:#fff;font-weight:800;">📄 فتح وعرض الملف</button>'
-    + '<button type="button" data-act="close" style="display:block;width:100%;margin:0;padding:10px;border:0;border-radius:10px;background:#4B5563;color:#fff;font-weight:800;">إغلاق</button>'
-    + '</div>';
-  function close() {{ try {{ overlay.remove(); }} catch (eClose) {{}} }}
-  overlay.addEventListener("click", function (ev) {{
-    var act = ev.target && ev.target.getAttribute ? ev.target.getAttribute("data-act") : "";
-    if (!act) {{ if (ev.target === overlay) close(); return; }}
-    if (act === "close") {{ close(); return; }}
-    if (act === "open") {{ window.open(url, "_blank"); close(); return; }}
-    if (act === "print") {{
-      var w = window.open(url, "_blank");
-      if (w) {{ try {{ w.addEventListener("load", function () {{ w.print(); }}); }} catch (ePrint) {{}} }}
-      close();
-      return;
-    }}
-    if (act === "share") {{
-      if (navigator.share && navigator.canShare && navigator.canShare({{ files: [file] }})) {{
-        navigator.share({{ files: [file], title: NAME }}).catch(function () {{}});
-      }} else {{
-        window.open(url, "_blank");
-      }}
-      close();
-    }}
-  }});
-  (document.body || document.documentElement).appendChild(overlay);
-}}
-function khDeliverPdf() {{
+khPrepPdf();
+function khAndroidPdf(mode) {{
   var bridge = khHostAndroid();
-  if (bridge && typeof bridge.onPdfBase64 === "function") {{
-    bridge.onPdfBase64(String(B64), String(NAME), "chooser");
-    return;
+  if (bridge && typeof bridge.onPdfBase64 === "function" && B64) {{
+    bridge.onPdfBase64(String(B64), String(NAME), String(mode || "chooser"));
+    return true;
   }}
-  khOpenLocalChooser();
+  return false;
 }}
-document.getElementById("khPdfReady").addEventListener("click", function (ev) {{
+function khPrintA4() {{
+  if (khAndroidPdf("print")) return;
+  if (PRINT_HTML && String(PRINT_HTML).trim()) {{
+    var frame = document.getElementById("khPrintFrame");
+    try {{
+      var win = frame.contentWindow;
+      win.document.open();
+      win.document.write(PRINT_HTML);
+      win.document.close();
+      win.focus();
+      win.print();
+      return;
+    }} catch (ePrint) {{}}
+    try {{
+      var popup = window.open("", "_blank");
+      if (popup) {{
+        popup.document.open();
+        popup.document.write(PRINT_HTML);
+        popup.document.close();
+        popup.focus();
+        popup.print();
+        return;
+      }}
+    }} catch (ePop) {{}}
+  }}
+  if (pdfUrl) {{
+    var w = window.open(pdfUrl, "_blank");
+    if (w) {{ try {{ w.focus(); w.print(); }} catch (ePdf) {{}} }}
+  }}
+}}
+function khSharePdf() {{
+  khPrepPdf();
+  if (khAndroidPdf("share")) return;
+  if (pdfFile && navigator.share) {{
+    try {{
+      navigator.share({{ files: [pdfFile], title: NAME }});
+      return;
+    }} catch (eShare) {{}}
+  }}
+  if (pdfUrl) window.open(pdfUrl, "_blank");
+}}
+function khDownloadPdf() {{
+  khPrepPdf();
+  if (khAndroidPdf("download")) return;
+  if (!pdfUrl) return;
+  var a = document.createElement("a");
+  a.href = pdfUrl;
+  a.download = NAME;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}}
+document.getElementById("khPdfPrintA4").addEventListener("click", function (ev) {{
   if (ev && ev.preventDefault) ev.preventDefault();
-  khDeliverPdf();
+  khPrintA4();
 }});
+document.getElementById("khPdfShareOfficial").addEventListener("click", function (ev) {{
+  if (ev && ev.preventDefault) ev.preventDefault();
+  khSharePdf();
+}});
+document.getElementById("khPdfDownloadOfficial").addEventListener("click", function (ev) {{
+  if (ev && ev.preventDefault) ev.preventDefault();
+  khDownloadPdf();
+}});
+if (!B64) {{
+  document.getElementById("khPdfShareOfficial").disabled = true;
+  document.getElementById("khPdfDownloadOfficial").disabled = true;
+}}
 </script></body></html>"""
-    st.iframe(doc, height=46, alt="طباعة ومشاركة ملف PDF الرسمي")
+    st.iframe(doc, height=168, alt="أزرار طباعة ومشاركة وتنزيل PDF")
+
+
+def _render_a4_preview_frame(html_content: str, pdf_bytes: bytes) -> None:
+    """اعرض ورقة A4 داخل إطار HTML متجاوب، مع صور الصفحات إن غاب HTML."""
+    from khafar_print_portal import build_responsive_a4_preview_html, inject_print_portal
+
+    html = str(html_content or "")
+    if html.strip():
+        try:
+            html = inject_print_portal(html)
+        except Exception:
+            pass
+        preview_doc = build_responsive_a4_preview_html(html)
+    else:
+        preview_doc = build_responsive_a4_preview_html("", _pdf_pages_png_b64(pdf_bytes))
+    st.iframe(preview_doc, height=920, alt="معاينة الوثيقة A4")
 
 
 def render_deferred_pdf_and_preview(
@@ -527,66 +635,43 @@ def render_deferred_pdf_and_preview(
         _clear_session_pdf_bytes(prefix)
 
     cached_pdf = _session_pdf_bytes(prefix, digest)
-    locked = bool(prepare_now) or _document_data_locked(prefix)
     pdf_bytes = cached_pdf
-    # الأزرار تظهر من HTML المخزّن فوراً. بناء PDF يتم عند الضغط أو إذا طُلب التجهيز صراحة.
-    if html.strip() and bool(prepare_now) and not pdf_bytes:
+    if html.strip() and pdf_bytes:
+        st.session_state[fp_key] = digest
+
+    if html.strip() or pdf_bytes:
+        _render_unified_pdf_action_bar(html, pdf_bytes, name)
+
+    preview_flag = f"_kh_show_a4_prev_{prefix}"
+    preview_keep = f"_kh_show_a4_keep_{prefix}"
+    preview_on = False
+    if show_preview is None:
+        if preview_flag not in st.session_state:
+            st.session_state[preview_flag] = bool(st.session_state.get(preview_keep, False))
+        preview_on = bool(
+            st.toggle(
+                "👁️ عرض معاينة الوثيقة (A4)",
+                key=preview_flag,
+                persist_state="session",
+            )
+        )
+        st.session_state[preview_keep] = preview_on
+        st.session_state.pop(f"_kh_show_a4_once_{prefix}", None)
+    else:
+        preview_on = bool(show_preview)
+    if preview_on:
+        source_html = preview_html if preview_html is not None else html
+        if str(source_html or "").strip() or pdf_bytes:
+            _render_a4_preview_frame(str(source_html or ""), pdf_bytes)
+        else:
+            st.info("لا توجد وثيقة جاهزة للمعاينة بعد.")
+
+    # جهّز PDF بعد رسم المعاينة حتى لا تحجب المعاينة، ثم أعد الرسم لتسليح المشاركة من الكاش.
+    if html.strip() and not pdf_bytes and not st.session_state.get(f"_kh_pdf_fail_{prefix}_{digest}"):
         with st.spinner("جارٍ تجهيز ملف PDF..."):
             pdf_bytes = _ready_pdf_bytes(prefix, digest, html, build=True)
         if pdf_bytes:
             st.session_state[fp_key] = digest
-        else:
-            st.warning("تعذر تجهيز ملف PDF الآن. أعد فتح الوثيقة للمحاولة.")
-    elif locked:
-        st.session_state[fp_key] = digest
-
-    if html.strip():
-        c1, c2 = st.columns(2)
-        with c1:
-            if pdf_bytes:
-                _render_ready_pdf_share_button(pdf_bytes, name)
-            elif st.button("🖨️ طباعة / مشاركة PDF رسمي", key=f"_kh_pdf_prep_btn_{prefix}_print", width="stretch"):
-                st.session_state[print_key] = True
-                st.session_state[fp_key] = digest
-                with st.spinner("جارٍ تجهيز ملف PDF..."):
-                    pdf_bytes = _ready_pdf_bytes(prefix, digest, html, build=True)
-                if pdf_bytes:
-                    st.rerun()
-                else:
-                    st.session_state.pop(print_key, None)
-                    st.warning("تعذر تجهيز ملف PDF الآن. اضغط الزر مرة أخرى للمحاولة.")
-        with c2:
-            if pdf_bytes:
-                st.download_button(
-                    "📥 تنزيل ملف PDF",
-                    data=pdf_bytes,
-                    file_name=name,
-                    mime="application/pdf",
-                    width="stretch",
-                    key=f"{prefix}_pdf_dl",
-                )
-            elif st.button("📥 تنزيل ملف PDF", key=f"_kh_pdf_prep_btn_{prefix}_dl", width="stretch"):
-                st.session_state[dl_key] = True
-                st.session_state[fp_key] = digest
-                with st.spinner("جارٍ تجهيز ملف PDF..."):
-                    pdf_bytes = _ready_pdf_bytes(prefix, digest, html, build=True)
-                if pdf_bytes:
-                    st.rerun()
-                else:
-                    st.session_state.pop(dl_key, None)
-                    st.warning("تعذر تجهيز ملف PDF الآن. اضغط الزر مرة أخرى للمحاولة.")
-
-    preview_flag = f"_kh_show_a4_prev_{prefix}"
-    preview_keep = f"_kh_show_a4_keep_{prefix}"
-    if show_preview is None:
-        if preview_flag not in st.session_state:
-            st.session_state[preview_flag] = bool(st.session_state.get(preview_keep, False))
-        show_preview = st.toggle(
-            "👁️ عرض معاينة الوثيقة (A4)",
-            key=preview_flag,
-            persist_state="session",
-        )
-        st.session_state[preview_keep] = bool(show_preview)
-        st.session_state.pop(f"_kh_show_a4_once_{prefix}", None)
-    if show_preview and html.strip():
-        components.html(preview_html if preview_html is not None else html, height=int(preview_height), scrolling=True)
+            st.rerun()
+        st.session_state[f"_kh_pdf_fail_{prefix}_{digest}"] = True
+        st.warning("تعذر تجهيز ملف PDF الآن. الطباعة من قالب A4 ما زالت متاحة.")

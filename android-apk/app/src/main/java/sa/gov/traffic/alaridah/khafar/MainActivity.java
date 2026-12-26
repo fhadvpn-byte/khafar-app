@@ -491,7 +491,7 @@ public class MainActivity extends Activity {
                         + "win.navigator.share=function(data){"
                         + "return new Promise(function(resolve,reject){"
                         + "try{"
-                        + "if(win.B64){sendB64(win.B64,win.NAME||'report.pdf','chooser');resolve();return;}"
+                        + "if(win.B64){sendB64(win.B64,win.NAME||'report.pdf','share');resolve();return;}"
                         + "var f=(data&&data.files&&data.files[0])||null;"
                         + "if(f){blobToB64(f,(f.name||win.NAME||'report.pdf'),'chooser');resolve();return;}"
                         + "reject(new Error('no share data'));"
@@ -501,7 +501,7 @@ public class MainActivity extends Activity {
                         + "}catch(e){}"
                         + "try{"
                         + "win.print=function(){"
-                        + "if(win.B64){sendB64(win.B64,win.NAME||'report.pdf','chooser');return;}"
+                        + "if(win.B64){sendB64(win.B64,win.NAME||'report.pdf','print');return;}"
                         + "try{var topw=window.top||window;if(topw.KhafarAndroid){topw.KhafarAndroid.printCurrentPage(win.NAME||'ميدان الخفر');}}catch(e){}"
                         + "};"
                         + "}catch(e){}"
@@ -513,7 +513,34 @@ public class MainActivity extends Activity {
                         + "btn.__khApkBound=true;"
                         + "btn.addEventListener('click',function(ev){"
                         + "try{ev.preventDefault();ev.stopImmediatePropagation();}catch(e){}"
-                        + "sendB64(win.B64||'',win.NAME||'report.pdf','chooser');"
+                        + "sendB64(win.B64||'',win.NAME||'report.pdf','share');"
+                        + "return false;"
+                        + "},true);"
+                        + "}"
+                        + "var printBtn=win.document.getElementById('khPdfPrintA4');"
+                        + "if(printBtn&&!printBtn.__khApkBound){"
+                        + "printBtn.__khApkBound=true;"
+                        + "printBtn.addEventListener('click',function(ev){"
+                        + "try{ev.preventDefault();ev.stopImmediatePropagation();}catch(e){}"
+                        + "sendB64(win.B64||'',win.NAME||'report.pdf','print');"
+                        + "return false;"
+                        + "},true);"
+                        + "}"
+                        + "var shareBtn=win.document.getElementById('khPdfShareOfficial');"
+                        + "if(shareBtn&&!shareBtn.__khApkBound){"
+                        + "shareBtn.__khApkBound=true;"
+                        + "shareBtn.addEventListener('click',function(ev){"
+                        + "try{ev.preventDefault();ev.stopImmediatePropagation();}catch(e){}"
+                        + "sendB64(win.B64||'',win.NAME||'report.pdf','share');"
+                        + "return false;"
+                        + "},true);"
+                        + "}"
+                        + "var dlBtn=win.document.getElementById('khPdfDownloadOfficial');"
+                        + "if(dlBtn&&!dlBtn.__khApkBound){"
+                        + "dlBtn.__khApkBound=true;"
+                        + "dlBtn.addEventListener('click',function(ev){"
+                        + "try{ev.preventDefault();ev.stopImmediatePropagation();}catch(e){}"
+                        + "sendB64(win.B64||'',win.NAME||'report.pdf','download');"
                         + "return false;"
                         + "},true);"
                         + "}"
@@ -1940,14 +1967,17 @@ public class MainActivity extends Activity {
                     String name = (fileName == null || fileName.trim().isEmpty()) ? "Maydan-Khafar.pdf" : fileName.trim();
                     File pdf = writePdfBytes(bytes, name);
                     String mode = actionMode == null ? "chooser" : actionMode.trim();
-                    if ("download".equalsIgnoreCase(mode)) {
+                    if ("print".equalsIgnoreCase(mode)) {
+                        printPdfFile(pdf, pdf.getName());
+                    } else if ("share".equalsIgnoreCase(mode)) {
+                        sharePdf(pdf);
+                    } else if ("download".equalsIgnoreCase(mode)) {
                         Uri dl = null;
                         try {
                             dl = saveBytesToPublicDownloads(bytes, pdf.getName());
                         } catch (Exception ignored) {
                         }
                         Toast.makeText(MainActivity.this, "✅ تم حفظ ملف PDF في التنزيلات", Toast.LENGTH_LONG).show();
-                        showPdfChooser(pdf, pdf.getName(), dl);
                     } else {
                         showPdfChooser(pdf, pdf.getName());
                     }

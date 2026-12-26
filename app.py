@@ -174,6 +174,13 @@ try:
     _khafar_theme.apply_theme()
 except Exception:
     pass
+try:
+    st.markdown(
+        "<style id=\"khafar-print-portal-css\">" + KHAFAR_PRINT_PORTAL_CSS + "</style>",
+        unsafe_allow_html=True,
+    )
+except Exception:
+    pass
 _khafar_ensure_fresh_module("sig_pad_component")
 import sig_pad_component as _sig_pad_module
 _sig_pad_component = _sig_pad_module.sig_pad
@@ -2116,6 +2123,19 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
 .stApp .stElementContainer iframe {
     color-scheme: normal !important;
     background: transparent !important;
+}
+.stApp iframe[title="معاينة الوثيقة A4"],
+.stApp iframe[data-testid="stIFrame"][title="معاينة الوثيقة A4"] {
+    display: block !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    width: 100% !important;
+    min-height: 420px !important;
+    height: auto !important;
+    max-height: none !important;
+    background: #e5e7eb !important;
+    border: 0 !important;
+    overflow: visible !important;
 }
 /* mobile_uploader: ارتفاع ديناميكي من setFrameHeight — بلا قص للأزرار العلوية */
 .stApp iframe[title*="khafar_mobile_uploader"],
