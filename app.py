@@ -27,7 +27,17 @@ from khafar_choice_rules import (
     ACCIDENT_SEIZE_REASONS,
     MULTISELECT_PLACEHOLDER,
     NO_PLATE_VALUE,
+    NO_VEHICLE_ROLE_TOKENS,
     SELECT_PLACEHOLDER,
+    WALL_BASIS_OPTIONS,
+    WALL_CAPACITY_OPTIONS,
+    WALL_DAMAGE_OPTIONS,
+    WALL_HOME_ROLE,
+    WALL_HOME_WAIVER,
+    WALL_OWNERSHIP_OPTIONS,
+    WALL_SHOP_ROLE,
+    WALL_SHOP_WAIVER,
+    WALL_WAIVER_SUBJECTS,
     absent_driver_fill,
     annotate_conditional_fields,
     apply_conditional_form_values,
@@ -36,6 +46,10 @@ from khafar_choice_rules import (
     no_vehicle_fill,
     party_has_no_vehicle,
     party_is_pedestrian,
+    wall_party_has_no_vehicle,
+    wall_waiver_kind,
+    wall_waiver_missing_fields,
+    wall_waiving_party_index,
     speaker_is_non_driver,
     sanitize_generated_text,
     migrate_multiselect_value,
@@ -3487,7 +3501,66 @@ def _med_morgue_legal(m: dict) -> str:
 _med_morgue_legal = khafar_med_age.wrap_catalog_fn(_med_morgue_legal)
 
 
+def _wall_optional_clause(label: str, value) -> str:
+    text = str(value or "").strip()
+    if not text or text in {"-", "—", "...................."}:
+        return ""
+    return f"، {label} ({text})"
+
+
+def _wall_settlement_legal(values: dict) -> str:
+    values = apply_conditional_form_values("decl_settlement", values)
+    kind = wall_waiver_kind(values)
+    wall_index = wall_waiving_party_index(values) or 1
+    cause_index = 2 if wall_index == 1 else 1
+    wall_role = WALL_HOME_ROLE if kind == "home" else WALL_SHOP_ROLE
+    location = str(values.get("wall_location") or "").strip()
+    shop = str(values.get("wall_shop_name") or "").strip()
+    if kind == "shop":
+        wall_phrase = f"السور التجاري التابع لـ ({shop}) الكائن في ({location})"
+    else:
+        wall_phrase = f"سور المنزل الكائن في ({location})"
+    capacity = display_choice(values.get("wall_capacity")) or ""
+    auth_clause = ""
+    if "وكيل" in capacity or "مفوض" in capacity:
+        auth_clause = _wall_optional_clause("مستند الصفة", values.get("wall_auth_doc"))
+    deed_clause = _wall_optional_clause("رقم المستند", values.get("wall_deed_no"))
+    cr_clause = _wall_optional_clause("السجل التجاري", values.get("wall_cr_no")) if kind == "shop" else ""
+    damages = display_choice(values.get("wall_damage")) or ""
+    detail = str(values.get("wall_damage_detail") or "").strip()
+    damage_clause = f" وقد لحقت بالسور التلفيات التالية: ({damages})"
+    if detail:
+        damage_clause += f"، وتفاصيل المعاينة: ({detail})"
+    damage_clause += "."
+    basis = display_choice(values.get("wall_waiver_basis")) or ""
+    basis_extra = str(values.get("wall_compensation") or "").strip()
+    basis_clause = f" وأساس التنازل: ({basis})"
+    if basis_extra:
+        basis_clause += f"، وبيان ذلك: ({basis_extra})"
+    basis_clause += "."
+    return (
+        f"أقر أنا الطرف المتنازل ({_val(values, f'p{wall_index}_name')})، "
+        f"هوية رقم ({_val(values, f'p{wall_index}_id')})، "
+        f"جوال ({_val(values, f'p{wall_index}_phone')})، "
+        f"بصفتي ({wall_role})، وصفتي النظامية ({capacity}){auth_clause}، "
+        f"ومستند إثبات الملكية والإشغال ({display_choice(values.get('wall_ownership')) or ''}){deed_clause}{cr_clause}، "
+        f"وذلك عن {wall_phrase}.{damage_clause} "
+        f"وقع الحادث المروري في ({_val(values, 'incident_loc')})، "
+        f"وقائد المركبة المتسببة ({_val(values, f'p{cause_index}_name')})، "
+        f"هوية رقم ({_val(values, f'p{cause_index}_id')})، "
+        f"جوال ({_val(values, f'p{cause_index}_phone')})، "
+        f"والمركبة المتسببة ({_val(values, f'p{cause_index}_vehicle')})."
+        f"{basis_clause} "
+        "وبموجب هذا الإقرار أتنازل تنازلاً نهائياً لا رجعة فيه عن مطالبتي الخاصة بتلفيات السور المذكور، "
+        "وأبرئ ذمة الطرف المتسبب في الحادث وقائد المركبة المتسببة من المطالبة الخاصة بهذه التلفيات، "
+        "دون إخلال بما تقضي به التعليمات النظامية في شأن الحق العام."
+    )
+
+
 def _settlement_legal(values: dict) -> str:
+    values = apply_conditional_form_values("decl_settlement", values or {})
+    if wall_waiver_kind(values):
+        return _wall_settlement_legal(values)
     count = _count_parties(values)
     clauses = []
     for index in range(1, count + 1):
@@ -3664,7 +3737,12 @@ def _waiver_signers(form_id: str, fields_map: dict) -> list[dict]:
             name = str(fields_map.get(f"p{index}_name") or "").strip()
             capacity = str(fields_map.get(f"p{index}_capacity") or "").strip()
             agent = str(fields_map.get(f"p{index}_agent") or "").strip()
-            role = f"{capacity} — {agent}" if ("وكيل" in capacity and agent) else capacity
+            if wall_waiver_kind(fields_map) and index == (wall_waiving_party_index(fields_map) or 1):
+                wall_capacity = str(fields_map.get("wall_capacity") or "").strip()
+                auth_doc = str(fields_map.get("wall_auth_doc") or "").strip()
+                role = f"{wall_capacity} — {auth_doc}" if (wall_capacity and auth_doc) else (wall_capacity or capacity)
+            else:
+                role = f"{capacity} — {agent}" if ("وكيل" in capacity and agent) else capacity
             signers.append({
                 "pad": f"p{index}",
                 "header": f"توقيع الطرف {ordinal}",
@@ -3769,7 +3847,7 @@ def _party_block(index: int, sample: dict) -> list[dict]:
         {"key": f"{prefix}phone", "label": f"رقم جوال الطرف {ordinal}", "type": "text", "sample": sample["phone"],
          "visible_if": count_rule, "a4_label": f"جوال الطرف {ordinal}", "a4_keep_pair": True},
         {"key": f"{prefix}role", "label": f"صفته في الإقرار — الطرف {ordinal}", "type": "select",
-         "options": ["متنازل ومبرئ للذمة", "متنازل له", "صلح وتنازل متبادل", "صلح وتنازل عن مبلغ مالي", "مشاة", "صاحب منزل متضرر", "صاحب محل تجاري متضرر", "صاحب ممتلكات ثابتة متضررة"],
+         "options": ["متنازل ومبرئ للذمة", "متنازل له", "صلح وتنازل متبادل", "صلح وتنازل عن مبلغ مالي", "مشاة", "صاحب منزل متضرر", "صاحب محل تجاري متضرر", "صاحب ممتلكات ثابتة متضررة", WALL_HOME_ROLE, WALL_SHOP_ROLE],
          "sample": sample["role"],
          "visible_if": count_rule, "a4_label": f"صفة الطرف {ordinal}", "a4_keep_pair": True,
          "a4_compose": {
@@ -3780,13 +3858,20 @@ def _party_block(index: int, sample: dict) -> list[dict]:
          }},
         {"key": f"{prefix}vehicle", "label": f"نوع المركبة ورقم لوحتها — الطرف {ordinal}", "type": "text", "sample": sample["vehicle"],
          "visible_if": count_rule, "a4_label": f"مركبة الطرف {ordinal}", "a4_keep_pair": True,
-         "ui_hide_if": {"key": f"{prefix}role", "contains_any": ["مشاة", "صاحب منزل متضرر", "صاحب محل تجاري متضرر", "صاحب ممتلكات ثابتة متضررة"]}},
+         "ui_hide_if": {"any": [
+             {"key": f"{prefix}role", "contains_any": list(NO_VEHICLE_ROLE_TOKENS)},
+             {"all": [
+                 {"key": "waiver_subject", "contains_any": ["سور منزل", "سور تجاري"]},
+                 {"key": "party_count", "contains_any": _count_visible_tokens(index)},
+             ]} if index == 1 else {"key": f"{prefix}role", "contains_any": [WALL_HOME_ROLE, WALL_SHOP_ROLE]},
+         ]}},
         {"key": f"{prefix}amount", "label": f"💰 مقدار المبلغ المالي — الطرف {ordinal}", "type": "text",
          "placeholder": "اكتب المبلغ رقماً أو كتابة (مثال: 5000 ريال سعودي)",
          "sample": "5000 ريال سعودي", "visible_if": money_rule, "stack_under": True, "a4_hidden": True},
         {"key": f"{prefix}capacity", "label": f"صفة التوقيع — الطرف {ordinal}", "type": "select",
          "options": ["أصالة عن نفسه", "وكيل شرعي مخول بالتنازل"], "sample": sample["cap"],
-         "visible_if": count_rule, "a4_hidden": True},
+         "visible_if": count_rule, "a4_hidden": True,
+         **({"ui_hide_if": {"key": "waiver_subject", "contains_any": ["سور منزل", "سور تجاري"]}} if index == 1 else {})},
         {"key": f"{prefix}wakala_no", "label": f"رقم الوكالة الشرعية المخولة بالصلح والتنازل — الطرف {ordinal}", "type": "text",
          "sample": sample.get("wakala", "461829405"), "visible_if": agent_rule, "a4_label": f"وكالة الطرف {ordinal}", "a4_keep_pair": True,
          "a4_compose": {"keys": [f"{prefix}wakala_date", f"{prefix}agent"], "fmt": "رقم {value} بتاريخ {" + prefix + "wakala_date} — الوكيل: {" + prefix + "agent}"}},
@@ -3808,11 +3893,60 @@ _SETTLEMENT_PARTY_SAMPLES = [
 
 
 def _settlement_fields() -> list[dict]:
+    wall_rule = {"any": [
+        {"key": "waiver_subject", "contains_any": ["سور منزل", "سور تجاري"]},
+        {"key": "p1_role", "contains_any": [WALL_HOME_ROLE, WALL_SHOP_ROLE]},
+        {"key": "p2_role", "contains_any": [WALL_HOME_ROLE, WALL_SHOP_ROLE]},
+        {"key": "p3_role", "contains_any": [WALL_HOME_ROLE, WALL_SHOP_ROLE]},
+        {"key": "p4_role", "contains_any": [WALL_HOME_ROLE, WALL_SHOP_ROLE]},
+        {"key": "p5_role", "contains_any": [WALL_HOME_ROLE, WALL_SHOP_ROLE]},
+    ]}
+    shop_rule = {"any": [
+        {"key": "waiver_subject", "contains_any": ["سور تجاري"]},
+        {"key": "p1_role", "contains_any": [WALL_SHOP_ROLE]},
+        {"key": "p2_role", "contains_any": [WALL_SHOP_ROLE]},
+        {"key": "p3_role", "contains_any": [WALL_SHOP_ROLE]},
+        {"key": "p4_role", "contains_any": [WALL_SHOP_ROLE]},
+        {"key": "p5_role", "contains_any": [WALL_SHOP_ROLE]},
+    ]}
+    wall_auth_rule = {"all": [wall_rule, {"key": "wall_capacity", "contains_any": ["وكيل", "مفوض"]}]}
     fields = [
         {"key": "incident_loc", "label": "موقع الحادث", "type": "text", "sample": "تقاطع طريق الملك فهد مع شارع السوق بالعارضة", "a4_keep_pair": True},
+        {"key": "waiver_subject", "label": "موضوع التنازل", "type": "select",
+         "options": list(WALL_WAIVER_SUBJECTS), "sample": "تنازل بين مركبات الأطراف",
+         "require_choice": True, "a4_keep_pair": True},
         {"key": "party_count", "label": "عدد أطراف الحادث المشمولين بالتنازل", "type": "select",
          "options": ["طرفان (2)", "ثلاثة أطراف (3)", "أربعة أطراف (4)", "خمسة أطراف (5)"],
          "sample": "طرفان (2)", "a4_keep_pair": True},
+        {"key": "wall_location", "label": "موقع السور المتضرر (الحي - الشارع - المعلم القريب)", "type": "text",
+         "sample": "حي الروضة، شارع الأمير سلطان، مقابل جامع الروضة", "visible_if": wall_rule, "a4_keep_pair": True},
+        {"key": "wall_capacity", "label": "صفة المتنازل النظامية", "type": "select",
+         "options": with_placeholder(list(WALL_CAPACITY_OPTIONS)), "sample": "مالك العقار أصالة عن نفسه",
+         "require_choice": True, "visible_if": wall_rule, "a4_keep_pair": True},
+        {"key": "wall_auth_doc", "label": "رقم الوكالة وخطاب التفويض وتاريخه", "type": "text",
+         "sample": "وكالة 461829405 بتاريخ 1448/04/15 هـ", "visible_if": wall_auth_rule, "a4_keep_pair": True},
+        {"key": "wall_ownership", "label": "مستند إثبات الملكية والإشغال", "type": "select",
+         "options": with_placeholder(list(WALL_OWNERSHIP_OPTIONS)), "sample": "صك ملكية عقاري",
+         "require_choice": True, "visible_if": wall_rule, "a4_keep_pair": True},
+        {"key": "wall_deed_no", "label": "رقم الصك والمستند (اختياري عند عدم توفره لحظة المباشرة)", "type": "text",
+         "sample": "", "visible_if": wall_rule, "a4_keep_pair": True},
+        {"key": "wall_shop_name", "label": "اسم المنشأة التجارية والعقار التجاري", "type": "text",
+         "sample": "مؤسسة الواحة للمواد الغذائية", "visible_if": shop_rule, "a4_keep_pair": True},
+        {"key": "wall_cr_no", "label": "رقم السجل التجاري (اختياري ميدانياً)", "type": "text",
+         "sample": "", "visible_if": shop_rule, "a4_keep_pair": True},
+        {"key": "wall_damage", "label": "وصف التلفيات اللاحقة بالسور", "type": "multiselect",
+         "options": list(WALL_DAMAGE_OPTIONS), "sample": ["تضرر البلوك واللياسة"],
+         "require_choice": True, "visible_if": wall_rule},
+        {"key": "wall_damage_detail", "label": "تفاصيل معاينة تلفيات السور", "type": "textarea",
+         "sample": "تضرر ثلاثة مداميك من البلوك مع تشقق اللياسة بطول مترين.",
+         "visible_if": wall_rule},
+        {"key": "wall_waiver_basis", "label": "أساس التنازل", "type": "select",
+         "options": with_placeholder(list(WALL_BASIS_OPTIONS)),
+         "sample": "تنازل تام لوجه الله تعالى دون مقابل",
+         "require_choice": True, "visible_if": wall_rule, "a4_keep_pair": True},
+        {"key": "wall_compensation", "label": "بيان قيمة الإصلاح المستلمة وخطاب الالتزام", "type": "textarea",
+         "sample": "", "visible_if": {"all": [wall_rule, {"key": "wall_waiver_basis", "contains_any": ["استلام", "التزام"]}]},
+         "a4_keep_pair": True},
     ]
     for index in range(1, 6):
         fields.extend(_party_block(index, _SETTLEMENT_PARTY_SAMPLES[index]))
@@ -3822,7 +3956,8 @@ def _settlement_fields() -> list[dict]:
             "تنازل تام بدون مقابل إبراءً للذمة",
             "تنازل بعد استلام عوض مالي",
             "تنازل بعد اتفاق إصلاح التلفيات",
-        ], "sample": "صلح وتنازل متبادل بين الأطراف وإصلاح كل طرف لمركبته على حسابه الخاص"},
+        ], "sample": "صلح وتنازل متبادل بين الأطراف وإصلاح كل طرف لمركبته على حسابه الخاص",
+         "ui_hide_if": {"key": "waiver_subject", "contains_any": ["سور منزل", "سور تجاري"]}},
         {"key": "compensation", "label": "مقدار العوض المالي المستلم أو تفاصيل اتفاق الإصلاح", "type": "textarea",
          "sample": "استلم الطرف الأول مبلغ (1500) ريال مقابل إصلاح الصدام، وأصلح الطرف الثاني مركبته على حسابه.",
              "visible_if": {"key": "settlement_basis", "contains_any": ["عوض", "إصلاح التلفيات"]}},
@@ -8756,6 +8891,7 @@ def _settlement_party_merged_cells(index: int, fields_map: dict) -> str:
     phone = str(fields_map.get(f"{prefix}phone") or "-").strip() or "-"
     vehicle = str(fields_map.get(f"{prefix}vehicle") or "-").strip() or "-"
     role = str(fields_map.get(f"{prefix}role") or "-").strip() or "-"
+    wall_party = wall_party_has_no_vehicle(fields_map, index) and bool(wall_waiver_kind(fields_map))
     capacity = str(fields_map.get(f"{prefix}capacity") or "").strip()
     agent = str(fields_map.get(f"{prefix}agent") or "").strip()
     wakala_no = str(fields_map.get(f"{prefix}wakala_no") or "").strip()
@@ -8775,14 +8911,34 @@ def _settlement_party_merged_cells(index: int, fields_map: dict) -> str:
     role_line = role
     if amount and "مبلغ مالي" in role:
         role_line = f"{role} وقدره: {amount}"
-    if capacity_text:
+    if wall_party:
+        location = str(fields_map.get("wall_location") or "").strip()
+        wall_capacity = str(fields_map.get("wall_capacity") or "").strip()
+        ownership = str(fields_map.get("wall_ownership") or "").strip()
+        deed = str(fields_map.get("wall_deed_no") or "").strip()
+        shop = str(fields_map.get("wall_shop_name") or "").strip()
+        damages = display_choice(fields_map.get("wall_damage")) or ""
+        bits = [part for part in (
+            location,
+            role_line,
+            wall_capacity,
+            ownership,
+            f"مستند {deed}" if deed else "",
+            shop,
+            damages,
+        ) if part]
+        vehicle_line = " | ".join(bits) or role_line
+        vehicle_label = "العين المتضررة والصفة"
+    elif capacity_text:
         vehicle_line = f"{vehicle} — {role_line} ({capacity_text})"
+        vehicle_label = "المركبة والصفة"
     else:
         vehicle_line = f"{vehicle} — {role_line}"
+        vehicle_label = "المركبة والصفة"
     return (
         f"<td class='lbl half settlement-lbl-id'>{html.escape(f'بيانات الطرف {ordinal}')}</td>"
         f"<td class='val half settlement-val-id'>{html.escape(identity)}</td>"
-        f"<td class='lbl half settlement-lbl-veh'>{html.escape('المركبة والصفة')}</td>"
+        f"<td class='lbl half settlement-lbl-veh'>{html.escape(vehicle_label)}</td>"
         f"<td class='val half settlement-val-veh'>{html.escape(vehicle_line)}</td>"
     )
 
@@ -9106,6 +9262,12 @@ def _data_table_rows(form_def: dict | None, fields_map: dict, dense: bool, form_
             ):
                 skip_keys.add(f"p{index}_{suffix}")
         skip_keys.update({"settlement_basis", "compensation", "injury_statement"})
+        if wall_waiver_kind(fields_map):
+            skip_keys.update({
+                "wall_location", "wall_capacity", "wall_auth_doc", "wall_ownership",
+                "wall_deed_no", "wall_shop_name", "wall_cr_no", "wall_damage",
+                "wall_damage_detail", "wall_waiver_basis", "wall_compensation",
+            })
     if compact_injury:
         # الحقول الفردية للمصابين تُعرض في جدول مستقل
         for index in range(1, 11):
@@ -9197,12 +9359,23 @@ def _data_table_rows(form_def: dict | None, fields_map: dict, dense: bool, form_
                 pending = None
             for index in range(1, party_count + 1):
                 rows.append(f"<tr>{_settlement_party_merged_cells(index, fields_map)}</tr>")
-            basis = str(fields_map.get("settlement_basis") or "-").strip() or "-"
-            injury = str(fields_map.get("injury_statement") or "-").strip() or "-"
-            compensation = str(fields_map.get("compensation") or "").strip()
-            summary = f"{basis} | {injury}"
-            if compensation:
-                summary += f" | العوض: {compensation}"
+            if wall_waiver_kind(fields_map):
+                basis = str(fields_map.get("wall_waiver_basis") or "-").strip() or "-"
+                injury = display_choice(fields_map.get("wall_damage")) or "-"
+                compensation = str(fields_map.get("wall_compensation") or "").strip()
+                deed = str(fields_map.get("wall_deed_no") or "").strip()
+                summary = f"{basis} | {injury}"
+                if deed:
+                    summary += f" | رقم المستند: {deed}"
+                if compensation:
+                    summary += f" | البيان: {compensation}"
+            else:
+                basis = str(fields_map.get("settlement_basis") or "-").strip() or "-"
+                injury = str(fields_map.get("injury_statement") or "-").strip() or "-"
+                compensation = str(fields_map.get("compensation") or "").strip()
+                summary = f"{basis} | {injury}"
+                if compensation:
+                    summary += f" | العوض: {compensation}"
             rows.append(
                 f"<tr>{pair_cells('أساس الصلح والإقرار المروري', summary, True, multiline=True)}</tr>"
             )
@@ -16275,6 +16448,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         sync_attachments_to_session()
                         _sync_party_marks_from_pads(fid, current_values)
                         _choice_gaps = required_choice_errors(form_def.get("fields") or [], current_values, fid)
+                        if fid == "decl_settlement":
+                            _choice_gaps = list(_choice_gaps) + wall_waiver_missing_fields(current_values)
                         if _choice_gaps:
                             st.error("حدد الخيار بدقة قبل الاعتماد والطباعة: " + "، ".join(_choice_gaps))
                         elif (
