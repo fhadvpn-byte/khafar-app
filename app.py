@@ -5044,8 +5044,6 @@ TRAFFIC_FORMS[ABU_ARISH_IMPOUND_TEMPLATE["id"]] = _minutes_form_from_template(AB
 
 
 def _ensure_takmeel_forms_registered() -> None:
-    if any(str((TRAFFIC_FORMS.get(k) or {}).get("category") or "") == "تكميل" for k in TRAFFIC_FORMS):
-        return
     TRAFFIC_FORMS.update(_load_takmeel_module().TAKMEEL_FORMS)
 
 
@@ -14003,11 +14001,13 @@ _DECL_FORM_COUNT = sum(1 for _f in TRAFFIC_FORMS.values() if _f.get("category") 
 _DECL_TAB_LABEL = f"✍️ الإقرارات الميدانية ({_DECL_FORM_COUNT})"
 _MED_FORM_COUNT = sum(1 for _f in TRAFFIC_FORMS.values() if _f.get("category") == "إحالة طبية")
 _MED_TAB_LABEL = f"🚑 الطبية والجنائية ({_MED_FORM_COUNT})"
+_TAK_FORM_COUNT = len(_load_takmeel_module().TAKMEEL_FORMS)
+_TAK_TAB_LABEL = f"📊 التكميل ({_TAK_FORM_COUNT})"
 CATEGORY_TAB_MAP = {
     _DECL_TAB_LABEL: "إقرار",
     "🚓 المحاضر النظامية (5)": "محضر",
     _MED_TAB_LABEL: "إحالة طبية",
-    "📊 التكميل (4)": "تكميل",
+    _TAK_TAB_LABEL: "تكميل",
     "🛣️ السير": "السير",
 }
 CATEGORY_TAB_ALIASES = {
@@ -14015,7 +14015,8 @@ CATEGORY_TAB_ALIASES = {
     "✍️ الإقرارات الميدانية (7)": _DECL_TAB_LABEL,
     "✍️ الإقرارات الميدانية (8)": _DECL_TAB_LABEL,
     "🚑 الطبية والجنائية (3)": _MED_TAB_LABEL,
-    "📊 التكميل (5)": "📊 التكميل (4)",
+    "📊 التكميل (4)": _TAK_TAB_LABEL,
+    "📊 التكميل (5)": _TAK_TAB_LABEL,
 }
 
 if "nav_tab" not in st.session_state:
@@ -14417,8 +14418,8 @@ def consume_pending_archive_recall() -> None:
         st.session_state.nav_tab = "النماذج الميدانية"
         st.session_state.field_forms_gate = "الحوادث"
         st.session_state["forms_quick_search"] = ""
-        st.session_state.forms_category_tab = "📊 التكميل (4)"
-        st.session_state.active_category_tab = "📊 التكميل (4)"
+        st.session_state.forms_category_tab = _TAK_TAB_LABEL
+        st.session_state.active_category_tab = _TAK_TAB_LABEL
         st.session_state.opened_form_id = tak_fid
         st.session_state["_kh_home_runtime_clean"] = False
         reset_doc_state()

@@ -111,7 +111,17 @@ TAKMEEL_FORMS = {
         "require_image": False,
         "fields": [],
         "legal_fn": lambda m: "",
-    }
+    },
+    "tak_positive_tox_monthly": {
+        "title": "بيان الحالات الإيجابية للمخدرات والمسكرات (شهري)",
+        "icon": "🧪",
+        "subtitle": "البيان التفصيلي والإجمالي الشهري للحالات الإيجابية",
+        "category": "تكميل",
+        "allow_absence": False,
+        "require_image": False,
+        "fields": [],
+        "legal_fn": lambda m: "",
+    },
 }
 
 
@@ -437,6 +447,31 @@ def init_takmeel_db() -> None:
         CREATE TABLE IF NOT EXISTS monthly_meta (
             month_key TEXT PRIMARY KEY,
             payload_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS positive_tox_cases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            month_key TEXT NOT NULL,
+            incident_no TEXT,
+            case_date TEXT,
+            result_status TEXT DEFAULT 'إيجابية',
+            cases_count INTEGER DEFAULT 1,
+            drugs_detail TEXT DEFAULT '0',
+            alcohol_detail TEXT DEFAULT '0',
+            combined_class TEXT DEFAULT '0',
+            analysis_code TEXT,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS positive_tox_summary (
+            month_key TEXT PRIMARY KEY,
+            drugs_neg INTEGER DEFAULT 0,
+            drugs_pos INTEGER DEFAULT 0,
+            drugs_total INTEGER DEFAULT 0,
+            alcohol_neg INTEGER DEFAULT 0,
+            alcohol_pos INTEGER DEFAULT 0,
+            alcohol_total INTEGER DEFAULT 0,
+            prepared_by TEXT,
+            phone TEXT,
             updated_at TEXT NOT NULL
         );
         """
@@ -883,6 +918,246 @@ def load_monthly_meta(month_key: str) -> dict:
     row = conn.execute("SELECT payload_json FROM monthly_meta WHERE month_key=?", (month_key,)).fetchone()
     conn.close()
     return json.loads(row[0]) if row else {}
+
+
+TOX_COMBINED_OPTIONS = ["مخدر", "مسكر", "مخدر ومسكر", "0"]
+TOX_CHOICE_PLACEHOLDER = "-- حدد الخيار بدقة --"
+_TO_EASTERN_DIGITS = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+
+
+def _tox_zero(value) -> bool:
+    text = str(value if value is not None else "").strip()
+    return (not text) or text in {"0", "٠", "-", "لا يوجد", "لا يوجد / 0", "لا يوجد / ٠"}
+
+
+def _clean_positive_tox_row(row: dict | None) -> dict:
+    src = dict(row or {})
+    combined = str(src.get("combined_class") or "").strip()
+    if combined not in TOX_COMBINED_OPTIONS:
+        combined = "0"
+    count = max(1, _i(src.get("cases_count"), 1))
+    drugs = str(src.get("drugs_detail") or "").strip() or "0"
+    alcohol = str(src.get("alcohol_detail") or "").strip() or "0"
+    return {
+        "incident_no": normalize_tak_number(src.get("incident_no")),
+        "case_date": str(src.get("case_date") or "").strip(),
+        "result_status": str(src.get("result_status") or "").strip() or "إيجابية",
+        "cases_count": count,
+        "drugs_detail": drugs,
+        "alcohol_detail": alcohol,
+        "combined_class": combined,
+        "analysis_code": str(src.get("analysis_code") or "").strip(),
+    }
+
+
+def list_positive_tox_cases(month_key: str) -> list[dict]:
+    conn = sqlite3.connect(TAKMEEL_DB)
+    rows = conn.execute(
+        """
+        SELECT id, incident_no, case_date, result_status, cases_count,
+               drugs_detail, alcohol_detail, combined_class, analysis_code
+        FROM positive_tox_cases
+        WHERE month_key=?
+        ORDER BY id
+        """,
+        (str(month_key or ""),),
+    ).fetchall()
+    conn.close()
+    out = []
+    for rid, incident_no, case_date, result_status, cases_count, drugs_detail, alcohol_detail, combined_class, analysis_code in rows:
+        item = _clean_positive_tox_row({
+            "incident_no": incident_no,
+            "case_date": case_date,
+            "result_status": result_status,
+            "cases_count": cases_count,
+            "drugs_detail": drugs_detail,
+            "alcohol_detail": alcohol_detail,
+            "combined_class": combined_class,
+            "analysis_code": analysis_code,
+        })
+        item["id"] = int(rid)
+        out.append(item)
+    return out
+
+
+def add_positive_tox_case(month_key: str, row: dict) -> tuple[bool, str]:
+    clean = _clean_positive_tox_row(row)
+    if not clean["incident_no"]:
+        return False, "أدخل رقم الحادث قبل الحفظ."
+    if clean["combined_class"] not in TOX_COMBINED_OPTIONS:
+        return False, "حدد تصنيف مخدرات + مسكرات بدقة قبل الحفظ."
+    conn = sqlite3.connect(TAKMEEL_DB)
+    conn.execute(
+        """
+        INSERT INTO positive_tox_cases(
+            month_key, incident_no, case_date, result_status, cases_count,
+            drugs_detail, alcohol_detail, combined_class, analysis_code, updated_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?)
+        """,
+        (
+            str(month_key or ""),
+            clean["incident_no"],
+            clean["case_date"],
+            clean["result_status"],
+            clean["cases_count"],
+            clean["drugs_detail"],
+            clean["alcohol_detail"],
+            clean["combined_class"],
+            clean["analysis_code"],
+            _now(),
+        ),
+    )
+    conn.commit()
+    conn.close()
+    return True, ""
+
+
+def update_positive_tox_case(row_id: int, row: dict) -> tuple[bool, str]:
+    clean = _clean_positive_tox_row(row)
+    if not clean["incident_no"]:
+        return False, "أدخل رقم الحادث قبل حفظ التعديل."
+    conn = sqlite3.connect(TAKMEEL_DB)
+    found = conn.execute("SELECT id FROM positive_tox_cases WHERE id=?", (int(row_id),)).fetchone()
+    if not found:
+        conn.close()
+        return False, "تعذر العثور على الحالة الأصلية."
+    conn.execute(
+        """
+        UPDATE positive_tox_cases
+        SET incident_no=?, case_date=?, result_status=?, cases_count=?,
+            drugs_detail=?, alcohol_detail=?, combined_class=?, analysis_code=?, updated_at=?
+        WHERE id=?
+        """,
+        (
+            clean["incident_no"],
+            clean["case_date"],
+            clean["result_status"],
+            clean["cases_count"],
+            clean["drugs_detail"],
+            clean["alcohol_detail"],
+            clean["combined_class"],
+            clean["analysis_code"],
+            _now(),
+            int(row_id),
+        ),
+    )
+    conn.commit()
+    conn.close()
+    return True, ""
+
+
+def delete_positive_tox_case(row_id: int) -> None:
+    conn = sqlite3.connect(TAKMEEL_DB)
+    conn.execute("DELETE FROM positive_tox_cases WHERE id=?", (int(row_id),))
+    conn.commit()
+    conn.close()
+
+
+def _tox_case_is_drug(row: dict) -> bool:
+    cls = str((row or {}).get("combined_class") or "")
+    return cls in {"مخدر", "مخدر ومسكر"} or not _tox_zero((row or {}).get("drugs_detail"))
+
+
+def _tox_case_is_alcohol(row: dict) -> bool:
+    cls = str((row or {}).get("combined_class") or "")
+    return cls in {"مسكر", "مخدر ومسكر"} or not _tox_zero((row or {}).get("alcohol_detail"))
+
+
+def compute_positive_tox_auto(cases: list[dict] | None) -> dict:
+    drugs_pos = 0
+    alcohol_pos = 0
+    for row in cases or []:
+        count = max(1, _i((row or {}).get("cases_count"), 1))
+        if _tox_case_is_drug(row):
+            drugs_pos += count
+        if _tox_case_is_alcohol(row):
+            alcohol_pos += count
+    return {"drugs_pos": drugs_pos, "alcohol_pos": alcohol_pos}
+
+
+def load_positive_tox_summary(month_key: str) -> dict:
+    conn = sqlite3.connect(TAKMEEL_DB)
+    row = conn.execute(
+        """
+        SELECT drugs_neg, drugs_pos, drugs_total, alcohol_neg, alcohol_pos, alcohol_total,
+               prepared_by, phone
+        FROM positive_tox_summary WHERE month_key=?
+        """,
+        (str(month_key or ""),),
+    ).fetchone()
+    conn.close()
+    if not row:
+        return {}
+    return {
+        "drugs_neg": _i(row[0]),
+        "drugs_pos": _i(row[1]),
+        "drugs_total": _i(row[2]),
+        "alcohol_neg": _i(row[3]),
+        "alcohol_pos": _i(row[4]),
+        "alcohol_total": _i(row[5]),
+        "prepared_by": str(row[6] or ""),
+        "phone": str(row[7] or ""),
+    }
+
+
+def save_positive_tox_summary(month_key: str, payload: dict) -> None:
+    data = dict(payload or {})
+    conn = sqlite3.connect(TAKMEEL_DB)
+    conn.execute(
+        """
+        INSERT INTO positive_tox_summary(
+            month_key, drugs_neg, drugs_pos, drugs_total,
+            alcohol_neg, alcohol_pos, alcohol_total, prepared_by, phone, updated_at
+        ) VALUES(?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(month_key) DO UPDATE SET
+            drugs_neg=excluded.drugs_neg,
+            drugs_pos=excluded.drugs_pos,
+            drugs_total=excluded.drugs_total,
+            alcohol_neg=excluded.alcohol_neg,
+            alcohol_pos=excluded.alcohol_pos,
+            alcohol_total=excluded.alcohol_total,
+            prepared_by=excluded.prepared_by,
+            phone=excluded.phone,
+            updated_at=excluded.updated_at
+        """,
+        (
+            str(month_key or ""),
+            _i(data.get("drugs_neg")),
+            _i(data.get("drugs_pos")),
+            _i(data.get("drugs_total")),
+            _i(data.get("alcohol_neg")),
+            _i(data.get("alcohol_pos")),
+            _i(data.get("alcohol_total")),
+            str(data.get("prepared_by") or ""),
+            str(data.get("phone") or ""),
+            _now(),
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+
+def resolve_positive_tox_summary(month_key: str, cases: list[dict] | None = None) -> dict:
+    saved = load_positive_tox_summary(month_key)
+    auto = compute_positive_tox_auto(cases if cases is not None else list_positive_tox_cases(month_key))
+    drugs_neg = _i(saved.get("drugs_neg"))
+    alcohol_neg = _i(saved.get("alcohol_neg"))
+    drugs_pos = _i(saved.get("drugs_pos"), auto["drugs_pos"]) if saved else auto["drugs_pos"]
+    alcohol_pos = _i(saved.get("alcohol_pos"), auto["alcohol_pos"]) if saved else auto["alcohol_pos"]
+    drugs_total = _i(saved.get("drugs_total"), drugs_neg + drugs_pos) if saved else (drugs_neg + drugs_pos)
+    alcohol_total = _i(saved.get("alcohol_total"), alcohol_neg + alcohol_pos) if saved else (alcohol_neg + alcohol_pos)
+    return {
+        "drugs_neg": drugs_neg,
+        "drugs_pos": drugs_pos,
+        "drugs_total": drugs_total,
+        "alcohol_neg": alcohol_neg,
+        "alcohol_pos": alcohol_pos,
+        "alcohol_total": alcohol_total,
+        "prepared_by": str(saved.get("prepared_by") or ""),
+        "phone": str(saved.get("phone") or ""),
+        "auto_drugs_pos": auto["drugs_pos"],
+        "auto_alcohol_pos": auto["alcohol_pos"],
+    }
 
 
 def clear_month_data(month_key: str) -> None:
@@ -1640,6 +1915,153 @@ def build_monthly_injured_a4(stats: dict, month_ar: str, year: int, prepared_by:
     </div>
     """
     return _print_shell(title, body, logo_b64)
+
+
+def _tox_eastern(value) -> str:
+    return str(value if value is not None else "").translate(_TO_EASTERN_DIGITS)
+
+
+def _tox_print_zero() -> str:
+    return "٠"
+
+
+def _tox_html_mixed(value, *, latin_only: bool = False) -> str:
+    raw = str(value if value is not None else "").strip()
+    if _tox_zero(raw):
+        return _tox_print_zero()
+    if latin_only:
+        return f'<span class="tox-ltr" dir="ltr">{html.escape(raw)}</span>'
+    converted = _tox_eastern(raw)
+    parts = re.split(r"(ng/ml|[A-Za-z][A-Za-z0-9./_-]*)", converted, flags=re.IGNORECASE)
+    chunks = []
+    for part in parts:
+        if not part:
+            continue
+        if re.fullmatch(r"ng/ml|[A-Za-z][A-Za-z0-9./_-]*", part, flags=re.IGNORECASE):
+            chunks.append(f'<span class="tox-ltr" dir="ltr">{html.escape(part)}</span>')
+        else:
+            chunks.append(html.escape(part))
+    return "".join(chunks) or _tox_print_zero()
+
+
+def build_positive_tox_a4(
+    cases: list[dict],
+    summary: dict,
+    month_ar: str,
+    year: int,
+    logo_b64: str,
+) -> str:
+    """بيان شهري رسمي للحالات الإيجابية في صفحة A4 واحدة (1/1)."""
+    year_e = _tox_eastern(int(year))
+    month_txt = html.escape(str(month_ar or ""))
+    title = f"البيان التفصيلي للحالات الإيجابية شهر ({month_ar}) {year}م"
+    detail_rows = []
+    if cases:
+        for row in cases:
+            detail_rows.append(
+                "<tr>"
+                f"<td>{_tox_html_mixed(row.get('incident_no'))}</td>"
+                f"<td>{_tox_html_mixed(row.get('case_date'))}</td>"
+                f"<td>{html.escape(str(row.get('result_status') or 'إيجابية'))}</td>"
+                f"<td>{_tox_eastern(max(1, _i(row.get('cases_count'), 1)))}</td>"
+                f"<td>{_tox_html_mixed(row.get('drugs_detail'))}</td>"
+                f"<td>{_tox_html_mixed(row.get('alcohol_detail'))}</td>"
+                f"<td>{html.escape(str(row.get('combined_class') or '0'))}</td>"
+                f"<td>{_tox_html_mixed(row.get('analysis_code'), latin_only=True)}</td>"
+                "</tr>"
+            )
+    else:
+        detail_rows.append('<tr><td colspan="8">لا يوجد / ٠</td></tr>')
+    s = summary or {}
+    body = f"""
+    <div class="tox-head">
+      <div>{_logo_img(logo_b64, 40)}</div>
+      <div class="tox-head-title">قسم مرور محافظة العارضة</div>
+      <div>{_logo_img(logo_b64, 40)}</div>
+    </div>
+    <table class="tox-tbl tox-detail">
+      <tr><th colspan="8">البيان التفصيلي للحالات الإيجابية شهر ({month_txt}) {year_e}م</th></tr>
+      <tr><th colspan="8">قسم مرور محافظة العارضة</th></tr>
+      <tr>
+        <th>رقم الحادث</th>
+        <th>التاريخ</th>
+        <th>النتيجة</th>
+        <th>العدد</th>
+        <th>مخدرات</th>
+        <th>مسكرات</th>
+        <th>مخدرات + مسكرات</th>
+        <th>نوع التحليل</th>
+      </tr>
+      {''.join(detail_rows)}
+    </table>
+    <table class="tox-tbl tox-sum">
+      <tr><th colspan="4">البيان الإجمالي لعدد الحالات {year_e}م</th></tr>
+      <tr><th colspan="4">قسم مرور محافظة العارضة</th></tr>
+      <tr>
+        <th colspan="2">عدد الحالات (المخدرات)</th>
+        <th colspan="2">عدد الحالات (مسكرات)</th>
+      </tr>
+      <tr>
+        <td class="tox-lbl">سلبي</td><td>{_tox_eastern(_i(s.get('drugs_neg')))}</td>
+        <td class="tox-lbl">سلبي</td><td>{_tox_eastern(_i(s.get('alcohol_neg')))}</td>
+      </tr>
+      <tr>
+        <td class="tox-lbl">إيجابي</td><td>{_tox_eastern(_i(s.get('drugs_pos')))}</td>
+        <td class="tox-lbl">إيجابي</td><td>{_tox_eastern(_i(s.get('alcohol_pos')))}</td>
+      </tr>
+      <tr>
+        <td class="tox-lbl">الإجمالي</td><td>{_tox_eastern(_i(s.get('drugs_total')))}</td>
+        <td class="tox-lbl">الإجمالي</td><td>{_tox_eastern(_i(s.get('alcohol_total')))}</td>
+      </tr>
+    </table>
+    <div class="tox-page">١ / ١</div>
+    """
+    return f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=794">
+<meta name="format-detection" content="telephone=no">
+<title>{html.escape(title)}</title>
+<style>
+{_FONT_IMPORT}
+*,*::before,*::after{{box-sizing:border-box;font-family:{_FONT_STACK}!important}}
+html,body{{direction:rtl;margin:0;padding:10px;background:#DDE5DF;color:#111827}}
+.kh-studio{{background:#DDE5DF;border:1px solid #C5D1C8;border-radius:14px;padding:18px;box-sizing:border-box}}
+{_kps.studio_css()}
+.zoom-bar{{display:none}}
+.a4,.a4.takmeel-tox,#a4Sheet.takmeel-tox{{
+  width:100%!important;max-width:794px;margin:0 auto;background:#FFFFFF!important;color:#000000!important;
+  min-height:277mm!important;height:auto!important;max-height:278mm!important;overflow:hidden!important;
+  padding:8px 10px 10px 10px!important;direction:rtl;box-sizing:border-box!important;
+  border:2px solid #065F46!important;outline:1px solid #A7F3D0!important;outline-offset:-5px!important;
+  display:flex!important;flex-direction:column!important;
+}}
+.a4,.a4 *{{color:#000000!important;opacity:1!important}}
+.tox-head{{display:grid;grid-template-columns:1fr 2.2fr 1fr;align-items:center;gap:6px;margin:0 0 8px 0;border-bottom:2px solid #065F46;padding-bottom:4px}}
+.tox-head-title{{text-align:center;font-size:16px;font-weight:800;line-height:1.35}}
+.tox-tbl{{width:100%;border-collapse:collapse;table-layout:fixed;margin:0 0 10px 0;direction:rtl}}
+.tox-tbl th,.tox-tbl td{{border:1.3px solid #000000!important;text-align:center;vertical-align:middle;padding:4px 3px;font-size:12px;font-weight:700;line-height:1.3}}
+.tox-tbl th{{background:#d9ead3;font-weight:800;font-size:12px;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+.tox-detail th,.tox-detail td{{font-size:11.5px}}
+.tox-lbl{{background:#f4f7f6;font-weight:800}}
+.tox-ltr{{direction:ltr;unicode-bidi:isolate;display:inline-block;font-family:Tahoma,Arial,sans-serif!important}}
+.tox-page{{margin-top:auto;text-align:center;font-size:12px;font-weight:800;padding-top:6px}}
+.logo-img{{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}}
+@media print{{
+  @page{{size:A4 portrait;margin:5mm}}
+  html,body{{margin:0!important;padding:0!important;background:#fff!important}}
+  .no-print,.zoom-bar,.kh-studio-bar,#kh-preview-viewport,.kh-preview-viewport{{display:none!important}}
+  .kh-studio{{background:#fff!important;border:none!important;padding:0!important}}
+  .a4,.a4.takmeel-tox,#a4Sheet.takmeel-tox{{
+    width:100%!important;max-width:100%!important;min-height:277mm!important;max-height:278mm!important;
+    margin:0!important;box-shadow:none!important;page-break-inside:avoid!important;page-break-after:avoid!important;
+  }}
+}}
+</style></head><body>
+<div class="kh-studio">
+{_kps.wrap_preview_html(f'<div class="a4 takmeel-tox has-photos" id="a4Sheet">{body}</div>', include_bar=True)}
+</div>
+{_zoom_script()}
+</body></html>"""
 
 
 # ---------- واجهة Streamlit ----------
@@ -2637,6 +3059,220 @@ def render_injured_monthly(logo_b64: str, shift: dict) -> None:
     render_backup_controls(month_key)
 
 
+def _positive_tox_form_fields(prefix: str, seed: dict | None = None) -> dict:
+    seed = seed or {}
+    a, b = st.columns(2)
+    with a:
+        incident_no = st.text_input("رقم الحادث", value=str(seed.get("incident_no") or ""), key=f"{prefix}_inc")
+        case_date = st.text_input(
+            "التاريخ",
+            value=str(seed.get("case_date") or _today_ksa().strftime("%Y/%m/%d")),
+            key=f"{prefix}_date",
+        )
+        result_status = st.text_input(
+            "النتيجة",
+            value=str(seed.get("result_status") or "إيجابية"),
+            key=f"{prefix}_res",
+        )
+        cases_count = int(
+            st.number_input(
+                "العدد",
+                min_value=1,
+                step=1,
+                value=max(1, _i(seed.get("cases_count"), 1)),
+                key=f"{prefix}_cnt",
+            )
+        )
+    with b:
+        drugs_detail = st.text_input(
+            "مخدرات (المادة والتركيز ng/ml أو 0)",
+            value=str(seed.get("drugs_detail") or "0"),
+            key=f"{prefix}_drg",
+        )
+        alcohol_detail = st.text_input(
+            "مسكرات (أو 0)",
+            value=str(seed.get("alcohol_detail") or "0"),
+            key=f"{prefix}_alc",
+        )
+        combined_opts = [TOX_CHOICE_PLACEHOLDER] + TOX_COMBINED_OPTIONS
+        seed_cls = str(seed.get("combined_class") or "")
+        combined_class = st.selectbox(
+            "مخدرات + مسكرات",
+            combined_opts,
+            index=combined_opts.index(seed_cls) if seed_cls in combined_opts else 0,
+            key=f"{prefix}_cls",
+        )
+        analysis_code = st.text_input(
+            "نوع / رمز التحليل",
+            value=str(seed.get("analysis_code") or ""),
+            key=f"{prefix}_code",
+            placeholder="DOAZ2604058",
+        )
+    return {
+        "incident_no": incident_no,
+        "case_date": case_date,
+        "result_status": result_status or "إيجابية",
+        "cases_count": cases_count,
+        "drugs_detail": drugs_detail or "0",
+        "alcohol_detail": alcohol_detail or "0",
+        "combined_class": combined_class,
+        "analysis_code": analysis_code,
+    }
+
+
+def render_positive_tox_monthly(logo_b64: str, shift: dict) -> None:
+    st.subheader("🧪 بيان الحالات الإيجابية للمخدرات والمسكرات (شهري)")
+    today = _today_ksa()
+    year = st.number_input("السنة", min_value=2020, max_value=2100, value=today.year, key="tak_tox_year")
+    month = st.selectbox(
+        "الشهر",
+        list(range(1, 13)),
+        index=today.month - 1,
+        format_func=lambda m: AR_MONTHS[m],
+        key="tak_tox_month",
+    )
+    month_key = f"{int(year)}-{int(month):02d}"
+    cases = list_positive_tox_cases(month_key)
+    saved = resolve_positive_tox_summary(month_key, cases)
+    st.caption(f"شهر {AR_MONTHS[int(month)]} {int(year)}م — الحالات المحفوظة: {len(cases)}")
+    flash = st.session_state.pop("_tak_tox_flash", None)
+    if flash:
+        st.warning(str(flash))
+
+    edit_id = st.session_state.get(f"edit_tox_{month_key}")
+    edit_row = next((r for r in cases if r.get("id") == edit_id), None) if edit_id else None
+    if edit_row:
+        st.info(f"تعديل الحالة رقم {edit_row.get('incident_no') or edit_id}")
+        with st.form(f"tox_edit_form_{edit_id}"):
+            data = _positive_tox_form_fields(f"tox_edit_{edit_id}", edit_row)
+            c1, c2, c3 = st.columns(3)
+            with c1:
+                save_edit = st.form_submit_button("حفظ التعديل", width="stretch")
+            with c2:
+                cancel_edit = st.form_submit_button("إلغاء التعديل", width="stretch")
+            with c3:
+                delete_edit = st.form_submit_button("حذف الحالة", width="stretch")
+            if save_edit:
+                if data.get("combined_class") == TOX_CHOICE_PLACEHOLDER:
+                    st.session_state["_tak_tox_flash"] = "حدد تصنيف مخدرات + مسكرات بدقة قبل الحفظ."
+                    st.rerun()
+                ok, msg = update_positive_tox_case(int(edit_id), data)
+                if not ok:
+                    st.session_state["_tak_tox_flash"] = msg
+                    st.rerun()
+                st.session_state.pop(f"edit_tox_{month_key}", None)
+                st.rerun()
+            if cancel_edit:
+                st.session_state.pop(f"edit_tox_{month_key}", None)
+                st.rerun()
+            if delete_edit:
+                delete_positive_tox_case(int(edit_id))
+                st.session_state.pop(f"edit_tox_{month_key}", None)
+                st.rerun()
+    else:
+        add_nonce = int(st.session_state.get(f"tox_add_nonce_{month_key}") or 0)
+        with st.form(f"tox_add_form_{month_key}_{add_nonce}", clear_on_submit=True):
+            data = _positive_tox_form_fields(f"tox_add_{month_key}_{add_nonce}")
+            if st.form_submit_button("إضافة الحالة الإيجابية", width="stretch"):
+                if data.get("combined_class") == TOX_CHOICE_PLACEHOLDER:
+                    st.session_state["_tak_tox_flash"] = "حدد تصنيف مخدرات + مسكرات بدقة قبل الحفظ."
+                    st.rerun()
+                ok, msg = add_positive_tox_case(month_key, data)
+                if not ok:
+                    st.session_state["_tak_tox_flash"] = msg
+                    st.rerun()
+                st.session_state[f"tox_add_nonce_{month_key}"] = add_nonce + 1
+                st.rerun()
+
+    if not cases:
+        st.info("لا توجد حالات إيجابية محفوظة لهذا الشهر. سيظهر في الطباعة صف لا يوجد / ٠.")
+    for row in cases:
+        cols = st.columns([7, 1, 1])
+        with cols[0]:
+            st.write(
+                f"{row.get('incident_no')} | {row.get('case_date')} | {row.get('result_status')} | "
+                f"العدد {row.get('cases_count')} | {row.get('drugs_detail')} | {row.get('alcohol_detail')} | "
+                f"{row.get('combined_class')} | {row.get('analysis_code') or '-'}"
+            )
+        with cols[1]:
+            if st.button("تعديل", key=f"edit_tox_btn_{row['id']}"):
+                st.session_state[f"edit_tox_{month_key}"] = row["id"]
+                st.rerun()
+        with cols[2]:
+            if st.button("حذف", key=f"del_tox_{row['id']}"):
+                delete_positive_tox_case(int(row["id"]))
+                st.rerun()
+
+    auto = compute_positive_tox_auto(cases)
+    mk = f"{month_key}_{len(cases)}_{auto['drugs_pos']}_{auto['alcohol_pos']}_{saved.get('drugs_pos')}_{saved.get('alcohol_pos')}"
+    st.markdown("#### البيان الإجمالي — يُحسب الإيجابي والإجمالي تلقائياً مع إمكانية التعديل")
+    d1, d2 = st.columns(2)
+    with d1:
+        st.markdown("**عدد الحالات (المخدرات)**")
+        drugs_neg = _num("سلبي (المخدرات)", f"tox_dn_{mk}", saved.get("drugs_neg", 0))
+        drugs_pos = _num("إيجابي (المخدرات)", f"tox_dp_{mk}", saved.get("drugs_pos", auto["drugs_pos"]))
+        drugs_total_default = saved.get("drugs_total", drugs_neg + drugs_pos)
+        drugs_total = _num("الإجمالي (المخدرات)", f"tox_dt_{mk}", drugs_total_default)
+        st.caption(f"الاحتساب التلقائي للإيجابي: {auto['drugs_pos']} — الإجمالي المقترح: {drugs_neg + drugs_pos}")
+    with d2:
+        st.markdown("**عدد الحالات (مسكرات)**")
+        alcohol_neg = _num("سلبي (مسكرات)", f"tox_an_{mk}", saved.get("alcohol_neg", 0))
+        alcohol_pos = _num("إيجابي (مسكرات)", f"tox_ap_{mk}", saved.get("alcohol_pos", auto["alcohol_pos"]))
+        alcohol_total_default = saved.get("alcohol_total", alcohol_neg + alcohol_pos)
+        alcohol_total = _num("الإجمالي (مسكرات)", f"tox_at_{mk}", alcohol_total_default)
+        st.caption(f"الاحتساب التلقائي للإيجابي: {auto['alcohol_pos']} — الإجمالي المقترح: {alcohol_neg + alcohol_pos}")
+
+    prepared_by = st.text_input(
+        "معد البيان",
+        value=saved.get("prepared_by") or shift.get("officer_name") or "",
+        key=f"prep_tox_{mk}",
+    )
+    phone = st.text_input("رقم الجوال", value=saved.get("phone") or "", key=f"phone_tox_{mk}")
+    summary = {
+        "drugs_neg": drugs_neg,
+        "drugs_pos": drugs_pos,
+        "drugs_total": drugs_total,
+        "alcohol_neg": alcohol_neg,
+        "alcohol_pos": alcohol_pos,
+        "alcohol_total": alcohol_total,
+        "prepared_by": prepared_by,
+        "phone": phone,
+    }
+    if st.button("حفظ الإجماليات الشهرية", type="primary", width="stretch", key=f"save_tox_sum_{month_key}"):
+        save_positive_tox_summary(month_key, summary)
+        archived = push_takmeel_to_main_archive(
+            form_id="tak_positive_tox_monthly",
+            html_doc=build_positive_tox_a4(cases, summary, AR_MONTHS[int(month)], int(year), logo_b64),
+            period_key=month_key,
+            prepared_by=prepared_by,
+            phone=phone,
+            fields={"cases": cases, "summary": summary, "month_key": month_key},
+            shift=shift,
+        )
+        if archived:
+            st.success("تم حفظ إجماليات الشهر ولقطة A4 في الأرشيف الرسمي.")
+        else:
+            st.success("تم حفظ إجماليات الشهر.")
+
+    a4_tox = build_positive_tox_a4(cases, summary, AR_MONTHS[int(month)], int(year), logo_b64)
+    from khafar_pdf_gate import render_deferred_pdf_and_preview
+    render_deferred_pdf_and_preview(
+        a4_tox,
+        file_name=f"حالات_إيجابية_{month_key}.pdf",
+        key_prefix="tak_tox",
+    )
+    render_archive_to_main_button(
+        form_id="tak_positive_tox_monthly",
+        html_doc=a4_tox,
+        period_key=month_key,
+        prepared_by=prepared_by,
+        phone=phone,
+        fields={"cases": cases, "summary": summary, "month_key": month_key},
+        shift=shift,
+        button_key=f"tak_arch_tox_{month_key}",
+    )
+
+
 def render_takmeel_form(fid: str, logo_b64: str, shift: dict | None = None) -> None:
     init_takmeel_db()
     shift = shift or {}
@@ -2648,6 +3284,8 @@ def render_takmeel_form(fid: str, logo_b64: str, shift: dict | None = None) -> N
         render_violations_daily(logo_b64, shift)
     elif fid == "tak_injured_monthly":
         render_injured_monthly(logo_b64, shift)
+    elif fid == "tak_positive_tox_monthly":
+        render_positive_tox_monthly(logo_b64, shift)
     else:
         st.error("نموذج تكميل غير معروف.")
 
@@ -2940,6 +3578,14 @@ def _tak_period_has_saved_data(form_id: str, period_key: str, fields: dict | Non
             return any(bool(v) for k, v in (meta_m or {}).items() if k not in ("month_key", "updated_at"))
         except Exception:
             return False
+    if form_id == "tak_positive_tox_monthly":
+        if fmap.get("cases"):
+            return True
+        try:
+            period = str(period_key or "")
+            return bool(list_positive_tox_cases(period) or load_positive_tox_summary(period))
+        except Exception:
+            return False
     if form_id == "tak_daily_incidents":
         try:
             conn = _conn()
@@ -3037,11 +3683,22 @@ def upsert_injured_from_daily(*args, **kwargs):
         pass
     return _r
 
+_orig_kh_tk_save_positive_tox_summary = save_positive_tox_summary
+def save_positive_tox_summary(*args, **kwargs):
+    _r = _orig_kh_tk_save_positive_tox_summary(*args, **kwargs)
+    try:
+        import streamlit as _st
+        _st.session_state["_khafar_tk_auto_push_pending"] = True
+    except Exception:
+        pass
+    return _r
+
 
 for _tk_mut_name in (
     "add_accident", "update_accident", "delete_accident",
     "add_violation", "update_violation", "delete_violation",
     "add_injured_manual", "update_injured_case", "update_injured_status", "delete_injured",
+    "add_positive_tox_case", "update_positive_tox_case", "delete_positive_tox_case",
 ):
     _tk_orig_mut = globals().get(_tk_mut_name)
     if callable(_tk_orig_mut) and not getattr(_tk_orig_mut, "_kh_tk_auto_hooked", False):
