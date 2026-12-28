@@ -20,7 +20,11 @@ import android.hardware.usb.UsbManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.net.http.SslError;
@@ -64,6 +68,9 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -73,6 +80,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -81,9 +89,12 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
     private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
-    private static final String APP_VERSION_NAME = "1.9.32";
+    private static final String OFFLINE_MAYDAN_URL = "file:///android_asset/offline_maydan.html";
+    private static final String APP_VERSION_NAME = "2.0.0";
+    private static final String OFFLINE_QUEUE_NAME = "khafar_offline_queue.json";
     private static final long WEB_CACHE_LIMIT_BYTES = 15L * 1024L * 1024L;
     private static final long WHITE_SCREEN_GUARD_MS = 18000L;
+    private static final long MAIN_FRAME_LOAD_TIMEOUT_MS = 14000L;
     private static final String APK_USER_AGENT_MARK = "KhafarAndroidAPK";
     private static final long SPLASH_POLL_MS = 120L;
     private static final long SPLASH_MAX_MS = 8000L;
@@ -112,7 +123,14 @@ public class MainActivity extends Activity {
     private boolean splashClosedAfterUiReady;
     private boolean purgeServiceWorkerCaches;
     private boolean firstBootUrlPending = true;
+    private boolean mountainFieldMode;
+    private boolean mainFrameLoadSettled;
+    private final Object offlineQueueLock = new Object();
+    private final Object gpsLock = new Object();
+    private volatile String lastGpsJson = "{\"ok\":false,\"provider\":\"gps\",\"error\":\"لم يُلتقط موقع الأقمار بعد\"}";
+    private LocationListener gpsListener;
     private final Runnable whiteScreenGuard = this::recoverBlankPageIfNeeded;
+    private final Runnable mainFrameLoadTimeout = this::onMainFrameLoadTimeout;
     private final Runnable splashHideTick = this::maybeHideSplash;
     private final Runnable splashProbeTick = this::probeSplashReady;
     private GeolocationPermissions.Callback pendingGeoCallback;
@@ -262,6 +280,11 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(true);
         s.setAllowContentAccess(true);
         try {
+            s.setAllowFileAccessFromFileURLs(true);
+            s.setAllowUniversalAccessFromFileURLs(true);
+        } catch (Exception ignored) {
+        }
+        try {
             String currentUa = s.getUserAgentString();
             if (currentUa == null) currentUa = "";
             if (!currentUa.contains(APK_USER_AGENT_MARK)) {
@@ -287,6 +310,9 @@ public class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (request == null || request.getUrl() == null) return false;
                 String u = request.getUrl().toString();
+                if (u.startsWith("file:///android_asset/")) {
+                    return false;
+                }
                 if (isPdfMediaUrl(u)) {
                     String ua = view.getSettings() != null ? view.getSettings().getUserAgentString() : "";
                     downloadHttpPdfInApp(u, ua, null);
@@ -314,6 +340,10 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 // لا تُغلق جلسة القارئ من خيط الواجهة أثناء عمل libAlCamera.so.
+                if (url != null && url.startsWith(APP_URL)) {
+                    mainFrameLoadSettled = false;
+                    scheduleMainFrameLoadTimeout();
+                }
                 injectServiceWorkerPurge(view);
             }
 
@@ -323,7 +353,21 @@ public class MainActivity extends Activity {
                 injectPdfBridge();
                 injectCameraBridge();
                 injectApkChromeCss();
+                injectMountainModeSwitch();
                 publishSecuGenUsbState(true);
+                if (url != null && url.startsWith("file:///android_asset/offline_maydan.html")) {
+                    mountainFieldMode = true;
+                    mainFrameLoadSettled = true;
+                    cancelMainFrameLoadTimeout();
+                    hideSplashNow();
+                    markUiReadyAndCancelGuard();
+                    return;
+                }
+                if (url != null && url.startsWith(APP_URL)) {
+                    mainFrameLoadSettled = true;
+                    cancelMainFrameLoadTimeout();
+                    mountainFieldMode = false;
+                }
                 if (url != null && !url.startsWith("about:")) {
                     splashPageFinished = true;
                     startSplashProbe();
@@ -335,8 +379,7 @@ public class MainActivity extends Activity {
                 if (failingUrl != null && failingUrl.startsWith(APP_URL)) {
                     purgeServiceWorkerCaches = true;
                     injectServiceWorkerPurge(view);
-                    showOffline(true);
-                    hideSplashNow();
+                    openMountainFieldMode();
                 }
             }
 
@@ -344,11 +387,10 @@ public class MainActivity extends Activity {
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request != null && request.isForMainFrame()) {
                     String failingUrl = request.getUrl() != null ? request.getUrl().toString() : "";
-                    if (failingUrl.startsWith(APP_URL)) {
+                    if (failingUrl.startsWith(APP_URL) || (!failingUrl.startsWith("file:") && !isOnline())) {
                         purgeServiceWorkerCaches = true;
                         injectServiceWorkerPurge(view);
-                        showOffline(true);
-                        hideSplashNow();
+                        openMountainFieldMode();
                     }
                 }
             }
@@ -732,10 +774,10 @@ public class MainActivity extends Activity {
 
     private void loadApp(boolean forceReload) {
         if (!isOnline()) {
-            showOffline(true);
-            hideSplashNow();
+            openMountainFieldMode();
             return;
         }
+        mountainFieldMode = false;
         showOffline(false);
         if (webView == null) return;
         // لا يُعاد تحميل الرابط في onResume أو عند أحداث USB. التحميل مرة واحدة عند غياب الرابط.
@@ -747,6 +789,54 @@ public class MainActivity extends Activity {
         webView.loadUrl(buildAppLoadUrl(firstBootUrlPending));
         firstBootUrlPending = false;
         scheduleWhiteScreenGuard();
+        scheduleMainFrameLoadTimeout();
+    }
+
+    private boolean isOfflineAssetUrl(String url) {
+        return url != null && url.startsWith("file:///android_asset/offline_maydan.html");
+    }
+
+    private void openMountainFieldMode() {
+        mountainFieldMode = true;
+        mainFrameLoadSettled = true;
+        cancelMainFrameLoadTimeout();
+        cancelWhiteScreenGuard();
+        showOffline(false);
+        hideSplashNow();
+        if (webView == null) return;
+        String current = webView.getUrl();
+        if (!isOfflineAssetUrl(current)) {
+            webView.loadUrl(OFFLINE_MAYDAN_URL);
+        }
+    }
+
+    private void openConnectedMode() {
+        if (!isOnline()) {
+            Toast.makeText(this, "لا يتوفر اتصال إنترنت فعلي حالياً. سيبقى وضع الجبال مفتوحاً.", Toast.LENGTH_LONG).show();
+            openMountainFieldMode();
+            return;
+        }
+        mountainFieldMode = false;
+        loadApp(true);
+    }
+
+    private void scheduleMainFrameLoadTimeout() {
+        if (webView == null) return;
+        webView.removeCallbacks(mainFrameLoadTimeout);
+        webView.postDelayed(mainFrameLoadTimeout, MAIN_FRAME_LOAD_TIMEOUT_MS);
+    }
+
+    private void cancelMainFrameLoadTimeout() {
+        if (webView != null) {
+            webView.removeCallbacks(mainFrameLoadTimeout);
+        }
+    }
+
+    private void onMainFrameLoadTimeout() {
+        if (webView == null || mountainFieldMode || mainFrameLoadSettled) return;
+        String url = webView.getUrl();
+        if (isOfflineAssetUrl(url)) return;
+        openMountainFieldMode();
     }
 
     private int currentVersionCode() {
@@ -879,6 +969,10 @@ public class MainActivity extends Activity {
                             return;
                         }
                         whiteScreenRecovered = true;
+                        if (!isOnline()) {
+                            openMountainFieldMode();
+                            return;
+                        }
                         purgeServiceWorkerCaches = true;
                         injectServiceWorkerPurge(webView);
                         clearServiceWorkerDirs();
@@ -888,6 +982,7 @@ public class MainActivity extends Activity {
                         }
                         String bust = buildAppLoadUrl(false) + "&v=" + System.currentTimeMillis();
                         webView.loadUrl(bust);
+                        scheduleMainFrameLoadTimeout();
                     }
             );
         } catch (Exception ignored) {
@@ -1016,6 +1111,7 @@ public class MainActivity extends Activity {
                         + "function textOf(doc){try{return String((doc.body&& (doc.body.innerText||doc.body.textContent))||'');}catch(e){return '';}}"
                         + "function ready(doc){var t=textOf(doc);return t.indexOf('منظومة ميدان الخفر')>=0||t.indexOf('اختر الوحدة')>=0;}"
                         + "if(ready(document))return '1';"
+                        + "if(textOf(document).indexOf('وضع الميدان الجبلي')>=0)return '1';"
                         + "var ifs=document.querySelectorAll('iframe');"
                         + "for(var i=0;i<ifs.length;i++){try{if(ifs[i].contentDocument&&ready(ifs[i].contentDocument))return '1';}catch(e){}}"
                         + "return '0';"
@@ -1080,16 +1176,20 @@ public class MainActivity extends Activity {
             ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
             if (cm == null) return false;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                NetworkCapabilities caps = cm.getNetworkCapabilities(cm.getActiveNetwork());
-                return caps != null && (
-                        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                                || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                                || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-                );
+                Network network = cm.getActiveNetwork();
+                if (network == null) return false;
+                NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                if (caps == null) return false;
+                boolean hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                boolean validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                boolean hasTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET);
+                return hasInternet && validated && hasTransport;
             }
             return cm.getActiveNetworkInfo() != null && cm.getActiveNetworkInfo().isConnected();
         } catch (Exception e) {
-            return true;
+            return false;
         }
     }
 
@@ -1456,6 +1556,7 @@ public class MainActivity extends Activity {
         if (resultCode == RESULT_OK && wasCamera && !hadWebCallback
                 && captured != null && captured.exists() && captured.length() > 0) {
             injectCapturedPhotoIntoUploader(captured);
+            injectCapturedPhotoIntoOfflinePage(captured);
         }
         pendingCameraFile = null;
         pendingCaptureAfterPerm = false;
@@ -1480,6 +1581,7 @@ public class MainActivity extends Activity {
             injectPdfBridge();
             injectCameraBridge();
             injectApkChromeCss();
+            injectMountainModeSwitch();
             publishSecuGenUsbState(true);
         }
     }
@@ -1503,6 +1605,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         unregisterUsbWatch();
+        stopGpsCapture();
+        cancelMainFrameLoadTimeout();
         requestSecuGenAbort();
         closeSecuGenSession("destroy");
         if (secuGenUsbCapture != null) {
@@ -1799,6 +1903,294 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    private void injectMountainModeSwitch() {
+        if (webView == null) return;
+        String url = webView.getUrl();
+        if (isOfflineAssetUrl(url)) return;
+        String js =
+                "(function(){"
+                        + "try{"
+                        + "if(document.getElementById('khafar-mountain-switch'))return;"
+                        + "var b=document.createElement('button');"
+                        + "b.id='khafar-mountain-switch';"
+                        + "b.type='button';"
+                        + "b.textContent='⛰️ وضع الجبال بدون نت';"
+                        + "b.setAttribute('style','position:fixed;bottom:14px;left:12px;z-index:2147483000;background:#0B5D3B;color:#fff;border:1.5px solid #C5A059;border-radius:999px;padding:8px 12px;font-weight:800;font-size:13px;direction:rtl;box-shadow:0 6px 16px rgba(11,93,59,.25);');"
+                        + "b.onclick=function(){try{if(window.KhafarAndroid&&KhafarAndroid.openMountainFieldMode)KhafarAndroid.openMountainFieldMode();}catch(e){}};"
+                        + "(document.body||document.documentElement).appendChild(b);"
+                        + "}catch(e){}"
+                        + "})();";
+        try {
+            webView.evaluateJavascript(js, null);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void injectCapturedPhotoIntoOfflinePage(File photo) {
+        if (webView == null || photo == null || !photo.exists() || photo.length() <= 0) return;
+        if (!mountainFieldMode && !isOfflineAssetUrl(webView.getUrl())) return;
+        new Thread(() -> {
+            try {
+                byte[] bytes = compressJpegForInject(photo);
+                if (bytes.length < 20) return;
+                final String b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+                final String name = photo.getName();
+                runOnUiThread(() -> {
+                    String js =
+                            "(function(b64,name){"
+                                    + "try{if(window.khafarOnNativePhoto){window.khafarOnNativePhoto(b64,name);return;}}"
+                                    + "catch(e){}"
+                                    + "})(" + jsonStr(b64) + "," + jsonStr(name) + ");";
+                    if (webView != null) webView.evaluateJavascript(js, null);
+                });
+            } catch (Exception ignored) {
+            }
+        }, "khafar-offline-cam").start();
+    }
+
+    private File offlineQueueFile() {
+        return new File(getFilesDir(), OFFLINE_QUEUE_NAME);
+    }
+
+    private JSONObject readOfflineQueueObject() {
+        File file = offlineQueueFile();
+        if (!file.exists() || file.length() <= 0) {
+            JSONObject empty = new JSONObject();
+            try {
+                empty.put("version", 1);
+                empty.put("records", new JSONArray());
+            } catch (Exception ignored) {
+            }
+            return empty;
+        }
+        try (FileInputStream in = new FileInputStream(file);
+             ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) >= 0) bos.write(buf, 0, n);
+            String raw = bos.toString(StandardCharsets.UTF_8.name());
+            JSONObject obj = new JSONObject(raw);
+            if (!obj.has("records")) obj.put("records", new JSONArray());
+            return obj;
+        } catch (Exception e) {
+            JSONObject empty = new JSONObject();
+            try {
+                empty.put("version", 1);
+                empty.put("records", new JSONArray());
+            } catch (Exception ignored) {
+            }
+            return empty;
+        }
+    }
+
+    private void writeOfflineQueueObject(JSONObject obj) throws IOException {
+        File file = offlineQueueFile();
+        File tmp = new File(getFilesDir(), OFFLINE_QUEUE_NAME + ".tmp");
+        byte[] bytes = obj.toString().getBytes(StandardCharsets.UTF_8);
+        try (FileOutputStream out = new FileOutputStream(tmp, false)) {
+            out.write(bytes);
+            out.flush();
+        }
+        if (file.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            file.delete();
+        }
+        if (!tmp.renameTo(file)) {
+            try (FileOutputStream out = new FileOutputStream(file, false)) {
+                out.write(bytes);
+                out.flush();
+            }
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+        }
+    }
+
+    private String saveOfflineRecordInternal(String recordJson) {
+        synchronized (offlineQueueLock) {
+            try {
+                JSONObject incoming = new JSONObject(recordJson == null ? "{}" : recordJson);
+                String id = incoming.optString("id", "").trim();
+                if (id.isEmpty()) {
+                    id = "off-" + System.currentTimeMillis();
+                    incoming.put("id", id);
+                }
+                if (!incoming.has("synced")) incoming.put("synced", false);
+                JSONObject root = readOfflineQueueObject();
+                JSONArray records = root.optJSONArray("records");
+                if (records == null) records = new JSONArray();
+                JSONArray next = new JSONArray();
+                boolean replaced = false;
+                for (int i = 0; i < records.length(); i++) {
+                    JSONObject row = records.optJSONObject(i);
+                    if (row == null) continue;
+                    if (id.equals(row.optString("id", ""))) {
+                        next.put(incoming);
+                        replaced = true;
+                    } else {
+                        next.put(row);
+                    }
+                }
+                if (!replaced) next.put(incoming);
+                root.put("version", 1);
+                root.put("records", next);
+                writeOfflineQueueObject(root);
+                return "{\"ok\":true,\"id\":" + jsonQuote(id) + "}";
+            } catch (Exception e) {
+                return "{\"ok\":false,\"error\":" + jsonQuote(e.getMessage()) + "}";
+            }
+        }
+    }
+
+    private String getOfflineRecordsInternal(boolean pendingOnly) {
+        synchronized (offlineQueueLock) {
+            try {
+                JSONObject root = readOfflineQueueObject();
+                JSONArray records = root.optJSONArray("records");
+                if (records == null) records = new JSONArray();
+                if (!pendingOnly) return records.toString();
+                JSONArray pending = new JSONArray();
+                for (int i = 0; i < records.length(); i++) {
+                    JSONObject row = records.optJSONObject(i);
+                    if (row == null) continue;
+                    if (!row.optBoolean("synced", false)) pending.put(row);
+                }
+                return pending.toString();
+            } catch (Exception e) {
+                return "[]";
+            }
+        }
+    }
+
+    private String deleteOfflineRecordInternal(String recordId) {
+        synchronized (offlineQueueLock) {
+            try {
+                String id = recordId == null ? "" : recordId.trim();
+                JSONObject root = readOfflineQueueObject();
+                JSONArray records = root.optJSONArray("records");
+                if (records == null) records = new JSONArray();
+                JSONArray next = new JSONArray();
+                for (int i = 0; i < records.length(); i++) {
+                    JSONObject row = records.optJSONObject(i);
+                    if (row == null) continue;
+                    if (!id.equals(row.optString("id", ""))) next.put(row);
+                }
+                root.put("records", next);
+                writeOfflineQueueObject(root);
+                return "{\"ok\":true}";
+            } catch (Exception e) {
+                return "{\"ok\":false,\"error\":" + jsonQuote(e.getMessage()) + "}";
+            }
+        }
+    }
+
+    private String markOfflineRecordsSyncedInternal(String idsJson) {
+        synchronized (offlineQueueLock) {
+            try {
+                JSONArray ids = new JSONArray(idsJson == null || idsJson.trim().isEmpty() ? "[]" : idsJson);
+                JSONObject root = readOfflineQueueObject();
+                JSONArray records = root.optJSONArray("records");
+                if (records == null) records = new JSONArray();
+                for (int i = 0; i < records.length(); i++) {
+                    JSONObject row = records.optJSONObject(i);
+                    if (row == null) continue;
+                    String id = row.optString("id", "");
+                    for (int j = 0; j < ids.length(); j++) {
+                        if (id.equals(String.valueOf(ids.opt(j)))) {
+                            row.put("synced", true);
+                            break;
+                        }
+                    }
+                }
+                root.put("records", records);
+                writeOfflineQueueObject(root);
+                return "{\"ok\":true}";
+            } catch (Exception e) {
+                return "{\"ok\":false,\"error\":" + jsonQuote(e.getMessage()) + "}";
+            }
+        }
+    }
+
+    private void updateGpsJson(Location loc) {
+        if (loc == null) return;
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("ok", true);
+            obj.put("provider", loc.getProvider() == null ? LocationManager.GPS_PROVIDER : loc.getProvider());
+            obj.put("lat", loc.getLatitude());
+            obj.put("lng", loc.getLongitude());
+            obj.put("accuracy", loc.hasAccuracy() ? loc.getAccuracy() : 0);
+            obj.put("coords", String.format(Locale.US, "%.6f, %.6f", loc.getLatitude(), loc.getLongitude()));
+            synchronized (gpsLock) {
+                lastGpsJson = obj.toString();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void startGpsCapture() {
+        if (!hasLocationPermission()) {
+            if (Build.VERSION.SDK_INT >= 23) {
+                requestPermissions(new String[]{
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                }, REQ_LOCATION);
+            }
+            synchronized (gpsLock) {
+                lastGpsJson = "{\"ok\":false,\"provider\":\"gps\",\"error\":\"يلزم إذن الموقع لالتقاط إحداثيات الأقمار الصناعية\"}";
+            }
+            return;
+        }
+        try {
+            LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+            if (lm == null) {
+                synchronized (gpsLock) {
+                    lastGpsJson = "{\"ok\":false,\"provider\":\"gps\",\"error\":\"خدمة الموقع غير متاحة\"}";
+                }
+                return;
+            }
+            try {
+                Location last = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+                if (last != null) updateGpsJson(last);
+            } catch (SecurityException ignored) {
+            }
+            if (gpsListener == null) {
+                gpsListener = new LocationListener() {
+                    @Override
+                    public void onLocationChanged(Location location) {
+                        updateGpsJson(location);
+                    }
+
+                    @Override
+                    public void onStatusChanged(String provider, int status, android.os.Bundle extras) {
+                    }
+
+                    @Override
+                    public void onProviderEnabled(String provider) {
+                    }
+
+                    @Override
+                    public void onProviderDisabled(String provider) {
+                    }
+                };
+            }
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 800L, 0f, gpsListener, Looper.getMainLooper());
+        } catch (Exception e) {
+            synchronized (gpsLock) {
+                lastGpsJson = "{\"ok\":false,\"provider\":\"gps\",\"error\":" + jsonQuote(e.getMessage()) + "}";
+            }
+        }
+    }
+
+    private void stopGpsCapture() {
+        try {
+            LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+            if (lm != null && gpsListener != null) {
+                lm.removeUpdates(gpsListener);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private void injectApkChromeCss() {
         if (webView == null) return;
         String js =
@@ -2083,6 +2475,66 @@ public class MainActivity extends Activity {
                     Toast.makeText(MainActivity.this, "تعذرت طباعة الصفحة", Toast.LENGTH_SHORT).show();
                 }
             });
+        }
+
+        @JavascriptInterface
+        public boolean hasActualInternet() {
+            return isOnline();
+        }
+
+        @JavascriptInterface
+        public boolean isMountainFieldMode() {
+            return mountainFieldMode || isOfflineAssetUrl(webView != null ? webView.getUrl() : null);
+        }
+
+        @JavascriptInterface
+        public void openMountainFieldMode() {
+            runOnUiThread(MainActivity.this::openMountainFieldMode);
+        }
+
+        @JavascriptInterface
+        public void openConnectedMode() {
+            runOnUiThread(MainActivity.this::openConnectedMode);
+        }
+
+        @JavascriptInterface
+        public String saveOfflineRecord(String recordJson) {
+            return saveOfflineRecordInternal(recordJson);
+        }
+
+        @JavascriptInterface
+        public String getOfflineRecords() {
+            return getOfflineRecordsInternal(false);
+        }
+
+        @JavascriptInterface
+        public String getPendingOfflineRecords() {
+            return getOfflineRecordsInternal(true);
+        }
+
+        @JavascriptInterface
+        public String deleteOfflineRecord(String recordId) {
+            return deleteOfflineRecordInternal(recordId);
+        }
+
+        @JavascriptInterface
+        public String markOfflineRecordsSynced(String idsJson) {
+            return markOfflineRecordsSyncedInternal(idsJson);
+        }
+
+        @JavascriptInterface
+        public String captureGpsFromSatellites() {
+            runOnUiThread(MainActivity.this::startGpsCapture);
+            synchronized (gpsLock) {
+                return lastGpsJson;
+            }
+        }
+
+        @JavascriptInterface
+        public String getLastGpsJson() {
+            synchronized (gpsLock) {
+                return lastGpsJson;
+            }
         }
     }
 }
