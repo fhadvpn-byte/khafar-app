@@ -48,6 +48,9 @@
     .photos img { width:100%; height:78px; object-fit:cover; display:block; }
     .photos .rot { position:absolute; bottom:4px; left:4px; padding:2px 6px; font-size:11px; }
     canvas.sig { width:100%; height:140px; background:#fff; border:1.5px solid var(--navy); border-radius:10px; touch-action:none; }
+    .fp-status { background:#ECFDF5; color:#065F46; border:1px solid #A7F3D0; border-radius:10px; padding:8px; font-weight:800; margin:8px 0; }
+    .fp-status.warn { background:#FFF7ED; color:#9A3412; border-color:#FDBA74; }
+    .fp-badge { background:#ECFDF5; color:#065F46; border:1px solid #6EE7B7; border-radius:10px; padding:8px; font-weight:800; margin:8px 0; text-align:center; }
     .auth-grid { display:grid; gap:6px; }
     .auth-grid label { font-weight:700; display:flex; gap:8px; align-items:center; margin:0; }
     .hidden { display:none !important; }
@@ -171,6 +174,15 @@ window.KHAFAR_OFFLINE = {"logo_b64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAYGBgYHBg
   var ORDS = DATA.party_ordinals || ["", "الأول", "الثاني", "الثالث", "الرابع", "الخامس"];
   var ABSENT = DATA.absent_tokens || [];
   var state = { gate:"", cat:"", formId:"", photos:[], gps:"", sigs:{}, auth:{}, pendingPad:"" };
+  var captureBusy = false;
+  var capturePollTimer = null;
+  var captureInitTimer = null;
+  var FP_POLL_MS = 250;
+  var FP_CAPTURE_GUARD_MS = 16000;
+  var FP_INIT_GUARD_MS = 20000;
+  var FP_WAIT_MSG = "🟢 ضع إصبعك على القارئ المضيء...";
+  var FP_OK_MSG = "✅ تم توثيق البصمة بنجاح";
+  var FP_INK = { r: 13, g: 62, b: 158 };
 
   function $(id){ return document.getElementById(id); }
   function bridge(){ try { if (window.KhafarAndroid) return window.KhafarAndroid; } catch(e){} return null; }
@@ -501,7 +513,15 @@ window.KHAFAR_OFFLINE = {"logo_b64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAYGBgYHBg
       return;
     }
     if (mode.indexOf("بصمة") >= 0) {
-      wrap.innerHTML = '<button class="btn-navy" type="button" onclick="captureFp(\'' + pad + '\')">التقاط البصمة عبر USB Type-C</button>';
+      wrap.innerHTML = '<div class="fp-status hidden" id="fpst_' + pad + '"></div>'
+        + '<canvas class="sig" id="cv_' + pad + '"></canvas>'
+        + '<div class="fp-badge hidden" id="fpok_' + pad + '">' + FP_OK_MSG + '</div>'
+        + '<div class="mode-row">'
+        + '<button class="btn-navy" type="button" id="fpbtn_' + pad + '" onclick="captureFp(\'' + pad + '\')">التقاط البصمة عبر USB Type-C</button>'
+        + '<button class="btn-ghost" type="button" onclick="clearPad(\'' + pad + '\')">مسح البصمة</button>'
+        + '</div>';
+      setupFpPad("cv_" + pad);
+      if (state.sigs[pad]) drawFingerprintOnPad(pad, state.sigs[pad], true);
       return;
     }
     wrap.innerHTML = '<canvas class="sig" id="cv_' + pad + '"></canvas><div class="mode-row"><button class="btn-ghost" type="button" onclick="clearPad(\'' + pad + '\')">مسح التوقيع</button></div>';
@@ -523,41 +543,241 @@ window.KHAFAR_OFFLINE = {"logo_b64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAYGBgYHBg
     canvas.ontouchstart = start; canvas.ontouchmove = move; canvas.ontouchend = end;
   }
   window.clearPad = function(pad){ state.sigs[pad] = ""; paintPad(pad); };
-  window.captureFp = function(pad){
-    var b = bridge();
-    if (!b || !b.initSecuGenReader) { toast("جسر البصمة يعمل داخل تطبيق الأندرويد.", true); return; }
-    state.pendingPad = pad;
-    try { b.initSecuGenReader(); } catch(e){}
-    var tries = 0;
-    var timer = setInterval(function(){
-      tries += 1;
-      var st = {};
-      try { st = JSON.parse(b.getReaderInitStatusJson() || "{}"); } catch(e2){}
-      if (st.status === "ready" || tries > 20) {
-        clearInterval(timer);
-        try { b.startCaptureAsync(); } catch(e3){}
-        pollFp();
-      }
-    }, 250);
-  };
-  function pollFp(){
-    var b = bridge(); var n = 0;
-    var timer = setInterval(function(){
-      n += 1;
-      var res = {};
-      try { res = JSON.parse(b.getCaptureResultJson() || "{}"); } catch(e){}
-      if (res.status === "ok" || res.image_b64 || res.b64) {
-        clearInterval(timer);
-        var img = res.image_b64 || res.b64 || "";
-        if (img && img.indexOf("data:") !== 0) img = "data:image/png;base64," + img;
-        state.sigs[state.pendingPad] = img;
-        toast("تم التقاط البصمة.");
-      } else if (res.status === "error" || n > 40) {
-        clearInterval(timer);
-        if (res.message) toast(res.message, true);
-      }
-    }, 300);
+  function parseJson(raw){
+    try { return typeof raw === "string" ? JSON.parse(raw) : raw; } catch(e){ return null; }
   }
+  function imageDataUrl(raw){
+    var s = String(raw || "").replace(/\s+/g, "");
+    if (!s) return "";
+    if (s.indexOf("data:image/") === 0) return s;
+    if (s.indexOf("iVBOR") === 0) return "data:image/png;base64," + s;
+    return "data:image/bmp;base64," + s;
+  }
+  function statusKey(payload){
+    return String((payload && payload.status) || "").toUpperCase();
+  }
+  function javaStatusMessage(payload, fallback){
+    var message = payload && payload.message ? String(payload.message) : "";
+    if (!message) return fallback || "تعذر التقاط البصمة.";
+    return message;
+  }
+  function fpStatusEl(pad){ return $("fpst_" + pad); }
+  function fpBadgeEl(pad){ return $("fpok_" + pad); }
+  function fpButtonEl(pad){ return $("fpbtn_" + pad); }
+  function setFpStatus(pad, text, warn){
+    var el = fpStatusEl(pad);
+    if (!el) return;
+    if (!text) { el.classList.add("hidden"); el.textContent = ""; return; }
+    el.textContent = text;
+    el.classList.toggle("warn", !!warn);
+    el.classList.remove("hidden");
+  }
+  function setFpBadge(pad, on){
+    var el = fpBadgeEl(pad);
+    if (!el) return;
+    el.classList.toggle("hidden", !on);
+  }
+  function setFpBusy(pad, busy){
+    var btn = fpButtonEl(pad);
+    if (btn) btn.disabled = !!busy;
+  }
+  function clearCaptureTimers(){
+    if (capturePollTimer) { clearTimeout(capturePollTimer); capturePollTimer = null; }
+    if (captureInitTimer) { clearTimeout(captureInitTimer); captureInitTimer = null; }
+  }
+  function finishCaptureUi(pad, message, warn){
+    captureBusy = false;
+    clearCaptureTimers();
+    setFpBusy(pad, false);
+    if (state.sigs[pad]) {
+      setFpStatus(pad, "");
+      setFpBadge(pad, true);
+      return;
+    }
+    if (message) setFpStatus(pad, message, warn !== false);
+  }
+  function setupFpPad(id){
+    var canvas = $(id); if (!canvas) return;
+    var ctx = canvas.getContext("2d");
+    var r = canvas.getBoundingClientRect();
+    canvas.width = Math.max(300, Math.floor(r.width || 300));
+    canvas.height = 140;
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  function fingerprintPixelLum(r, g, b){ return (r * 77 + g * 150 + b * 29) >> 8; }
+  function fingerprintIsGlassGap(r, g, b, a){
+    if (a < 26) return true;
+    var lum = fingerprintPixelLum(r, g, b);
+    if (lum >= 242) return true;
+    var mn = Math.min(r, g, b);
+    var mx = Math.max(r, g, b);
+    return mn >= 236 && (mx - mn) <= 18;
+  }
+  function enhanceFingerprintInk(pix){
+    if (!pix || !pix.data || !pix.data.length) return pix;
+    var data = pix.data;
+    var densities = [];
+    var i;
+    for (i = 0; i < data.length; i += 4) {
+      var r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+      if (fingerprintIsGlassGap(r, g, b, a)) continue;
+      densities.push((a / 255) * (255 - fingerprintPixelLum(r, g, b)));
+    }
+    if (!densities.length) return pix;
+    densities.sort(function(x, y){ return x - y; });
+    var peak = 95;
+    var p90 = densities[Math.max(0, Math.min(densities.length - 1, Math.round(0.90 * (densities.length - 1))))];
+    if (p90 > peak) peak = p90;
+    if (!(peak > 0)) peak = 95;
+    for (i = 0; i < data.length; i += 4) {
+      var rr = data[i], gg = data[i + 1], bb = data[i + 2], aa = data[i + 3];
+      if (fingerprintIsGlassGap(rr, gg, bb, aa)) {
+        data[i] = 0; data[i + 1] = 0; data[i + 2] = 0; data[i + 3] = 0;
+        continue;
+      }
+      var density = (aa / 255) * (255 - fingerprintPixelLum(rr, gg, bb));
+      var normalized = Math.min(1, Math.max(0, density / peak));
+      var boosted = Math.pow(normalized, 0.68) * 255;
+      data[i] = FP_INK.r;
+      data[i + 1] = FP_INK.g;
+      data[i + 2] = FP_INK.b;
+      data[i + 3] = Math.max(0, Math.min(255, Math.round(boosted)));
+    }
+    return pix;
+  }
+  function blueInkFingerprint(url, done){
+    if (!url) { done(url); return; }
+    var img = new Image();
+    img.onload = function(){
+      try {
+        var w = Math.max(1, img.naturalWidth || img.width || 1);
+        var h = Math.max(1, img.naturalHeight || img.height || 1);
+        var off = document.createElement("canvas");
+        off.width = w; off.height = h;
+        var octx = off.getContext("2d", { willReadFrequently: true, alpha: true });
+        octx.drawImage(img, 0, 0, w, h);
+        var pix = octx.getImageData(0, 0, w, h);
+        enhanceFingerprintInk(pix);
+        octx.putImageData(pix, 0, 0);
+        done(off.toDataURL("image/png"));
+      } catch (eInk) {
+        done(url);
+      }
+    };
+    img.onerror = function(){ done(url); };
+    img.src = url;
+  }
+  function drawFingerprintOnPad(pad, url, keepStored){
+    var canvas = $("cv_" + pad);
+    if (!canvas || !url) return;
+    setupFpPad("cv_" + pad);
+    var ctx = canvas.getContext("2d");
+    var img = new Image();
+    img.onload = function(){
+      var sizeW = img.naturalWidth || img.width || 1;
+      var sizeH = img.naturalHeight || img.height || 1;
+      var fit = Math.min(canvas.width / sizeW, canvas.height / sizeH) * 0.92;
+      var dw = sizeW * fit;
+      var dh = sizeH * fit;
+      var dx = (canvas.width - dw) / 2;
+      var dy = (canvas.height - dh) / 2;
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, dx, dy, dw, dh);
+      if (!keepStored) state.sigs[pad] = url;
+      setFpBadge(pad, true);
+    };
+    img.src = url;
+  }
+  function acceptFingerprint(pad, rawUrl){
+    var url = imageDataUrl(rawUrl);
+    if (!url) { finishCaptureUi(pad, "تعذر قراءة صورة البصمة.", true); return; }
+    blueInkFingerprint(url, function(inked){
+      var finalUrl = inked || url;
+      state.sigs[pad] = finalUrl;
+      drawFingerprintOnPad(pad, finalUrl, true);
+      captureBusy = false;
+      clearCaptureTimers();
+      setFpBusy(pad, false);
+      setFpStatus(pad, "");
+      setFpBadge(pad, true);
+    });
+  }
+  function pollCaptureResult(bridgeObj, pad, startedAt){
+    var payload = null;
+    try { payload = parseJson(bridgeObj.getCaptureResultJson()); } catch(ePoll){ payload = null; }
+    var status = statusKey(payload);
+    if (status === "CAPTURING" || status === "IDLE" || !status) {
+      if ((Date.now() - startedAt) < FP_CAPTURE_GUARD_MS) {
+        capturePollTimer = setTimeout(function(){ pollCaptureResult(bridgeObj, pad, startedAt); }, FP_POLL_MS);
+        return;
+      }
+      finishCaptureUi(pad, "انتهت المهلة دون استشعار بصمة واضحة — ضع باطن الإصبع وسط الضوء الأخضر", true);
+      return;
+    }
+    if ((status === "SUCCESS" || Number(payload && payload.ErrorCode) === 0) && payload && payload.BMPBase64) {
+      acceptFingerprint(pad, payload.BMPBase64);
+      return;
+    }
+    finishCaptureUi(pad, javaStatusMessage(payload, "تعذر التقاط البصمة."), true);
+  }
+  function startCaptureNow(bridgeObj, pad){
+    var started = "";
+    try {
+      if (typeof bridgeObj.startCaptureAsync === "function") started = String(bridgeObj.startCaptureAsync() || "");
+    } catch(eStart){ started = ""; }
+    if (started === "NOT_READY") {
+      var notReady = null;
+      try { notReady = parseJson(bridgeObj.getCaptureResultJson()); } catch(eReady){ notReady = null; }
+      finishCaptureUi(pad, javaStatusMessage(notReady, "وصّل سلك البصمة بمنفذ الشحن (OTG) أولاً ثم اضغط الزر"), true);
+      return;
+    }
+    setFpStatus(pad, FP_WAIT_MSG, false);
+    pollCaptureResult(bridgeObj, pad, Date.now());
+  }
+  function pollReaderInit(bridgeObj, pad, startedAt){
+    var st = null;
+    try { st = parseJson(bridgeObj.getReaderInitStatusJson()); } catch(eInit){ st = null; }
+    var status = statusKey(st);
+    if (status === "READY") {
+      startCaptureNow(bridgeObj, pad);
+      return;
+    }
+    if (status === "NO_DEVICE" || status === "NOT_READY") {
+      finishCaptureUi(pad, javaStatusMessage(st, "وصّل سلك البصمة بمنفذ الشحن (OTG) أولاً ثم اضغط الزر"), true);
+      return;
+    }
+    if ((Date.now() - startedAt) < FP_INIT_GUARD_MS) {
+      if (status === "WAIT_PERMISSION" || status === "WAITING_PERMISSION" || status === "NEED_PERMISSION") {
+        setFpStatus(pad, javaStatusMessage(st, "اقبل إذن الـ USB الظاهر على الشاشة ثم انتظر اكتمال القراءة"), false);
+      } else {
+        setFpStatus(pad, FP_WAIT_MSG, false);
+      }
+      captureInitTimer = setTimeout(function(){ pollReaderInit(bridgeObj, pad, startedAt); }, FP_POLL_MS);
+      return;
+    }
+    startCaptureNow(bridgeObj, pad);
+  }
+  window.captureFp = function(pad){
+    if (captureBusy) {
+      setFpStatus(pad, "العدسة مضاءة حالياً — أكمل البصمة الحالية أولاً", true);
+      return;
+    }
+    var b = bridge();
+    if (!b || typeof b.startCaptureAsync !== "function") {
+      setFpStatus(pad, "جسر البصمة يعمل داخل تطبيق الأندرويد.", true);
+      return;
+    }
+    captureBusy = true;
+    state.pendingPad = pad;
+    clearCaptureTimers();
+    setFpBusy(pad, true);
+    setFpBadge(pad, false);
+    setFpStatus(pad, FP_WAIT_MSG, false);
+    try { if (typeof b.initSecuGenReader === "function") b.initSecuGenReader(); } catch(eInitStart){}
+    pollReaderInit(b, pad, Date.now());
+  };
 
   function renderPhotos(){
     var grid = $("photoGrid"); grid.innerHTML = "";
