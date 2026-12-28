@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>منظومة ميدان الخفر — وضع الميدان الجبلي</title>
+  <style>
+    @font-face { font-family: Cairo; src: url("fonts/cairo.ttf") format("truetype"); font-weight: 400 800; }
+    :root {
+      --green: #0B5D3B;
+      --gold: #C5A059;
+      --navy: #1E3A5F;
+      --bg: #F4F7F5;
+      --ink: #111827;
+      --card: #FFFFFF;
+      --line: #D6DED8;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); font-family: Cairo, Tahoma, sans-serif; direction: rtl; }
+    body { min-height: 100vh; }
+    .top {
+      background: linear-gradient(180deg, #08482e 0%, var(--green) 100%);
+      color: #fff; padding: 14px 14px 12px; border-bottom: 3px solid var(--gold);
+    }
+    .top h1 { margin: 0; font-size: 20px; }
+    .top p { margin: 4px 0 0; color: #F4E4B8; font-size: 13px; font-weight: 700; }
+    .mode-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    button, .btn {
+      appearance: none; border: 0; border-radius: 12px; padding: 10px 12px; font-family: inherit;
+      font-weight: 800; cursor: pointer; font-size: 14px;
+    }
+    .btn-gold { background: var(--gold); color: #1E3A5F; }
+    .btn-navy { background: var(--navy); color: #fff; }
+    .btn-green { background: var(--green); color: #fff; }
+    .btn-ghost { background: #fff; color: var(--green); border: 1.5px solid var(--green); }
+    .btn-danger { background: #9F1239; color: #fff; }
+    .wrap { padding: 12px; max-width: 980px; margin: 0 auto 88px; }
+    .tabs { display: flex; gap: 8px; margin: 10px 0; }
+    .tabs button { flex: 1; background: #fff; color: var(--navy); border: 1.5px solid var(--line); }
+    .tabs button.active { background: var(--green); color: #fff; border-color: var(--green); }
+    .gates { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .gate {
+      background: var(--card); border: 1.5px solid var(--line); border-radius: 16px; padding: 16px 12px;
+      text-align: center; box-shadow: 0 8px 18px rgba(11,93,59,.08);
+    }
+    .gate h2 { margin: 0 0 6px; color: var(--green); font-size: 18px; }
+    .forms { display: grid; gap: 8px; }
+    .form-btn { width: 100%; text-align: right; background: #fff; border: 1.5px solid var(--line); color: var(--navy); }
+    .card { background: var(--card); border: 1.5px solid var(--line); border-radius: 14px; padding: 12px; margin-bottom: 10px; }
+    label { display: block; font-weight: 800; color: var(--navy); margin: 8px 0 4px; font-size: 13.5px; }
+    input, select, textarea {
+      width: 100%; border: 1.5px solid #CBD5E1; border-radius: 10px; padding: 10px; font-family: inherit;
+      font-size: 15px; background: #fff; color: #111827; direction: rtl; text-align: right;
+    }
+    textarea { min-height: 84px; }
+    .multi { display: grid; gap: 6px; background: #fff; border: 1.5px solid #CBD5E1; border-radius: 10px; padding: 8px; }
+    .multi label { font-weight: 700; margin: 0; display: flex; gap: 8px; align-items: flex-start; }
+    .hint { color: #475569; font-size: 12.5px; font-weight: 700; }
+    .photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .photos .ph { background: #F8FAFC; border: 1px dashed #94A3B8; min-height: 78px; border-radius: 8px; overflow: hidden; position: relative; }
+    .photos img { width: 100%; height: 78px; object-fit: cover; display: block; }
+    .photos .rot { position: absolute; bottom: 4px; left: 4px; padding: 2px 6px; font-size: 11px; }
+    canvas.sig { width: 100%; height: 140px; background: #fff; border: 1.5px solid var(--navy); border-radius: 10px; touch-action: none; }
+    .hidden { display: none !important; }
+    .status { background: #ECFDF5; color: var(--green); border: 1px solid #A7F3D0; border-radius: 10px; padding: 8px; font-weight: 800; margin: 8px 0; }
+    .warn { background: #FFF7ED; color: #9A3412; border-color: #FDBA74; }
+    .saved-item { display: flex; justify-content: space-between; gap: 8px; align-items: center; border-bottom: 1px solid var(--line); padding: 8px 0; }
+    .preview-wrap { overflow: auto; background: #E5E7EB; padding: 8px; border-radius: 12px; }
+    .a4-sheet {
+      width: 794px; min-height: 1123px; margin: 0 auto; background: #fff; color: #111827;
+      padding: 22px 26px; border: 2.5px solid #064E3B; outline: 1.2px solid #D4AF37; outline-offset: -6px;
+    }
+    table.hdr-tbl { width: 100%; table-layout: fixed; border-collapse: collapse; border-bottom: 2.5px solid #064E3B; margin-bottom: 10px; }
+    table.hdr-tbl td { vertical-align: middle; padding: 4px; }
+    .hdr-right { width: 32%; text-align: center; font-weight: 800; color: #064E3B; font-size: 12.4px; line-height: 1.48; }
+    .hdr-center { width: 40%; text-align: center; }
+    .hdr-left { width: 28%; text-align: right; font-size: 12px; line-height: 1.55; font-weight: 700; }
+    .doc-badge { display: inline-block; background: #064E3B; color: #fff; border-radius: 8px; padding: 4px 10px; font-weight: 800; }
+    .kv { width: 100%; border-collapse: collapse; margin: 8px 0; }
+    .kv th, .kv td { border: 1px solid #CBD5E1; padding: 6px; text-align: right; font-size: 13px; }
+    .kv th { width: 32%; background: #F4F7F5; color: #064E3B; }
+    .legal { white-space: pre-wrap; line-height: 1.8; font-size: 13.5px; }
+    .sig-row { display: flex; justify-content: space-between; gap: 12px; margin-top: 16px; }
+    .sig-box { flex: 1; border: 1px solid #CBD5E1; min-height: 110px; padding: 8px; text-align: center; }
+    .sig-box img { max-width: 100%; max-height: 80px; }
+    .photo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+    .photo-grid img { width: 100%; height: 92px; object-fit: cover; border: 1px solid #9CA3AF; }
+    .footer-bar {
+      position: fixed; bottom: 0; left: 0; right: 0; background: #fff; border-top: 1.5px solid var(--line);
+      display: flex; gap: 6px; padding: 8px; z-index: 20;
+    }
+    .footer-bar button { flex: 1; }
+    @media screen and (max-width: 720px) {
+      .gates { grid-template-columns: 1fr; }
+      .a4-sheet { transform: scale(0.46); transform-origin: top right; margin-bottom: -560px; }
+    }
+    @media print {
+      body { background: #fff; }
+      .top, .tabs, .footer-bar, .no-print, .mode-row, .wrap > :not(#previewPanel) { display: none !important; }
+      #previewPanel, .preview-wrap { display: block !important; overflow: visible; background: #fff; padding: 0; }
+      .a4-sheet { transform: none !important; width: 100% !important; min-height: auto; margin: 0; box-shadow: none; }
+    }
+    @page { size: A4 portrait; margin: 8mm; }
+  </style>
+</head>
+<body>
+  <div class="top no-print">
+    <h1>منظومة ميدان الخفر</h1>
+    <p>⛰️ وضع الميدان الجبلي بدون نت — قسم مرور محافظة العارضة</p>
+    <div class="mode-row">
+      <button class="btn-gold" type="button" onclick="switchConnected()">🌐 الوضع المتصل</button>
+      <button class="btn-navy" type="button" onclick="captureGps()">📡 التقاط GPS من الأقمار</button>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div id="gpsBox" class="status no-print">الموقع: بانتظار رصد الأقمار الصناعية</div>
+    <div class="tabs no-print">
+      <button id="tabHome" class="active" type="button" onclick="showHome()">البوابات</button>
+      <button id="tabSaved" type="button" onclick="showSaved()">📂 محاضر الميدان المحفوظة بانتظار المزامنة</button>
+    </div>
+
+    <div id="homePanel">
+      <div class="gates">
+        <div class="gate">
+          <h2>🚔 وحدة الحوادث</h2>
+          <p class="hint">محاضر وإقرارات الحوادث الميدانية دون اتصال</p>
+          <button class="btn-green" type="button" onclick="openGate('acc')">فتح وحدة الحوادث</button>
+        </div>
+        <div class="gate">
+          <h2>🚦 وحدة السير</h2>
+          <p class="hint">قبض وحجز وضبط وهروب ومراجعة</p>
+          <button class="btn-green" type="button" onclick="openGate('sair')">فتح وحدة السير</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="gatePanel" class="hidden">
+      <button class="btn-ghost no-print" type="button" onclick="showHome()">↩️ رجوع إلى البوابتين</button>
+      <div id="gateTitle" class="card"></div>
+      <div id="formList" class="forms"></div>
+    </div>
+
+    <div id="formPanel" class="hidden">
+      <button class="btn-ghost no-print" type="button" onclick="backToGate()">↩️ رجوع إلى نماذج الوحدة</button>
+      <div id="formTitle" class="card"></div>
+      <div id="formFields"></div>
+      <div class="card no-print">
+        <label>الصور الميدانية (حتى 6)</label>
+        <div class="mode-row">
+          <button class="btn-green" type="button" onclick="openCam()">📷 الكاميرا</button>
+          <button class="btn-ghost" type="button" onclick="document.getElementById('inp_cam').click()">🖼️ المعرض</button>
+        </div>
+        <input id="inp_cam" class="hidden" type="file" accept="image/*" capture="environment" />
+        <div id="photoGrid" class="photos"></div>
+      </div>
+      <div id="partySigCard" class="card no-print">
+        <label>توقيع الطرف / المُقِر</label>
+        <canvas id="partySig" class="sig"></canvas>
+        <div class="mode-row">
+          <button class="btn-ghost" type="button" onclick="clearPad('party')">مسح التوقيع</button>
+          <button class="btn-navy" type="button" onclick="captureFp('party')">بصمة SecuGen للطرف</button>
+        </div>
+      </div>
+      <div class="card no-print">
+        <label>توقيع رجل المرور</label>
+        <canvas id="officerSig" class="sig"></canvas>
+        <div class="mode-row">
+          <button class="btn-ghost" type="button" onclick="clearPad('officer')">مسح التوقيع</button>
+          <button class="btn-navy" type="button" onclick="captureFp('officer')">بصمة SecuGen لرجل المرور</button>
+        </div>
+      </div>
+      <div class="mode-row no-print">
+        <button class="btn-gold" type="button" onclick="previewDoc()">معاينة ورقة A4</button>
+        <button class="btn-green" type="button" onclick="saveRecord()">حفظ المحضر أوفلاين</button>
+      </div>
+    </div>
+
+    <div id="previewPanel" class="hidden">
+      <div class="mode-row no-print">
+        <button class="btn-ghost" type="button" onclick="closePreview()">إغلاق المعاينة</button>
+        <button class="btn-navy" type="button" onclick="printA4()">طباعة / حفظ PDF مقاس A4</button>
+      </div>
+      <div class="preview-wrap"><div id="a4Sheet" class="a4-sheet"></div></div>
+    </div>
+
+    <div id="savedPanel" class="hidden">
+      <div class="card">
+        <strong>📂 محاضر الميدان المحفوظة بانتظار المزامنة</strong>
+        <p class="hint">تُحفظ في ملف دائم داخل التطبيق ثم تُستورد إلى الأرشيف عند عودة الاتصال.</p>
+        <div id="savedList"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer-bar no-print">
+    <button class="btn-green" type="button" onclick="showHome()">الرئيسية</button>
+    <button class="btn-navy" type="button" onclick="showSaved()">المحفوظات</button>
+    <button class="btn-gold" type="button" onclick="switchConnected()">المتصل</button>
+  </div>
+
+<script>
+(function () {
+  var PLACEHOLDER = "-- حدد الخيار بدقة --";
+  var JOINER = " ، بالإضافة إلى ";
+  var state = {
+    gate: "",
+    formId: "",
+    photos: [],
+    partySig: "",
+    officerSig: "",
+    gps: "",
+    pendingFpPad: ""
+  };
+
+  var FORMS = {
+    decl_settlement_vehicles: {
+      gate: "acc", title: "إقرار صلح وتنازل للمركبات", category: "إقرار", officerOnly: false,
+      fields: [
+        {key:"incident_loc", label:"موقع الحادث", type:"text"},
+        {key:"party_count", label:"عدد الأطراف", type:"select", options:[PLACEHOLDER,"طرفان (2)","ثلاثة أطراف (3)"]},
+        {key:"p1_name", label:"اسم الطرف الأول", type:"text"},
+        {key:"p1_id", label:"هوية الطرف الأول", type:"text"},
+        {key:"p1_vehicle", label:"مركبة الطرف الأول ولوحتها", type:"text"},
+        {key:"p2_name", label:"اسم الطرف الثاني", type:"text"},
+        {key:"p2_id", label:"هوية الطرف الثاني", type:"text"},
+        {key:"p2_vehicle", label:"مركبة الطرف الثاني ولوحتها", type:"text"},
+        {key:"settlement_basis", label:"أساس الصلح والتنازل", type:"select", options:[PLACEHOLDER,"صلح وتنازل متبادل بين الأطراف وإصلاح كل طرف لمركبته على حسابه الخاص","تنازل تام بدون مقابل إبراءً للذمة","تنازل بعد استلام عوض مالي","تنازل بعد اتفاق إصلاح التلفيات"]},
+        {key:"accident_result", label:"نتيجة الحادث", type:"select", options:[PLACEHOLDER,"تلفيات مادية فقط","إصابات بشرية","وفاة","إصابات ووفاة"]},
+        {key:"hospital_name", label:"المستشفى / الجهة الصحية", type:"text", hideIf:{key:"accident_result", val:"تلفيات مادية فقط"}},
+        {key:"injury_detail", label:"بيان الإصابات أو الوفاة", type:"textarea", hideIf:{key:"accident_result", val:"تلفيات مادية فقط"}}
+      ]
+    },
+    decl_settlement_wall_home: {
+      gate: "acc", title: "إقرار صلح وتنازل عن تلفيات سور منزل", category: "إقرار", officerOnly: false,
+      fields: [
+        {key:"incident_loc", label:"موقع الحادث", type:"text"},
+        {key:"wall_location", label:"موقع السور المتضرر", type:"text"},
+        {key:"wall_capacity", label:"صفة المتنازل النظامية", type:"select", options:[PLACEHOLDER,"مالك العقار أصالة عن نفسه","وكيل شرعي بموجب وكالة سارية","مفوض رسمي معتمد عن المنشأة"]},
+        {key:"wall_ownership", label:"مستند إثبات الملكية والإشغال", type:"select", options:[PLACEHOLDER,"صك ملكية عقاري","حجة استحكام","عقد إيجار موثق متضمن تفويض المالك","مشهد ملكية معتمد"]},
+        {key:"wall_damage", label:"وصف التلفيات اللاحقة بالسور", type:"multi", options:["تضرر البلوك واللياسة","تضرر الدهان","تضرر الأعمدة","تضرر البوابة","تضرر التمديدات الظاهرة"]},
+        {key:"p1_name", label:"اسم مالك سور المنزل المتضرر", type:"text"},
+        {key:"p1_id", label:"رقم الهوية", type:"text"},
+        {key:"p2_name", label:"اسم قائد المركبة المتسببة", type:"text"},
+        {key:"p2_id", label:"هوية قائد المركبة", type:"text"},
+        {key:"plate_no", label:"رقم لوحة المركبة", type:"text"},
+        {key:"wall_waiver_basis", label:"أساس التنازل", type:"select", options:[PLACEHOLDER,"تنازل تام لوجه الله تعالى دون مقابل","تنازل بعد استلام عوض مالي","تنازل بعد التزام بإصلاح التلفيات"]}
+      ]
+    },
+    decl_settlement_wall_shop: {
+      gate: "acc", title: "إقرار صلح وتنازل عن تلفيات سور تجاري", category: "إقرار", officerOnly: false,
+      fields: [
+        {key:"incident_loc", label:"موقع الحادث", type:"text"},
+        {key:"wall_shop_name", label:"اسم المنشأة التجارية", type:"text"},
+        {key:"wall_location", label:"موقع السور التجاري المتضرر", type:"text"},
+        {key:"wall_capacity", label:"صفة المتنازل النظامية", type:"select", options:[PLACEHOLDER,"مالك العقار أصالة عن نفسه","وكيل شرعي بموجب وكالة سارية","مفوض رسمي معتمد عن المنشأة"]},
+        {key:"wall_ownership", label:"مستند إثبات الملكية والإشغال", type:"select", options:[PLACEHOLDER,"صك ملكية عقاري","حجة استحكام","عقد إيجار موثق متضمن تفويض المالك","مشهد ملكية معتمد"]},
+        {key:"wall_damage", label:"وصف التلفيات اللاحقة بالسور", type:"multi", options:["تضرر البلوك واللياسة","تضرر الدهان","تضرر الأعمدة","تضرر البوابة","تضرر الواجهة التجارية"]},
+        {key:"p1_name", label:"اسم ممثل سور المنشأة التجارية المتضرر", type:"text"},
+        {key:"p1_id", label:"رقم الهوية", type:"text"},
+        {key:"p2_name", label:"اسم قائد المركبة المتسببة", type:"text"},
+        {key:"plate_no", label:"رقم لوحة المركبة", type:"text"},
+        {key:"wall_waiver_basis", label:"أساس التنازل", type:"select", options:[PLACEHOLDER,"تنازل تام لوجه الله تعالى دون مقابل","تنازل بعد استلام عوض مالي","تنازل بعد التزام بإصلاح التلفيات"]}
+      ]
+    },
+    decl_review_visit_acc: {
+      gate: "acc", title: "إقرار وتعهد مراجعة قسم مرور محافظة العارضة", category: "إقرار", officerOnly: false, review: true,
+      fields: reviewFields("acc")
+    },
+    invest_s1j1: {
+      gate: "acc", title: "استمارة تحقيق س١/ج١", category: "محضر", officerOnly: false,
+      fields: [
+        {key:"incident_no", label:"رقم الحادث / البلاغ", type:"text"},
+        {key:"incident_loc", label:"موقع الحادث", type:"text"},
+        {key:"accident_kind", label:"نوع الحادث", type:"select", options:[PLACEHOLDER,"حادث بين طرفين أو أكثر","حادث طرف واحد بانقلاب","حادث طرف واحد باصطدام بجسم ثابت","طرف من المشاة"]},
+        {key:"p1_name", label:"اسم الطرف الأول", type:"text"},
+        {key:"p1_id", label:"هوية الطرف الأول", type:"text"},
+        {key:"p1_q", label:"س١: إفادة الطرف الأول", type:"textarea"},
+        {key:"p1_a", label:"ج١: تدوين الإجابة النظامية للطرف الأول", type:"textarea"},
+        {key:"p2_name", label:"اسم الطرف الثاني", type:"text", hideIf:{key:"accident_kind", any:["طرف واحد","المشاة"]}},
+        {key:"p2_q", label:"س١: إفادة الطرف الثاني", type:"textarea", hideIf:{key:"accident_kind", any:["طرف واحد","المشاة"]}},
+        {key:"p2_a", label:"ج١: تدوين الإجابة النظامية للطرف الثاني", type:"textarea", hideIf:{key:"accident_kind", any:["طرف واحد","المشاة"]}},
+        {key:"plate_no", label:"لوحات المركبات", type:"text", hideIf:{key:"accident_kind", val:"طرف من المشاة"}},
+        {key:"accident_result", label:"نتيجة الحادث", type:"select", options:[PLACEHOLDER,"تلفيات مادية فقط","إصابات بشرية","وفاة","إصابات ووفاة"]}
+      ]
+    },
+    min_scene_inspect: {
+      gate: "acc", title: "محضر معاينة حادث ميداني", category: "محضر", officerOnly: true,
+      fields: [
+        {key:"incident_no", label:"رقم الحادث", type:"text"},
+        {key:"incident_loc", label:"موقع المعاينة", type:"text"},
+        {key:"weather_road", label:"حالة الطريق والطقس وقت المعاينة", type:"text"},
+        {key:"plate_no", label:"المركبات واللوحات المشمولة بالمعاينة", type:"text"},
+        {key:"facts_detail", label:"ما شوهد عياناً في موقع الحادث", type:"textarea"},
+        {key:"taken_measure", label:"الإجراء الميداني المتخذ", type:"textarea"},
+        {key:"accident_result", label:"نتيجة الحادث", type:"select", options:[PLACEHOLDER,"تلفيات مادية فقط","إصابات بشرية","وفاة","إصابات ووفاة"]}
+      ]
+    },
+    min_patrol_breakdown: {
+      gate: "acc", title: "محضر تعطل دورية", category: "محضر", officerOnly: true,
+      fields: patrolFields()
+    },
+    sair_seizure: {
+      gate: "sair", title: "محضر قبض وحجز مركبة", category: "السير", officerOnly: true, photosMax: 6,
+      fields: [
+        {key:"cat", label:"تصنيف المضبوط", type:"select", options:[PLACEHOLDER,"دراجة آلية","مركبة خصوصي","مركبة نقل خاص","شاحنة","مركبة أجرة","معدة ثقيلة"]},
+        {key:"incident_loc", label:"موقع الضبط / الطريق", type:"text"},
+        {key:"driver_status", label:"حالة القائد وقت الضبط", type:"select", options:[PLACEHOLDER,"تم ضبطه في الموقع","ضبط المركبة دون قائد","هروب القائد قبل الضبط","هروب القائد من موقع الضبط","مركبة متوقفة دون سائق","طرف هارب أو مجهول"]},
+        {key:"party_name", label:"اسم القائد", type:"text", hideAbsent:true},
+        {key:"party_id", label:"رقم الهوية", type:"text", hideAbsent:true},
+        {key:"vehicle_plate_status", label:"حالة اللوحات", type:"select", options:[PLACEHOLDER,"تحمل لوحات رسمية مطابقة","قيادة مركبة بدون لوحات","قيادة مركبة بدون لوحة أمامية","قيادة مركبة بدون لوحة خلفية","طمس معالم لوحة المركبة","إخفاء لوحة المركبة","تركيب لوحات لا تخص المركبة"]},
+        {key:"plate_no", label:"رقم اللوحة", type:"text"},
+        {key:"seize_reason", label:"أسباب القبض والحجز", type:"multi", options:["ممارسة التفحيط","عكس اتجاه السير","قطع الإشارة الضوئية الحمراء","عدم التوقف للدورية الرسمية عند التوجيه بذلك","الهروب من نقطة الضبط المروري","الاشتباه بالقيادة في حالة غير طبيعية","تجاوز السرعة النظامية بما يعرض السلامة العامة للخطر","قيادة مركبة بدون الحصول على رخصة قيادة","قيادة مركبة برخصة قيادة منتهية"]},
+        {key:"impound_loc", label:"جهة الإيداع / ساحة الحجز", type:"text"}
+      ]
+    },
+    sair_violation: {
+      gate: "sair", title: "محضر ضبط مخالفة", category: "السير", officerOnly: true,
+      fields: [
+        {key:"incident_loc", label:"موقع الضبط", type:"text"},
+        {key:"driver_status", label:"حالة القائد", type:"select", options:[PLACEHOLDER,"تم ضبطه في الموقع","ضبط المركبة دون قائد","هروب القائد من موقع الضبط"]},
+        {key:"party_name", label:"اسم المخالف", type:"text", hideAbsent:true},
+        {key:"party_id", label:"رقم الهوية", type:"text", hideAbsent:true},
+        {key:"vehicle_plate_status", label:"حالة اللوحات", type:"select", options:[PLACEHOLDER,"تحمل لوحات رسمية مطابقة","قيادة مركبة بدون لوحات","قيادة مركبة بدون لوحة أمامية","قيادة مركبة بدون لوحة خلفية"]},
+        {key:"plate_no", label:"رقم اللوحة", type:"text"},
+        {key:"violations", label:"المخالفات المرصودة", type:"multi", options:["قيادة مركبة بدون لوحات","قيادة مركبة بدون لوحة أمامية","قيادة مركبة بدون لوحة خلفية","قيادة مركبة بدون الحصول على رخصة قيادة","قيادة مركبة برخصة قيادة منتهية","عدم حمل رخصة القيادة أثناء القيادة","عدم حمل رخصة السير","استخدام الجوال أثناء القيادة","عكس اتجاه السير","قطع الإشارة الضوئية الحمراء"]},
+        {key:"facts_detail", label:"وصف واقعة الضبط", type:"textarea"}
+      ]
+    },
+    sair_fleeing: {
+      gate: "sair", title: "محضر هروب وعدم انصياع", category: "السير", officerOnly: true,
+      fields: [
+        {key:"incident_loc", label:"موقع النقطة / الدورية", type:"text"},
+        {key:"vehicle_desc", label:"نوع المركبة / الدراجة ولونها", type:"text"},
+        {key:"vehicle_plate_status", label:"حالة اللوحة المرصودة", type:"select", options:[PLACEHOLDER,"لوحة كاملة مرصودة","لوحة جزئية مرصودة","بدون لوحات","اللوحة غير واضحة"]},
+        {key:"plate_no", label:"رقم اللوحة المرصود", type:"text"},
+        {key:"escape_dir", label:"اتجاه الهروب", type:"text"},
+        {key:"ops_note", label:"وقت إبلاغ العمليات / رقم البلاغ", type:"text"},
+        {key:"facts_detail", label:"تفاصيل واقعة عدم الانصياع والهروب", type:"textarea"}
+      ]
+    },
+    decl_review_visit_sair: {
+      gate: "sair", title: "إقرار وتعهد مراجعة قسم مرور محافظة العارضة", category: "إقرار", officerOnly: false, review: true,
+      fields: reviewFields("sair")
+    }
+  };
+
+  function reviewFields(unit) {
+    var roles = unit === "sair"
+      ? [PLACEHOLDER,"قائد المركبة","مالك المركبة","المفوض بقيادة المركبة"]
+      : [PLACEHOLDER,"سائق الطرف الأول","سائق الطرف الثاني","سائق طرف مشارك في الحادث","مالك المركبة","راكب مرافق","مشاة","صاحب منزل متضرر","صاحب محل تجاري متضرر","صاحب ممتلكات ثابتة متضررة","ممثل جهة حكومية متضررة","وكيل شرعي مفوض","ولي أمر طرف في الحادث"];
+    var reasons = unit === "sair"
+      ? ["استكمال إجراءات مخالفة مرورية مرصودة","إحضار أصل رخصة القيادة","إحضار أصل رخصة السير للمركبة","إثبات ملكية المركبة بالوثائق الرسمية","استكمال إجراءات المركبة المحجوزة","معالجة ملاحظة لوحات المركبة نظاماً","العرض على هيئة الفصل في المخالفات المرورية"]
+      : ["استكمال إجراءات التحقيق في الحادث المروري","استكمال إجراءات تحديد المسؤولية ونسبتها في الحادث","إحضار وثيقة التأمين السارية للمركبة","إحضار تقرير تقدير أضرار المركبة المعتمد","إحضار كفيل حضوري مستوفٍ للشروط النظامية","إحضار كفيل غارم مستوفٍ للشروط النظامية","استلام خطاب الإحالة الرسمي","إنهاء إجراءات الحق الخاص المرتبط بالحادث","تدوين الإفادة النظامية حول واقعة الحادث","إحضار مستند إثبات ملكية العين المتضررة","إحضار التقرير الطبي المعتمد"];
+    return [
+      {key:"party_name", label:"الاسم الرباعي للمُقِر", type:"text"},
+      {key:"party_id", label:"رقم الهوية / الإقامة", type:"text"},
+      {key:"party_phone", label:"رقم الجوال", type:"text"},
+      {key:"role", label:"صفة المُقِر", type:"select", options:roles},
+      {key:"represented_nature", label:"طبيعة الطرف الممثَّل", type:"select", options:[PLACEHOLDER,"طرف مرتبط بمركبة في الحادث","طرف مشاة بدون مركبة","صاحب منزل وممتلكات متضررة بدون مركبة"], showIf:{key:"role", any:["وكيل شرعي مفوض","ولي أمر طرف في الحادث"]}},
+      {key:"vehicle_plate_status", label:"حالة اللوحات", type:"select", options:[PLACEHOLDER,"تحمل لوحات رسمية مطابقة","بدون لوحات","بدون لوحة أمامية","بدون لوحة خلفية","لوحات غير مطابقة للمركبة"], hideVehicle:true},
+      {key:"plate_no", label:"رقم اللوحة", type:"text", hideVehicle:true},
+      {key:"asset_desc", label:"وصف العين المتضررة", type:"text", showAsset:true},
+      {key:"incident_no", label:"رقم البلاغ / الحادث", type:"text"},
+      {key:"incident_loc", label:"موقع الواقعة", type:"text"},
+      {key:"review_day", label:"يوم المراجعة", type:"select", options:[PLACEHOLDER,"الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس"]},
+      {key:"attend_time", label:"وقت الحضور", type:"select", options:[PLACEHOLDER,"الساعة الثامنة صباحاً (08:00 ص)","الساعة التاسعة صباحاً (09:00 ص)","الساعة العاشرة صباحاً (10:00 ص)","الساعة الحادية عشرة صباحاً (11:00 ص)","خلال أوقات الدوام الرسمي الصباحي"]},
+      {key:"review_reasons", label:"أسباب المراجعة", type:"multi", options:reasons}
+    ];
+  }
+  function patrolFields() {
+    return [
+      {key:"patrol_no", label:"رقم الدورية", type:"text"},
+      {key:"veh_model", label:"طراز مركبة الدورية", type:"text"},
+      {key:"plate_no", label:"لوحة الدورية", type:"text"},
+      {key:"incident_loc", label:"موقع التعطل", type:"text"},
+      {key:"fault_type", label:"نوع العطل", type:"select", options:[PLACEHOLDER,"عطل ميكانيكي بالمحرك","ارتفاع حرارة المحرك","عطل في ناقل الحركة","عطل كهربائي","عطل في البطارية","عطل في الدينمو","عطل في المكابح","عطل في نظام التعليق","تلف إطار","بنشر إطار","عطل في السفتي","عطل في اللاسلكي"]},
+      {key:"veh_status", label:"حالة الدورية بعد التعطل", type:"select", options:[PLACEHOLDER,"متوقفة تماماً وتحتاج سحب بسطحة إلى وحدة التموين والورشة","قابلة للتحرك بحذر إلى مقر القسم لتسليمها لوحدة التموين","تم تأمينها في مواقف القسم لتسليمها لوحدة التموين"]},
+      {key:"narrative", label:"وصف واقعة التعطل", type:"textarea"}
+    ];
+  }
+
+  function bridge() {
+    try { if (window.KhafarAndroid) return window.KhafarAndroid; } catch (e) {}
+    return null;
+  }
+  function $(id) { return document.getElementById(id); }
+  function nowStamp() {
+    var d = new Date();
+    function z(n){ return (n<10?"0":"") + n; }
+    return d.getFullYear() + "/" + z(d.getMonth()+1) + "/" + z(d.getDate()) + " - " + z(d.getHours()) + ":" + z(d.getMinutes());
+  }
+  function docNo() {
+    var d = new Date();
+    function z(n){ return (n<10?"0":"") + n; }
+    return "KH-OFF-" + d.getFullYear() + z(d.getMonth()+1) + z(d.getDate()) + "-" + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds());
+  }
+  function joinOfficial(arr) {
+    arr = (arr || []).filter(Boolean);
+    if (!arr.length) return "";
+    if (arr.length === 1) return arr[0];
+    return arr.join(JOINER);
+  }
+  function absentDriver(v) {
+    return ["ضبط المركبة دون قائد","هروب القائد قبل الضبط","هروب القائد من موقع الضبط","مركبة متوقفة دون سائق","طرف هارب أو مجهول"].indexOf(v) >= 0;
+  }
+  function noVehicleRole(role, represented) {
+    var t = String(role || "") + " " + String(represented || "");
+    return /مشاة|صاحب منزل متضرر|صاحب محل تجاري متضرر|صاحب ممتلكات ثابتة متضررة|ممثل جهة حكومية متضررة|بدون مركبة/.test(t);
+  }
+  function noPlates(v) {
+    return /بدون لوحات|قيادة مركبة بدون لوحات/.test(String(v || ""));
+  }
+
+  window.showHome = function () {
+    state.formId = "";
+    $("homePanel").classList.remove("hidden");
+    $("gatePanel").classList.add("hidden");
+    $("formPanel").classList.add("hidden");
+    $("previewPanel").classList.add("hidden");
+    $("savedPanel").classList.add("hidden");
+    $("tabHome").classList.add("active");
+    $("tabSaved").classList.remove("active");
+  };
+  window.openGate = function (gate) {
+    state.gate = gate;
+    $("homePanel").classList.add("hidden");
+    $("gatePanel").classList.remove("hidden");
+    $("formPanel").classList.add("hidden");
+    $("savedPanel").classList.add("hidden");
+    $("gateTitle").innerHTML = gate === "acc" ? "<strong>🚔 وحدة الحوادث</strong>" : "<strong>🚦 وحدة السير</strong>";
+    var html = "";
+    Object.keys(FORMS).forEach(function (id) {
+      if (FORMS[id].gate === gate) html += '<button class="form-btn" type="button" onclick="openForm(\'' + id + '\')">' + FORMS[id].title + "</button>";
+    });
+    $("formList").innerHTML = html;
+  };
+  window.backToGate = function () { openGate(state.gate || "acc"); };
+  window.openForm = function (id) {
+    state.formId = id;
+    state.photos = [];
+    state.partySig = "";
+    state.officerSig = "";
+    var form = FORMS[id];
+    $("gatePanel").classList.add("hidden");
+    $("formPanel").classList.remove("hidden");
+    $("previewPanel").classList.add("hidden");
+    $("formTitle").innerHTML = "<strong>" + form.title + "</strong>";
+    $("partySigCard").classList.toggle("hidden", !!form.officerOnly);
+    renderFields(form);
+    renderPhotos();
+    setupPad("partySig", "party");
+    setupPad("officerSig", "officer");
+  };
+  window.showSaved = function () {
+    $("homePanel").classList.add("hidden");
+    $("gatePanel").classList.add("hidden");
+    $("formPanel").classList.add("hidden");
+    $("previewPanel").classList.add("hidden");
+    $("savedPanel").classList.remove("hidden");
+    $("tabHome").classList.remove("active");
+    $("tabSaved").classList.add("active");
+    renderSaved();
+  };
+  window.closePreview = function () {
+    $("previewPanel").classList.add("hidden");
+    if (state.formId) $("formPanel").classList.remove("hidden");
+  };
+
+  function renderFields(form) {
+    var box = $("formFields");
+    box.innerHTML = "";
+    form.fields.forEach(function (f) {
+      var wrap = document.createElement("div");
+      wrap.className = "card";
+      wrap.setAttribute("data-key", f.key);
+      var lab = document.createElement("label");
+      lab.textContent = f.label;
+      wrap.appendChild(lab);
+      if (f.type === "textarea") {
+        var ta = document.createElement("textarea");
+        ta.id = "f_" + f.key; ta.addEventListener("input", refreshConditional);
+        wrap.appendChild(ta);
+      } else if (f.type === "select") {
+        var sel = document.createElement("select");
+        sel.id = "f_" + f.key;
+        (f.options || []).forEach(function (opt) {
+          var o = document.createElement("option"); o.value = opt; o.textContent = opt; sel.appendChild(o);
+        });
+        sel.addEventListener("change", refreshConditional);
+        wrap.appendChild(sel);
+      } else if (f.type === "multi") {
+        var multi = document.createElement("div");
+        multi.className = "multi";
+        multi.id = "f_" + f.key;
+        (f.options || []).forEach(function (opt, idx) {
+          var row = document.createElement("label");
+          row.innerHTML = '<input type="checkbox" value="' + opt.replace(/"/g, "") + '" /> <span>' + opt + "</span>";
+          multi.appendChild(row);
+        });
+        wrap.appendChild(multi);
+        var hint = document.createElement("div");
+        hint.className = "hint";
+        hint.textContent = "حدد السبب أو المخالفة بدقة";
+        wrap.appendChild(hint);
+      } else {
+        var inp = document.createElement("input");
+        inp.id = "f_" + f.key; inp.type = "text";
+        inp.addEventListener("input", refreshConditional);
+        wrap.appendChild(inp);
+      }
+      box.appendChild(wrap);
+    });
+    var off = document.createElement("div");
+    off.className = "card";
+    off.innerHTML = '<label>رتبة رجل المرور</label><input id="f_off_rank" type="text" value="رقيب" /><label>اسم رجل المرور</label><input id="f_off_name" type="text" />';
+    box.appendChild(off);
+    refreshConditional();
+  }
+
+  function fieldValue(key) {
+    var form = FORMS[state.formId];
+    var def = (form.fields || []).filter(function (f) { return f.key === key; })[0];
+    if (def && def.type === "multi") {
+      var box = $("f_" + key);
+      if (!box) return [];
+      return Array.prototype.map.call(box.querySelectorAll("input:checked"), function (n) { return n.value; });
+    }
+    var el = $("f_" + key);
+    return el ? String(el.value || "").trim() : "";
+  }
+  function collectFields() {
+    var form = FORMS[state.formId];
+    var out = {};
+    (form.fields || []).forEach(function (f) { out[f.key] = fieldValue(f.key); });
+    out.off_rank = ($("f_off_rank") && $("f_off_rank").value) || "";
+    out.off_name = ($("f_off_name") && $("f_off_name").value) || "";
+    if (noPlates(out.vehicle_plate_status)) out.plate_no = "بدون لوحات";
+    if (absentDriver(out.driver_status)) {
+      out.party_name = out.driver_status === "مركبة متوقفة دون سائق" ? "لا ينطبق (مركبة متوقفة دون سائق)" : (String(out.driver_status).indexOf("هروب") >= 0 ? "غير معروف (هروب من الموقع)" : "غير متوفر (ضبط المركبة دون قائد)");
+      out.party_id = out.party_name;
+    }
+    Object.keys(out).forEach(function (k) {
+      if (Array.isArray(out[k])) out[k] = joinOfficial(out[k]);
+    });
+    return out;
+  }
+  function refreshConditional() {
+    var form = FORMS[state.formId];
+    if (!form) return;
+    var driver = fieldValue("driver_status");
+    var plateSt = fieldValue("vehicle_plate_status");
+    var role = fieldValue("role");
+    var represented = fieldValue("represented_nature");
+    form.fields.forEach(function (f) {
+      var wrap = document.querySelector('[data-key="' + f.key + '"]');
+      if (!wrap) return;
+      var hide = false;
+      if (f.hideIf) {
+        var cur = fieldValue(f.hideIf.key);
+        if (f.hideIf.val && String(cur).indexOf(f.hideIf.val) >= 0) hide = true;
+        if (f.hideIf.any && f.hideIf.any.some(function (x) { return String(cur).indexOf(x) >= 0; })) hide = true;
+      }
+      if (f.showIf) {
+        var cur2 = fieldValue(f.showIf.key);
+        hide = !(f.showIf.any || []).some(function (x) { return cur2 === x; });
+      }
+      if (f.hideAbsent && absentDriver(driver)) hide = true;
+      if (f.hideVehicle && noVehicleRole(role, represented)) hide = true;
+      if (f.showAsset && !noVehicleRole(role, represented)) hide = true;
+      wrap.classList.toggle("hidden", hide);
+    });
+    var plateEl = $("f_plate_no");
+    if (plateEl && noPlates(plateSt)) { plateEl.value = "بدون لوحات"; plateEl.disabled = true; }
+    else if (plateEl) { plateEl.disabled = false; }
+  }
+
+  function renderPhotos() {
+    var grid = $("photoGrid");
+    grid.innerHTML = "";
+    for (var i = 0; i < 6; i++) {
+      var cell = document.createElement("div");
+      cell.className = "ph";
+      if (state.photos[i]) {
+        cell.innerHTML = '<img src="' + state.photos[i] + '" alt="صورة ميدانية" /><button class="btn-gold rot" type="button" onclick="rotatePhoto(' + i + ')">90°</button>';
+      }
+      grid.appendChild(cell);
+    }
+  }
+  window.rotatePhoto = function (idx) {
+    var src = state.photos[idx];
+    if (!src) return;
+    var img = new Image();
+    img.onload = function () {
+      var c = document.createElement("canvas");
+      c.width = img.height; c.height = img.width;
+      var ctx = c.getContext("2d");
+      ctx.translate(c.width / 2, c.height / 2);
+      ctx.rotate(Math.PI / 2);
+      ctx.drawImage(img, -img.width / 2, -img.height / 2);
+      state.photos[idx] = c.toDataURL("image/jpeg", 0.82);
+      renderPhotos();
+    };
+    img.src = src;
+  };
+  function addPhotoDataUrl(url) {
+    if (state.photos.length >= 6) { alert("الحد الأقصى ست صور لهذا المحضر."); return; }
+    state.photos.push(url);
+    renderPhotos();
+  }
+  window.khafarOnNativePhoto = function (b64) {
+    addPhotoDataUrl("data:image/jpeg;base64," + b64);
+  };
+  window.openCam = function () {
+    var b = bridge();
+    if (b && b.openDirectCamera) { b.openDirectCamera(); return; }
+    $("inp_cam").click();
+  };
+  $("inp_cam").addEventListener("change", function (ev) {
+    var file = ev.target.files && ev.target.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () { addPhotoDataUrl(String(reader.result || "")); };
+    reader.readAsDataURL(file);
+    ev.target.value = "";
+  });
+
+  function setupPad(id, which) {
+    var canvas = $(id);
+    if (!canvas) return;
+    var ctx = canvas.getContext("2d");
+    function resize() {
+      var r = canvas.getBoundingClientRect();
+      canvas.width = Math.max(300, Math.floor(r.width));
+      canvas.height = 140;
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = "#111827"; ctx.lineWidth = 2; ctx.lineCap = "round";
+    }
+    resize();
+    var drawing = false;
+    function pos(ev) {
+      var r = canvas.getBoundingClientRect();
+      var t = ev.touches ? ev.touches[0] : ev;
+      return { x: (t.clientX - r.left) * (canvas.width / r.width), y: (t.clientY - r.top) * (canvas.height / r.height) };
+    }
+    function start(ev) { drawing = true; var p = pos(ev); ctx.beginPath(); ctx.moveTo(p.x, p.y); ev.preventDefault(); }
+    function move(ev) { if (!drawing) return; var p = pos(ev); ctx.lineTo(p.x, p.y); ctx.stroke(); ev.preventDefault(); }
+    function end() {
+      if (!drawing) return;
+      drawing = false;
+      var data = canvas.toDataURL("image/png");
+      if (which === "party") state.partySig = data; else state.officerSig = data;
+    }
+    canvas.onmousedown = start; canvas.onmousemove = move; canvas.onmouseup = end; canvas.onmouseleave = end;
+    canvas.ontouchstart = start; canvas.ontouchmove = move; canvas.ontouchend = end;
+  }
+  window.clearPad = function (which) {
+    var canvas = $(which === "party" ? "partySig" : "officerSig");
+    var ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (which === "party") state.partySig = ""; else state.officerSig = "";
+  };
+  window.captureFp = function (which) {
+    var b = bridge();
+    if (!b || !b.initSecuGenReader) { alert("جسر البصمة غير متاح إلا داخل تطبيق الأندرويد."); return; }
+    state.pendingFpPad = which;
+    try { b.initSecuGenReader(); } catch (e) {}
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries += 1;
+      var st = {};
+      try { st = JSON.parse(b.getReaderInitStatusJson() || "{}"); } catch (e2) {}
+      if (st.status === "ready" || tries > 20) {
+        clearInterval(timer);
+        try { b.startCaptureAsync(); } catch (e3) {}
+        pollFp();
+      }
+    }, 250);
+  };
+  function pollFp() {
+    var b = bridge();
+    var n = 0;
+    var timer = setInterval(function () {
+      n += 1;
+      var res = {};
+      try { res = JSON.parse(b.getCaptureResultJson() || "{}"); } catch (e) {}
+      if (res.status === "ok" || res.image_b64 || res.b64) {
+        clearInterval(timer);
+        var img = res.image_b64 || res.b64 || "";
+        if (img && img.indexOf("data:") !== 0) img = "data:image/png;base64," + img;
+        if (state.pendingFpPad === "party") state.partySig = img; else state.officerSig = img;
+        alert("تم التقاط البصمة.");
+      } else if (res.status === "error" || n > 40) {
+        clearInterval(timer);
+        if (res.message) alert(res.message);
+      }
+    }, 300);
+  }
+
+  window.captureGps = function () {
+    var b = bridge();
+    if (b && b.captureGpsFromSatellites) {
+      b.captureGpsFromSatellites();
+      var n = 0;
+      var timer = setInterval(function () {
+        n += 1;
+        var gps = {};
+        try { gps = JSON.parse(b.getLastGpsJson() || "{}"); } catch (e) {}
+        if (gps.ok && gps.coords) {
+          clearInterval(timer);
+          state.gps = gps.coords;
+          $("gpsBox").textContent = "الموقع من الأقمار الصناعية: " + gps.coords;
+          $("gpsBox").classList.remove("warn");
+        } else if (n > 20) {
+          clearInterval(timer);
+          $("gpsBox").textContent = gps.error || "تعذر التقاط GPS من الأقمار الصناعية.";
+          $("gpsBox").classList.add("warn");
+        }
+      }, 500);
+      return;
+    }
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(function (pos) {
+        state.gps = pos.coords.latitude.toFixed(6) + ", " + pos.coords.longitude.toFixed(6);
+        $("gpsBox").textContent = "الموقع: " + state.gps;
+      }, function () {
+        $("gpsBox").textContent = "تعذر قراءة الموقع.";
+        $("gpsBox").classList.add("warn");
+      }, { enableHighAccuracy: true, timeout: 20000 });
+    }
+  };
+
+  function validateForm() {
+    var form = FORMS[state.formId];
+    var fields = collectFields();
+    var missing = [];
+    form.fields.forEach(function (f) {
+      var wrap = document.querySelector('[data-key="' + f.key + '"]');
+      if (wrap && wrap.classList.contains("hidden")) return;
+      var v = fieldValue(f.key);
+      if (f.type === "select" && (!v || v === PLACEHOLDER)) missing.push(f.label);
+      if (f.type === "multi" && (!v || !v.length)) missing.push(f.label);
+    });
+    if (!state.officerSig) missing.push("توقيع رجل المرور");
+    if (!form.officerOnly && !state.partySig) missing.push("توقيع الطرف");
+    return missing;
+  }
+
+  function buildLegal(form, fields) {
+    return "حُرر هذا المستند الميداني («" + form.title + "») في وضع الميدان الجبلي بدون اتصال، بموقع (" + (fields.incident_loc || fields.wall_location || "الموقع الميداني") + ") وإحداثيات (" + (state.gps || "بانتظار رصد الموقع") + "). البيانات المدونة أعلاه مطابقة لما قرره الأطراف وعاينه رجل المرور في الموقع، على أن تُزامن لاحقاً مع الأرشيف الرسمي لقسم مرور محافظة العارضة.";
+  }
+  function klishaHtml(title, ref, when) {
+    return '<table class="hdr-tbl"><tr>'
+      + '<td class="hdr-right"><div>المملكة العربية السعودية</div><div>وزارة الداخلية</div><div>الأمن العام</div><div>الإدارة العامة للمرور</div><div>إدارة مرور منطقة جازان</div><div>قسم مرور محافظة العارضة</div></td>'
+      + '<td class="hdr-center"><div class="doc-badge">' + title + '</div><div style="margin-top:6px;font-weight:800;color:#1E3A5F;">وثيقة ميدانية رسمية 1/1</div></td>'
+      + '<td class="hdr-left"><div>الرقم: ' + ref + '</div><div>التاريخ: ' + when + '</div><div>النسخة: أصل ميداني</div></td>'
+      + "</tr></table>";
+  }
+    function fieldLabel(key) {
+    var form = FORMS[state.formId] || {};
+    var found = (form.fields || []).filter(function (f) { return f.key === key; })[0];
+    if (found) return found.label;
+    if (key === "off_rank") return "رتبة رجل المرور";
+    if (key === "off_name") return "اسم رجل المرور";
+    return key;
+  }
+  function buildA4(rec) {
+    var rows = "";
+    Object.keys(rec.fields || {}).forEach(function (k) {
+      var v = rec.fields[k];
+      if (!v) return;
+      rows += "<tr><th>" + fieldLabel(k) + "</th><td>" + String(v) + "</td></tr>";
+    });
+    var photos = (rec.photos || []).map(function (p) { return '<img src="' + p + '" alt="مرفق" />'; }).join("");
+    var partyBox = rec.officer_only ? "" : '<div class="sig-box"><div>توقيع الطرف / المُقِر</div>' + (rec.citizen_stamp_b64 ? '<img src="' + rec.citizen_stamp_b64 + '" />' : "") + "</div>";
+    return klishaHtml(rec.form_title, rec.doc_no, rec.created_at)
+      + "<table class='kv'>" + rows + "<tr><th>الإحداثيات</th><td>" + (rec.gps_coords || "") + "</td></tr></table>"
+      + "<div class='legal'>" + rec.legal_text + "</div>"
+      + (photos ? "<div class='photo-grid'>" + photos + "</div>" : "")
+      + "<div class='sig-row'>" + partyBox + '<div class="sig-box"><div>رجل المرور</div><div>' + (rec.officer_full || "") + "</div>" + (rec.officer_stamp_b64 ? '<img src="' + rec.officer_stamp_b64 + '" />' : "") + "</div></div>";
+  }
+  function currentRecord() {
+    var form = FORMS[state.formId];
+    var fields = collectFields();
+    var rec = {
+      id: "off-" + Date.now(),
+      synced: false,
+      doc_no: docNo(),
+      form_id: state.formId,
+      form_title: form.title,
+      category: form.category,
+      party_name: fields.party_name || fields.p1_name || fields.off_name || "غير محدد",
+      party_id: fields.party_id || fields.p1_id || "-",
+      plate_no: fields.plate_no || "-",
+      gps_coords: state.gps || "بانتظار رصد الموقع",
+      created_at: nowStamp(),
+      fields: fields,
+      legal_text: "",
+      photos: state.photos.slice(),
+      attachment_b64: (state.photos[0] || "").replace(/^data:image\/[a-zA-Z]+;base64,/, ""),
+      citizen_stamp_b64: form.officerOnly ? "" : state.partySig,
+      officer_stamp_b64: state.officerSig,
+      officer_only: !!form.officerOnly,
+      officer_full: ((fields.off_rank || "") + " / " + (fields.off_name || "")).replace(/^ \/ | \/ $/g, ""),
+      duty_full: "",
+      dept_name: "قسم مرور محافظة العارضة",
+      citizen_auth_mode: form.officerOnly ? "" : "توقيع حي بالإصبع على الشاشة",
+      officer_auth_mode: "توقيع حي بالإصبع على الشاشة",
+      signatures_json: JSON.stringify({ citizen: form.officerOnly ? "" : state.partySig, officer: state.officerSig })
+    };
+    rec.legal_text = buildLegal(form, fields);
+    rec.archived_html = "<!DOCTYPE html><html lang='ar' dir='rtl'><head><meta charset='utf-8'><title>" + rec.form_title + "</title></head><body>" + buildA4(rec) + "</body></html>";
+    rec._kh_a4_prebuilt = true;
+    return rec;
+  }
+  window.previewDoc = function () {
+    var rec = currentRecord();
+    $("a4Sheet").innerHTML = buildA4(rec);
+    $("formPanel").classList.add("hidden");
+    $("previewPanel").classList.remove("hidden");
+  };
+  window.printA4 = function () {
+    var b = bridge();
+    if (b && b.printCurrentPage) { b.printCurrentPage(FORMS[state.formId] ? FORMS[state.formId].title : "محضر ميداني"); return; }
+    window.print();
+  };
+  window.saveRecord = function () {
+    var missing = validateForm();
+    if (missing.length) { alert("أكمل الحقول التالية قبل الحفظ:\n- " + missing.join("\n- ")); return; }
+    var rec = currentRecord();
+    var b = bridge();
+    if (b && b.saveOfflineRecord) {
+      var res = {};
+      try { res = JSON.parse(b.saveOfflineRecord(JSON.stringify(rec)) || "{}"); } catch (e) {}
+      if (res.ok) { alert("تم حفظ المحضر في قائمة المزامنة."); showSaved(); return; }
+      alert(res.error || "تعذر الحفظ المحلي.");
+      return;
+    }
+    alert("الحفظ الدائم متاح داخل تطبيق الأندرويد عبر الجسر المحلي.");
+  };
+  function pendingRecords() {
+    var b = bridge();
+    if (b && b.getPendingOfflineRecords) {
+      try { return JSON.parse(b.getPendingOfflineRecords() || "[]"); } catch (e) { return []; }
+    }
+    if (b && b.getOfflineRecords) {
+      try { return JSON.parse(b.getOfflineRecords() || "[]").filter(function (r) { return !r.synced; }); } catch (e2) { return []; }
+    }
+    return [];
+  }
+  function renderSaved() {
+    var rows = pendingRecords();
+    if (!rows.length) { $("savedList").innerHTML = "<p class='hint'>لا توجد محاضر بانتظار المزامنة.</p>"; return; }
+    $("savedList").innerHTML = rows.map(function (r) {
+      return '<div class="saved-item"><div><strong>' + (r.form_title || "") + '</strong><div class="hint">' + (r.doc_no || "") + " — " + (r.created_at || "") + '</div></div>'
+        + '<button class="btn-danger" type="button" onclick="deleteSaved(\'' + r.id + '\')">حذف</button></div>';
+    }).join("");
+  }
+  window.deleteSaved = function (id) {
+    var b = bridge();
+    if (b && b.deleteOfflineRecord) b.deleteOfflineRecord(id);
+    renderSaved();
+  };
+  window.switchConnected = function () {
+    var b = bridge();
+    if (b && b.openConnectedMode) { b.openConnectedMode(); return; }
+    alert("التبديل إلى الوضع المتصل يتم من داخل تطبيق الأندرويد عند توفر الشبكة.");
+  };
+
+  captureGps();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>مزامنة الميدان الجبلي</title>
+  <style>
+    html, body { margin: 0; padding: 0; height: 0; overflow: hidden; background: transparent; }
+  </style>
+</head>
+<body>
+<script>
+(function () {
+  var lastNonce = null;
+  var lastSig = "";
+
+  function send(type, data) {
+    var msg = Object.assign({ isStreamlitMessage: true, type: type }, data || {});
+    try { window.parent.postMessage(msg, "*"); } catch (e) {}
+  }
+  function setReady() { send("streamlit:componentReady", { apiVersion: 1 }); }
+  function setHeight() { send("streamlit:setFrameHeight", { height: 0 }); }
+  function setValue(value) { send("streamlit:setComponentValue", { value: value, dataType: "json" }); }
+
+  function bridge() {
+    try { if (window.parent && window.parent.KhafarAndroid) return window.parent.KhafarAndroid; } catch (e0) {}
+    try { if (window.top && window.top.KhafarAndroid) return window.top.KhafarAndroid; } catch (e1) {}
+    try { if (window.KhafarAndroid) return window.KhafarAndroid; } catch (e2) {}
+    return null;
+  }
+
+  function parseRecords(raw) {
+    try {
+      var data = typeof raw === "string" ? JSON.parse(raw || "[]") : raw;
+      return Array.isArray(data) ? data : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function pendingFromBridge() {
+    var host = bridge();
+    if (!host) return [];
+    try {
+      if (host.getPendingOfflineRecords) return parseRecords(host.getPendingOfflineRecords());
+    } catch (e0) {}
+    try {
+      if (host.getOfflineRecords) {
+        return parseRecords(host.getOfflineRecords()).filter(function (row) { return !row || !row.synced; });
+      }
+    } catch (e1) {}
+    return [];
+  }
+
+  function markSynced(ids) {
+    var host = bridge();
+    if (!host || !host.markOfflineRecordsSynced) return false;
+    try {
+      host.markOfflineRecordsSynced(JSON.stringify(ids || []));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function emit(args) {
+    var nonce = Number((args && args.mark_nonce) || 0);
+    var ids = (args && args.mark_ids) || [];
+    var marked = false;
+    if (nonce && nonce !== lastNonce && ids && ids.length) {
+      marked = markSynced(ids);
+      lastNonce = nonce;
+    }
+    var records = pendingFromBridge();
+    var payload = {
+      ready: true,
+      apk: !!bridge(),
+      pending_count: records.length,
+      records: records,
+      marked: marked
+    };
+    var sig = JSON.stringify({ n: payload.pending_count, ids: records.map(function (r) { return r && r.id; }), nonce: nonce, marked: marked });
+    if (sig === lastSig) return;
+    lastSig = sig;
+    setValue(payload);
+  }
+
+  window.addEventListener("message", function (ev) {
+    var data = ev.data || {};
+    if (!data || data.type !== "streamlit:render") return;
+    emit(data.args || {});
+  });
+
+  setReady();
+  setHeight();
+  emit({});
+  setInterval(function () { emit({ mark_nonce: lastNonce || 0, mark_ids: [] }); }, 2500);
+})();
+</script>
+</body>
+</html>

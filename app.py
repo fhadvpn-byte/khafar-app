@@ -15094,6 +15094,149 @@ if st.session_state.pop("gps_toast", None):
 if st.session_state.pop("gps_toast_err", None):
     st.toast("تعذر قراءة إحداثي الموقع.", icon="⚠️")
 
+
+def _strip_data_url_b64(value: object) -> str:
+    text = str(value or "").strip()
+    if text.startswith("data:") and "," in text:
+        return text.split(",", 1)[1]
+    return text
+
+
+def _offline_record_to_archive(raw: dict) -> dict:
+    src = dict(raw or {})
+    fields = src.get("fields") if isinstance(src.get("fields"), dict) else {}
+    photos = src.get("photos") if isinstance(src.get("photos"), list) else []
+    rec = {
+        "doc_no": str(src.get("doc_no") or "").strip(),
+        "form_id": str(src.get("form_id") or "offline_maydan").strip(),
+        "form_title": str(src.get("form_title") or "محضر ميدان جبلي").strip(),
+        "category": str(src.get("category") or "محضر").strip(),
+        "party_name": str(src.get("party_name") or fields.get("party_name") or fields.get("p1_name") or "غير محدد"),
+        "party_id": str(src.get("party_id") or fields.get("party_id") or fields.get("p1_id") or "-"),
+        "plate_no": str(src.get("plate_no") or fields.get("plate_no") or "-"),
+        "gps_coords": str(src.get("gps_coords") or "بانتظار رصد الموقع"),
+        "created_at": str(src.get("created_at") or datetime.now(KSA_TZ).strftime("%Y/%m/%d - %H:%M")),
+        "fields": dict(fields),
+        "legal_text": str(src.get("legal_text") or ""),
+        "citizen_stamp_b64": _strip_data_url_b64(src.get("citizen_stamp_b64")),
+        "officer_stamp_b64": _strip_data_url_b64(src.get("officer_stamp_b64")),
+        "duty_stamp_b64": _strip_data_url_b64(src.get("duty_stamp_b64")),
+        "citizen_auth_mode": str(src.get("citizen_auth_mode") or ""),
+        "officer_auth_mode": str(src.get("officer_auth_mode") or ""),
+        "duty_auth_mode": str(src.get("duty_auth_mode") or ""),
+        "attachment_b64": _strip_data_url_b64(src.get("attachment_b64") or (photos[0] if photos else "")),
+        "officer_full": str(src.get("officer_full") or ""),
+        "duty_full": str(src.get("duty_full") or ""),
+        "dept_name": str(src.get("dept_name") or "قسم مرور محافظة العارضة"),
+        "verify_hash": str(src.get("verify_hash") or hashlib.sha256(
+            f"{src.get('id')}|{src.get('doc_no')}|{src.get('created_at')}".encode("utf-8")
+        ).hexdigest()[:16]),
+        "archived_html": str(src.get("archived_html") or ""),
+        "signatures_json": src.get("signatures_json") or "{}",
+        "_kh_a4_prebuilt": True,
+    }
+    rec["fields"]["offline_mountain_id"] = str(src.get("id") or "")
+    rec["fields"]["offline_source"] = "mountain_field_mode"
+    if photos:
+        rec["fields"]["offline_photo_count"] = str(len(photos))
+    return rec
+
+
+def _import_pending_offline_records(records: list, device_hash: str) -> list[str]:
+    imported: list[str] = []
+    for raw in records or []:
+        if not isinstance(raw, dict):
+            continue
+        rec_id = str(raw.get("id") or "").strip()
+        rec = _offline_record_to_archive(raw)
+        doc_no = str(rec.get("doc_no") or "").strip()
+        form_id = str(rec.get("form_id") or "").strip()
+        try:
+            if doc_no and doc_exists_in_archive(doc_no, device_hash, form_id):
+                if rec_id:
+                    imported.append(rec_id)
+                continue
+            if save_record_to_db(rec, device_hash) and rec_id:
+                imported.append(rec_id)
+        except Exception:
+            continue
+    return imported
+
+
+def render_mountain_offline_sync_bar() -> None:
+    """شريط شاشة فقط لاستيراد محاضر وضع الجبال من جسر KhafarAndroid."""
+    if not _running_inside_android_apk():
+        return
+    st.markdown(
+        """
+<style>
+@media screen {
+  .khafar-offline-sync-bar {
+    direction: rtl; text-align: right; background: #FFFBEB; color: #1E3A5F;
+    border: 1.5px solid #C5A059; border-radius: 12px; padding: 10px 12px;
+    margin: 8px 0 12px 0; font-weight: 800;
+  }
+}
+</style>
+""",
+        unsafe_allow_html=True,
+    )
+    try:
+        from khafar_offline_sync import offline_sync
+    except Exception:
+        return
+    mark_ids = list(st.session_state.get("_kh_offline_mark_ids") or [])
+    mark_nonce = int(st.session_state.get("_kh_offline_mark_nonce") or 0)
+    payload = offline_sync(mark_ids=mark_ids, mark_nonce=mark_nonce, key="khafar_offline_sync_apk")
+    if mark_ids and isinstance(payload, dict) and payload.get("marked"):
+        st.session_state["_kh_offline_mark_ids"] = []
+    records = []
+    pending_count = 0
+    if isinstance(payload, dict) and payload.get("ready"):
+        records = payload.get("records") if isinstance(payload.get("records"), list) else []
+        pending_count = int(payload.get("pending_count") or len(records) or 0)
+        st.session_state["_kh_offline_pending_cache"] = records
+    else:
+        records = list(st.session_state.get("_kh_offline_pending_cache") or [])
+        pending_count = len(records)
+    mountain_cols = st.columns([2.2, 1.3])
+    with mountain_cols[1]:
+        if st.button("⛰️ وضع الجبال بدون نت", key="kh_open_mountain_mode", use_container_width=True):
+            st.html(
+                """
+<script>
+(function(){
+  function bridge(){
+    try { if (window.KhafarAndroid && KhafarAndroid.openMountainFieldMode) return window.KhafarAndroid; } catch(e0) {}
+    try { if (window.parent && window.parent.KhafarAndroid) return window.parent.KhafarAndroid; } catch(e1) {}
+    try { if (window.top && window.top.KhafarAndroid) return window.top.KhafarAndroid; } catch(e2) {}
+    return null;
+  }
+  var host = bridge();
+  if (host && host.openMountainFieldMode) host.openMountainFieldMode();
+})();
+</script>
+""",
+                unsafe_allow_javascript=True,
+            )
+    with mountain_cols[0]:
+        if pending_count > 0:
+            st.markdown(
+                f'<div class="khafar-offline-sync-bar">توجد {pending_count} محاضر ميدانية محفوظة بانتظار المزامنة مع الأرشيف الرسمي.</div>',
+                unsafe_allow_html=True,
+            )
+    if pending_count > 0 and st.button("مزامنة محاضر الميدان الآن", key="kh_sync_offline_records", type="primary", use_container_width=True):
+        _, hash_now = ensure_device_identity(allow_new=True)
+        imported = _import_pending_offline_records(records, DEVICE_HASH or hash_now or "KHAFAR-LOCAL")
+        if imported:
+            st.session_state["_kh_offline_mark_ids"] = imported
+            st.session_state["_kh_offline_mark_nonce"] = int(st.session_state.get("_kh_offline_mark_nonce") or 0) + 1
+            st.success(f"تمت مزامنة {len(imported)} محضراً إلى الأرشيف الرسمي والسحابة.")
+            safe_rerun()
+        else:
+            st.error("تعذرت مزامنة المحاضر المعلّقة. أعد المحاولة بعد اكتمال الاتصال.")
+
+
 st.markdown('<div class="khafar-nav-capsule khafar-nav-row"></div>', unsafe_allow_html=True)
 nav_cols = st.columns(4)
 nav_items = [
@@ -15153,6 +15296,11 @@ try:
         gate=_shield_gate_now,
         capture=_shield_capture,
     )
+except Exception:
+    pass
+
+try:
+    render_mountain_offline_sync_bar()
 except Exception:
     pass
 
