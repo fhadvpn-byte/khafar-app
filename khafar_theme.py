@@ -136,15 +136,15 @@ _THEME_CSS = r'''
 
     /* Translucent inline boxes -> Solid Official Emerald & Gold (keeps all inner White & Gold text crisp!) */
     html:not(#_k1):not(#_k2) body:not(#_k3) [data-testid="stMarkdownContainer"] :is([style*="rgba(255, 255, 255, 0.0"], [style*="rgba(255,255,255,0.0"], [style*="rgba(255, 255, 255, 0.1"], [style*="rgba(255,255,255,0.1"], [style*="rgba(0, 0, 0, 0."], [style*="rgba(0,0,0,0."]) {
-        background: linear-gradient(135deg, #064E3B 0%, #0B5D46 100%) !important;
-        border-color: #EAB308 !important;
-        color: #F8FAFC !important;
+        background: #0B5D3B !important;
+        border-color: #C5A059 !important;
+        color: #FFFFFF !important;
     }
 
     html:not(#_k1) body:not(#_k2) iframe[title*="mobile_uploader"] {
-        background: linear-gradient(135deg, #064E3B 0%, #0B5D46 100%) !important;
-        background-color: #064E3B !important;
-        border: 2px solid #EAB308 !important;
+        background: #0B5D3B !important;
+        background-color: #0B5D3B !important;
+        border: 2px solid #C5A059 !important;
         border-radius: 14px !important;
     }
 
@@ -155,9 +155,9 @@ _THEME_CSS = r'''
     }
 
     html:not(#_k1):not(#_k2) body:not(#_k3) [data-testid='stMarkdownContainer'] :is(.khafar-splash-bar, .khafar-splash-scan, .wrap) {
-        background: linear-gradient(135deg, #064E3B 0%, #0B5D46 100%) !important;
-        border: 1.5px solid #EAB308 !important;
-        color: #F8FAFC !important;
+        background: #0B5D3B !important;
+        border: 1.5px solid #C5A059 !important;
+        color: #FFFFFF !important;
         box-shadow: 0 3px 10px rgba(6, 78, 59, 0.14) !important;
     }
 
@@ -196,30 +196,32 @@ _THEME_CSS = r'''
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stRadio"] div[role="radiogroup"] label {
-        background: #F4F6F3 !important;
+        background: #FFFFFF !important;
         background-image: none !important;
-        border: 2px solid #0E7A5B !important;
+        border: 2px solid #0B5D3B !important;
         border-radius: 10px !important;
         padding: 8px 12px !important;
         margin-bottom: 6px !important;
         opacity: 1 !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stRadio"] div[role="radiogroup"] label * {
-        color: #0A211A !important;
-        -webkit-text-fill-color: #0A211A !important;
+        color: #0F172A !important;
+        -webkit-text-fill-color: #0F172A !important;
         font-weight: 700 !important;
         opacity: 1 !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5) body:not(#_k4) [data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) {
-        background: linear-gradient(135deg, #064E3B 0%, #0E7A5B 100%) !important;
-        border: 2.5px solid #EAB308 !important;
+        background: #0B5D3B !important;
+        border: 2px solid #C5A059 !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5) body:not(#_k4) [data-testid="stRadio"] div[role="radiogroup"] label:has(input:checked) * {
-        color: #F8FAFC !important;
-        -webkit-text-fill-color: #F8FAFC !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
         font-weight: 700 !important;
     }
 
@@ -269,7 +271,7 @@ _THEME_CSS = r'''
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMultiSelect"] [aria-label="Selected values"] span,
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMultiSelect"] [data-baseweb="tag"],
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMultiSelect"] [data-baseweb="tag"] span {
-        background-color: #0B5D46 !important;
+        background-color: #0B5D3B !important;
         color: #ffffff !important;
         -webkit-text-fill-color: #ffffff !important;
         direction: rtl !important;
@@ -313,8 +315,8 @@ _THEME_CSS = r'''
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-testid="stTextInputRootElement"], [data-baseweb="textarea"], [data-baseweb="select"] > div):focus-within {
-        border: 2px solid #EAB308 !important;
-        box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.24) !important;
+        border: 2px solid #C5A059 !important;
+        box-shadow: 0 0 0 3px rgba(197, 160, 89, 0.24) !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is(input, input:disabled, textarea, textarea:disabled, [data-baseweb="select"] span, [data-baseweb="select"] div) {
@@ -455,77 +457,90 @@ _THEME_CSS = r'''
 
     /* 5) ALL Buttons, Tabs, Expanders & Metrics = Official Emerald Green + Gold Frame + Pure White Text */
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5) body:not(#_k4) :is([data-testid="stButton"] button, div.stButton button, [data-testid="stBaseButton-secondary"], [data-testid="baseButton-secondary"], [data-testid="stDownloadButton"] button, [data-testid="stFormSubmitButton"] button, [data-testid="stPopover"] button, [data-testid="stPopoverButton"], [data-testid="stLinkButton"] a, [data-testid="stFileUploaderDropzone"] button, [data-testid="stNumberInput"] button) {
-        background: linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%) !important;
-        background-color: #0B5D46 !important;
-        border: 2px solid #EAB308 !important;
-        color: #F8FAFC !important;
-        -webkit-text-fill-color: #F8FAFC !important;
+        background: #FFFFFF !important;
+        background-color: #FFFFFF !important;
+        border: 2px solid #0B5D3B !important;
+        color: #0B5D3B !important;
+        -webkit-text-fill-color: #0B5D3B !important;
         border-radius: 12px !important;
         font-weight: 700 !important;
-        box-shadow: 0 3px 10px rgba(11, 93, 70, 0.16) !important;
+        box-shadow: 0 3px 10px rgba(11, 93, 59, 0.10) !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5) body:not(#_k4) :is([data-testid="stButton"] button[kind="primary"], div.stButton button[kind="primary"], [data-testid="stBaseButton-primary"], [data-testid="baseButton-primary"]) {
-        background: linear-gradient(135deg, #059669 0%, #10B981 100%) !important;
-        background-color: #059669 !important;
-        border: 2.5px solid #FACC15 !important;
-        box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.32), 0 4px 14px rgba(5, 150, 105, 0.25) !important;
+        background: #0B5D3B !important;
+        background-color: #0B5D3B !important;
+        border: 2px solid #C5A059 !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        box-shadow: 0 4px 14px rgba(11, 93, 59, 0.22) !important;
     }
 
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5) body:not(#_k4) :is([data-testid="stButton"] button, div.stButton button, [data-testid="stBaseButton-secondary"], [data-testid="stBaseButton-primary"], [data-testid="baseButton-secondary"], [data-testid="baseButton-primary"], [data-testid="stDownloadButton"] button, [data-testid="stFormSubmitButton"] button, [data-testid="stPopover"] button, [data-testid="stPopoverButton"], [data-testid="stLinkButton"] a, [data-testid="stFileUploaderDropzone"] button, [data-testid="stNumberInput"] button) * {
-        color: #F8FAFC !important;
-        -webkit-text-fill-color: #F8FAFC !important;
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5) body:not(#_k4) :is([data-testid="stButton"] button, div.stButton button, [data-testid="stBaseButton-secondary"], [data-testid="baseButton-secondary"], [data-testid="stDownloadButton"] button, [data-testid="stFormSubmitButton"] button, [data-testid="stPopover"] button, [data-testid="stPopoverButton"], [data-testid="stLinkButton"] a, [data-testid="stFileUploaderDropzone"] button, [data-testid="stNumberInput"] button) * {
+        color: #0B5D3B !important;
+        -webkit-text-fill-color: #0B5D3B !important;
+    }
+
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5) body:not(#_k4) :is([data-testid="stButton"] button[kind="primary"], div.stButton button[kind="primary"], [data-testid="stBaseButton-primary"], [data-testid="baseButton-primary"]) * {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-baseweb="tab"] {
-        background: linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%) !important;
-        border: 2px solid #EAB308 !important;
+        background: #FFFFFF !important;
+        border: 2px solid #0B5D3B !important;
         border-radius: 10px !important;
-        color: #F8FAFC !important;
+        color: #0B5D3B !important;
         font-weight: 700 !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-baseweb="tab"] * {
-        color: #F8FAFC !important;
-        -webkit-text-fill-color: #F8FAFC !important;
+        color: #0B5D3B !important;
+        -webkit-text-fill-color: #0B5D3B !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-baseweb="tab"][aria-selected="true"] {
-        background: linear-gradient(135deg, #059669 0%, #10B981 100%) !important;
-        border: 2.5px solid #FACC15 !important;
+        background: #0B5D3B !important;
+        border: 2px solid #C5A059 !important;
+        color: #FFFFFF !important;
+    }
+
+    html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-baseweb="tab"][aria-selected="true"] * {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stExpander"] {
-        background: #F4F6F3 !important;
-        border: 2px solid #EAB308 !important;
+        background: #FFFFFF !important;
+        border: 1px solid #CBD5E1 !important;
         border-radius: 12px !important;
         overflow: hidden !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stExpander"] summary,
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stExpander"] summary * {
-        background: linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%) !important;
-        color: #F8FAFC !important;
-        -webkit-text-fill-color: #F8FAFC !important;
-        fill: #FACC15 !important;
+        background: #0B5D3B !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        fill: #C5A059 !important;
         font-weight: 700 !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) :is([data-testid="stExpanderDetails"], [data-testid="stPopoverBody"]) {
-        background: #F4F6F3 !important;
-        color: #0A211A !important;
+        background: #FFFFFF !important;
+        color: #0F172A !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMetric"] {
-        background: linear-gradient(135deg, #064E3B 0%, #0B5D46 100%) !important;
-        border: 2px solid #EAB308 !important;
+        background: #FFFFFF !important;
+        border: 1px solid #CBD5E1 !important;
         border-radius: 12px !important;
         padding: 12px 14px !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMetric"] * {
-        color: #F8FAFC !important;
-        -webkit-text-fill-color: #F8FAFC !important;
+        color: #0F172A !important;
+        -webkit-text-fill-color: #0F172A !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stAlert"] {
@@ -540,17 +555,17 @@ _THEME_CSS = r'''
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMarkdownContainer"] table th {
-        background: #0B5D46 !important;
-        color: #F8FAFC !important;
-        -webkit-text-fill-color: #F8FAFC !important;
-        border-bottom: 2px solid #EAB308 !important;
+        background: #0B5D3B !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        border-bottom: 2px solid #C5A059 !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3) body:not(#_k4) [data-testid="stMarkdownContainer"] table td {
-        background: #F4F6F3 !important;
-        color: #0A211A !important;
-        -webkit-text-fill-color: #0A211A !important;
-        border-bottom: 1px solid #D1FAE5 !important;
+        background: #FFFFFF !important;
+        color: #0F172A !important;
+        -webkit-text-fill-color: #0F172A !important;
+        border-bottom: 1px solid #CBD5E1 !important;
     }
 
     /* === 6) Category Icons & Main Buttons Anti-Fade Fix (.stApp universal) === */
@@ -572,35 +587,43 @@ _THEME_CSS = r'''
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stSegmentedControl'] button,
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp button[kind='tertiary'],
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stBaseButton-tertiary'] {
-        --text-color: #F8FAFC !important;
-        background: linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%) !important;
-        background-color: #0B5D46 !important;
-        border: 2px solid #EAB308 !important;
+        --text-color: #0B5D3B !important;
+        background: #FFFFFF !important;
+        background-color: #FFFFFF !important;
+        border: 2px solid #0B5D3B !important;
         border-radius: 12px !important;
-        color: #F8FAFC !important;
-        -webkit-text-fill-color: #F8FAFC !important;
+        color: #0B5D3B !important;
+        -webkit-text-fill-color: #0B5D3B !important;
         font-weight: 700 !important;
         opacity: 1 !important;
         filter: none !important;
-        box-shadow: 0 3px 10px rgba(11, 93, 70, 0.18) !important;
+        box-shadow: 0 3px 10px rgba(11, 93, 59, 0.10) !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(section.main, [data-testid='stMain'], [data-testid='stAppViewContainer']) :is(button[kind='primary'], [data-testid='stBaseButton-primary'], [data-testid='baseButton-primary'], [data-testid='stBaseButton-pillsActive'], [data-testid='stBaseButton-segmented_controlActive'], button[aria-pressed='true'], button[aria-checked='true']) {
-        background: linear-gradient(135deg, #059669 0%, #10B981 100%) !important;
-        background-color: #059669 !important;
-        border: 2.5px solid #FACC15 !important;
-        box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.36), 0 4px 14px rgba(5, 150, 105, 0.30) !important;
+        background: #0B5D3B !important;
+        background-color: #0B5D3B !important;
+        border: 2px solid #C5A059 !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        box-shadow: 0 4px 14px rgba(11, 93, 59, 0.22) !important;
     }
 
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(section.main, [data-testid='stMain'], [data-testid='stAppViewContainer']) button:not([data-baseweb='input'] button):not([data-baseweb='select'] button) * {
-        --text-color: #F8FAFC !important;
-        color: #F8FAFC !important;
-        -webkit-text-fill-color: #F8FAFC !important;
+        --text-color: #0B5D3B !important;
+        color: #0B5D3B !important;
+        -webkit-text-fill-color: #0B5D3B !important;
         -webkit-background-clip: border-box !important;
         background-clip: border-box !important;
         opacity: 1 !important;
         filter: none !important;
         font-weight: 700 !important;
+    }
+
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(section.main, [data-testid='stMain'], [data-testid='stAppViewContainer']) :is(button[kind='primary'], [data-testid='stBaseButton-primary'], [data-testid='baseButton-primary'], button[aria-pressed='true'], button[aria-checked='true']) * {
+        --text-color: #FFFFFF !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
     }
 
     /* === 7) Verification Headings Contrast Fix === */
@@ -645,7 +668,7 @@ _THEME_CSS = r'''
     ):hover:not(:disabled) {
         transform: translateY(-2px) !important;
         filter: brightness(1.06) !important;
-        border-color: #E5C158 !important;
+        border-color: #C5A059 !important;
     }
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
         div.stButton > button,
@@ -657,7 +680,15 @@ _THEME_CSS = r'''
         transform: translateY(3px) scale(0.975) !important;
         box-shadow: 0 1px 0 #083526, inset 0 3px 8px rgba(0, 0, 0, 0.38) !important;
         filter: brightness(0.92) !important;
-        border-color: #FFD700 !important;
+        border-color: #C5A059 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        div.stButton > button[kind="primary"],
+        [data-testid="stBaseButton-primary"]
+    ):hover:not(:disabled) {
+        background: #09482E !important;
+        background-color: #09482E !important;
+        border-color: #C5A059 !important;
     }
 
     /* Dark emerald cards stay light-on-dark. Screen only — never print/A4. */
@@ -960,6 +991,37 @@ _THEME_CSS = r'''
         }
         html:not(#_k1) body:not(#_k2) .stApp :is(input, textarea, [data-baseweb="select"]) {
             font-size: 16px !important;
+        }
+    }
+
+    @media only screen and (max-width: 640px) {
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stHorizontalBlock"] {
+            flex-wrap: wrap !important;
+            gap: 8px !important;
+        }
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+            min-width: 100% !important;
+            width: 100% !important;
+            flex: 1 1 100% !important;
+        }
+        html:not(#_k1) body:not(#_k2) .stApp div[data-testid="stVerticalBlock"] > div:has(.khafar-nav-capsule) + div [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+        html:not(#_k1) body:not(#_k2) .stApp div[data-testid="stVerticalBlock"] > div:has(.khafar-nav-capsule) + div [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+            min-width: 0 !important;
+            width: auto !important;
+            flex: 1 1 calc(50% - 8px) !important;
+        }
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stRadio"],
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stRadio"] div[role="radiogroup"],
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stRadio"] label,
+        html:not(#_k1) body:not(#_k2) .stApp [class*="st-key-_sff_pad_"],
+        html:not(#_k1) body:not(#_k2) .stApp [class*="st-key-_sff_pad_"] [data-testid="stCustomComponentV1"],
+        html:not(#_k1) body:not(#_k2) .stApp [class*="st-key-_sff_pad_"] iframe,
+        html:not(#_k1) body:not(#_k2) .stApp iframe[title*="khafar_sig_pad"],
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stCustomComponentV1"] {
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
         }
     }
 
