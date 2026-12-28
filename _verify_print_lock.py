@@ -28,6 +28,7 @@ LOCKED_DIRS = (
 # ملفات أندرويد المسموح بتحديثها لوضع الميدان الجبلي دون المساس بالبصمة أو الطباعة.
 ANDROID_MUTABLE_PATHS = {
     "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/MainActivity.java",
+    "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/CameraCaptureActivity.java",
     "android-apk/app/build.gradle",
     "android-apk/app/src/main/assets/offline_maydan.html",
 }
