@@ -8300,11 +8300,15 @@ def get_record_by_id(rec_id: int) -> dict | None:
         except Exception:
             pass
         _drop_stale_archive_preview(int(record.get("id") or 0))
-        return record
     except Exception:
         return None
     finally:
         conn.close()
+    try:
+        record = _upgrade_offline_archive_record(record) or record
+    except Exception:
+        pass
+    return record
 
 
 @st.cache_data(ttl=25, show_spinner=False)
@@ -15125,21 +15129,192 @@ def _offline_record_to_archive(raw: dict) -> dict:
         "officer_auth_mode": str(src.get("officer_auth_mode") or ""),
         "duty_auth_mode": str(src.get("duty_auth_mode") or ""),
         "attachment_b64": _strip_data_url_b64(src.get("attachment_b64") or (photos[0] if photos else "")),
+        "photos": photos,
         "officer_full": str(src.get("officer_full") or ""),
         "duty_full": str(src.get("duty_full") or ""),
         "dept_name": str(src.get("dept_name") or "قسم مرور محافظة العارضة"),
         "verify_hash": str(src.get("verify_hash") or hashlib.sha256(
             f"{src.get('id')}|{src.get('doc_no')}|{src.get('created_at')}".encode("utf-8")
         ).hexdigest()[:16]),
-        "archived_html": str(src.get("archived_html") or ""),
+        "archived_html": "",
         "signatures_json": src.get("signatures_json") or "{}",
         "_kh_a4_prebuilt": True,
     }
     rec["fields"]["offline_mountain_id"] = str(src.get("id") or "")
     rec["fields"]["offline_source"] = "mountain_field_mode"
+    rec["fields"]["offline_form_id"] = rec["form_id"]
     if photos:
         rec["fields"]["offline_photo_count"] = str(len(photos))
+    try:
+        from khafar_offline_archive import prepare_official_offline_record
+        logo = ""
+        try:
+            logo = get_traffic_logo_b64()
+        except Exception:
+            logo = ""
+        rec = prepare_official_offline_record(rec, logo)
+    except Exception:
+        rec["legal_text"] = ""
+        rec["archived_html"] = ""
     return rec
+
+
+def _find_offline_archive_row(offline_id: str = "", old_doc_no: str = "", new_doc_no: str = "", form_id: str = "") -> int:
+    conn = db_connect()
+    try:
+        if offline_id:
+            row = conn.execute(
+                "SELECT id FROM records WHERE fields_json LIKE ? ORDER BY id DESC LIMIT 1",
+                (f"%{offline_id}%",),
+            ).fetchone()
+            if row:
+                return int(row[0])
+        for doc in (old_doc_no, new_doc_no):
+            ref = str(doc or "").strip()
+            if not ref:
+                continue
+            if form_id:
+                row = conn.execute(
+                    "SELECT id FROM records WHERE doc_no=? AND COALESCE(form_id,'')=? ORDER BY id DESC LIMIT 1",
+                    (ref, form_id),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT id FROM records WHERE doc_no=? ORDER BY id DESC LIMIT 1",
+                    (ref,),
+                ).fetchone()
+            if row:
+                return int(row[0])
+            row = conn.execute(
+                "SELECT id FROM records WHERE doc_no=? ORDER BY id DESC LIMIT 1",
+                (ref,),
+            ).fetchone()
+            if row:
+                return int(row[0])
+        return 0
+    except Exception:
+        return 0
+    finally:
+        conn.close()
+
+
+def _persist_official_offline_record(rec_id: int, rec: dict) -> bool:
+    if not rec_id or not isinstance(rec, dict):
+        return False
+    fields = rec.get("fields") if isinstance(rec.get("fields"), dict) else {}
+    conn = db_connect()
+    try:
+        conn.execute(
+            """
+            UPDATE records SET
+                doc_no=?, form_id=?, form_title=?, category=?, party_name=?, party_id=?, plate_no=?,
+                gps_coords=?, created_at=?, fields_json=?, legal_text=?, citizen_stamp_b64=?,
+                citizen_auth_mode=?, officer_stamp_b64=?, attachment_b64=?, officer_full=?,
+                duty_full=?, dept_name=?, verify_hash=?, officer_auth_mode=?, duty_auth_mode=?,
+                duty_stamp_b64=?, signatures_json=?, archived_html=?
+            WHERE id=?
+            """,
+            (
+                rec.get("doc_no") or "",
+                rec.get("form_id") or "",
+                rec.get("form_title") or "",
+                rec.get("category") or "",
+                rec.get("party_name") or "",
+                rec.get("party_id") or "",
+                rec.get("plate_no") or "",
+                rec.get("gps_coords") or "",
+                rec.get("created_at") or "",
+                json.dumps(fields, ensure_ascii=False),
+                rec.get("legal_text") or "",
+                rec.get("citizen_stamp_b64") or "",
+                rec.get("citizen_auth_mode") or "",
+                rec.get("officer_stamp_b64") or "",
+                rec.get("attachment_b64") or "",
+                rec.get("officer_full") or "",
+                rec.get("duty_full") or "",
+                rec.get("dept_name") or "",
+                rec.get("verify_hash") or "",
+                rec.get("officer_auth_mode") or "",
+                rec.get("duty_auth_mode") or "",
+                rec.get("duty_stamp_b64") or "",
+                rec.get("signatures_json") or "{}",
+                rec.get("archived_html") or "",
+                int(rec_id),
+            ),
+        )
+        conn.commit()
+    except Exception:
+        return False
+    finally:
+        conn.close()
+    try:
+        khafar_cloud_vault.schedule_record_cloud_push(
+            int(rec_id),
+            str(rec.get("doc_no") or ""),
+            str(rec.get("created_at") or ""),
+        )
+    except Exception:
+        pass
+    try:
+        search_records_db.clear()
+    except Exception:
+        pass
+    return True
+
+
+def _upgrade_offline_archive_record(record: dict | None) -> dict | None:
+    if not isinstance(record, dict):
+        return record
+    try:
+        from khafar_offline_archive import is_offline_archive_record, prepare_official_offline_record
+    except Exception:
+        return record
+    if not is_offline_archive_record(record):
+        return record
+    try:
+        logo = get_traffic_logo_b64()
+    except Exception:
+        logo = ""
+    try:
+        upgraded = prepare_official_offline_record(record, logo)
+    except Exception:
+        return record
+    rec_id = int(record.get("id") or 0)
+    if rec_id:
+        _persist_official_offline_record(rec_id, upgraded)
+        upgraded["id"] = rec_id
+    return upgraded
+
+
+def _upgrade_offline_archive_list() -> bool:
+    conn = db_connect()
+    changed = False
+    try:
+        rows = conn.execute(
+            """
+            SELECT id FROM records
+            WHERE doc_no LIKE 'KH-OFF%'
+               OR form_id IN (
+                    'decl_settlement_vehicles','decl_settlement_wall_home','decl_settlement_wall_shop',
+                    'decl_review_visit_acc','decl_review_visit_sair','invest_s1j1','min_scene_inspect',
+                    'sair_seizure','sair_violation','sair_fleeing','offline_maydan'
+               )
+               OR fields_json LIKE '%mountain_field_mode%'
+               OR legal_text LIKE '%وضع الميدان الجبلي%'
+               OR legal_text LIKE '%تُزامن لاحقاً%'
+            ORDER BY id DESC
+            """
+        ).fetchall()
+        ids = [int(r[0]) for r in rows]
+    except Exception:
+        ids = []
+    finally:
+        conn.close()
+    for rec_id in ids:
+        full = get_record_by_id(rec_id)
+        if isinstance(full, dict):
+            changed = True
+    return changed
 
 
 def _import_pending_offline_records(records: list, device_hash: str) -> list[str]:
@@ -15149,11 +15324,17 @@ def _import_pending_offline_records(records: list, device_hash: str) -> list[str
             continue
         rec_id = str(raw.get("id") or "").strip()
         rec = _offline_record_to_archive(raw)
-        doc_no = str(rec.get("doc_no") or "").strip()
-        form_id = str(rec.get("form_id") or "").strip()
         try:
-            if doc_no and doc_exists_in_archive(doc_no, device_hash, form_id):
-                if rec_id:
+            existing_id = _find_offline_archive_row(
+                rec_id,
+                str(raw.get("doc_no") or ""),
+                str(rec.get("doc_no") or ""),
+                str(rec.get("form_id") or ""),
+            )
+            if existing_id:
+                full = get_record_by_id(existing_id) or rec
+                upgraded = _upgrade_offline_archive_record({**full, **rec, "id": existing_id})
+                if rec_id and upgraded:
                     imported.append(rec_id)
                 continue
             if save_record_to_db(rec, device_hash) and rec_id:
@@ -17562,6 +17743,10 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
         value=True,
         help="مفيد على الآيفون عند اختفاء كوكي الجهاز: يعرض كل وثائق القسم دون الاعتماد على device_hash فقط.",
     )
+    try:
+        _upgrade_offline_archive_list()
+    except Exception:
+        pass
     records = search_records_db(search_q, DEVICE_HASH, all_devices=bool(show_all_dept))
     _page_size = 20
     _page_sig = f"{search_q}|{int(bool(show_all_dept))}"
@@ -17642,8 +17827,16 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
             "letter_body_release",
             "decl_review_visit",
             "min_patrol_breakdown",
+            "invest_s1j1",
+            "min_scene_inspect",
+            "sair_review_decl",
         }
-        if (_is_takmeel_arch or _is_sair_arch or _is_custom_a4_arch) and saved_html:
+        _offline_official_arch = False
+        try:
+            _offline_official_arch = str((arch_fields or {}).get("offline_official_upgraded") or "") == "1"
+        except Exception:
+            _offline_official_arch = False
+        if (_is_takmeel_arch or _is_sair_arch or _is_custom_a4_arch or _offline_official_arch) and saved_html:
             arch_html = embed_signatures_in_html(saved_html, arch_sigs_only) if 'slot_' in saved_html else saved_html
             if _is_sair_arch and '<table class="hdr-tbl">' in arch_html and "kh-legacy-hdr-patch" not in arch_html:
                 _sair_hdr_patch = (
