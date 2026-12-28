@@ -15297,11 +15297,13 @@ def _upgrade_offline_archive_list() -> bool:
                OR form_id IN (
                     'decl_settlement_vehicles','decl_settlement_wall_home','decl_settlement_wall_shop',
                     'decl_review_visit_acc','decl_review_visit_sair','invest_s1j1','min_scene_inspect',
-                    'sair_seizure','sair_violation','sair_fleeing','offline_maydan'
+                    'sair_seizure','sair_violation','sair_fleeing','sair_wrong_v','sair_checkpoint',
+                    'sair_refusal','sair_hazard','sair_patrol_breakdown','offline_maydan'
                )
                OR fields_json LIKE '%mountain_field_mode%'
                OR legal_text LIKE '%وضع الميدان الجبلي%'
                OR legal_text LIKE '%تُزامن لاحقاً%'
+               OR archived_html LIKE '%وضع الميدان الجبلي%'
             ORDER BY id DESC
             """
         ).fetchall()
@@ -15313,7 +15315,9 @@ def _upgrade_offline_archive_list() -> bool:
     for rec_id in ids:
         full = get_record_by_id(rec_id)
         if isinstance(full, dict):
-            changed = True
+            upgraded = _upgrade_offline_archive_record(full)
+            if isinstance(upgraded, dict):
+                changed = True
     return changed
 
 

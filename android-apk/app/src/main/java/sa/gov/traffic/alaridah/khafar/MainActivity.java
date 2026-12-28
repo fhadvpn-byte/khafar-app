@@ -90,7 +90,7 @@ public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
     private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
     private static final String OFFLINE_MAYDAN_URL = "file:///android_asset/offline_maydan.html";
-    private static final String APP_VERSION_NAME = "2.0.0";
+    private static final String APP_VERSION_NAME = "2.0.1";
     private static final String OFFLINE_QUEUE_NAME = "khafar_offline_queue.json";
     private static final long WEB_CACHE_LIMIT_BYTES = 15L * 1024L * 1024L;
     private static final long WHITE_SCREEN_GUARD_MS = 18000L;
@@ -1512,7 +1512,7 @@ public class MainActivity extends Activity {
         boolean granted = grantResults != null
                 && grantResults.length > 0
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-        if (granted && pendingCaptureAfterPerm && (mUploadCallback != null || pendingJsCamera)) {
+        if (granted && pendingCaptureAfterPerm) {
             launchCameraCapture(false);
             return;
         }
