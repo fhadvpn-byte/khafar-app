@@ -965,7 +965,7 @@ def render_stats_dashboard(archive_records: list | None = None, current_officer_
         st.session_state['_kh_dedup_reran'] = True
         st.rerun()
     st.markdown(
-        '<div class="sec-heading-green"><span style="font-size:18px;font-weight:800;color:#ffffff;">📊 الإحصائيات ومؤشرات الأداء الميداني</span></div>',
+        '<div class="sec-heading-green"><span style="font-size:18px;font-weight:800;color:#064E3B;">📊 الإحصائيات ومؤشرات الأداء الميداني</span></div>',
         unsafe_allow_html=True,
     )
 

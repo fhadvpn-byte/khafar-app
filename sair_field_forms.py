@@ -2990,10 +2990,10 @@ def _auto_sync_textarea(label: str, auto_text: str, key: str, height: int = 80, 
 def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijri: str) -> None:
     is_locked = bool(st.session_state.get("_sff_locked_takmeel_v", False))
     st.markdown(
-        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
-        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
-        '<div style="font-size:17px;font-weight:800;color:#FACC15;">تكميل ضبط المخالفات الميداني (نسخ واتساب + توثيق وطباعة رسمية A4)</div>'
-        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">أدخل أعداد المخالفات المضبوطة ليصدر التكميل مفحوصاً وموثقاً رسمياً من قسم مرور محافظة العارضة — وحدة السير.</div>'
+        '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
+        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
+        '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;">تكميل ضبط المخالفات الميداني (نسخ واتساب + توثيق وطباعة رسمية A4)</div>'
+        '<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">أدخل أعداد المخالفات المضبوطة ليصدر التكميل مفحوصاً وموثقاً رسمياً من قسم مرور محافظة العارضة — وحدة السير.</div>'
         "</div>",
         unsafe_allow_html=True,
     )
@@ -3052,10 +3052,10 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
     )
 
     st.markdown(
-        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
-        'border-radius:12px;padding:10px 16px;margin:10px 0;display:flex;justify-content:space-between;align-items:center;color:#FFFFFF;">'
-        '<span style="font-size:15px;font-weight:800;"> إجمالي المخالفات المضبوطة في التكميل:</span>'
-        f'<span style="font-size:20px;font-weight:900;color:#FACC15;">({total_v}) مخالفة</span>'
+        '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
+        'border-radius:14px;padding:10px 16px;margin:10px 0;display:flex;justify-content:space-between;align-items:center;color:#334155;">'
+        '<span style="font-size:15px;font-weight:800;color:#064E3B;"> إجمالي المخالفات المضبوطة في التكميل:</span>'
+        f'<span style="font-size:20px;font-weight:900;color:#064E3B;">({total_v}) مخالفة</span>'
         "</div>",
         unsafe_allow_html=True,
     )
@@ -3087,10 +3087,10 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
 def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id: str, def_hijri: str) -> None:
     is_locked = bool(st.session_state.get("_sff_locked_wrong_v", False))
     st.markdown(
-        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
-        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
-        '<div style="font-size:17px;font-weight:800;color:#FACC15;"> محضر مخالفة مرورية مسجلة بالخطأ (إلغاء / تعديل مخالفة)</div>'
-        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">يتحدث نص الإفادة تلقائياً فور اختيار نوع الخطأ أو الإجراء المطلوب.</div>'
+        '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
+        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
+        '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> محضر مخالفة مرورية مسجلة بالخطأ (إلغاء / تعديل مخالفة)</div>'
+        '<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">يتحدث نص الإفادة تلقائياً فور اختيار نوع الخطأ أو الإجراء المطلوب.</div>'
         "</div>",
         unsafe_allow_html=True,
     )
@@ -3208,10 +3208,10 @@ def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id:
 def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, def_hijri: str) -> None:
     is_locked = bool(st.session_state.get("_sff_locked_seizure", False))
     st.markdown(
-        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
-        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
-        '<div style="font-size:17px;font-weight:800;color:#FACC15;"> محضر قبض وحجز مركبة أو دراجة آلية مخالفة</div>'
-        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">يتحدث نص المحضر تلقائياً عند تغيير تصنيف المضبوط أو أسباب القبض أو جهة الإيداع.</div>'
+        '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
+        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
+        '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> محضر قبض وحجز مركبة أو دراجة آلية مخالفة</div>'
+        '<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">يتحدث نص المحضر تلقائياً عند تغيير تصنيف المضبوط أو أسباب القبض أو جهة الإيداع.</div>'
         "</div>",
         unsafe_allow_html=True,
     )
@@ -3394,10 +3394,10 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
 
     if mode == "checkpoint":
         st.markdown(
-            '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
-            'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
-            '<div style="font-size:17px;font-weight:800;color:#FACC15;"> تقرير ومحضر نقطة تفتيش / حملة ضبط مروري</div>'
-            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">يتحدث ملخص المهمة تلقائياً عند تغيير نوع المهمة أو الموقع أو الأعداد.</div>'
+            '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
+            'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
+            '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> تقرير ومحضر نقطة تفتيش / حملة ضبط مروري</div>'
+            '<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">يتحدث ملخص المهمة تلقائياً عند تغيير نوع المهمة أو الموقع أو الأعداد.</div>'
             "</div>",
             unsafe_allow_html=True,
         )
@@ -3467,10 +3467,10 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
 
     elif mode == "fleeing":
         st.markdown(
-            '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
-            'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
-            '<div style="font-size:17px;font-weight:800;color:#FACC15;"> محضر هروب مركبة / عدم الانصياع لأمر الوقوف</div>'
-            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">يتحدث نص الواقعة تلقائياً فور إدخال الموقع وأوصاف المركبة واتجاه الهروب.</div>'
+            '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
+            'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
+            '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> محضر هروب مركبة / عدم الانصياع لأمر الوقوف</div>'
+            '<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">يتحدث نص الواقعة تلقائياً فور إدخال الموقع وأوصاف المركبة واتجاه الهروب.</div>'
             "</div>",
             unsafe_allow_html=True,
         )
@@ -3557,10 +3557,10 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
 
     elif mode == "refusal":
         st.markdown(
-            '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
-            'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
-            '<div style="font-size:17px;font-weight:800;color:#FACC15;"> محضر امتناع سائق / عرقلة إجراء ضبط مروري</div>'
-            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">يتحدث نص المحضر تلقائياً فور اختيار نوع الامتناع أو الإجراء المتخذ.</div>'
+            '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
+            'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
+            '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> محضر امتناع سائق / عرقلة إجراء ضبط مروري</div>'
+            '<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">يتحدث نص المحضر تلقائياً فور اختيار نوع الامتناع أو الإجراء المتخذ.</div>'
             "</div>",
             unsafe_allow_html=True,
         )
@@ -3652,10 +3652,10 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
 
     else:
         st.markdown(
-            '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
-            'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
-            '<div style="font-size:17px;font-weight:800;color:#FACC15;"> محضر رصد عائق أو خطر على سلامة الطريق</div>'
-            '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">يتحدث وصف الحالة تلقائياً وفورياً بمجرد اختيار نوع الخطر المرصود أو الطريق أو الجهة المبلّغة.</div>'
+            '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
+            'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
+            '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> محضر رصد عائق أو خطر على سلامة الطريق</div>'
+            '<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">يتحدث وصف الحالة تلقائياً وفورياً بمجرد اختيار نوع الخطر المرصود أو الطريق أو الجهة المبلّغة.</div>'
             "</div>",
             unsafe_allow_html=True,
         )
@@ -3783,10 +3783,10 @@ def render_sair_suite(orig_fn, *args, **kwargs):
 
     if not cur_tool:
         st.markdown(
-            '<div id="kh-sair-suite-active-marker" style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
-            'border-radius:14px;padding:10px 14px;margin-bottom:10px;color:#FFFFFF;">'
-            '<div style="font-size:16px;font-weight:800;color:#FACC15;"> منظومة أعمال ومحاضر قسم السير الميدانية  مرور محافظة العارضة</div>'
-            '<div style="font-size:12.5px;color:#FFFFFF;">اختر التكميل أو المحضر المطلوب لتجهيز رسالة الواتساب والتوقيع الإلكتروني والطباعة الرسمية:</div>'
+            '<div id="kh-sair-suite-active-marker" class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
+            'border-radius:14px;padding:10px 14px;margin-bottom:10px;color:#334155;">'
+            '<div class="khafar-form-header-title" style="font-size:16px;font-weight:800;color:#064E3B;"> منظومة أعمال ومحاضر قسم السير الميدانية  مرور محافظة العارضة</div>'
+            '<div class="khafar-form-header-sub" style="font-size:12.5px;color:#334155;font-weight:600;">اختر التكميل أو المحضر المطلوب لتجهيز رسالة الواتساب والتوقيع الإلكتروني والطباعة الرسمية:</div>'
             "</div>",
             unsafe_allow_html=True,
         )

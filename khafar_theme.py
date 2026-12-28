@@ -691,27 +691,37 @@ _THEME_CSS = r'''
         border-color: #C5A059 !important;
     }
 
-    /* Dark emerald cards stay light-on-dark. Screen only — never print/A4. */
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .hero-shift-card,
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .hero-shift-card :is(div, span, p, small) {
-        color: #F1F5F9 !important;
-        -webkit-text-fill-color: #F1F5F9 !important;
+    /* بطاقة رأس النموذج: خلفية فاتحة ونص داكن عالي التباين — شاشة فقط */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(.hero-shift-card, .khafar-form-header-card) {
+        background: #F8FAFC !important;
+        background-image: none !important;
+        border: 1.5px solid #CBD5E1 !important;
+        border-right: 5px solid #047857 !important;
+        border-radius: 14px !important;
+        color: #064E3B !important;
     }
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .hero-shift-card :is(h1, h2, h3, h4, .hero-title) {
-        color: #FFFFFF !important;
-        -webkit-text-fill-color: #FFFFFF !important;
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(.hero-shift-card, .khafar-form-header-card) :is(h1, h2, h3, h4, .hero-title, .khafar-form-header-title) {
+        color: #064E3B !important;
+        -webkit-text-fill-color: #064E3B !important;
+        font-weight: 800 !important;
     }
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .hero-shift-card :is(.hero-eyebrow, .hero-meta, [class*="badge-"]) {
-        color: #F5D77F !important;
-        -webkit-text-fill-color: #F5D77F !important;
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(.hero-shift-card, .khafar-form-header-card) :is(.hero-eyebrow, .hero-meta, .khafar-form-header-sub) {
+        color: #334155 !important;
+        -webkit-text-fill-color: #334155 !important;
+        font-weight: 600 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(.hero-shift-card, .khafar-form-header-card) :is(.khafar-form-header-badge, [class*="badge-"]) {
+        background: #DCFCE7 !important;
+        border: 1px solid #86EFAC !important;
+        color: #065F46 !important;
+        -webkit-text-fill-color: #065F46 !important;
+        font-weight: 700 !important;
     }
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
         .legal-dark-box,
         .lock-emerald-banner,
         .settlement-party-banner,
-        .khafar-top-header,
-        .khafar-stats-kpi,
-        .khafar-stats-card
+        .khafar-top-header
     ) {
         color: #FFFFFF !important;
         -webkit-text-fill-color: #FFFFFF !important;
@@ -726,11 +736,7 @@ _THEME_CSS = r'''
         .lock-emerald-banner,
         .settlement-party-banner,
         .khafar-top-header,
-        .khafar-top-header .official-line-1,
-        .khafar-stats-kpi,
-        .khafar-stats-kpi .k-val,
-        .khafar-stats-card,
-        .khafar-stats-card .khafar-stats-subtitle
+        .khafar-top-header .official-line-1
     ) {
         color: #FFFFFF !important;
         -webkit-text-fill-color: #FFFFFF !important;
@@ -738,28 +744,53 @@ _THEME_CSS = r'''
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
         .legal-dark-box .legal-title,
         .settlement-party-banner .party-role,
-        .khafar-top-header :is(.official-line-2, .header-ui-title),
-        .khafar-stats-kpi .k-label,
-        .khafar-stats-kpi .k-sub,
-        .khafar-stats-card .khafar-stats-title
+        .khafar-top-header :is(.official-line-2, .header-ui-title)
     ) {
         color: #F5D77F !important;
         -webkit-text-fill-color: #F5D77F !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(.khafar-stats-kpi, .khafar-stats-card) {
+        background: #FFFFFF !important;
+        background-image: none !important;
+        border: 1px solid #CBD5E1 !important;
+        color: #0F172A !important;
+        -webkit-text-fill-color: #0F172A !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        .khafar-stats-kpi .k-label,
+        .khafar-stats-card .khafar-stats-title
+    ) {
+        color: #064E3B !important;
+        -webkit-text-fill-color: #064E3B !important;
+        font-weight: 800 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        .khafar-stats-kpi .k-val,
+        .khafar-stats-kpi .k-sub,
+        .khafar-stats-card .khafar-stats-subtitle,
+        .khafar-stats-bar-lab
+    ) {
+        color: #334155 !important;
+        -webkit-text-fill-color: #334155 !important;
     }
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .settlement-party-banner .party-num {
         background: #F5D77F !important;
         color: #0A211A !important;
         -webkit-text-fill-color: #0A211A !important;
     }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .khafar-top-header :is(h1, h2, h3, h4),
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .auth-panel :is(
         [data-testid="stWidgetLabel"],
         [data-testid="stWidgetLabel"] *,
         [data-testid="stCaptionContainer"],
         [data-testid="stCaptionContainer"] *,
         [data-testid="stMarkdownContainer"],
-        [data-testid="stMarkdownContainer"] *,
-        h1, h2, h3, h4
+        [data-testid="stMarkdownContainer"] *
     ) {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp .auth-panel :is(h1, h2, h3, h4) {
         color: #FFFFFF !important;
         -webkit-text-fill-color: #FFFFFF !important;
     }
@@ -1089,7 +1120,6 @@ _THEME_CSS = r'''
     }
     html:not(#_k1) body:not(#_k2) .stApp :is(
         .form-item-card,
-        .hero-shift-card,
         .khafar-stats-card,
         .khafar-stats-kpi,
         [data-testid="stVerticalBlockBorderWrapper"],
@@ -1104,13 +1134,42 @@ _THEME_CSS = r'''
     }
     html:not(#_k1) body:not(#_k2) .stApp :is(
         .form-item-card,
-        .hero-shift-card,
         .khafar-stats-card,
         .khafar-stats-kpi,
         [data-testid="stExpanderDetails"]
     ) :is(div, span, p, small, h1, h2, h3, h4, label) {
         color: #0F172A !important;
         -webkit-text-fill-color: #0F172A !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(.hero-shift-card, .khafar-form-header-card) {
+        background: #F8FAFC !important;
+        background-color: #F8FAFC !important;
+        background-image: none !important;
+        border: 1.5px solid #CBD5E1 !important;
+        border-right: 5px solid #047857 !important;
+        border-radius: 14px !important;
+        color: #064E3B !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(.hero-shift-card, .khafar-form-header-card) :is(h1, h2, h3, h4, .hero-title, .khafar-form-header-title) {
+        color: #064E3B !important;
+        -webkit-text-fill-color: #064E3B !important;
+        font-weight: 800 !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(.hero-shift-card, .khafar-form-header-card) :is(.hero-eyebrow, .hero-meta, .khafar-form-header-sub) {
+        color: #334155 !important;
+        -webkit-text-fill-color: #334155 !important;
+        font-weight: 600 !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(.hero-shift-card, .khafar-form-header-card) :is(.khafar-form-header-badge, [class*="badge-"]) {
+        background: #DCFCE7 !important;
+        border: 1px solid #86EFAC !important;
+        color: #065F46 !important;
+        -webkit-text-fill-color: #065F46 !important;
+        font-weight: 700 !important;
+    }
+    html:not(#_k1) body:not(#_k2) [data-testid="stHeaderActionElements"],
+    html:not(#_k1) body:not(#_k2) .stMarkdown a.anchor-link {
+        display: none !important;
     }
     html:not(#_k1) body:not(#_k2) .stApp :is(
         [data-testid="stButton"] button[kind="primary"],

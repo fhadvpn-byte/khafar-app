@@ -2157,7 +2157,7 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
     st.markdown(
         """
         <div class="sec-heading-green" style="margin-bottom:10px;">
-          <span style="font-size:18px;font-weight:800;color:#ffffff;">محضر إثبات مخالفة رصد آلي متنقل (ساهر)</span>
+          <span style="font-size:18px;font-weight:800;color:#064E3B;">محضر إثبات مخالفة رصد آلي متنقل (ساهر)</span>
         </div>
         """,
         unsafe_allow_html=True,

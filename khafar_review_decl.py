@@ -593,10 +593,10 @@ def render_review_decl_ui(
         apply_recall_fields(unit_kind, recall)
 
     st.markdown(
-        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
-        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
-        f'<div style="font-size:17px;font-weight:800;color:#FACC15;">{html.escape(DOC_TITLE)}</div>'
-        f'<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">{html.escape(cfg["unit_full"])} · '
+        '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
+        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
+        f'<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;">{html.escape(DOC_TITLE)}</div>'
+        f'<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">{html.escape(cfg["unit_full"])} · '
         "تبليغ رسمي بموعد المراجعة مع توقيع المُقِر ورجل المرور</div>"
         "</div>",
         unsafe_allow_html=True,
