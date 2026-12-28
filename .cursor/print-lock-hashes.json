@@ -10,7 +10,7 @@
   },
   "locked_dirs": {
     "sig_pad_component": "1a93f3e4c769bf012c087695b154f57ed548fc6dc1735bc59b5eca7c7f6c4540",
-    "android-apk": "9282f4b932ce4d809f9ea4440ad68107541c281b9611037a2662b8019b528694"
+    "android-apk": "4ac0ce48638c2c7e3713340a432a57a7a0067384260fbe568152d5a46454d7da"
   },
   "locked_dir_files": {
     "sig_pad_component/__init__.py": "f4862bd3988e4e6d74e85ba7d3cc26e339f883a84cec0eb3f51b060898f2d1eb",
@@ -21,7 +21,6 @@
     "android-apk/app/proguard-rules.pro": "aa8710e8c127d92bca2e9500ace847b0785081cfa34af99e68f840f2e6a1d46d",
     "android-apk/app/src/main/AndroidManifest.xml": "c938fd160cd4947d3a1e1d8aab454f398182fdbebcbf24b619abcc8a49cab111",
     "android-apk/app/src/main/assets/fonts/cairo.ttf": "667c987182391c91f4e57a2f455b1794fb5e3ee6ca4ef3383e86bb690fa9c964",
-    "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/CameraCaptureActivity.java": "81a59f07cf4256b11a6acf3d848ac5c10bc0c3cc47c5ae3a887817102ce36a50",
     "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/KhafarSdkContext.java": "25188ea9f2683af1a4038d919155fcc4fb68e4b221705e975ab7ac4c7e2e30ca",
     "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/PdfFileProvider.java": "f79c7358c1e9eaf7e30a1259ee3596cb2d0538f7feed1c05a5f8804800111fae",
     "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/SecuGenUsbCapture.java": "505ddc306b23c1fbb879327a8368e67f00e7c6aa50ece9cd7afc2b7f3a493618",
@@ -128,6 +127,7 @@
   "android_mutable_paths": [
     "android-apk/app/build.gradle",
     "android-apk/app/src/main/assets/offline_maydan.html",
+    "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/CameraCaptureActivity.java",
     "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/MainActivity.java"
   ],
   "secugen_java": "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/SecuGenUsbCapture.java"

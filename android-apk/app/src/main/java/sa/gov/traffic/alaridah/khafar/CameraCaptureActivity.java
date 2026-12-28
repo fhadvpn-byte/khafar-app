@@ -46,6 +46,7 @@ public class CameraCaptureActivity extends Activity implements SensorEventListen
     private static final int MODE_AUTO = 0;
     private static final int MODE_LOCK_LANDSCAPE = 1;
     private static final int MODE_LOCK_PORTRAIT = 2;
+    private static final int REQ_CAMERA_PERMISSION = 41;
 
     private TextureView textureView;
     private Button btnShutter;
@@ -70,12 +71,17 @@ public class CameraCaptureActivity extends Activity implements SensorEventListen
     private final TextureView.SurfaceTextureListener surfaceListener = new TextureView.SurfaceTextureListener() {
         @Override
         public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) {
-            openBackCamera();
+            maybeStartCameraSession();
         }
 
         @Override
         public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {
             configureTransform(width, height);
+            if (cameraDevice != null && (captureSession == null || width > 0 && height > 0)) {
+                startPreview();
+            } else {
+                maybeStartCameraSession();
+            }
         }
 
         @Override
@@ -134,12 +140,32 @@ public class CameraCaptureActivity extends Activity implements SensorEventListen
             accelerometer = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
         }
         refreshOrientUi(false);
-        if (Build.VERSION.SDK_INT >= 23
-                && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            Toast.makeText(this, "يلزم إذن الكاميرا", Toast.LENGTH_SHORT).show();
-            setResult(RESULT_CANCELED);
-            finish();
+        textureView.setSurfaceTextureListener(surfaceListener);
+        if (!hasCameraPermission()) {
+            if (Build.VERSION.SDK_INT >= 23) {
+                requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_PERMISSION);
+            }
+        } else {
+            maybeStartCameraSession();
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_CAMERA_PERMISSION) {
+            return;
+        }
+        boolean granted = grantResults != null
+                && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (granted) {
+            maybeStartCameraSession();
+            return;
+        }
+        Toast.makeText(this, "يلزم إذن الكاميرا لالتقاط الصورة", Toast.LENGTH_SHORT).show();
+        setResult(RESULT_CANCELED);
+        finish();
     }
 
     @Override
@@ -149,12 +175,37 @@ public class CameraCaptureActivity extends Activity implements SensorEventListen
         if (sensorManager != null && accelerometer != null) {
             sensorManager.registerListener(this, accelerometer, SensorManager.SENSOR_DELAY_GAME);
         }
+        textureView.setSurfaceTextureListener(surfaceListener);
         textureView.post(this::fitPreviewToFourThree);
         if (textureView.isAvailable()) {
-            openBackCamera();
-        } else {
-            textureView.setSurfaceTextureListener(surfaceListener);
+            maybeStartCameraSession();
         }
+    }
+
+    private boolean hasCameraPermission() {
+        return Build.VERSION.SDK_INT < 23
+                || checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void maybeStartCameraSession() {
+        if (!hasCameraPermission() || textureView == null) {
+            return;
+        }
+        if (cameraHandler == null) {
+            startCameraThread();
+        }
+        if (textureView.isAvailable()) {
+            openBackCamera();
+            if (cameraDevice != null) {
+                startPreview();
+            }
+            return;
+        }
+        textureView.post(() -> {
+            if (textureView != null && textureView.isAvailable() && hasCameraPermission()) {
+                openBackCamera();
+            }
+        });
     }
 
     @Override
@@ -365,7 +416,13 @@ public class CameraCaptureActivity extends Activity implements SensorEventListen
     }
 
     private void openBackCamera() {
-        if (cameraDevice != null) return;
+        if (cameraDevice != null) {
+            startPreview();
+            return;
+        }
+        if (!hasCameraPermission()) {
+            return;
+        }
         try {
             CameraManager manager = (CameraManager) getSystemService(CAMERA_SERVICE);
             if (manager == null) throw new CameraAccessException(CameraAccessException.CAMERA_ERROR);
@@ -389,10 +446,6 @@ public class CameraCaptureActivity extends Activity implements SensorEventListen
                 String[] ids = manager.getCameraIdList();
                 if (ids.length == 0) throw new CameraAccessException(CameraAccessException.CAMERA_ERROR);
                 chosen = ids[0];
-            }
-            if (Build.VERSION.SDK_INT >= 23
-                    && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-                return;
             }
             manager.openCamera(chosen, stateCallback, cameraHandler);
         } catch (Exception e) {

@@ -31,6 +31,12 @@ OFFLINE_FORM_IDS = {
     "sair_seizure",
     "sair_violation",
     "sair_fleeing",
+    "sair_wrong_v",
+    "sair_checkpoint",
+    "sair_refusal",
+    "sair_hazard",
+    "sair_patrol_breakdown",
+    "sair_review_decl",
     "offline_maydan",
 }
 
@@ -236,8 +242,14 @@ def map_offline_form_id(form_id: str) -> str:
         "min_scene_inspect": "min_scene_inspect",
         "min_patrol_breakdown": "min_patrol_breakdown",
         "sair_seizure": "sair_seizure",
-        "sair_violation": "sair_violation",
+        "sair_violation": "sair_wrong_v",
+        "sair_wrong_v": "sair_wrong_v",
         "sair_fleeing": "sair_fleeing",
+        "sair_checkpoint": "sair_checkpoint",
+        "sair_refusal": "sair_refusal",
+        "sair_hazard": "sair_hazard",
+        "sair_patrol_breakdown": "sair_patrol_breakdown",
+        "sair_review_decl": "sair_review_decl",
     }
     return mapping.get(fid, fid)
 
@@ -481,6 +493,19 @@ def _build_accident_html(rec: dict, mapped_form_id: str, logo_b64: str) -> str:
         signatures.setdefault("party_1", citizen)
     if officer:
         signatures.setdefault("officer", officer)
+    party_stamps = rec.get("party_stamps") if isinstance(rec.get("party_stamps"), dict) else {}
+    raw_json = rec.get("signatures_json")
+    if isinstance(raw_json, str) and raw_json.strip():
+        try:
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, dict):
+                party_stamps = {**parsed, **party_stamps}
+        except Exception:
+            pass
+    for key, value in party_stamps.items():
+        b64 = _strip_b64(value)
+        if b64:
+            signatures[str(key)] = b64
     try:
         html = host.embed_signatures_in_html(html, signatures)
     except Exception:
@@ -556,7 +581,8 @@ def _build_review_html(rec: dict, fields: dict, unit_kind: str, logo_b64: str) -
 def _build_patrol_html(rec: dict, fields: dict, logo_b64: str) -> tuple[str, str]:
     import khafar_patrol_breakdown as kpb
 
-    cfg = kpb._cfg("accidents")
+    unit_kind = "sair" if str(rec.get("form_id") or "").startswith("sair_") else "accidents"
+    cfg = kpb._cfg(unit_kind)
     rank, name, _full = _officer_line(fields, rec)
     hijri = _text(fields.get("hijri_dt")) or _hijri_of(_parse_created(rec))
     when = _parse_created(rec)
@@ -673,6 +699,57 @@ def _build_generic_sair_html(rec: dict, fields: dict, mapped_form_id: str, logo_
             ("بلاغ غرفة العمليات", _text(fields.get("ops_note")), "راصد الحالة", full),
         ]
         legal = narrative or action
+    elif mapped_form_id == "sair_checkpoint":
+        title = "تقرير نقطة تفتيش / حملة ضبط مروري"
+        subtitle = "توثيق مهمة ميدانية لوحدة السير"
+        narrative_title = "تفاصيل ونتائج الحملة"
+        narrative = _text(fields.get("facts_detail"))
+        action_title = "الإجراء النظامي"
+        action = "رفع نتائج النقطة أو الحملة لمستلم الخفر المناوب لاستكمال اللازم نظاماً."
+        rows = [
+            ("نوع المهمة", _text(fields.get("camp_title")), "الموقع / الطريق", loc),
+            ("وقت البداية والنهاية", _text(fields.get("period")), "عدد الدوريات", _text(fields.get("patrols"))),
+            ("مركبات تم فحصها", _text(fields.get("checked")), "مخالفات مضبوطة", _text(fields.get("viols"))),
+        ]
+        legal = narrative or action
+    elif mapped_form_id == "sair_refusal":
+        title = "محضر امتناع / عرقلة ضبط مروري"
+        subtitle = "إثبات امتناع أو عرقلة إجراء نظامي"
+        narrative_title = "تفاصيل الواقعة"
+        narrative = _text(fields.get("facts_detail"))
+        action_title = "الإجراء المتخذ"
+        action = _text(fields.get("taken_measure"), "إحالة الحالة لجهة الاختصاص بمحضر رسمي.")
+        rows = [
+            ("الموقع", loc, "نوع الامتناع", _text(fields.get("ref_case"))),
+            ("حالة إثبات الهوية", _text(fields.get("driver_known")), "السائق / الهوية", _text(fields.get("party_name"))),
+            ("المركبة واللوحة", _text(fields.get("plate_no") or plate_no), "راصد الحالة", full),
+        ]
+        legal = narrative or action
+    elif mapped_form_id == "sair_hazard":
+        title = "محضر عائق / خطر على الطريق"
+        subtitle = "رصد خطر ميداني وتأمين الموقع"
+        narrative_title = "وصف العائق والإجراء التأميني"
+        narrative = _text(fields.get("facts_detail"))
+        action_title = "الجهة المختصة المبلّغة"
+        action = _text(fields.get("entity"), "إبلاغ الجهة المختصة وتأمين الموقع.")
+        rows = [
+            ("الطريق / الموقع", loc, "نوع الخطر", _text(fields.get("hz_type"))),
+            ("التأثير على السير", _text(fields.get("impact")), "راصد الحالة", full),
+        ]
+        legal = narrative or action
+    elif mapped_form_id in {"sair_wrong_v", "sair_violation"}:
+        title = "محضر مخالفة بالخطأ"
+        subtitle = "إلغاء أو تعديل مخالفة مسجلة بالخطأ"
+        narrative_title = "تفاصيل الإفادة"
+        narrative = _text(fields.get("facts_detail"))
+        action_title = "الإجراء النظامي المطلوب"
+        action = _text(fields.get("req_action"), "عرض المحضر على الهيئة المرورية لاستكمال اللازم نظاماً.")
+        rows = [
+            ("رقم المخالفة", _text(fields.get("viol_no")), "موقع الرصد", loc),
+            ("أداة الرصد", _text(fields.get("tool")), "سبب الخطأ", _text(fields.get("err_type"))),
+            ("رقم اللوحة", plate_no, "راصد الحالة", full),
+        ]
+        legal = narrative or action
     else:
         title = "محضر ضبط مخالفة مرورية"
         subtitle = "ضبط ميداني  وحدة السير"
@@ -750,6 +827,22 @@ def prepare_official_offline_record(rec: dict, logo_b64: str = "") -> dict:
     out.setdefault("plate_no", "-")
     out.setdefault("party_name", "غير محدد")
     out["officer_full"] = officer_full
+    incoming_stamps = rec.get("party_stamps") if isinstance(rec.get("party_stamps"), dict) else {}
+    raw_json_early = rec.get("signatures_json")
+    if isinstance(raw_json_early, str) and raw_json_early.strip():
+        try:
+            parsed_early = json.loads(raw_json_early)
+            if isinstance(parsed_early, dict):
+                incoming_stamps = {**parsed_early, **incoming_stamps}
+        except Exception:
+            pass
+    if incoming_stamps:
+        out["party_stamps"] = incoming_stamps
+        if incoming_stamps.get("p1") and not out.get("citizen_stamp_b64"):
+            out["citizen_stamp_b64"] = _strip_b64(incoming_stamps.get("p1"))
+        if incoming_stamps.get("officer") and not out.get("officer_stamp_b64"):
+            out["officer_stamp_b64"] = _strip_b64(incoming_stamps.get("officer"))
+        out["signatures_json"] = json.dumps(incoming_stamps, ensure_ascii=False)
     out["dept_name"] = out.get("dept_name") or "قسم مرور محافظة العارضة"
     if not out.get("duty_full"):
         out["duty_full"] = "وحدة الحوادث" if mapped not in {"sair_seizure", "sair_violation", "sair_fleeing", "sair_review_decl"} else "وحدة السير"
@@ -769,7 +862,12 @@ def prepare_official_offline_record(rec: dict, logo_b64: str = "") -> dict:
         "min_patrol_breakdown": "محضر وخطاب تعطل دورية رسمية",
         "sair_seizure": "محضر قبض وحجز مركبة",
         "sair_violation": "محضر ضبط مخالفة",
+        "sair_wrong_v": "محضر مخالفة بالخطأ",
         "sair_fleeing": "محضر هروب وعدم انصياع",
+        "sair_checkpoint": "تقرير نقطة تفتيش / حملة",
+        "sair_refusal": "محضر امتناع / عرقلة ضبط",
+        "sair_hazard": "محضر عائق / خطر طريق",
+        "sair_patrol_breakdown": "محضر تعطل دورية رسمية",
     }
     categories = {
         "decl_settlement": "إقرار",
@@ -780,9 +878,16 @@ def prepare_official_offline_record(rec: dict, logo_b64: str = "") -> dict:
         "min_patrol_breakdown": "محضر",
         "sair_seizure": "السير",
         "sair_violation": "السير",
+        "sair_wrong_v": "السير",
         "sair_fleeing": "السير",
+        "sair_checkpoint": "السير",
+        "sair_refusal": "السير",
+        "sair_hazard": "السير",
+        "sair_patrol_breakdown": "السير",
     }
-    out["form_title"] = titles.get(mapped, out.get("form_title") or "محضر رسمي")
+    out["form_title"] = str(out.get("form_title") or titles.get(mapped) or "محضر رسمي")
+    if mapped in titles and (not out.get("form_title") or out.get("form_title") in {"محضر ميدان جبلي", "محضر رسمي"}):
+        out["form_title"] = titles[mapped]
     out["category"] = categories.get(mapped, out.get("category") or "محضر")
     if mapped == "decl_settlement":
         out["party_name"] = _text(fields.get("p1_name") or out.get("party_name"), "غير محدد")
@@ -797,11 +902,11 @@ def prepare_official_offline_record(rec: dict, logo_b64: str = "") -> dict:
     legal = ""
     if mapped in {"decl_review_visit", "sair_review_decl"}:
         html, legal = _build_review_html(out, fields, "accidents" if mapped == "decl_review_visit" else "sair", logo_b64)
-    elif mapped == "min_patrol_breakdown":
+    elif mapped in {"min_patrol_breakdown", "sair_patrol_breakdown"}:
         html, legal = _build_patrol_html(out, fields, logo_b64)
     elif mapped == "sair_seizure":
         html, legal = _build_seizure_html(out, fields, logo_b64)
-    elif mapped in {"sair_violation", "sair_fleeing"}:
+    elif mapped in {"sair_violation", "sair_wrong_v", "sair_fleeing", "sair_checkpoint", "sair_refusal", "sair_hazard"}:
         html, legal = _build_generic_sair_html(out, fields, mapped, logo_b64)
     else:
         legal = _accident_legal(mapped, fields, out)
@@ -819,11 +924,28 @@ def prepare_official_offline_record(rec: dict, logo_b64: str = "") -> dict:
     out["archived_html"] = html
     out["_kh_a4_prebuilt"] = True
     stamps = {}
+    incoming = rec.get("party_stamps") if isinstance(rec.get("party_stamps"), dict) else {}
+    raw_json = rec.get("signatures_json")
+    if isinstance(raw_json, str) and raw_json.strip():
+        try:
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, dict):
+                incoming = {**parsed, **incoming}
+        except Exception:
+            pass
+    for key, value in incoming.items():
+        b64 = _strip_b64(value)
+        if b64:
+            stamps[str(key)] = b64
     if out.get("citizen_stamp_b64"):
         stamps["citizen"] = _strip_b64(out.get("citizen_stamp_b64"))
-        stamps["p1"] = stamps["citizen"]
+        stamps.setdefault("p1", stamps["citizen"])
     if out.get("officer_stamp_b64"):
         stamps["officer"] = _strip_b64(out.get("officer_stamp_b64"))
     out["signatures_json"] = json.dumps(stamps, ensure_ascii=False)
-    out["party_stamps"] = {"p1": stamps.get("p1", ""), "party_1": stamps.get("p1", "")}
+    party_only = {k: v for k, v in stamps.items() if str(k).startswith("p") or str(k).startswith("party_")}
+    if stamps.get("p1"):
+        party_only.setdefault("p1", stamps["p1"])
+        party_only.setdefault("party_1", stamps["p1"])
+    out["party_stamps"] = party_only
     return out
