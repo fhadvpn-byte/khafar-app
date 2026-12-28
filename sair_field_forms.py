@@ -1656,6 +1656,31 @@ def _build_a4_shell(
       flex: 1 1 auto !important;
     }
   }
+  @media screen {
+    .note-box,
+    .a4-outer-sheet .note-box,
+    .a4-outer-sheet.kh-adaptive-field .note-box,
+    .a4-outer-sheet.kh-adaptive-field.no-photos .note-box,
+    #print-area .note-box {
+      height: auto !important;
+      max-height: none !important;
+      overflow: visible !important;
+      flex: 0 0 auto !important;
+      flex-shrink: 0 !important;
+      position: relative !important;
+      z-index: 1 !important;
+    }
+    .a4-outer-sheet.kh-adaptive-field .sec-title,
+    .a4-outer-sheet .sec-title {
+      position: relative !important;
+      z-index: 2 !important;
+      flex-shrink: 0 !important;
+    }
+    .a4-outer-sheet.kh-adaptive-field {
+      max-height: none !important;
+      height: auto !important;
+    }
+  }
 </style>
 </head>
 <body>

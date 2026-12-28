@@ -806,11 +806,13 @@ _THEME_CSS = r'''
         overflow: visible !important;
     }
     html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) [role="listbox"] [role="presentation"] [role="option"] {
-        min-height: 40px !important;
-        height: 40px !important;
-        max-height: 40px !important;
-        padding: 4px 12px !important;
+        min-height: 46px !important;
+        height: auto !important;
+        max-height: none !important;
+        padding: 10px 14px !important;
         box-sizing: border-box !important;
+        white-space: normal !important;
+        overflow: visible !important;
     }
     html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is(li[role="option"], div[role="option"]):hover,
     html:not(#_khList1):not(#_khList2):not(#_khList3) body:not(#_khList4) :is(li[role="option"], div[role="option"])[aria-selected="true"],
@@ -852,6 +854,278 @@ _THEME_CSS = r'''
         max-height: none !important;
         contain: none !important;
         overflow: visible !important;
+    }
+
+    /* شاشة فقط: أزرار لمس، قوائم بلا قص، معاينة بلا تداخل، استجابة 1440 و 390 */
+    html:not(#_k1) body:not(#_k2) .stApp,
+    html:not(#_k1) body:not(#_k2) [data-testid="stAppViewContainer"],
+    html:not(#_k1) body:not(#_k2) [data-testid="stMain"] {
+        overflow-x: hidden !important;
+        max-width: 100vw !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        [data-testid="stButton"] button,
+        [data-testid="stDownloadButton"] button,
+        [data-testid="stFormSubmitButton"] button,
+        [data-testid="stTab"],
+        button[data-baseweb="tab"]
+    ) {
+        min-height: 44px !important;
+        height: auto !important;
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: unset !important;
+        line-height: 1.4 !important;
+        touch-action: manipulation !important;
+        -webkit-tap-highlight-color: transparent !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        [data-testid="stButton"] button p,
+        [data-testid="stButton"] button span,
+        [data-testid="stTab"] p,
+        button[data-baseweb="tab"] p
+    ) {
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: unset !important;
+        word-break: normal !important;
+        overflow-wrap: anywhere !important;
+    }
+    html:not(#_k1) body:not(#_k2) :is(
+        div[data-baseweb="popover"],
+        div[data-baseweb="menu"],
+        ul[role="listbox"],
+        [role="listbox"]
+    ) {
+        max-width: min(96vw, 36rem) !important;
+        min-width: min(92vw, 16rem) !important;
+        z-index: 1000000 !important;
+        overflow-x: hidden !important;
+        overflow-y: auto !important;
+    }
+    html:not(#_k1) body:not(#_k2) [data-testid="stExpander"] {
+        overflow: visible !important;
+    }
+    html:not(#_k1) body:not(#_k2) iframe {
+        max-width: 100% !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp iframe:not([height="0"]):not([height="0px"]) {
+        display: block !important;
+        max-width: 100% !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        [data-testid="stElementContainer"],
+        .element-container,
+        [data-testid="element-container"]
+    ):has(iframe:not([height="0"]):not([height="0px"])) {
+        height: auto !important;
+        max-height: none !important;
+        min-height: 0 !important;
+        flex: 0 0 auto !important;
+        flex-basis: auto !important;
+        overflow: visible !important;
+    }
+    html:not(#_k1) body:not(#_k2) .note-box,
+    html:not(#_k1) body:not(#_k2) .a4-outer-sheet .note-box,
+    html:not(#_k1) body:not(#_k2) #print-area .note-box {
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+        flex-shrink: 0 !important;
+    }
+
+    @media only screen and (max-width: 820px) {
+        html:not(#_k1) body:not(#_k2) .stApp .block-container,
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stMainBlockContainer"] {
+            padding-left: 10px !important;
+            padding-right: 10px !important;
+            max-width: 100% !important;
+        }
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stHorizontalBlock"] {
+            flex-wrap: wrap !important;
+            gap: 8px !important;
+        }
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+            min-width: min(100%, 160px) !important;
+            flex: 1 1 160px !important;
+        }
+        html:not(#_k1) body:not(#_k2) .stApp div[data-testid="stVerticalBlock"] > div:has(.khafar-nav-capsule) + div [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+        html:not(#_k1) body:not(#_k2) .stApp div[data-testid="stVerticalBlock"] > div:has(.khafar-nav-capsule) + div [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+            min-width: 0 !important;
+            flex: 1 1 calc(50% - 8px) !important;
+        }
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stTabs"] [role="tablist"] {
+            grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        }
+        html:not(#_k1) body:not(#_k2) .stApp :is(input, textarea, [data-baseweb="select"]) {
+            font-size: 16px !important;
+        }
+    }
+
+    @media only screen and (max-width: 430px) {
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:has(button),
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stHorizontalBlock"] > [data-testid="column"]:has(button) {
+            min-width: 100% !important;
+            flex: 1 1 100% !important;
+        }
+        html:not(#_k1) body:not(#_k2) .stApp div[data-testid="stVerticalBlock"] > div:has(.khafar-nav-capsule) + div [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+        html:not(#_k1) body:not(#_k2) .stApp div[data-testid="stVerticalBlock"] > div:has(.khafar-nav-capsule) + div [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+            min-width: 0 !important;
+            flex: 1 1 calc(50% - 8px) !important;
+        }
+        html:not(#_k1) body:not(#_k2) .stApp .khafar-top-header {
+            max-height: none !important;
+            overflow: visible !important;
+        }
+        html:not(#_k1) body:not(#_k2) .stApp .official-line-1,
+        html:not(#_k1) body:not(#_k2) .stApp .official-line-2,
+        html:not(#_k1) body:not(#_k2) .stApp .header-ui-title {
+            white-space: normal !important;
+            overflow: visible !important;
+        }
+    }
+
+    @media only screen and (min-width: 1200px) {
+        html:not(#_k1) body:not(#_k2) .stApp .block-container,
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stMainBlockContainer"] {
+            max-width: 1360px !important;
+            margin-left: auto !important;
+            margin-right: auto !important;
+        }
+    }
+
+    /* الألوان الرسمية المعتمدة — شاشة فقط */
+    html:not(#_k1) body:not(#_k2),
+    html:not(#_k1) body:not(#_k2) .stApp,
+    html:not(#_k1) body:not(#_k2) [data-testid="stAppViewContainer"],
+    html:not(#_k1) body:not(#_k2) [data-testid="stMain"],
+    html:not(#_k1) body:not(#_k2) [data-testid="stHeader"] {
+        background: #F4F7F5 !important;
+        background-color: #F4F7F5 !important;
+        background-image: none !important;
+        color: #0F172A !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp,
+    html:not(#_k1) body:not(#_k2) .stApp [data-testid="stMarkdownContainer"],
+    html:not(#_k1) body:not(#_k2) .stApp [data-testid="stWidgetLabel"],
+    html:not(#_k1) body:not(#_k2) .stApp [data-testid="stHeading"] {
+        color: #0F172A !important;
+        -webkit-text-fill-color: #0F172A !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp .khafar-top-header {
+        background: #0B5D3B !important;
+        background-color: #0B5D3B !important;
+        background-image: none !important;
+        border: 1.5px solid #C5A059 !important;
+        color: #FFFFFF !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp .khafar-top-header,
+    html:not(#_k1) body:not(#_k2) .stApp .khafar-top-header :is(.official-line-1, .official-line-2, .header-ui-title, span, div, p, strong) {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        .form-item-card,
+        .hero-shift-card,
+        .khafar-stats-card,
+        .khafar-stats-kpi,
+        [data-testid="stVerticalBlockBorderWrapper"],
+        [data-testid="stExpander"],
+        [data-testid="stMetric"]
+    ) {
+        background: #FFFFFF !important;
+        background-color: #FFFFFF !important;
+        background-image: none !important;
+        border: 1px solid #CBD5E1 !important;
+        color: #0F172A !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        .form-item-card,
+        .hero-shift-card,
+        .khafar-stats-card,
+        .khafar-stats-kpi,
+        [data-testid="stExpanderDetails"]
+    ) :is(div, span, p, small, h1, h2, h3, h4, label) {
+        color: #0F172A !important;
+        -webkit-text-fill-color: #0F172A !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        [data-testid="stButton"] button[kind="primary"],
+        [data-testid="stBaseButton-primary"],
+        [data-testid="baseButton-primary"],
+        button[kind="primary"],
+        .st-key-khafar_field_gates button,
+        [data-baseweb="tab"][aria-selected="true"],
+        [data-testid="stRadio"] label:has(input:checked),
+        [data-testid="stBaseButton-pillsActive"],
+        [data-testid="stBaseButton-segmented_controlActive"],
+        button[aria-pressed="true"]
+    ) {
+        background: #0B5D3B !important;
+        background-color: #0B5D3B !important;
+        background-image: none !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        border: 2px solid #C5A059 !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        [data-testid="stButton"] button[kind="primary"],
+        [data-testid="stBaseButton-primary"],
+        button[kind="primary"],
+        .st-key-khafar_field_gates button,
+        [data-baseweb="tab"][aria-selected="true"],
+        [data-testid="stRadio"] label:has(input:checked)
+    ):hover:not(:disabled) {
+        background: #09482E !important;
+        background-color: #09482E !important;
+        border-color: #C5A059 !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        [data-testid="stButton"] button[kind="primary"],
+        button[kind="primary"],
+        .st-key-khafar_field_gates button,
+        [data-baseweb="tab"][aria-selected="true"],
+        [data-testid="stRadio"] label:has(input:checked)
+    ) * {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        [data-testid="stButton"] button:not([kind="primary"]),
+        [data-testid="stDownloadButton"] button,
+        [data-testid="stBaseButton-secondary"],
+        [data-testid="baseButton-secondary"],
+        [data-testid="stFormSubmitButton"] button:not([kind="primary"]),
+        [data-testid="stLinkButton"] a,
+        .st-key-khafar_field_gate_back button,
+        [data-baseweb="tab"]:not([aria-selected="true"])
+    ) {
+        background: #FFFFFF !important;
+        background-color: #FFFFFF !important;
+        background-image: none !important;
+        color: #0B5D3B !important;
+        -webkit-text-fill-color: #0B5D3B !important;
+        border: 2px solid #0B5D3B !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        [data-testid="stButton"] button:not([kind="primary"]),
+        [data-testid="stDownloadButton"] button,
+        [data-testid="stBaseButton-secondary"],
+        .st-key-khafar_field_gate_back button,
+        [data-baseweb="tab"]:not([aria-selected="true"])
+    ) * {
+        color: #0B5D3B !important;
+        -webkit-text-fill-color: #0B5D3B !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp :is(
+        [data-testid="stButton"] button:not([kind="primary"]),
+        [data-testid="stDownloadButton"] button,
+        .st-key-khafar_field_gate_back button
+    ):hover:not(:disabled) {
+        background: #F4F7F5 !important;
+        border-color: #09482E !important;
+        color: #09482E !important;
     }
 }
 </style>
@@ -948,19 +1222,19 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
       touched.push(target);
 
       var act = isCardActive(target);
-      setImp(target, 'background', act ? 'linear-gradient(135deg, #059669 0%, #10B981 100%)' : 'linear-gradient(135deg, #0B5D46 0%, #0E7A5B 100%)');
-      setImp(target, 'background-color', act ? '#059669' : '#0B5D46');
-      setImp(target, 'border', act ? '2.5px solid #FACC15' : '2px solid #EAB308');
+      setImp(target, 'background', act ? '#0B5D3B' : '#FFFFFF');
+      setImp(target, 'background-color', act ? '#0B5D3B' : '#FFFFFF');
+      setImp(target, 'border', act ? '2px solid #C5A059' : '2px solid #0B5D3B');
       setImp(target, 'border-radius', '12px');
-      setImp(target, 'color', '#F8FAFC');
-      setImp(target, '-webkit-text-fill-color', '#F8FAFC');
+      setImp(target, 'color', act ? '#FFFFFF' : '#0B5D3B');
+      setImp(target, '-webkit-text-fill-color', act ? '#FFFFFF' : '#0B5D3B');
       setImp(target, 'opacity', '1');
 
       var kids = target.querySelectorAll('*');
       for (var k = 0; k < kids.length; k++) {
         var kd = kids[k];
-        setImp(kd, 'color', '#F8FAFC');
-        setImp(kd, '-webkit-text-fill-color', '#F8FAFC');
+        setImp(kd, 'color', act ? '#FFFFFF' : '#0B5D3B');
+        setImp(kd, '-webkit-text-fill-color', act ? '#FFFFFF' : '#0B5D3B');
         setImp(kd, '-webkit-background-clip', 'border-box');
         setImp(kd, 'background-clip', 'border-box');
         setImp(kd, 'background', 'transparent');
@@ -976,8 +1250,8 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
         setImp(anc, 'filter', 'none');
         var ancTxt = (anc.textContent || '').replace(/\s+/g, ' ').trim();
         if (ancTxt.length < 220 && countMatches(ancTxt) >= 4) {
-          setImp(anc, 'background', 'linear-gradient(135deg, #064E3B 0%, #0B5D46 100%)');
-          setImp(anc, 'border', '2px solid #EAB308');
+          setImp(anc, 'background', '#FFFFFF');
+          setImp(anc, 'border', '1px solid #CBD5E1');
           setImp(anc, 'border-radius', '16px');
         }
         anc = anc.parentElement;
@@ -1068,6 +1342,76 @@ _FAST_CAT_AND_NAV_GUARD_HTML = r"""<!DOCTYPE html>
         pdoc.addEventListener('pointerdown', pressBtn, { capture: true, passive: true });
         pdoc.addEventListener('pointerup', releaseBtn, { capture: true, passive: true });
         pdoc.addEventListener('pointercancel', releaseBtn, { capture: true, passive: true });
+      }
+      if (!pw.__khSelectAllArInstalled) {
+        pw.__khSelectAllArInstalled = true;
+        var arabizeSelectAll = function() {
+          var nodes = pdoc.querySelectorAll('[role="option"], [role="listbox"] *');
+          for (var si = 0; si < nodes.length; si++) {
+            var sn = nodes[si];
+            if (!sn || !sn.childNodes) continue;
+            if ((sn.textContent || '').trim() === 'Select all' && sn.children.length === 0) {
+              sn.textContent = 'تحديد الكل';
+            }
+          }
+        };
+        arabizeSelectAll();
+        var selObs = new MutationObserver(function() { arabizeSelectAll(); });
+        selObs.observe(pdoc.body, { childList: true, subtree: true });
+      }
+      if (!pw.__khIframeFitV2) {
+        pw.__khIframeFitV2 = true;
+        var fitPreviewFrames = function() {
+          var frames = pdoc.querySelectorAll('iframe');
+          for (var fi = 0; fi < frames.length; fi++) {
+            var fr = frames[fi];
+            var fh = parseInt(fr.getAttribute('height') || fr.style.height || '0', 10);
+            var liveH = Math.round(fr.getBoundingClientRect().height) || 0;
+            if (liveH < 80) liveH = fh;
+            if (!liveH || liveH < 80) continue;
+            var box = fr.closest('[data-testid="stElementContainer"], .element-container, [data-testid="element-container"]');
+            if (!box) continue;
+            box.style.setProperty('height', liveH + 'px', 'important');
+            box.style.setProperty('min-height', liveH + 'px', 'important');
+            box.style.setProperty('max-height', 'none', 'important');
+            box.style.setProperty('flex', '0 0 ' + liveH + 'px', 'important');
+            box.style.setProperty('flex-basis', liveH + 'px', 'important');
+            box.style.setProperty('overflow', 'visible', 'important');
+            if (box.getAttribute('height')) box.setAttribute('height', liveH + 'px');
+          }
+        };
+        fitPreviewFrames();
+        [120, 400, 900, 1600].forEach(function(ms) { setTimeout(fitPreviewFrames, ms); });
+        var frameObs = new MutationObserver(function() { fitPreviewFrames(); });
+        frameObs.observe(pdoc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['height', 'style'] });
+        pw.addEventListener('resize', fitPreviewFrames);
+      }
+      if (!pw.__khOfficialPdfBarPaint) {
+        pw.__khOfficialPdfBarPaint = true;
+        var paintPdfActionBar = function() {
+          var frames = pdoc.querySelectorAll('iframe');
+          for (var pi = 0; pi < frames.length; pi++) {
+            var pfr = frames[pi];
+            var idoc = null;
+            try { idoc = pfr.contentDocument; } catch (ePdf) { idoc = null; }
+            if (!idoc || !idoc.getElementById('khPdfPrintA4')) continue;
+            if (idoc.getElementById('kh-official-pdf-bar-css')) continue;
+            var pst = idoc.createElement('style');
+            pst.id = 'kh-official-pdf-bar-css';
+            pst.textContent = '@media screen{'
+              + 'html,body{background:transparent!important;}'
+              + '#khPdfPrintA4{background:#0B5D3B!important;background-image:none!important;color:#FFFFFF!important;border:2px solid #C5A059!important;}'
+              + '#khPdfPrintA4:hover{background:#09482E!important;}'
+              + '#khPdfShareOfficial{background:#1E3A5F!important;background-image:none!important;color:#FFFFFF!important;border:2px solid #C5A059!important;}'
+              + '#khPdfDownloadOfficial{background:#FFFFFF!important;background-image:none!important;color:#0B5D3B!important;border:2px solid #0B5D3B!important;}'
+              + '}';
+            (idoc.head || idoc.documentElement).appendChild(pst);
+          }
+        };
+        paintPdfActionBar();
+        [120, 400, 900, 1600].forEach(function(ms) { setTimeout(paintPdfActionBar, ms); });
+        var pdfObs = new MutationObserver(function() { paintPdfActionBar(); });
+        pdfObs.observe(pdoc.body, { childList: true, subtree: true });
       }
       if (!pw.__khNavTrackerP1Installed) {
         pw.__khNavTrackerP1Installed = true;

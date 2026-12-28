@@ -1,18 +1,34 @@
 ---
-description: Hard lock protecting golden PDF engine and A4 print/Klisha templates
+description: Hard lock protecting golden PDF engine, A4 print/Klisha templates, fingerprint and signature files
 globs:
 alwaysApply: true
 ---
 
 # GOLDEN PDF & A4 PRINT LOCK (STRICTLY ENFORCED)
 
-The following files and functions are FROZEN GOLDEN PRINT TEMPLATES:
-1. `khafar_pdf.py` (entire file - 1/1 A4 PDF engine & margins)
-2. `khafar_preview_studio.py` (entire file)
-3. `_build_a4_shell` and `<table class="hdr-tbl">` Klisha rules in `sair_field_forms.py`
-4. `build_official_a4_html` and `#a4Sheet` print CSS in `app.py`
-5. `build_daily52_a4` in `sair_daily52.py` and `build_*_a4` in `takmeel.py`
+قفل نهائي ببصمة SHA-256. يُمنع المساس بنسبة 100% بأي ملف أو قاعدة طباعة أو بصمة أو توقيع مدرجة أدناه.
 
-ABSOLUTE RULE:
-- NEVER edit, reformat, refactor, or wrap any of the above files or A4 print/Klisha HTML/CSS blocks.
-- Only modify them if the user explicitly writes the exact unlock phrase: `فك قفل الطباعة`.
+## ملفات الطباعة المقفلة بالكامل
+1. `khafar_pdf.py` (محرك PDF وهوامش A4)
+2. `khafar_pdf_gate.py`
+3. `khafar_print_portal.py`
+4. `khafar_preview_studio.py`
+
+## قواعد الطباعة المقفلة داخل الملفات الأخرى
+5. أي كتلة `@media print` في أي ملف مصدري
+6. أي قاعدة `@page` وأبعاد A4 الخاصة بالطباعة (`210mm` / `297mm` / `280mm` داخل الطباعة)
+7. `_build_a4_shell` و`<table class="hdr-tbl">` وقواعد الكليشة في `sair_field_forms.py`
+8. `build_official_a4_html` وCSS الطباعة لـ `#a4Sheet` في `app.py`
+9. `build_daily52_a4` في `sair_daily52.py` و`build_*_a4` في `takmeel.py`
+
+## ملفات البصمة والتوقيع المقفلة بالكامل
+10. `khafar_secugen.py`
+11. `sig_pad_component/` بالكامل
+12. `android-apk/` بالكامل، بما فيها `SecuGenUsbCapture.java`
+
+## قاعدة مطلقة
+- NEVER edit, reformat, refactor, wrap, or regenerate any of the above files, directories, `@media print` blocks, `@page` rules, or A4 print dimensions.
+- Screen-only work is allowed solely inside `@media screen` (or `@media only screen`) and must not alter print geometry, Klisha, live signature, fingerprint capture, or margins.
+- Only modify locked print/fingerprint surfaces if the user explicitly writes the exact unlock phrase: `فك قفل الطباعة`.
+- Verify with: `python _verify_print_lock.py`
+- Golden fingerprints live in `.cursor/print-lock-hashes.json`.

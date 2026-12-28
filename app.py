@@ -184,6 +184,7 @@ st.html(
 
 # === KHAFAR_WHITE_GREEN_GOLD_THEME ===
 try:
+    _khafar_ensure_fresh_module("khafar_theme")
     import khafar_theme as _khafar_theme
     _khafar_theme.apply_theme()
 except Exception:
@@ -915,12 +916,12 @@ html, body, .stApp {
     font-family: 'Cairo', sans-serif !important;
     direction: rtl;
     text-align: right;
-    color-scheme: dark !important;
+    color-scheme: light !important;
 }
 .stApp {
-    color: #FFFFFF !important;
-    background-color: #071A14 !important;
-    background-image: linear-gradient(180deg, #0A211A 0%, #071A14 42%, #071A14 100%) !important;
+    color: #0F172A !important;
+    background-color: #F4F7F5 !important;
+    background-image: none !important;
 }
 .stApp [data-testid="stMarkdownContainer"] p,
 .stApp [data-testid="stMarkdownContainer"] span,
@@ -1058,23 +1059,17 @@ img[src*="avatars.githubusercontent.com"] {
 }
 
 .stApp, .stApp [data-testid="stAppViewContainer"], .stApp [data-testid="stAppViewBlockContainer"] {
-    background-color: #071A14 !important;
-    color: #FFFFFF !important;
+    background-color: #F4F7F5 !important;
+    color: #0F172A !important;
 }
 
 .stApp .khafar-top-header {
     position: relative;
     margin-top: 0 !important;
     overflow: hidden;
-    background-color: #0A211A;
-    background-image:
-        linear-gradient(135deg, rgba(20, 108, 78, 0.94) 0%, rgba(13, 74, 53, 0.95) 55%, rgba(10, 33, 26, 0.97) 100%),
-        linear-gradient(rgba(212, 175, 55, 0.07) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(212, 175, 55, 0.07) 1px, transparent 1px),
-        linear-gradient(135deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
-    background-size: auto, 24px 24px, 24px 24px, 48px 48px;
-    background-position: 0 0, 0 0, 0 0, 0 0;
-    border: 1.5px solid #D4AF37;
+    background-color: #0B5D3B;
+    background-image: none;
+    border: 1.5px solid #C5A059;
     border-radius: 14px 14px 0 0;
     padding: 12px 14px 10px 14px;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
@@ -1537,23 +1532,23 @@ img[src*="avatars.githubusercontent.com"] {
 }
 
 .stApp .form-item-card {
-    background: #0E2920;
-    border: 1px solid rgba(212, 175, 55, 0.25);
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
     border-radius: 12px;
     padding: 8px 12px;
     margin-bottom: 4px;
     transition: all 0.2s ease;
 }
 .stApp .form-item-card:hover {
-    border-color: #E5C158;
-    background: #13382B;
+    border-color: #0B5D3B;
+    background: #F4F7F5;
 }
-.stApp .form-open-hint { font-size: 11px; color: #D1D5DB; margin: 0 0 2px 0; }
+.stApp .form-open-hint { font-size: 11px; color: #0F172A; margin: 0 0 2px 0; }
 
 /* شريط التنقل الرئيسي — Segmented Capsule (4 تبويبات) */
 .stApp .khafar-nav-capsule {
-    background: #0A211A;
-    border: 1px solid rgba(212, 175, 55, 0.28);
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
     border-radius: 999px;
     padding: 6px 8px;
     margin: 4px 0 10px 0;
@@ -1686,11 +1681,11 @@ img[src*="avatars.githubusercontent.com"] {
 }
 .stApp .khafar-form-grid div.stButton > button,
 .stApp div[data-testid="stTabs"] div.stButton > button {
-    background: #0E2920 !important;
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-    border: 1px solid rgba(212, 175, 55, 0.25) !important;
-    border-right: 4px solid #D4AF37 !important;
+    background: #FFFFFF !important;
+    color: #0B5D3B !important;
+    -webkit-text-fill-color: #0B5D3B !important;
+    border: 2px solid #0B5D3B !important;
+    border-right: 4px solid #C5A059 !important;
     border-radius: 12px !important;
     font-weight: 700 !important;
     font-size: 16px !important;
@@ -1720,17 +1715,17 @@ img[src*="avatars.githubusercontent.com"] {
 }
 .stApp .khafar-form-grid div.stButton > button:hover,
 .stApp div[data-testid="stTabs"] div.stButton > button:hover {
-    background: #13382B !important;
-    border-color: #E5C158 !important;
-    border-right: 4px solid #E5C158 !important;
+    background: #F4F7F5 !important;
+    border-color: #09482E !important;
+    border-right: 4px solid #C5A059 !important;
     transform: translateY(-1px);
     box-shadow: 0 6px 14px rgba(0, 0, 0, 0.22) !important;
 }
 .stApp .khafar-form-grid div.stButton > button[kind="primary"],
 .stApp div[data-testid="stTabs"] div.stButton > button[kind="primary"] {
-    background: linear-gradient(135deg, #146C4E 0%, #0D4A35 100%) !important;
-    border: 1.5px solid #D4AF37 !important;
-    border-right: 4px solid #D4AF37 !important;
+    background: #0B5D3B !important;
+    border: 2px solid #C5A059 !important;
+    border-right: 4px solid #C5A059 !important;
     color: #FFFFFF !important;
 }
 
@@ -1988,10 +1983,10 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
 }
 
 .stApp div.stButton > button {
-    background: #0E2920 !important;
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
-    border: 1px solid rgba(212, 175, 55, 0.25) !important;
+    background: #FFFFFF !important;
+    color: #0B5D3B !important;
+    -webkit-text-fill-color: #0B5D3B !important;
+    border: 2px solid #0B5D3B !important;
     border-radius: 10px !important;
     font-weight: 700 !important;
     padding: 0.5rem 1rem !important;
@@ -1999,20 +1994,21 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
     opacity: 1 !important;
 }
 .stApp div.stButton > button:hover {
-    background: #13382B !important;
-    border-color: #E5C158 !important;
-    color: #FFFFFF !important;
+    background: #F4F7F5 !important;
+    border-color: #09482E !important;
+    color: #09482E !important;
     transform: translateY(-1px);
 }
 .stApp div.stButton > button[kind="primary"] {
-    background: linear-gradient(135deg, #146C4E 0%, #0D4A35 100%) !important;
+    background: #0B5D3B !important;
     color: #FFFFFF !important;
-    border: 1.5px solid #D4AF37 !important;
-    box-shadow: 0 4px 14px rgba(20, 108, 78, 0.35) !important;
+    -webkit-text-fill-color: #FFFFFF !important;
+    border: 2px solid #C5A059 !important;
+    box-shadow: 0 4px 14px rgba(11, 93, 59, 0.22) !important;
 }
 .stApp div.stButton > button[kind="primary"]:hover {
-    background: linear-gradient(135deg, #1A8A62 0%, #146C4E 100%) !important;
-    border-color: #E5C158 !important;
+    background: #09482E !important;
+    border-color: #C5A059 !important;
 }
 /* بوابتا النماذج: أخضر الهوية + إطار ذهبي — الشاشة فقط */
 .stApp .khafar-field-gates-title {
@@ -2025,10 +2021,10 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
 }
 .stApp .st-key-khafar_field_gates div.stButton > button,
 .stApp .st-key-khafar_field_gates div.stButton > button[kind="primary"] {
-    background: linear-gradient(135deg, #146C4E 0%, #0D4A35 100%) !important;
+    background: #0B5D3B !important;
     color: #FFFFFF !important;
     -webkit-text-fill-color: #FFFFFF !important;
-    border: 2px solid #D4AF37 !important;
+    border: 2px solid #C5A059 !important;
     border-radius: 16px !important;
     font-weight: 800 !important;
     font-size: 22px !important;
@@ -2048,15 +2044,15 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
     -webkit-text-fill-color: #FFFFFF !important;
 }
 .stApp .st-key-khafar_field_gates div.stButton > button:hover {
-    background: linear-gradient(135deg, #1A8A62 0%, #146C4E 100%) !important;
-    border-color: #E5C158 !important;
+    background: #09482E !important;
+    border-color: #C5A059 !important;
     transform: translateY(-1px);
 }
 .stApp .st-key-khafar_field_gate_back div.stButton > button {
-    background: #0A211A !important;
-    color: #E5C158 !important;
-    -webkit-text-fill-color: #E5C158 !important;
-    border: 2px solid #D4AF37 !important;
+    background: #FFFFFF !important;
+    color: #0B5D3B !important;
+    -webkit-text-fill-color: #0B5D3B !important;
+    border: 2px solid #0B5D3B !important;
     border-radius: 12px !important;
     font-size: 16px !important;
     font-weight: 800 !important;
@@ -2066,20 +2062,21 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
 }
 .stApp .st-key-khafar_field_gate_back div.stButton > button p,
 .stApp .st-key-khafar_field_gate_back div.stButton > button span {
-    color: #E5C158 !important;
-    -webkit-text-fill-color: #E5C158 !important;
+    color: #0B5D3B !important;
+    -webkit-text-fill-color: #0B5D3B !important;
     font-size: 16px !important;
     font-weight: 800 !important;
 }
 .stApp .st-key-khafar_field_gate_back div.stButton > button:hover {
-    background: #13382B !important;
-    border-color: #E5C158 !important;
-    color: #FFFFFF !important;
+    background: #F4F7F5 !important;
+    border-color: #09482E !important;
+    color: #09482E !important;
 }
 .stApp div.stDownloadButton > button {
-    background: linear-gradient(135deg, #9a7432 0%, #785820 100%) !important;
-    color: #FFFFFF !important;
-    border: 1px solid #E5C158 !important;
+    background: #FFFFFF !important;
+    color: #0B5D3B !important;
+    -webkit-text-fill-color: #0B5D3B !important;
+    border: 2px solid #0B5D3B !important;
     border-radius: 10px !important;
     font-weight: 800 !important;
 }
@@ -2553,16 +2550,58 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
         overflow: visible !important;
     }
     html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) [role="listbox"] [role="presentation"] [role="option"] {
-        min-height: 40px !important;
-        height: 40px !important;
-        max-height: 40px !important;
-        padding: 4px 12px !important;
+        min-height: 46px !important;
+        height: auto !important;
+        max-height: none !important;
+        padding: 10px 14px !important;
         box-sizing: border-box !important;
+        white-space: normal !important;
+        overflow: visible !important;
     }
     html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) :is(li[role="option"], div[role="option"]):hover,
     html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) :is(li[role="option"], div[role="option"])[aria-selected="true"],
     html:not(#_khDrop1):not(#_khDrop2):not(#_khDrop3):not(#_khDrop4) body:not(#_khDrop5) :is(li[role="option"], div[role="option"])[data-focused="true"] {
         background-color: #ECFDF5 !important;
+    }
+
+    /* الألوان الرسمية المعتمدة — شاشة فقط */
+    html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
+        background: #F4F7F5 !important;
+        background-color: #F4F7F5 !important;
+        color: #0F172A !important;
+    }
+    .stApp .khafar-top-header {
+        background: #0B5D3B !important;
+        background-color: #0B5D3B !important;
+        background-image: none !important;
+        border-color: #C5A059 !important;
+        color: #FFFFFF !important;
+    }
+    .stApp :is(.form-item-card, .hero-shift-card, .khafar-stats-card, .khafar-stats-kpi) {
+        background: #FFFFFF !important;
+        background-image: none !important;
+        border: 1px solid #CBD5E1 !important;
+        color: #0F172A !important;
+    }
+    .stApp div.stButton > button[kind="primary"],
+    .stApp .st-key-khafar_field_gates div.stButton > button {
+        background: #0B5D3B !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        border: 2px solid #C5A059 !important;
+    }
+    .stApp div.stButton > button[kind="primary"]:hover,
+    .stApp .st-key-khafar_field_gates div.stButton > button:hover {
+        background: #09482E !important;
+        border-color: #C5A059 !important;
+    }
+    .stApp div.stButton > button:not([kind="primary"]),
+    .stApp .st-key-khafar_field_gate_back div.stButton > button,
+    .stApp [data-testid="stDownloadButton"] button {
+        background: #FFFFFF !important;
+        color: #0B5D3B !important;
+        -webkit-text-fill-color: #0B5D3B !important;
+        border: 2px solid #0B5D3B !important;
     }
 } /* end @media screen */
 </style>
