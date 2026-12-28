@@ -2095,24 +2095,24 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
 .stApp div[role="radiogroup"] p,
 .stApp div[role="radiogroup"] span,
 .stApp div[role="radiogroup"] div {
-    color: #FFFFFF !important;
-    -webkit-text-fill-color: #FFFFFF !important;
+    color: #0F172A !important;
+    -webkit-text-fill-color: #0F172A !important;
     font-weight: 700 !important;
     opacity: 1 !important;
 }
 .stApp div[role="radiogroup"] {
-    background: #0A211A !important;
+    background: #FFFFFF !important;
     padding: 8px !important;
     border-radius: 12px !important;
-    border: 1px solid rgba(212, 175, 55, 0.25) !important;
+    border: 1px solid #CBD5E1 !important;
     display: flex !important;
     flex-direction: column !important;
     gap: 8px !important;
 }
 .stApp div[role="radiogroup"] > label,
 .stApp div[data-testid="stRadio"] label {
-    background: #0E2920 !important;
-    border: 1px solid rgba(212, 175, 55, 0.25) !important;
+    background: #FFFFFF !important;
+    border: 2px solid #0B5D3B !important;
     border-radius: 8px !important;
     padding: 8px 12px !important;
     margin: 0 !important;
@@ -2121,9 +2121,16 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
 }
 .stApp div[role="radiogroup"] > label:has(input:checked),
 .stApp div[data-testid="stRadio"] label:has(input:checked) {
-    border: 1.5px solid #D4AF37 !important;
-    background: linear-gradient(135deg, #146C4E 0%, #0D4A35 100%) !important;
-    box-shadow: 0 0 0 1px rgba(212, 175, 55, 0.35) !important;
+    border: 2px solid #C5A059 !important;
+    background: #0B5D3B !important;
+    color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
+    box-shadow: none !important;
+}
+.stApp div[role="radiogroup"] > label:has(input:checked) *,
+.stApp div[data-testid="stRadio"] label:has(input:checked) * {
+    color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
 }
 
 /* حماية iframe الطباعة/التواقيع من قواعد الواجهة */
@@ -2602,6 +2609,32 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
         color: #0B5D3B !important;
         -webkit-text-fill-color: #0B5D3B !important;
         border: 2px solid #0B5D3B !important;
+    }
+    @media only screen and (max-width: 640px) {
+        .stApp [data-testid="stHorizontalBlock"] {
+            flex-wrap: wrap !important;
+        }
+        .stApp [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+        .stApp [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+            min-width: 100% !important;
+            width: 100% !important;
+            flex: 1 1 100% !important;
+        }
+        .stApp div[data-testid="stVerticalBlock"] > div:has(.khafar-nav-capsule) + div [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+        .stApp div[data-testid="stVerticalBlock"] > div:has(.khafar-nav-capsule) + div [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+            min-width: 0 !important;
+            width: auto !important;
+            flex: 1 1 calc(50% - 8px) !important;
+        }
+        .stApp [data-testid="stRadio"],
+        .stApp [data-testid="stRadio"] label,
+        .stApp [data-testid="stCustomComponentV1"],
+        .stApp [data-testid="stCustomComponentV1"] iframe,
+        .stApp iframe[title*="khafar_sig_pad"] {
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
+        }
     }
 } /* end @media screen */
 </style>

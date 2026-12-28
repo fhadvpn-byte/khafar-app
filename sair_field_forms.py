@@ -82,16 +82,16 @@ CAMPAIGN_PRESETS: dict[str, str] = {
 
 SAIR_TOOLS: list[tuple[str, str]] = [
     ("daily52", "🚦 التكميل اليومي للمخالفات المرورية — بيان الـ 52 بنداً (PDF + واتساب)"),
-    ("takmeel_v", " تكميل المخالفات (واتساب + طباعة)"),
+    ("takmeel_v", "📝 تكميل المخالفات (واتساب + طباعة)"),
     ("orig_sair", "📸 محضر الرصد الآلي المتنقل (ساهر)"),
-    ("wrong_v", " محضر مخالفة بالخطأ"),
-    ("seizure", " محضر قبض مركبة / دراجة"),
-    ("checkpoint", " تقرير نقطة تفتيش / حملة"),
-    ("fleeing", " محضر هروب / عدم انصياع"),
-    ("refusal", " محضر امتناع / عرقلة ضبط"),
-    ("hazard", " محضر عائق / خطر طريق"),
+    ("wrong_v", "📋 محضر مخالفة بالخطأ"),
+    ("seizure", "🚓 محضر قبض مركبة / دراجة"),
+    ("checkpoint", "🛂 تقرير نقطة تفتيش / حملة"),
+    ("fleeing", "🚨 محضر هروب / عدم انصياع"),
+    ("refusal", "⛔ محضر امتناع / عرقلة ضبط"),
+    ("hazard", "⚠️ محضر عائق / خطر طريق"),
     ("patrol_breakdown", "🚓 محضر تعطل دورية رسمية"),
-    ("review_decl", "إقرار وتعهد مراجعة قسم مرور محافظة العارضة"),
+    ("review_decl", "📝 إقرار وتعهد مراجعة قسم مرور محافظة العارضة"),
 ]
 
 # حد الصور المشترك لمحاضر السير الميدانية، ومنها محضر قبض وحجز المركبة والدراجة الآلية.
@@ -770,14 +770,34 @@ def render_accidents_style_signatures_section(
             display: block !important;
           }
         }
+        @media only screen and (max-width: 640px) {
+          .stApp [data-testid="stHorizontalBlock"] {
+            flex-wrap: wrap !important;
+          }
+          .stApp [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+          .stApp [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+            min-width: 100% !important;
+            width: 100% !important;
+            flex: 1 1 100% !important;
+          }
+          .stApp [data-testid="stRadio"],
+          .stApp [data-testid="stRadio"] label,
+          .stApp [class*="st-key-_sff_pad_"],
+          .stApp [class*="st-key-_sff_pad_"] [data-testid="stCustomComponentV1"],
+          .stApp [class*="st-key-_sff_pad_"] iframe {
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
+          }
+        }
         </style>
         """,
         unsafe_allow_html=True,
     )
     st.markdown(
-        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
+        '<div style="background:#0B5D3B;border:2px solid #C5A059;'
         'border-radius:14px;padding:10px 16px;margin:14px 0 10px 0;color:#FFFFFF;">'
-        '<div style="font-size:16px;font-weight:800;color:#FACC15;"> التوثيق والتوقيعات المعتمدة (تظهر مباشرة في المطبوع الرسمي A4  مثل الحوادث)</div>'
+        '<div style="font-size:16px;font-weight:800;color:#FFFFFF;">التوثيق والتوقيعات المعتمدة (تظهر مباشرة في المطبوع الرسمي A4 مثل الحوادث)</div>'
         '<div style="font-size:12.5px;color:#FFFFFF;margin-top:2px;">يمكنك التوقيع الحي بالإصبع أو الماوس، أو البصمة الرقمية، أو ترك أي خانة بدون توقيع إلكتروني لتوقيعها بالقلم بعد الطباعة.</div>'
         "</div>",
         unsafe_allow_html=True,
