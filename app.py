@@ -196,6 +196,14 @@ try:
     )
 except Exception:
     pass
+# درع الحفظ المحلي وشريط الاتصال — شاشة فقط، بلا مساس بالطباعة أو البصمة.
+try:
+    _khafar_ensure_fresh_module("khafar_draft_shield")
+    import khafar_draft_shield as _khafar_draft_shield
+    _khafar_draft_shield.boot_draft_shield()
+    _khafar_stamp_module_mtime("khafar_draft_shield")
+except Exception:
+    pass
 _khafar_ensure_fresh_module("sig_pad_component")
 import sig_pad_component as _sig_pad_module
 _sig_pad_component = _sig_pad_module.sig_pad
@@ -15109,6 +15117,44 @@ for idx, (tab_key, tab_label) in enumerate(nav_items):
                 rotate_doc_sig_nonce(clear_party_sigs=True)
                 purge_closed_form_runtime()
             safe_rerun()
+
+try:
+    _khafar_ensure_fresh_module("khafar_draft_shield")
+    import khafar_draft_shield as _khafar_draft_shield_sync
+    _shield_nav = str(st.session_state.get("nav_tab") or "")
+    _shield_gate = str(st.session_state.get("field_forms_gate") or "")
+    _shield_opened = st.session_state.get("opened_form_id")
+    _shield_title = ""
+    if _shield_opened:
+        _shield_fid = _normalize_opened_form_id(_shield_opened)
+        _shield_def = _lookup_traffic_form(_shield_fid) or {}
+        _shield_title = str(_shield_def.get("title") or _shield_fid)
+    _shield_tool = str(st.session_state.get("_sff_active_tool") or "")
+    _shield_tool_title = ""
+    if _shield_tool:
+        try:
+            from sair_field_forms import SAIR_TOOLS as _SHIELD_SAIR_TOOLS
+            for _tk, _tl in _SHIELD_SAIR_TOOLS:
+                if _tk == _shield_tool:
+                    _shield_tool_title = str(_tl)
+                    break
+        except Exception:
+            _shield_tool_title = _shield_tool
+    _shield_form, _shield_gate_now, _shield_capture = _khafar_draft_shield_sync.resolve_field_gate_context(
+        nav_tab=_shield_nav,
+        gate=_shield_gate,
+        opened_form_id=str(_shield_opened or "") or None,
+        form_title=_shield_title,
+        sair_tool=_shield_tool,
+        sair_tool_title=_shield_tool_title,
+    )
+    _khafar_draft_shield_sync.sync_draft_shield_context(
+        form_name=_shield_form,
+        gate=_shield_gate_now,
+        capture=_shield_capture,
+    )
+except Exception:
+    pass
 
 def _plain_html_text(fragment: str) -> str:
     text = re.sub(r"(?is)<script\b[^>]*>.*?</script>", " ", fragment or "")
