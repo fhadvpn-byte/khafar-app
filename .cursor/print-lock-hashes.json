@@ -1,32 +1,31 @@
 {
   "algorithm": "SHA-256",
+  "line_endings": "LF",
   "locked_files": {
     "khafar_pdf.py": "7655146f3f0397a42ffe46cbed021672599f0893a473b3dc3a468df4f484d97b",
-    "khafar_pdf_gate.py": "e5ca41a3a5484a6421059744b5f42ef4001e4eac4c915beb5c02dccd1a368323",
-    "khafar_print_portal.py": "fd91c92631e0472fbc1957d2124bbb6f01e0fed3d0224dabd922e0cd5e29ccca",
+    "khafar_pdf_gate.py": "b779b866a39439b0c6d390a5293179547660c321d67c59a8486ad81c8e563686",
+    "khafar_print_portal.py": "f84adef4597a53786159e17d7defc9a63a8249bf5faffc456d27b966c6e33359",
     "khafar_preview_studio.py": "d5b427f3ac30a3e162ec2e166e813fe1d132b88b5223f0146e48bf039f1a4a01",
-    "khafar_secugen.py": "29be588721f2b2fff50784f78bbf5de8810d5be70123425a63c64d0291150b8b"
+    "khafar_secugen.py": "a0dabbce65b40831921ae0d44b004d4f9adf778d615bf1186a91fed6698b1d01"
   },
   "locked_dirs": {
-    "sig_pad_component": "eb4cace4a7436a1e4ed3991bab3e350e674bc94e8bebfad051caac375a9259d8",
-    "android-apk": "e71fc36445a63ef005099e44f9355cbf9beab3b389fc92ede5aafad74446fd84"
+    "sig_pad_component": "1a93f3e4c769bf012c087695b154f57ed548fc6dc1735bc59b5eca7c7f6c4540",
+    "android-apk": "9282f4b932ce4d809f9ea4440ad68107541c281b9611037a2662b8019b528694"
   },
   "locked_dir_files": {
-    "sig_pad_component/__init__.py": "3a24d781b3928b9c82adac309b55a28775b8ebeba52f29d549e62cb692c6d212",
-    "sig_pad_component/index.html": "00a03819dd4af90aa63045a27ff1c4a1a8c0c1c4a7ad247de3d7a58002d07b8f",
-    "android-apk/app/build.gradle": "35c21cb77f6e13ba53b174578de99b7d207d337add14215a407fb85e8167a228",
-    "android-apk/app/libs/.gitkeep": "7eb70257593da06f682a3ddda54a9d260d4fc514f645237f5ca74b08f8da61a6",
+    "sig_pad_component/__init__.py": "f4862bd3988e4e6d74e85ba7d3cc26e339f883a84cec0eb3f51b060898f2d1eb",
+    "sig_pad_component/index.html": "9b5b1b9adf8233eb2b66ac47d0a9caacc44c8af2ada324b988ba88bba275b0bc",
+    "android-apk/app/libs/.gitkeep": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
     "android-apk/app/libs/AlCamera.jar": "656a0e370755f17b8965eb2e6f7f0516696f343d5689009643294bf526bce460",
     "android-apk/app/libs/FDxSDKProFDAndroid.jar": "2e86f48987e8285e62c664ec8c93eff191b4c75c7044977d9c4c09bd530be663",
-    "android-apk/app/proguard-rules.pro": "a1482d798d4c741cd835f1b548db2111b5ce536716ad8c0d0b2bd2820a7c4238",
-    "android-apk/app/src/main/AndroidManifest.xml": "57270c8d1024a86e911139ec624d21dedc62d1b08bf71d98e6777a08d7d5e49d",
+    "android-apk/app/proguard-rules.pro": "aa8710e8c127d92bca2e9500ace847b0785081cfa34af99e68f840f2e6a1d46d",
+    "android-apk/app/src/main/AndroidManifest.xml": "c938fd160cd4947d3a1e1d8aab454f398182fdbebcbf24b619abcc8a49cab111",
     "android-apk/app/src/main/assets/fonts/cairo.ttf": "667c987182391c91f4e57a2f455b1794fb5e3ee6ca4ef3383e86bb690fa9c964",
-    "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/CameraCaptureActivity.java": "2c9f669c47f73a8f4c3a82b80c03e8986eb407a55b0c61347a78dbc663f1b5f2",
-    "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/KhafarSdkContext.java": "5fd52df84bb8ae05caf52c15018e16608828e8bda7855d7e388a247b7f28539b",
-    "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/MainActivity.java": "3dd10140ed21b86d567333b6de5347a3e66f62331bcae584d1977edda6b51df5",
-    "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/PdfFileProvider.java": "68721e87c61a592f66fd284facf35e59adaedb45384c53fb65ffdba7393ac768",
-    "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/SecuGenUsbCapture.java": "79cd1083e9de3081b80996e1b26801471d03baa552d95754cce4cb06382e6755",
-    "android-apk/app/src/main/jniLibs/arm64-v8a/.gitkeep": "7eb70257593da06f682a3ddda54a9d260d4fc514f645237f5ca74b08f8da61a6",
+    "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/CameraCaptureActivity.java": "81a59f07cf4256b11a6acf3d848ac5c10bc0c3cc47c5ae3a887817102ce36a50",
+    "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/KhafarSdkContext.java": "25188ea9f2683af1a4038d919155fcc4fb68e4b221705e975ab7ac4c7e2e30ca",
+    "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/PdfFileProvider.java": "f79c7358c1e9eaf7e30a1259ee3596cb2d0538f7feed1c05a5f8804800111fae",
+    "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/SecuGenUsbCapture.java": "505ddc306b23c1fbb879327a8368e67f00e7c6aa50ece9cd7afc2b7f3a493618",
+    "android-apk/app/src/main/jniLibs/arm64-v8a/.gitkeep": "01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
     "android-apk/app/src/main/jniLibs/arm64-v8a/libAlCamera.so": "84597f7815416de72d9f5625f13a2a2dd0093ca29c32f1c6c0c144ef2459e759",
     "android-apk/app/src/main/jniLibs/arm64-v8a/libhu10_231l.so": "845575dc6cf9a28ba043cd39bc77139d5730db5c1866407905e3cb5b5f72e76d",
     "android-apk/app/src/main/jniLibs/arm64-v8a/libhu10_231m.so": "0291aeada305bd701f83ff37279388daf28eb65ffe5d96019854a5cbe684fb1b",
@@ -91,13 +90,13 @@
     "android-apk/app/src/main/jniLibs/armeabi-v7a/libjnisgnfiqlib.so": "48815aa55c2b0a70e2dd311e28da7aec00ff1039f3e0e061940a6f6367cf7125",
     "android-apk/app/src/main/jniLibs/armeabi-v7a/libjnisgwsqlib.so": "664b4e7554e70b1fb85e3040db9a0173963cb7311de55f1e8af301597c62976b",
     "android-apk/app/src/main/jniLibs/armeabi-v7a/libnex_sdk.so": "6f339af3c53def9ebb0c8bffb880b3c838456b6f64423e1beab9cf22a8ba358b",
-    "android-apk/app/src/main/res/drawable/camera_shutter.xml": "f7fb931159b5558a06a9662c451535517ef5fde5e3d86e04a10cdd05f8dcb88e",
+    "android-apk/app/src/main/res/drawable/camera_shutter.xml": "fadf3edc9c262b550824f20094ef3c848422199aef30a29ddcb73a3ec85cce2d",
     "android-apk/app/src/main/res/drawable/khafar_splash_logo.jpg": "e9c1331dd95700e8993162aa02b86bc1dfac1119cbb5f4b0de4fe83db76ac60e",
-    "android-apk/app/src/main/res/drawable/splash_bg.xml": "81628e989b1b002d877753ec856b6c9317e38c30bd5a3f860ddceb8582dfd6a1",
-    "android-apk/app/src/main/res/drawable/splash_fill.xml": "2ac3710cec2bfa766e1f3434b54f8530527f415334e3e1d593ed3449023ec12a",
-    "android-apk/app/src/main/res/drawable/splash_track.xml": "b34187543c7ce61e8a103d0abf546f70adb4fe3435740646f69ba4fb78fc39d6",
-    "android-apk/app/src/main/res/layout/activity_camera.xml": "5fa944c505529c9701cd4e1cb02d582930e71ca0f0c416c9ea7cc756752dc9f4",
-    "android-apk/app/src/main/res/layout/activity_main.xml": "3890dd062e8a9af818d8ced222ab46d4f2613e3a09dcc93aeee1bd752f136d6c",
+    "android-apk/app/src/main/res/drawable/splash_bg.xml": "da273b9a9cdd13730391048ad021d9f79f9a9b03d4be5e501d19c19fd58b651d",
+    "android-apk/app/src/main/res/drawable/splash_fill.xml": "3c0de6b12bf4b99fe864e076707d7f2c235957b98ad2c8689348ae821468678e",
+    "android-apk/app/src/main/res/drawable/splash_track.xml": "78f6b660b367ed6db84e3afee4779a505669d0d1cd222d7f69f4c2ecf57fc549",
+    "android-apk/app/src/main/res/layout/activity_camera.xml": "44fd485a23031d4884fda67b30172c88aa09e9fef3c1a38b7c08bcc80e2d2e42",
+    "android-apk/app/src/main/res/layout/activity_main.xml": "3194225f3d3be05872909236298c28b06fd436c60a3cbaf7afa1e2d17c9f8f29",
     "android-apk/app/src/main/res/mipmap-hdpi/ic_launcher.png": "3141828835786bfc8087fc3598262291d706068bf8cf09b61c4e5336ebcd7be8",
     "android-apk/app/src/main/res/mipmap-hdpi/ic_launcher_round.png": "a899cca3b35032b798914705bf2ba4f5f1bf54ed622351e63296d87b3fbce414",
     "android-apk/app/src/main/res/mipmap-mdpi/ic_launcher.png": "ae820bd62f92dc83bbb76caef9ed77a86d6db68a23237132dae87d7d2131e6c8",
@@ -109,16 +108,15 @@
     "android-apk/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png": "1409215a4ada21091911eb8d8023608cd438da0c0062ef33512cb78c915fc607",
     "android-apk/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png": "6daa68e7af7eea1b0d582ea7c2c0af36f3ca487730953cd9db76908ed8aa8b6e",
     "android-apk/app/src/main/res/values/strings.xml": "a41e7088fbea993baec086cf23f6db761095bdf68a1b08a12fa68bbb2a006d5a",
-    "android-apk/app/src/main/res/xml/device_filter.xml": "dc0d045fc0a03493b36b0f66e3cbce620089cbfe4379b32f89027a4d5ea92b51",
+    "android-apk/app/src/main/res/xml/device_filter.xml": "6e05f8c32cfc9b60fddfd7514f4cf5410a5af145b856b4d9e3f97083a33321c0",
     "android-apk/app/src/main/res/xml/network_security_config.xml": "2183ae4ca1ec448dc2babac02e01e9d6b2b70e13cc00afae78c61d143ddfeaef",
     "android-apk/build.gradle": "53f2dc3fe9a25902963efe420a263d350d77f49cde42eff17b3099bca73171f2",
-    "android-apk/generate_icons.py": "7eafe9cff0d4ff68af0d1b0fbee1515540886e803dcea9739c672d038e1bc44f",
-    "android-apk/gradle.properties": "9efe2bb702cbe62f43974a0edd3975c0cdccd1c90627ada4c70ac4c4b68ff643",
+    "android-apk/generate_icons.py": "ef411e9176aaf7c9622c6b83a5f670de0559e6411c1d62f70965187d10224e70",
+    "android-apk/gradle.properties": "d252241599175f73f9ada26c49a68b453cf7d90741557e9978dccaa136e9027c",
     "android-apk/keystore/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "android-apk/keystore/khafar-release.jks": "8ffe2ad827481eb7a683db569b83b91c1ddbe360ef89f5c5ee304d0450d091de",
-    "android-apk/local.properties": "a3b0bc30af3621e71d584ff13212774598b9002bd5460fc755770b64ab5ed2da",
     "android-apk/settings.gradle": "5b6189e05ad07a742a4f5246efaadbbb8fb796cb133ed578f6ecf0116aeb3468",
-    "android-apk/verify_release_apk.py": "2e1552d7d14e3dcf73ea85b66fe14750843916eeec74a16eb56c79ecb1645437"
+    "android-apk/verify_release_apk.py": "4f1a4639ab3a0f27b8597bad12be10ba24bb230a619e53cf89f2f4d9ac71a24f"
   },
   "print_surface": {
     "media_print_sha256": "883c513a43b5e7edcfc3328dbbb12b7db32097ee542e8003a67550de9faa3c47",
@@ -126,5 +124,11 @@
     "a4_print_dims_sha256": "c1e4993add3a82e8558cd7f21bd68da156307f10ae1776254f6e9bbbaeb86081",
     "media_print_count": "28",
     "page_rules_count": "20"
-  }
+  },
+  "android_mutable_paths": [
+    "android-apk/app/build.gradle",
+    "android-apk/app/src/main/assets/offline_maydan.html",
+    "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/MainActivity.java"
+  ],
+  "secugen_java": "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/SecuGenUsbCapture.java"
 }

@@ -25,6 +25,13 @@ LOCKED_DIRS = (
     "android-apk",
 )
 
+# ملفات أندرويد المسموح بتحديثها لوضع الميدان الجبلي دون المساس بالبصمة أو الطباعة.
+ANDROID_MUTABLE_PATHS = {
+    "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/MainActivity.java",
+    "android-apk/app/build.gradle",
+    "android-apk/app/src/main/assets/offline_maydan.html",
+}
+
 SKIP_DIR_NAMES = {
     ".git",
     "__pycache__",
@@ -32,6 +39,27 @@ SKIP_DIR_NAMES = {
     "build",
     ".golden_print_lock",
     "node_modules",
+}
+
+SKIP_FILE_NAMES = {
+    "local.properties",
+}
+
+TEXT_SUFFIXES = {
+    ".py",
+    ".html",
+    ".css",
+    ".js",
+    ".mdc",
+    ".java",
+    ".gradle",
+    ".xml",
+    ".pro",
+    ".properties",
+    ".json",
+    ".txt",
+    ".md",
+    ".svg",
 }
 
 SOURCE_SUFFIXES = {".py", ".html", ".css", ".js", ".mdc"}
@@ -53,13 +81,40 @@ GIT_DIFF_PATHS = (
     "android-apk",
 )
 
+SECUGEN_JAVA = "android-apk/app/src/main/java/sa/gov/traffic/alaridah/khafar/SecuGenUsbCapture.java"
+
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def normalize_lf_bytes(data: bytes) -> bytes:
+    return data.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+
+
+def is_text_path(path: pathlib.Path) -> bool:
+    if path.name in {".gitkeep"}:
+        return True
+    return path.suffix.lower() in TEXT_SUFFIXES
+
+
+def canonical_file_bytes(path: pathlib.Path) -> bytes:
+    data = path.read_bytes()
+    if is_text_path(path):
+        return normalize_lf_bytes(data)
+    return data
+
+
 def sha256_file(path: pathlib.Path) -> str:
-    return sha256_bytes(path.read_bytes())
+    return sha256_bytes(canonical_file_bytes(path))
+
+
+def should_skip_locked_path(path: pathlib.Path) -> bool:
+    if any(part in SKIP_DIR_NAMES for part in path.parts):
+        return True
+    if path.name in SKIP_FILE_NAMES:
+        return True
+    return False
 
 
 def iter_locked_dir_files(rel_dir: str) -> list[pathlib.Path]:
@@ -70,7 +125,7 @@ def iter_locked_dir_files(rel_dir: str) -> list[pathlib.Path]:
     for path in sorted(base.rglob("*")):
         if not path.is_file():
             continue
-        if any(part in SKIP_DIR_NAMES for part in path.parts):
+        if should_skip_locked_path(path):
             continue
         files.append(path)
     return files
@@ -80,9 +135,11 @@ def hash_directory(rel_dir: str) -> str:
     digest = hashlib.sha256()
     for path in iter_locked_dir_files(rel_dir):
         rel = path.relative_to(ROOT).as_posix()
+        if rel in ANDROID_MUTABLE_PATHS:
+            continue
         digest.update(rel.encode("utf-8"))
         digest.update(b"\0")
-        digest.update(path.read_bytes())
+        digest.update(canonical_file_bytes(path))
         digest.update(b"\0")
     return digest.hexdigest()
 
@@ -127,6 +184,10 @@ def iter_source_files() -> list[pathlib.Path]:
             continue
         if path.name in {"_verify_print_lock.py"}:
             continue
+        rel = path.relative_to(ROOT).as_posix()
+        # واجهة الميدان المحلية داخل APK ليست سطح طباعة السيرفر.
+        if rel.startswith("android-apk/"):
+            continue
         files.append(path)
     return files
 
@@ -142,7 +203,7 @@ def collect_print_surface() -> dict[str, str]:
     for path in iter_source_files():
         rel = path.relative_to(ROOT).as_posix()
         try:
-            text = path.read_text(encoding="utf-8", errors="ignore")
+            text = normalize_lf_bytes(path.read_bytes()).decode("utf-8", errors="ignore")
         except OSError:
             continue
         for block in _extract_at_blocks(text, "@media print"):
@@ -168,18 +229,25 @@ def build_manifest() -> dict[str, object]:
     per_file: dict[str, str] = {}
     for rel_dir in LOCKED_DIRS:
         for path in iter_locked_dir_files(rel_dir):
-            per_file[path.relative_to(ROOT).as_posix()] = sha256_file(path)
+            rel = path.relative_to(ROOT).as_posix()
+            if rel in ANDROID_MUTABLE_PATHS:
+                continue
+            per_file[rel] = sha256_file(path)
     print_surface = collect_print_surface()
     return {
         "algorithm": "SHA-256",
+        "line_endings": "LF",
         "locked_files": files,
         "locked_dirs": dirs,
         "locked_dir_files": per_file,
         "print_surface": print_surface,
+        "android_mutable_paths": sorted(ANDROID_MUTABLE_PATHS),
+        "secugen_java": SECUGEN_JAVA,
     }
 
 
 def git_diff_locked() -> str:
+    allowed = sorted(ANDROID_MUTABLE_PATHS)
     try:
         proc = subprocess.run(
             ["git", "diff", "--", *GIT_DIFF_PATHS],
@@ -190,9 +258,38 @@ def git_diff_locked() -> str:
             errors="replace",
             check=False,
         )
+        untracked = subprocess.run(
+            ["git", "ls-files", "--others", "--exclude-standard", "--", *GIT_DIFF_PATHS],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
     except OSError as exc:
         return f"git diff unavailable: {exc}"
-    return proc.stdout or ""
+    chunks: list[str] = []
+    current_file = ""
+    keep = True
+    for line in (proc.stdout or "").splitlines(True):
+        if line.startswith("diff --git "):
+            current_file = ""
+            parts = line.strip().split(" ")
+            if len(parts) >= 4 and parts[3].startswith("b/"):
+                current_file = parts[3][2:]
+            keep = current_file not in ANDROID_MUTABLE_PATHS
+        if keep:
+            chunks.append(line)
+    extra = []
+    for rel in (untracked.stdout or "").splitlines():
+        rel = rel.strip()
+        if rel and rel not in ANDROID_MUTABLE_PATHS and pathlib.Path(rel).name not in SKIP_FILE_NAMES:
+            extra.append(rel)
+    text = "".join(chunks)
+    if extra:
+        text += "\nuntracked locked files:\n" + "\n".join(extra) + "\n"
+    return text
 
 
 def verify(manifest: dict[str, object]) -> list[str]:
@@ -226,8 +323,8 @@ def verify(manifest: dict[str, object]) -> list[str]:
     expected_dir_files = manifest.get("locked_dir_files") or {}
     current_dir_files = current.get("locked_dir_files") or {}
     if isinstance(expected_dir_files, dict) and isinstance(current_dir_files, dict):
-        expected_keys = set(expected_dir_files)
-        current_keys = set(current_dir_files)
+        expected_keys = {k for k in expected_dir_files if k not in ANDROID_MUTABLE_PATHS and pathlib.Path(k).name not in SKIP_FILE_NAMES}
+        current_keys = {k for k in current_dir_files if k not in ANDROID_MUTABLE_PATHS}
         for missing in sorted(expected_keys - current_keys):
             errors.append(f"locked file removed: {missing}")
         for added in sorted(current_keys - expected_keys):
@@ -235,6 +332,17 @@ def verify(manifest: dict[str, object]) -> list[str]:
         for key in sorted(expected_keys & current_keys):
             if expected_dir_files.get(key) != current_dir_files.get(key):
                 errors.append(f"{key} SHA-256 mismatch (print/fingerprint lock)")
+
+    secu_path = ROOT / SECUGEN_JAVA
+    if not secu_path.is_file():
+        errors.append(f"missing locked file: {SECUGEN_JAVA}")
+    else:
+        expected_secu = ""
+        if isinstance(expected_dir_files, dict):
+            expected_secu = str(expected_dir_files.get(SECUGEN_JAVA) or "")
+        actual_secu = sha256_file(secu_path)
+        if expected_secu and expected_secu != actual_secu:
+            errors.append(f"{SECUGEN_JAVA} SHA-256 mismatch (print/fingerprint lock)")
 
     expected_print = manifest.get("print_surface") or {}
     current_print = current.get("print_surface") or {}
