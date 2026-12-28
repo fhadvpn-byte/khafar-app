@@ -455,10 +455,10 @@ html,body{{direction:rtl;margin:0;padding:0;background:#FFFFFF;color:#111;width:
 def render_daily52_ui(def_off_name: str = "", def_hijri: str = "", logo_b64: str = "") -> None:
     """واجهة أداة وحدة السير — لا تُعرض إلا بعد اختيار بطاقة الأداة."""
     st.markdown(
-        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
-        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
-        '<div style="font-size:17px;font-weight:800;color:#FACC15;">🚦 التكميل اليومي للمخالفات المرورية — بيان الـ 52 بنداً</div>'
-        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">وحدة السير — قسم مرور محافظة العارضة · واتساب رسمي + PDF صفحة واحدة</div>'
+        '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
+        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
+        '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;">🚦 التكميل اليومي للمخالفات المرورية — بيان الـ 52 بنداً</div>'
+        '<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">وحدة السير — قسم مرور محافظة العارضة · واتساب رسمي + PDF صفحة واحدة</div>'
         "</div>",
         unsafe_allow_html=True,
     )

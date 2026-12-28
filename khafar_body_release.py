@@ -675,10 +675,10 @@ def render_body_release_ui(def_off_name: str = "", def_off_rank: str = "", def_h
 
     is_locked = bool(st.session_state.get("_sff_locked_br_acc", False))
     st.markdown(
-        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
-        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
-        '<div style="font-size:17px;font-weight:800;color:#FACC15;">خطاب تسليم جثمان</div>'
-        '<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">قسم مرور محافظة العارضة - وحدة الحوادث · '
+        '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
+        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
+        '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;">خطاب تسليم جثمان</div>'
+        '<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">قسم مرور محافظة العارضة - وحدة الحوادث · '
         "خطاب رسمي إلى مدير المستشفى لتسليم الجثمان لمستلمه المعتمد</div></div>",
         unsafe_allow_html=True,
     )

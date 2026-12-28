@@ -438,10 +438,10 @@ def render_patrol_breakdown_ui(
         apply_recall_fields(unit_kind, recall)
 
     st.markdown(
-        '<div style="background:linear-gradient(135deg,#064E3B 0%,#0B5D46 100%);border:2px solid #EAB308;'
-        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#FFFFFF;">'
-        '<div style="font-size:17px;font-weight:800;color:#FACC15;">🚓 محضر وخطاب تعطل دورية رسمية</div>'
-        f'<div style="font-size:13px;color:#FFFFFF;margin-top:3px;">قسم مرور محافظة العارضة — {html.escape(cfg["unit_sub"])} · '
+        '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
+        'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
+        '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;">🚓 محضر وخطاب تعطل دورية رسمية</div>'
+        f'<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">قسم مرور محافظة العارضة — {html.escape(cfg["unit_sub"])} · '
         "توثيق فني وإحالة لوحدة التموين مع واتساب وطباعة A4</div>"
         "</div>",
         unsafe_allow_html=True,
