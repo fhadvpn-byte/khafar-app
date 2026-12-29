@@ -51,8 +51,10 @@
     .fp-status { background:#ECFDF5; color:#065F46; border:1px solid #A7F3D0; border-radius:10px; padding:8px; font-weight:800; margin:8px 0; }
     .fp-status.warn { background:#FFF7ED; color:#9A3412; border-color:#FDBA74; }
     .fp-badge { background:#ECFDF5; color:#065F46; border:1px solid #6EE7B7; border-radius:10px; padding:8px; font-weight:800; margin:8px 0; text-align:center; }
-    .auth-grid { display:grid; gap:6px; }
-    .auth-grid label { font-weight:700; display:flex; gap:8px; align-items:center; margin:0; }
+    .auth-grid { display:flex; flex-direction:column; gap:8px; width:100%; }
+    .auth-grid label { display:flex; justify-content:space-between; align-items:center; width:100%; box-sizing:border-box; gap:12px; margin:0; padding:10px 12px; border:1.5px solid var(--line); border-radius:12px; background:#fff; font-weight:700; white-space:nowrap; }
+    .auth-grid label span { flex:1 1 auto; text-align:right; white-space:nowrap; overflow:visible; }
+    .auth-grid label input { width:auto; flex:0 0 auto; }
     .hidden { display:none !important; }
     .kh-toast { position:fixed; bottom:18px; left:12px; right:12px; z-index:50; background:#064E3B; color:#fff; border:1.5px solid #C5A059; border-radius:12px; padding:12px 14px; font-weight:800; box-shadow:0 10px 24px rgba(6,78,59,.25); }
     .kh-toast.warn { background:#9A3412; }
@@ -92,7 +94,7 @@
     </div>
   </div>
   <div class="compact-status-bar no-print">
-    <span class="status-chip">وضع الميدان المحلي</span>
+    <span class="status-chip">📵 وضع عدم توفر إنترنت</span>
     <span class="status-chip gold" id="gpsChip">بانتظار رصد الموقع</span>
     <button class="btn-gold" type="button" onclick="switchConnected()">🌐 الوضع المتصل</button>
     <button class="btn-navy" type="button" onclick="captureGps()">📍 تحديث موقعي</button>
@@ -202,7 +204,7 @@ window.KHAFAR_OFFLINE = {"logo_b64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAYGBgYHBg
   function officialDocNo(){
     var d = new Date();
     function z(n){ return (n<10?"0":"") + n; }
-    return "KH-" + String(d.getFullYear()).slice(2) + z(d.getMonth()+1) + z(d.getDate()) + "-" + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds());
+    return String(d.getFullYear()).slice(2) + z(d.getMonth()+1) + z(d.getDate()) + z(d.getHours()) + z(d.getMinutes()) + z(d.getSeconds());
   }
   function hijriApprox(d){
     d = d || new Date();
@@ -453,6 +455,10 @@ window.KHAFAR_OFFLINE = {"logo_b64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAYGBgYHBg
     (form.fields || []).forEach(function(f){ out[f.key] = fieldValue(f.key); });
     out.off_rank = ($("f_off_rank") && $("f_off_rank").value) || "";
     out.off_name = ($("f_off_name") && $("f_off_name").value) || "";
+    out.officer_rank = out.off_rank;
+    out.officer_name = out.off_name;
+    out.sair_officer_rank = out.off_rank;
+    out.sair_officer_name = out.off_name;
     if (noPlates(out.vehicle_plate_status)) out.plate_no = "بدون لوحات";
     if (absentDriver(out.driver_status)) {
       var fill = out.driver_status === "مركبة متوقفة دون سائق" ? "لا ينطبق (مركبة متوقفة دون سائق)" : (String(out.driver_status).indexOf("هروب") >= 0 ? "غير معروف (هروب من الموقع)" : "غير متوفر (ضبط المركبة دون قائد)");
@@ -533,7 +539,7 @@ window.KHAFAR_OFFLINE = {"logo_b64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAYGBgYHBg
     var r = canvas.getBoundingClientRect();
     canvas.width = Math.max(300, Math.floor(r.width)); canvas.height = 140;
     ctx.fillStyle = "#fff"; ctx.fillRect(0,0,canvas.width,canvas.height);
-    ctx.strokeStyle = "#111827"; ctx.lineWidth = 2; ctx.lineCap = "round";
+    ctx.strokeStyle = "#0D47A1"; ctx.lineWidth = 2; ctx.lineCap = "round";
     var drawing = false;
     function pos(ev){ var b = canvas.getBoundingClientRect(); var t = ev.touches ? ev.touches[0] : ev; return { x:(t.clientX-b.left)*(canvas.width/b.width), y:(t.clientY-b.top)*(canvas.height/b.height) }; }
     function start(ev){ drawing = true; var p = pos(ev); ctx.beginPath(); ctx.moveTo(p.x,p.y); ev.preventDefault(); }

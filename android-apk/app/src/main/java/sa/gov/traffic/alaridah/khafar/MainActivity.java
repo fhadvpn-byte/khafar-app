@@ -90,7 +90,7 @@ public class MainActivity extends Activity {
     private static final String APP_URL = "https://khafar-app.streamlit.app/";
     private static final String APP_LOAD_URL = "https://khafar-app.streamlit.app/?apk=1";
     private static final String OFFLINE_MAYDAN_URL = "file:///android_asset/offline_maydan.html";
-    private static final String APP_VERSION_NAME = "2.0.2";
+    private static final String APP_VERSION_NAME = "2.0.3";
     private static final String OFFLINE_QUEUE_NAME = "khafar_offline_queue.json";
     private static final long WEB_CACHE_LIMIT_BYTES = 15L * 1024L * 1024L;
     private static final long WHITE_SCREEN_GUARD_MS = 18000L;
@@ -812,7 +812,7 @@ public class MainActivity extends Activity {
 
     private void openConnectedMode() {
         if (!isOnline()) {
-            Toast.makeText(this, "لا يتوفر اتصال إنترنت فعلي حالياً. سيبقى وضع الجبال مفتوحاً.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "لا يتوفر اتصال إنترنت فعلي حالياً. سيبقى وضع عدم توفر إنترنت مفتوحاً.", Toast.LENGTH_LONG).show();
             openMountainFieldMode();
             return;
         }
@@ -1111,7 +1111,7 @@ public class MainActivity extends Activity {
                         + "function textOf(doc){try{return String((doc.body&& (doc.body.innerText||doc.body.textContent))||'');}catch(e){return '';}}"
                         + "function ready(doc){var t=textOf(doc);return t.indexOf('منظومة ميدان الخفر')>=0||t.indexOf('اختر الوحدة')>=0;}"
                         + "if(ready(document))return '1';"
-                        + "if(textOf(document).indexOf('وضع الميدان الجبلي')>=0)return '1';"
+                        + "if(textOf(document).indexOf('وضع عدم توفر إنترنت')>=0)return '1';"
                         + "var ifs=document.querySelectorAll('iframe');"
                         + "for(var i=0;i<ifs.length;i++){try{if(ifs[i].contentDocument&&ready(ifs[i].contentDocument))return '1';}catch(e){}}"
                         + "return '0';"
@@ -1905,19 +1905,11 @@ public class MainActivity extends Activity {
 
     private void injectMountainModeSwitch() {
         if (webView == null) return;
-        String url = webView.getUrl();
-        if (isOfflineAssetUrl(url)) return;
         String js =
                 "(function(){"
                         + "try{"
-                        + "if(document.getElementById('khafar-mountain-switch'))return;"
-                        + "var b=document.createElement('button');"
-                        + "b.id='khafar-mountain-switch';"
-                        + "b.type='button';"
-                        + "b.textContent='⛰️ وضع الجبال بدون نت';"
-                        + "b.setAttribute('style','position:fixed;bottom:14px;left:12px;z-index:2147483000;background:#0B5D3B;color:#fff;border:1.5px solid #C5A059;border-radius:999px;padding:8px 12px;font-weight:800;font-size:13px;direction:rtl;box-shadow:0 6px 16px rgba(11,93,59,.25);');"
-                        + "b.onclick=function(){try{if(window.KhafarAndroid&&KhafarAndroid.openMountainFieldMode)KhafarAndroid.openMountainFieldMode();}catch(e){}};"
-                        + "(document.body||document.documentElement).appendChild(b);"
+                        + "var b=document.getElementById('khafar-mountain-switch');"
+                        + "if(b&&b.parentNode)b.parentNode.removeChild(b);"
                         + "}catch(e){}"
                         + "})();";
         try {

@@ -7598,6 +7598,81 @@ def _archive_safe_text(value, fallback: str = "-") -> str:
     return text
 
 
+def _pure_archive_ref(value) -> str:
+    """اعرض الرقم المرجعي أرقاماً فقط عند وجود بادئة إنجليزية."""
+    text = _archive_safe_text(value, "")
+    if not text:
+        return ""
+    if re.search(r"(?i)(KH-OFF-|KH-|PB-A-)", text) or re.search(r"[A-Za-z]", text):
+        digits = re.sub(r"\D+", "", text)
+        return digits or text
+    return text
+
+
+def _bind_offline_officer_identity(rec: dict | None) -> dict:
+    """اربط رتبة رجل المرور واسمه بمفاتيح قوالب A4 وقوالب السير."""
+    out = dict(rec or {})
+    fields = out.get("fields") if isinstance(out.get("fields"), dict) else {}
+    if not isinstance(fields, dict):
+        fields = {}
+    rank = _archive_safe_text(
+        fields.get("off_rank")
+        or fields.get("officer_rank")
+        or fields.get("sair_officer_rank")
+        or out.get("officer_rank"),
+        "",
+    )
+    name = _archive_safe_text(
+        fields.get("off_name")
+        or fields.get("officer_name")
+        or fields.get("sair_officer_name")
+        or out.get("officer_name"),
+        "",
+    )
+    full = _archive_safe_text(out.get("officer_full"), "")
+    if (not rank or not name) and "/" in full:
+        left, right = [part.strip() for part in full.split("/", 1)]
+        rank = rank or left
+        name = name or right
+    if rank:
+        fields["off_rank"] = rank
+        fields["officer_rank"] = rank
+        fields["sair_officer_rank"] = rank
+        out["officer_rank"] = rank
+    if name:
+        fields["off_name"] = name
+        fields["officer_name"] = name
+        fields["sair_officer_name"] = name
+        out["officer_name"] = name
+    bound_full = format_entity(rank, name) or full
+    if bound_full:
+        out["officer_full"] = bound_full
+    out["fields"] = fields
+    return out
+
+
+def _normalize_archive_list_record(rec: dict | None) -> dict:
+    """نظّف صف الأرشيف من None ومن البادئات الإنجليزية في الرقم المرجعي."""
+    out = dict(rec or {})
+    for key, value in list(out.items()):
+        if value is None or str(value).strip() == "None":
+            out[key] = ""
+    raw_doc = _archive_safe_text(out.get("doc_no"), "")
+    pure_doc = _pure_archive_ref(raw_doc)
+    if pure_doc:
+        out["doc_no_raw"] = raw_doc
+        out["doc_no"] = pure_doc
+    out["party_name"] = _archive_safe_text(out.get("party_name"), "غير محدد")
+    out["party_id"] = _archive_safe_text(out.get("party_id"))
+    out["plate_no"] = _archive_safe_text(out.get("plate_no"))
+    out["form_title"] = _archive_safe_text(out.get("form_title"), out.get("form_id") or "وثيقة")
+    out["category"] = _archive_safe_text(out.get("category"), "-")
+    out["created_at"] = _archive_safe_text(out.get("created_at"))
+    out["citizen_auth_mode"] = _archive_safe_text(out.get("citizen_auth_mode"), "-")
+    out["verify_hash"] = _archive_safe_text(out.get("verify_hash"), "-")
+    return out
+
+
 def _prepare_archive_record(rec: dict) -> dict:
     """توحيد حقول السجل قبل الحفظ (بحث الأرشيف + منع KeyError)."""
     out = dict(rec or {})
@@ -15141,6 +15216,8 @@ def _offline_record_to_archive(raw: dict) -> dict:
         "attachment_b64": _strip_data_url_b64(src.get("attachment_b64") or (photos[0] if photos else "")),
         "photos": photos,
         "officer_full": str(src.get("officer_full") or ""),
+        "officer_rank": str(src.get("officer_rank") or fields.get("officer_rank") or fields.get("off_rank") or ""),
+        "officer_name": str(src.get("officer_name") or fields.get("officer_name") or fields.get("off_name") or ""),
         "duty_full": str(src.get("duty_full") or ""),
         "dept_name": str(src.get("dept_name") or "قسم مرور محافظة العارضة"),
         "verify_hash": str(src.get("verify_hash") or hashlib.sha256(
@@ -15155,6 +15232,8 @@ def _offline_record_to_archive(raw: dict) -> dict:
     rec["fields"]["offline_form_id"] = rec["form_id"]
     if photos:
         rec["fields"]["offline_photo_count"] = str(len(photos))
+    rec = _bind_offline_officer_identity(rec)
+    rec["doc_no"] = _pure_archive_ref(rec.get("doc_no")) or str(rec.get("doc_no") or "")
     try:
         from khafar_offline_archive import prepare_official_offline_record
         logo = ""
@@ -15279,6 +15358,7 @@ def _upgrade_offline_archive_record(record: dict | None) -> dict | None:
         from khafar_offline_archive import is_offline_archive_record, prepare_official_offline_record
     except Exception:
         return record
+    record = _bind_offline_officer_identity(record)
     if not is_offline_archive_record(record):
         return record
     try:
@@ -15396,7 +15476,7 @@ def render_mountain_offline_sync_bar() -> None:
         pending_count = len(records)
     mountain_cols = st.columns([2.2, 1.3])
     with mountain_cols[1]:
-        if st.button("⛰️ وضع الجبال بدون نت", key="kh_open_mountain_mode", use_container_width=True):
+        if st.button("📵 وضع عدم توفر إنترنت", key="kh_open_mountain_mode", width="stretch"):
             st.html(
                 """
 <script>
@@ -17766,16 +17846,32 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
     """, unsafe_allow_html=True)
 
     search_q = st.text_input("🔍 ابحث برقم الهوية، رقم اللوحة، اسم الطرف، أو الرقم المرجعي:")
-    show_all_dept = st.toggle(
-        "عرض جميع سجلات القسم المحفوظة على السيرفر",
-        value=True,
-        help="مفيد على الآيفون عند اختفاء كوكي الجهاز: يعرض كل وثائق القسم دون الاعتماد على device_hash فقط.",
+    if st.session_state.get("arch_show_all_dept_records") is None:
+        st.session_state["arch_show_all_dept_records"] = True
+    show_all_dept = bool(
+        st.toggle(
+            "عرض جميع سجلات القسم المحفوظة على السيرفر",
+            value=True,
+            key="arch_show_all_dept_records",
+            help="مفيد على الآيفون عند اختفاء كوكي الجهاز: يعرض كل وثائق القسم دون الاعتماد على device_hash فقط.",
+        )
     )
+    _offline_upgrade_done = False
     try:
-        _upgrade_offline_archive_list()
+        _offline_upgrade_done = bool(_upgrade_offline_archive_list())
     except Exception:
-        pass
-    records = search_records_db(search_q, DEVICE_HASH, all_devices=bool(show_all_dept))
+        _offline_upgrade_done = False
+    records = search_records_db(search_q, DEVICE_HASH, all_devices=show_all_dept)
+    if search_q and not records:
+        pool = search_records_db("", DEVICE_HASH, all_devices=show_all_dept)
+        needle = re.sub(r"\D+", "", str(search_q or ""))
+        if needle:
+            records = [
+                item
+                for item in (pool or [])
+                if needle in re.sub(r"\D+", "", str((item or {}).get("doc_no") or ""))
+            ]
+    records = [_normalize_archive_list_record(item) for item in (records or [])]
     _page_size = 20
     _page_sig = f"{search_q}|{int(bool(show_all_dept))}"
     if st.session_state.get("_arch_page_sig") != _page_sig:
@@ -17795,6 +17891,11 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
     def _prepare_archive_a4(rec_light: dict) -> tuple[dict, str]:
         """حمّل السجل الكامل وابنِ HTML فقط عند الطلب (معاينة/تنزيل/تعديل)."""
         full = get_record_by_id(int(rec_light.get("id") or 0)) or dict(rec_light)
+        raw_doc_no = str(full.get("doc_no") or rec_light.get("doc_no_raw") or rec_light.get("doc_no") or "")
+        full = _bind_offline_officer_identity(full)
+        pure_doc_no = _pure_archive_ref(raw_doc_no) or raw_doc_no
+        if pure_doc_no:
+            full["doc_no"] = pure_doc_no
         f_def = TRAFFIC_FORMS.get(full.get("form_id") or "")
         arch_fields = full.get("fields")
         if not isinstance(arch_fields, dict):
@@ -17883,6 +17984,14 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
             full = _refresh_settlement_legal_text(full)
             arch_html = build_official_a4_html(full, f_def, logo_b64_global, interactive_sig=False)
             arch_html = embed_signatures_in_html(arch_html, arch_sigs_only)
+        if raw_doc_no and pure_doc_no and raw_doc_no != pure_doc_no:
+            arch_html = str(arch_html or "").replace(raw_doc_no, pure_doc_no)
+        officer_full_now = str(full.get("officer_full") or "").strip()
+        officer_rank_now = str(full.get("officer_rank") or "").strip()
+        if officer_full_now and officer_rank_now and officer_rank_now not in str(arch_html or ""):
+            officer_name_now = str(full.get("officer_name") or "").strip()
+            if officer_name_now and officer_name_now in str(arch_html or ""):
+                arch_html = str(arch_html or "").replace(officer_name_now, officer_full_now, 1)
         return full, arch_html
 
     if not records:
