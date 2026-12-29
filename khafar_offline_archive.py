@@ -192,6 +192,13 @@ def _parse_created(rec: dict) -> datetime:
             return datetime.strptime(match.group(1) + match.group(2), "%Y%m%d%H%M%S").replace(tzinfo=KSA_TZ)
         except Exception:
             pass
+    digits = re.sub(r"\D+", "", doc_no)
+    for size, fmt in ((14, "%Y%m%d%H%M%S"), (12, "%y%m%d%H%M%S")):
+        if len(digits) >= size:
+            try:
+                return datetime.strptime(digits[:size], fmt).replace(tzinfo=KSA_TZ)
+            except Exception:
+                continue
     return datetime.now(KSA_TZ)
 
 
@@ -203,31 +210,28 @@ def _hijri_of(when: datetime) -> str:
         return ""
 
 
+def pure_numeric_doc_no(value: Any, when: datetime | None = None) -> str:
+    """رقم مرجعي رسمي بأرقام فقط، بلا بادئات إنجليزية."""
+    text = str(value or "").strip()
+    digits = re.sub(r"\D+", "", text)
+    if len(digits) >= 10:
+        return digits
+    stamp_when = when or datetime.now(KSA_TZ)
+    return digits or stamp_when.strftime("%y%m%d%H%M%S")
+
+
 def official_doc_no(rec: dict, mapped_form_id: str) -> str:
     current = str(rec.get("doc_no") or "").strip()
-    if current and not current.startswith("KH-OFF"):
-        return current
+    when = _parse_created(rec)
+    if current and not re.search(r"[A-Za-z]", current):
+        return pure_numeric_doc_no(current, when)
     match = re.search(r"KH-OFF-(\d{8})-(\d{6})", current)
     if match:
-        stamp_full = match.group(1)[2:] + "-" + match.group(2)
-        stamp_short = match.group(1)[4:] + "-" + match.group(2)
-    else:
-        when = _parse_created(rec)
-        stamp_full = when.strftime("%y%m%d-%H%M%S")
-        stamp_short = when.strftime("%m%d-%H%M%S")
-    prefixes = {
-        "decl_settlement": f"KH-{stamp_full}",
-        "invest_s1j1": f"KH-{stamp_full}",
-        "min_scene_inspect": f"KH-{stamp_full}",
-        "min_incident": f"KH-{stamp_full}",
-        "decl_review_visit": f"RD-A-{stamp_short}",
-        "sair_review_decl": f"RD-S-{stamp_short}",
-        "min_patrol_breakdown": f"PB-A-{stamp_short}",
-        "sair_seizure": f"SZ-{stamp_short}",
-        "sair_violation": f"VL-{stamp_short}",
-        "sair_fleeing": f"FL-{stamp_short}",
-    }
-    return prefixes.get(mapped_form_id, f"KH-{stamp_full}")
+        return match.group(1)[2:] + match.group(2)
+    converted = pure_numeric_doc_no(current, when)
+    if converted:
+        return converted
+    return when.strftime("%y%m%d%H%M%S")
 
 
 def map_offline_form_id(form_id: str) -> str:
@@ -304,16 +308,27 @@ def _sig_meta(stamp: Any, auth_mode: str) -> dict | None:
 
 
 def _officer_line(fields: dict, rec: dict) -> tuple[str, str, str]:
-    rank = _text(fields.get("off_rank") or fields.get("officer_rank"))
-    name = _text(fields.get("off_name") or fields.get("officer_name"))
+    rank = _text(
+        fields.get("off_rank")
+        or fields.get("officer_rank")
+        or fields.get("sair_officer_rank")
+        or rec.get("officer_rank")
+    )
+    name = _text(
+        fields.get("off_name")
+        or fields.get("officer_name")
+        or fields.get("sair_officer_name")
+        or rec.get("officer_name")
+    )
     full = _text(rec.get("officer_full"))
     if (not rank or not name) and "/" in full:
         left, right = [part.strip() for part in full.split("/", 1)]
         rank = rank or left
         name = name or right
-    if not full:
-        full = f"{rank} / {name}".strip(" /")
-    return rank or "رقيب", name or full or "رجل المرور", full or "رجل المرور"
+    rank = rank or "رقيب"
+    name = name or full or "رجل المرور"
+    full = f"{rank} / {name}".strip(" /")
+    return rank, name, full or "رجل المرور"
 
 
 def _seal(rec: dict) -> dict:
@@ -800,12 +815,17 @@ def prepare_official_offline_record(rec: dict, logo_b64: str = "") -> dict:
     mapped = map_offline_form_id(src_form_id)
     photos = _photos_of(out, fields)
     rank, name, officer_full = _officer_line(fields, out)
-    fields["off_rank"] = fields.get("off_rank") or rank
-    fields["off_name"] = fields.get("off_name") or name
+    fields["off_rank"] = rank
+    fields["off_name"] = name
+    fields["officer_rank"] = rank
+    fields["officer_name"] = name
+    fields["sair_officer_rank"] = rank
+    fields["sair_officer_name"] = name
     fields["offline_form_id"] = src_form_id if src_form_id in OFFLINE_FORM_IDS else fields.get("offline_form_id") or src_form_id
     fields["offline_source"] = fields.get("offline_source") or "mountain_field_mode"
-    if str(out.get("doc_no") or "").startswith("KH-OFF"):
-        fields["offline_doc_no"] = str(out.get("doc_no") or "")
+    current_doc = str(out.get("doc_no") or "")
+    if current_doc.startswith("KH-OFF") or re.search(r"[A-Za-z]", current_doc):
+        fields["offline_doc_no"] = current_doc
     if mapped == "decl_settlement":
         fields = _normalize_settlement_fields(src_form_id, fields)
     if photos:
