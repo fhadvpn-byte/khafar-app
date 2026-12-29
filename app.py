@@ -1736,6 +1736,8 @@ img[src*="avatars.githubusercontent.com"] {
     line-height: 1.4 !important;
     font-size: inherit !important;
     margin: 0 !important;
+    color: #0B5D3B !important;
+    -webkit-text-fill-color: #0B5D3B !important;
 }
 .stApp .khafar-form-grid div.stButton > button:hover,
 .stApp div[data-testid="stTabs"] div.stButton > button:hover {
@@ -1751,6 +1753,14 @@ img[src*="avatars.githubusercontent.com"] {
     border: 2px solid #C5A059 !important;
     border-right: 4px solid #C5A059 !important;
     color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
+}
+.stApp .khafar-form-grid div.stButton > button[kind="primary"] p,
+.stApp .khafar-form-grid div.stButton > button[kind="primary"] span,
+.stApp div[data-testid="stTabs"] div.stButton > button[kind="primary"] p,
+.stApp div[data-testid="stTabs"] div.stButton > button[kind="primary"] span {
+    color: #FFFFFF !important;
+    -webkit-text-fill-color: #FFFFFF !important;
 }
 
 div[data-testid="stHorizontalBlock"] div.stButton > button {
@@ -2103,6 +2113,11 @@ div[data-testid="stHorizontalBlock"] div.stButton > button {
     border: 2px solid #0B5D3B !important;
     border-radius: 10px !important;
     font-weight: 800 !important;
+}
+.stApp div.stDownloadButton > button p,
+.stApp div.stDownloadButton > button span {
+    color: #0B5D3B !important;
+    -webkit-text-fill-color: #0B5D3B !important;
 }
 
 .stApp div[data-testid="stRadio"],
@@ -2682,6 +2697,13 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
         -webkit-text-fill-color: #FFFFFF !important;
         border: 2px solid #C5A059 !important;
     }
+    .stApp div.stButton > button[kind="primary"] p,
+    .stApp div.stButton > button[kind="primary"] span,
+    .stApp .st-key-khafar_field_gates div.stButton > button p,
+    .stApp .st-key-khafar_field_gates div.stButton > button span {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+    }
     .stApp div.stButton > button[kind="primary"]:hover,
     .stApp .st-key-khafar_field_gates div.stButton > button:hover {
         background: #09482E !important;
@@ -2694,6 +2716,91 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
         color: #0B5D3B !important;
         -webkit-text-fill-color: #0B5D3B !important;
         border: 2px solid #0B5D3B !important;
+    }
+    .stApp div.stButton > button:not([kind="primary"]) p,
+    .stApp div.stButton > button:not([kind="primary"]) span,
+    .stApp .st-key-khafar_field_gate_back div.stButton > button p,
+    .stApp .st-key-khafar_field_gate_back div.stButton > button span,
+    .stApp [data-testid="stDownloadButton"] button p,
+    .stApp [data-testid="stDownloadButton"] button span,
+    .stApp [data-testid="stLinkButton"] a:not([kind="primary"]),
+    .stApp [data-testid="stLinkButton"] a:not([kind="primary"]) p,
+    .stApp [data-testid="stLinkButton"] a:not([kind="primary"]) span {
+        color: #0B5D3B !important;
+        -webkit-text-fill-color: #0B5D3B !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        .form-item-card,
+        .khafar-stats-card,
+        .khafar-stats-kpi,
+        [data-testid="stExpanderDetails"],
+        [data-testid="stMetric"]
+    ) :is(span, p) {
+        color: #0F172A !important;
+        -webkit-text-fill-color: #0F172A !important;
+        opacity: 1 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        [data-testid="stButton"] button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]),
+        [data-testid="stBaseButton-secondary"],
+        [data-testid="stDownloadButton"] button:not([kind="primary"]),
+        [data-testid="stLinkButton"] a:not([kind="primary"]),
+        [data-testid="stBaseLinkButton-secondary"],
+        .st-key-khafar_field_gate_back button
+    ) :is(span, p, div, svg, svg *) {
+        color: #0B5D3B !important;
+        -webkit-text-fill-color: #0B5D3B !important;
+        fill: #0B5D3B !important;
+        opacity: 1 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        [data-testid="stButton"] button[kind="primary"],
+        [data-testid="stBaseButton-primary"],
+        button[kind="primary"],
+        .st-key-khafar_field_gates button,
+        [data-testid="stLinkButton"] a[kind="primary"],
+        [data-testid="stBaseLinkButton-primary"],
+        [data-testid="stDownloadButton"] button[kind="primary"],
+        #khPdfPrintA4
+    ) {
+        background: #0B5D3B !important;
+        background-color: #0B5D3B !important;
+        background-image: none !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp #khPdfShareOfficial {
+        background: #1E3A5F !important;
+        background-color: #1E3A5F !important;
+        background-image: none !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        a[href*="Maydan-Khafar-AlAridah.apk"],
+        [data-testid="stMarkdownContainer"] a[style*="0f5c3a"],
+        [data-testid="stMarkdownContainer"] a[style*="0B5D3B"],
+        [data-testid="stMarkdownContainer"] a[style*="1E3A5F"]
+    ) {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        opacity: 1 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        [data-testid="stButton"] button[kind="primary"],
+        [data-testid="stBaseButton-primary"],
+        button[kind="primary"],
+        .st-key-khafar_field_gates button,
+        [data-testid="stLinkButton"] a[kind="primary"],
+        [data-testid="stBaseLinkButton-primary"],
+        [data-testid="stDownloadButton"] button[kind="primary"],
+        #khPdfPrintA4,
+        #khPdfShareOfficial
+    ) :is(span, p, div, svg, svg *) {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        fill: #FFFFFF !important;
+        opacity: 1 !important;
     }
     @media only screen and (max-width: 640px) {
         .stApp [data-testid="stHorizontalBlock"] {

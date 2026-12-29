@@ -581,7 +581,7 @@ _THEME_CSS = r'''
         filter: none !important;
     }
 
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(section.main, [data-testid='stMain'], [data-testid='stAppViewContainer']) button:not([data-baseweb='tab']):not([data-baseweb='input'] button):not([data-baseweb='select'] button),
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(section.main, [data-testid='stMain'], [data-testid='stAppViewContainer']) button:not([kind='primary']):not([data-testid='stBaseButton-primary']):not([data-baseweb='tab']):not([data-baseweb='input'] button):not([data-baseweb='select'] button),
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stButtonGroup'] button,
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stPills'] button,
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid='stSegmentedControl'] button,
@@ -609,7 +609,7 @@ _THEME_CSS = r'''
         box-shadow: 0 4px 14px rgba(11, 93, 59, 0.22) !important;
     }
 
-    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(section.main, [data-testid='stMain'], [data-testid='stAppViewContainer']) button:not([data-baseweb='input'] button):not([data-baseweb='select'] button) * {
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(section.main, [data-testid='stMain'], [data-testid='stAppViewContainer']) button:not([kind='primary']):not([data-testid='stBaseButton-primary']):not([data-baseweb='input'] button):not([data-baseweb='select'] button) * {
         --text-color: #0B5D3B !important;
         color: #0B5D3B !important;
         -webkit-text-fill-color: #0B5D3B !important;
@@ -1177,6 +1177,8 @@ _THEME_CSS = r'''
         [data-testid="baseButton-primary"],
         button[kind="primary"],
         .st-key-khafar_field_gates button,
+        [data-testid="stLinkButton"] a[kind="primary"],
+        [data-testid="stBaseLinkButton-primary"],
         [data-baseweb="tab"][aria-selected="true"],
         [data-testid="stRadio"] label:has(input:checked),
         [data-testid="stBaseButton-pillsActive"],
@@ -1213,12 +1215,13 @@ _THEME_CSS = r'''
         -webkit-text-fill-color: #FFFFFF !important;
     }
     html:not(#_k1) body:not(#_k2) .stApp :is(
-        [data-testid="stButton"] button:not([kind="primary"]),
+        [data-testid="stButton"] button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]),
         [data-testid="stDownloadButton"] button,
         [data-testid="stBaseButton-secondary"],
         [data-testid="baseButton-secondary"],
         [data-testid="stFormSubmitButton"] button:not([kind="primary"]),
-        [data-testid="stLinkButton"] a,
+        [data-testid="stLinkButton"] a:not([kind="primary"]),
+        [data-testid="stBaseLinkButton-secondary"],
         .st-key-khafar_field_gate_back button,
         [data-baseweb="tab"]:not([aria-selected="true"])
     ) {
@@ -1230,7 +1233,7 @@ _THEME_CSS = r'''
         border: 2px solid #0B5D3B !important;
     }
     html:not(#_k1) body:not(#_k2) .stApp :is(
-        [data-testid="stButton"] button:not([kind="primary"]),
+        [data-testid="stButton"] button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]),
         [data-testid="stDownloadButton"] button,
         [data-testid="stBaseButton-secondary"],
         .st-key-khafar_field_gate_back button,
@@ -1240,13 +1243,124 @@ _THEME_CSS = r'''
         -webkit-text-fill-color: #0B5D3B !important;
     }
     html:not(#_k1) body:not(#_k2) .stApp :is(
-        [data-testid="stButton"] button:not([kind="primary"]),
+        [data-testid="stButton"] button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]),
         [data-testid="stDownloadButton"] button,
         .st-key-khafar_field_gate_back button
     ):hover:not(:disabled) {
         background: #F4F7F5 !important;
         border-color: #09482E !important;
         color: #09482E !important;
+    }
+
+    /* تباين نصوص الأزرار والبطاقات — شاشة فقط */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        .form-item-card,
+        .khafar-stats-card,
+        .khafar-stats-kpi,
+        [data-testid="stExpanderDetails"],
+        [data-testid="stMetric"]
+    ) :is(span, p) {
+        color: #0F172A !important;
+        -webkit-text-fill-color: #0F172A !important;
+        opacity: 1 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        [data-testid="stButton"] button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]),
+        [data-testid="stBaseButton-secondary"],
+        [data-testid="baseButton-secondary"],
+        [data-testid="stDownloadButton"] button:not([kind="primary"]),
+        [data-testid="stFormSubmitButton"] button:not([kind="primary"]),
+        [data-testid="stLinkButton"] a:not([kind="primary"]),
+        [data-testid="stBaseLinkButton-secondary"],
+        [data-testid="stPopover"] button,
+        [data-testid="stFileUploaderDropzone"] button,
+        .st-key-khafar_field_gate_back button,
+        #khPdfDownloadOfficial
+    ) {
+        color: #0B5D3B !important;
+        -webkit-text-fill-color: #0B5D3B !important;
+        opacity: 1 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        [data-testid="stButton"] button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]),
+        [data-testid="stBaseButton-secondary"],
+        [data-testid="baseButton-secondary"],
+        [data-testid="stDownloadButton"] button:not([kind="primary"]),
+        [data-testid="stFormSubmitButton"] button:not([kind="primary"]),
+        [data-testid="stLinkButton"] a:not([kind="primary"]),
+        [data-testid="stBaseLinkButton-secondary"],
+        [data-testid="stPopover"] button,
+        [data-testid="stFileUploaderDropzone"] button,
+        .st-key-khafar_field_gate_back button,
+        #khPdfDownloadOfficial
+    ) :is(span, p, div, strong, em, svg, svg *) {
+        color: #0B5D3B !important;
+        -webkit-text-fill-color: #0B5D3B !important;
+        fill: #0B5D3B !important;
+        opacity: 1 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        [data-testid="stButton"] button[kind="primary"],
+        [data-testid="stBaseButton-primary"],
+        [data-testid="baseButton-primary"],
+        button[kind="primary"],
+        .st-key-khafar_field_gates button,
+        [data-testid="stLinkButton"] a[kind="primary"],
+        [data-testid="stBaseLinkButton-primary"],
+        [data-testid="stDownloadButton"] button[kind="primary"],
+        [data-testid="stFormSubmitButton"] button[kind="primary"],
+        [data-testid="stExpander"] summary,
+        [data-baseweb="tab"][aria-selected="true"],
+        [data-testid="stRadio"] label:has(input:checked),
+        button[aria-pressed="true"],
+        #khPdfPrintA4
+    ) {
+        background: #0B5D3B !important;
+        background-color: #0B5D3B !important;
+        background-image: none !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        opacity: 1 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp #khPdfShareOfficial {
+        background: #1E3A5F !important;
+        background-color: #1E3A5F !important;
+        background-image: none !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        opacity: 1 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        a[href*="Maydan-Khafar-AlAridah.apk"],
+        [data-testid="stMarkdownContainer"] a[style*="0f5c3a"],
+        [data-testid="stMarkdownContainer"] a[style*="0B5D3B"],
+        [data-testid="stMarkdownContainer"] a[style*="1E3A5F"]
+    ) {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        opacity: 1 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        [data-testid="stButton"] button[kind="primary"],
+        [data-testid="stBaseButton-primary"],
+        [data-testid="baseButton-primary"],
+        button[kind="primary"],
+        .st-key-khafar_field_gates button,
+        [data-testid="stLinkButton"] a[kind="primary"],
+        [data-testid="stBaseLinkButton-primary"],
+        [data-testid="stDownloadButton"] button[kind="primary"],
+        [data-testid="stFormSubmitButton"] button[kind="primary"],
+        [data-testid="stExpander"] summary,
+        [data-baseweb="tab"][aria-selected="true"],
+        [data-testid="stRadio"] label:has(input:checked),
+        button[aria-pressed="true"],
+        #khPdfPrintA4,
+        #khPdfShareOfficial
+    ) :is(span, p, div, strong, em, svg, svg *) {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        fill: #FFFFFF !important;
+        opacity: 1 !important;
     }
 }
 </style>
