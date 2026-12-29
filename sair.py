@@ -120,7 +120,7 @@ def _mime_for_logo_suffix(suffix: str) -> str:
     return "image/png"
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=8, ttl=300)
 def get_sair_special_logo() -> tuple[str, str]:
     """
     شعار محضر إثبات حالة الخاص (`loooo.*`) — لقسم السير فقط.
@@ -154,7 +154,7 @@ def get_sair_special_logo() -> tuple[str, str]:
     return "", "image/png"
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=8, ttl=300)
 def get_sair_header_logo_b64() -> tuple[str, str]:
     """شعار الأمن العام إن وُجد، وإلا شعار المرور الرسمي للمطبوعات (احتياطي إن غاب loooo)."""
     special_b64, special_mime = get_sair_special_logo()
@@ -201,7 +201,7 @@ def resolve_sair_print_logo(logo_b64: str = "", logo_mime: str = "image/png") ->
     return get_sair_header_logo_b64()
 
 
-@st.cache_data(show_spinner=False, max_entries=20)
+@st.cache_data(show_spinner=False, max_entries=8, ttl=300)
 def _optimize_sair_photo(raw_bytes: bytes) -> str:
     """ضغط ذكي لمرة واحدة — JPEG بحد 1400px وجودة 78 على خلفية بيضاء."""
     if not raw_bytes:
@@ -2383,7 +2383,7 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
         "</div>",
         unsafe_allow_html=True,
     )
-    from khafar_pdf_gate import render_deferred_pdf_and_preview
+    from khafar_pdf_slot import render_queued_pdf
     case_no = str(data.get("case_no") or "").strip()
     _has_real_sair_data = bool(
         str(data.get("location") or "").strip()
@@ -2427,10 +2427,11 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
             key="sair_dl_html",
         )
 
-    render_deferred_pdf_and_preview(
+    render_queued_pdf(
         a4_html,
         file_name=f"SAIR-{str(data.get('case_no') or 'محضر').strip()}.pdf",
         key_prefix="sair_orig",
+        prepare_now=False,
     )
 
 # === KHAFAR_SAIR_SUITE_HOOK ===

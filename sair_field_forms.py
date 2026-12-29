@@ -2451,9 +2451,9 @@ def render_gated_pdf_action_bar(
         st.session_state.pop(lock_fp_key, None)
 
     # التوليد والمعاينة يتمان فقط بعد زر صريح، حتى لا يُبنى PDF أثناء تعبئة الحقول.
-    from khafar_pdf_gate import render_deferred_pdf_and_preview
+    from khafar_pdf_slot import render_queued_pdf
 
-    render_deferred_pdf_and_preview(
+    render_queued_pdf(
         html,
         file_name=file_name,
         key_prefix=prefix,

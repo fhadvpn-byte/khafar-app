@@ -496,7 +496,7 @@ _SHIELD_JS = r"""
           }
         } catch (eClick) {}
         resolve();
-      }, 80);
+      }, 180);
     });
   }
 
@@ -552,43 +552,47 @@ _SHIELD_JS = r"""
 
   function restoreDraft(draft) {
     if (!draft || !draft.fields) return;
+    if (root.__KHAFAR_DRAFT_SHIELD_RESTORING__) return;
     root.__KHAFAR_DRAFT_SHIELD_RESTORING__ = true;
     var map = widgetMap();
     var labels = Object.keys(draft.fields);
-    var textTargets = [];
-    labels.forEach(function (label) {
+    var index = 0;
+    function restoreNext() {
+      if (index >= labels.length) {
+        root.__KHAFAR_DRAFT_SHIELD_RESTORING__ = false;
+        persistNow();
+        hideRestoreBar();
+        return;
+      }
+      var label = labels[index++];
       var item = draft.fields[label] || {};
       var target = map[label];
-      if (!target) return;
-      if (target.kind === "text" || target.kind === "textarea") {
-        nativeSetValue(target.el, item.value == null ? "" : String(item.value), false);
-        textTargets.push(target.el);
-      }
-    });
-    textTargets.forEach(function (el) {
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-      el.dispatchEvent(new Event("blur", { bubbles: true }));
-    });
-    var chain = Promise.resolve();
-    labels.forEach(function (label) {
-      chain = chain.then(function () {
-        var item = draft.fields[label] || {};
-        var target = map[label];
-        if (!target) return;
-        if (target.kind === "select") return restoreSelectLike(target.root, item.value, false);
-        if (target.kind === "multiselect") return restoreSelectLike(target.root, item.value, true);
-        if (target.kind === "radio") { restoreRadio(target.root, item.value); return; }
-        if (target.kind === "checkbox") { restoreCheckbox(target.root, item.value); return; }
-      });
-    });
-    chain.then(function () {
-      root.__KHAFAR_DRAFT_SHIELD_RESTORING__ = false;
-      persistNow();
-      hideRestoreBar();
-    }).catch(function () {
-      root.__KHAFAR_DRAFT_SHIELD_RESTORING__ = false;
-    });
+      var waitMs = 220;
+      try {
+        if (target && (target.kind === "text" || target.kind === "textarea")) {
+          nativeSetValue(target.el, item.value == null ? "" : String(item.value), false);
+          target.el.dispatchEvent(new Event("change", { bubbles: true }));
+        } else if (target && target.kind === "select") {
+          waitMs = 280;
+          restoreSelectLike(target.root, item.value, false).then(function () {
+            root.setTimeout(restoreNext, waitMs);
+          });
+          return;
+        } else if (target && target.kind === "multiselect") {
+          waitMs = 280;
+          restoreSelectLike(target.root, item.value, true).then(function () {
+            root.setTimeout(restoreNext, waitMs);
+          });
+          return;
+        } else if (target && target.kind === "radio") {
+          restoreRadio(target.root, item.value);
+        } else if (target && target.kind === "checkbox") {
+          restoreCheckbox(target.root, item.value);
+        }
+      } catch (eRestore) {}
+      root.setTimeout(restoreNext, waitMs);
+    }
+    restoreNext();
   }
 
   function hideRestoreBar() {

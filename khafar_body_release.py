@@ -846,7 +846,8 @@ def render_body_release_ui(def_off_name: str = "", def_off_rank: str = "", def_h
         "manager_name": data["mgr_name"],
         "wa_text": legal_text,
     }
-    sff.render_gated_pdf_action_bar(a4_html, file_name=f"{ref_no}.pdf", key_prefix="kbr_acc", locked=is_locked)
+    from khafar_pdf_slot import render_queued_pdf
+    render_queued_pdf(a4_html, file_name=f"{ref_no}.pdf", key_prefix="kbr_acc", prepare_now=bool(is_locked))
 
     fp_key = "_kbr_saved_fp"
     cur_fp = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
