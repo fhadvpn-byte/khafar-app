@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
-"""مراقبة ذاكرة سيرفر Streamlit وصمام أمان تلقائي قبل بلوغ حد 1GB."""
+"""مراقبة ذاكرة سيرفر Streamlit وفق Working Set وصمام أمان عند تجاوز 75%."""
 from __future__ import annotations
 
 import gc
 import os
 from typing import Any
 
-SERVER_RAM_LIMIT_MB = 1024
-RAM_GUARD_THRESHOLD_MB = 680
+FALLBACK_LIMIT_MB = 2700
+UNLIMITED_LIMIT_MB = 16 * 1024
+RAM_GUARD_PERCENT = 75.0
+SERVER_RAM_LIMIT_MB = FALLBACK_LIMIT_MB
 
 _PREVIEW_KEY_PREFIXES = (
     "_arch_dl_html_",
@@ -26,13 +28,36 @@ _PREVIEW_KEY_EXACT = {
     "_kh_vault_shard_index",
 }
 
+_CGROUP_LIMIT_PATHS = (
+    "/sys/fs/cgroup/memory.max",
+    "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+    "/sys/fs/cgroup/memory.limit_in_bytes",
+)
+_CGROUP_CURRENT_PATHS = (
+    "/sys/fs/cgroup/memory.current",
+    "/sys/fs/cgroup/memory/memory.usage_in_bytes",
+    "/sys/fs/cgroup/memory.usage_in_bytes",
+)
+_CGROUP_STAT_PATHS = (
+    "/sys/fs/cgroup/memory.stat",
+    "/sys/fs/cgroup/memory/memory.stat",
+)
 
-def _read_int_file(path: str) -> int | None:
+
+def _read_text_file(path: str) -> str | None:
     try:
         with open(path, "r", encoding="utf-8") as handle:
             raw = handle.read().strip()
-        if not raw or raw == "max":
-            return None
+        return raw or None
+    except Exception:
+        return None
+
+
+def _read_int_file(path: str) -> int | None:
+    raw = _read_text_file(path)
+    if raw is None or raw == "max":
+        return None
+    try:
         return int(raw)
     except Exception:
         return None
@@ -42,6 +67,73 @@ def _bytes_to_mb(value: int | None) -> int:
     if not value or value < 0:
         return 0
     return int(round(value / (1024 * 1024)))
+
+
+def _limit_mb_from_raw(raw: str | None) -> int | None:
+    if raw is None:
+        return None
+    if raw == "max":
+        return FALLBACK_LIMIT_MB
+    try:
+        value = int(raw)
+    except Exception:
+        return None
+    if value <= 0:
+        return FALLBACK_LIMIT_MB
+    limit_mb = _bytes_to_mb(value)
+    if limit_mb <= 0 or limit_mb > UNLIMITED_LIMIT_MB:
+        return FALLBACK_LIMIT_MB
+    return limit_mb
+
+
+def read_container_limit_mb() -> tuple[int, str]:
+    """اقرأ حد الحاوية الحقيقي، أو اعتمد 2700MB إذا كان الحد مفتوحاً أو أكبر من 16GB."""
+    for path in _CGROUP_LIMIT_PATHS:
+        raw = _read_text_file(path)
+        if raw is None:
+            continue
+        limit_mb = _limit_mb_from_raw(raw)
+        if limit_mb:
+            source = "fallback.2700" if limit_mb == FALLBACK_LIMIT_MB and (
+                raw == "max" or _bytes_to_mb(int(raw) if raw.isdigit() else 0) > UNLIMITED_LIMIT_MB
+            ) else path
+            return limit_mb, source
+    return FALLBACK_LIMIT_MB, "fallback.2700"
+
+
+def _read_memory_stat() -> dict[str, int]:
+    for path in _CGROUP_STAT_PATHS:
+        raw = _read_text_file(path)
+        if not raw:
+            continue
+        stats: dict[str, int] = {}
+        for line in raw.splitlines():
+            parts = line.split()
+            if len(parts) < 2:
+                continue
+            try:
+                stats[parts[0]] = int(parts[1])
+            except Exception:
+                continue
+        if stats:
+            return stats
+    return {}
+
+
+def _read_inactive_file_bytes() -> int | None:
+    stats = _read_memory_stat()
+    for key in ("inactive_file", "total_inactive_file"):
+        if key in stats:
+            return max(0, int(stats[key]))
+    return None
+
+
+def _read_cgroup_current_bytes() -> tuple[int | None, str]:
+    for path in _CGROUP_CURRENT_PATHS:
+        value = _read_int_file(path)
+        if value is not None:
+            return value, path
+    return None, ""
 
 
 def _read_vmrss_mb() -> int:
@@ -99,38 +191,39 @@ def _read_windows_rss_mb() -> int:
 
 
 def read_server_ram_mb() -> dict[str, Any]:
-    """اقرأ استهلاك الحاوية بالميجابايت من cgroup ثم من VmRSS عند التعذر."""
+    """احسب Working Set بطرح inactive_file من memory.current، وإلا اعرض VmRSS."""
     source = "unavailable"
     used_mb = 0
-    cgroup_v2 = _read_int_file("/sys/fs/cgroup/memory.current")
-    if cgroup_v2 is not None:
-        used_mb = _bytes_to_mb(cgroup_v2)
-        source = "cgroup.memory.current"
+    current_bytes, current_path = _read_cgroup_current_bytes()
+    inactive_bytes = _read_inactive_file_bytes()
+    if current_bytes is not None and inactive_bytes is not None:
+        working_bytes = current_bytes - inactive_bytes
+        if working_bytes < 0:
+            working_bytes = 0
+        used_mb = _bytes_to_mb(working_bytes)
+        source = "cgroup.working_set"
     else:
-        cgroup_v1 = _read_int_file("/sys/fs/cgroup/memory/memory.usage_in_bytes")
-        if cgroup_v1 is None:
-            cgroup_v1 = _read_int_file("/sys/fs/cgroup/memory.usage_in_bytes")
-        if cgroup_v1 is not None:
-            used_mb = _bytes_to_mb(cgroup_v1)
-            source = "cgroup.memory.usage_in_bytes"
+        vmrss = _read_vmrss_mb()
+        if vmrss > 0:
+            used_mb = vmrss
+            source = "proc.vmrss"
+        elif current_bytes is not None:
+            used_mb = _bytes_to_mb(current_bytes)
+            source = current_path or "cgroup.memory.current"
         else:
-            vmrss = _read_vmrss_mb()
-            if vmrss > 0:
-                used_mb = vmrss
-                source = "proc.vmrss"
-            else:
-                win_rss = _read_windows_rss_mb()
-                if win_rss > 0:
-                    used_mb = win_rss
-                    source = "windows.working_set"
-    limit_mb = SERVER_RAM_LIMIT_MB
+            win_rss = _read_windows_rss_mb()
+            if win_rss > 0:
+                used_mb = win_rss
+                source = "windows.working_set"
+    limit_mb, limit_source = read_container_limit_mb()
     percent = round((used_mb / limit_mb) * 100, 1) if limit_mb else 0.0
     return {
         "used_mb": used_mb,
         "limit_mb": limit_mb,
         "percent": percent,
         "source": source,
-        "over_threshold": used_mb >= RAM_GUARD_THRESHOLD_MB,
+        "limit_source": limit_source,
+        "over_threshold": percent > RAM_GUARD_PERCENT,
     }
 
 
@@ -195,14 +288,15 @@ def release_server_ram(*, clear_cache: bool = True) -> dict[str, Any]:
 
 
 def enforce_ram_guard() -> dict[str, Any]:
-    """إذا تجاوزت الحاوية 680MB فنظّف بهدوء قبل الاقتراب من حد 1GB."""
+    """نظّف تلقائياً فقط إذا تجاوزت نسبة Working Set الفعلية 75%."""
     snapshot = read_server_ram_mb()
     snapshot["guard_ran"] = False
-    if int(snapshot.get("used_mb") or 0) < RAM_GUARD_THRESHOLD_MB:
+    if float(snapshot.get("percent") or 0) <= RAM_GUARD_PERCENT:
         return snapshot
     cleaned = release_server_ram(clear_cache=True)
     cleaned["guard_ran"] = True
     cleaned["before_mb"] = snapshot.get("used_mb")
+    cleaned["before_percent"] = snapshot.get("percent")
     return cleaned
 
 
@@ -214,7 +308,7 @@ def render_ram_guard_card() -> None:
     used_mb = int(snapshot.get("used_mb") or 0)
     limit_mb = int(snapshot.get("limit_mb") or SERVER_RAM_LIMIT_MB)
     percent = snapshot.get("percent") or 0
-    tone = "#065F46" if used_mb < RAM_GUARD_THRESHOLD_MB else "#9A3412"
+    tone = "#065F46" if float(percent) <= RAM_GUARD_PERCENT else "#9A3412"
     st.markdown(
         (
             "<div style='border:1.5px solid #C5A059;border-radius:16px;padding:14px 16px;"
