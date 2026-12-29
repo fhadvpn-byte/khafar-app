@@ -487,9 +487,9 @@ def render_apk_download_card(*, key_prefix: str = "settings_apk") -> None:
     st.markdown(
         (
             '<p style="margin:8px 0 4px;direction:rtl;text-align:right;">'
-            f'<a href="{href}"{download_attr} rel="noopener noreferrer" '
+            f'<a class="khafar-apk-direct-link" href="{href}"{download_attr} rel="noopener noreferrer" '
             'style="display:inline-block;padding:10px 14px;border-radius:10px;'
-            'background:#0f5c3a;color:#ffffff;font-weight:800;text-decoration:none;">'
+            'background:#0f5c3a;color:#ffffff;-webkit-text-fill-color:#ffffff;font-weight:800;text-decoration:none;">'
             f"رابط التحميل المباشر: {visible_name}</a></p>"
         ),
         unsafe_allow_html=True,

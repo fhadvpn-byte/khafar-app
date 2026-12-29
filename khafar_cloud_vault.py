@@ -3273,11 +3273,32 @@ def _upload_vault_state(
     rem_data, _covers = _fetch_remote_archive_for_sync(cfg)
     remote_docs: set[str] = set()
     if rem_data:
+        try:
+            conn = db_connect(dbp)
+            try:
+                absorb_deleted_items(conn, rem_data.get("deleted_ids") or [])
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception:
+            pass
+        deleted_index = None
+        try:
+            conn = db_connect(dbp)
+            try:
+                deleted_index = _deleted_index_from_conn(conn)
+            finally:
+                conn.close()
+        except Exception:
+            deleted_index = _blank_deleted_index()
         for row in rem_data.get("archive") or []:
-            if isinstance(row, dict):
-                doc = str(row.get("doc_no") or "").strip()
-                if doc:
-                    remote_docs.add(doc)
+            if not isinstance(row, dict):
+                continue
+            if _row_is_deleted(row, deleted_index or _blank_deleted_index()):
+                continue
+            doc = str(row.get("doc_no") or "").strip()
+            if doc:
+                remote_docs.add(doc)
         state = _merge_state_with_remote(state or {}, rem_data, dbp)
         rem_data = None
         _gc_now()
@@ -3291,8 +3312,8 @@ def _upload_vault_state(
             if doc:
                 local_docs.add(doc)
     missing_remote = remote_docs - local_docs
-    if allow_delete:
-        missing_remote -= tombstone_doc_set(dbp)
+    # الحذف الرسمي لا يُحسب تقليصاً حتى في الحفظ العادي، مع بقاء المنع على أي سجل غير محذوف.
+    missing_remote -= tombstone_doc_set(dbp)
     if missing_remote:
         return False, f"refuse_shrink:{len(missing_remote)}"
     arch_len = len((state or {}).get("archive") or [])

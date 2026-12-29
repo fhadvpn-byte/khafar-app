@@ -2777,11 +2777,19 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
         -webkit-text-fill-color: #FFFFFF !important;
     }
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        a.khafar-apk-direct-link,
         a[href*="Maydan-Khafar-AlAridah.apk"],
         [data-testid="stMarkdownContainer"] a[style*="0f5c3a"],
         [data-testid="stMarkdownContainer"] a[style*="0B5D3B"],
         [data-testid="stMarkdownContainer"] a[style*="1E3A5F"]
-    ) {
+    ),
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        a.khafar-apk-direct-link,
+        a[href*="Maydan-Khafar-AlAridah.apk"],
+        [data-testid="stMarkdownContainer"] a[style*="0f5c3a"],
+        [data-testid="stMarkdownContainer"] a[style*="0B5D3B"],
+        [data-testid="stMarkdownContainer"] a[style*="1E3A5F"]
+    ) * {
         color: #FFFFFF !important;
         -webkit-text-fill-color: #FFFFFF !important;
         opacity: 1 !important;
@@ -18418,10 +18426,10 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
         )
         st.markdown(
             '<p style="margin:8px 0 4px;direction:rtl;text-align:right;">'
-            '<a href="https://github.com/fhadvpn-byte/khafar-app/releases/download/android-apk-latest/Maydan-Khafar-AlAridah.apk" '
+            '<a class="khafar-apk-direct-link" href="https://github.com/fhadvpn-byte/khafar-app/releases/download/android-apk-latest/Maydan-Khafar-AlAridah.apk" '
             'rel="noopener noreferrer" target="_blank" '
             'style="display:inline-block;padding:10px 14px;border-radius:10px;'
-            'background:#0f5c3a;color:#ffffff;font-weight:800;text-decoration:none;">'
+            'background:#0f5c3a;color:#ffffff;-webkit-text-fill-color:#ffffff;font-weight:800;text-decoration:none;">'
             "رابط التحميل المباشر من GitHub Releases</a></p>",
             unsafe_allow_html=True,
         )
