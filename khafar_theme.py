@@ -125,11 +125,11 @@ _THEME_CSS = r'''
     }
 
     /* 2) Plain Root Markdown Headings/Paragraphs on White Page ONLY (NEVER touches inner elements of green HTML cards!) */
-    html:not(#_k1) body:not(#_k2) [data-testid="stMarkdownContainer"] > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, small):not([class]):not([style*="background" i]),
-    html:not(#_k1) body:not(#_k2) [data-testid="stMarkdownContainer"] > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, small):not([class]):not([style*="background" i]) :is(strong, b, em, i, small, code, li, span:not([class]):not([style*="background" i])),
-    html:not(#_k1) body:not(#_k2) [data-testid="stMarkdownContainer"] > div:not([class]):not([style*="background" i]) {
-        color: #0A211A !important;
-        -webkit-text-fill-color: #0A211A !important;
+    html:not(#_k1) body:not(#_k2) [data-testid="stMarkdownContainer"] > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, small):not([class]):not([style*="background" i]):not([style*="color"]):not([style*="#064E3B"]):not([style*="#0B5D3B"]):not([style*="linear-gradient"]),
+    html:not(#_k1) body:not(#_k2) [data-testid="stMarkdownContainer"] > :is(h1, h2, h3, h4, h5, h6, p, ul, ol, blockquote, small):not([class]):not([style*="background" i]):not([style*="color"]):not([style*="#064E3B"]):not([style*="#0B5D3B"]):not([style*="linear-gradient"]) :is(strong, b, em, i, small, code, li, span:not([class]):not([style*="background" i]):not([style*="color"])),
+    html:not(#_k1) body:not(#_k2) [data-testid="stMarkdownContainer"] > div:not([class]):not([style*="background" i]):not([style*="color"]):not([style*="#064E3B"]):not([style*="#0B5D3B"]):not([style*="linear-gradient"]) {
+        color: #0A211A;
+        -webkit-text-fill-color: #0A211A;
         text-shadow: none !important;
         opacity: 1 !important;
     }
@@ -1100,11 +1100,14 @@ _THEME_CSS = r'''
         color: #0F172A !important;
     }
     html:not(#_k1) body:not(#_k2) .stApp,
-    html:not(#_k1) body:not(#_k2) .stApp [data-testid="stMarkdownContainer"],
     html:not(#_k1) body:not(#_k2) .stApp [data-testid="stWidgetLabel"],
     html:not(#_k1) body:not(#_k2) .stApp [data-testid="stHeading"] {
         color: #0F172A !important;
         -webkit-text-fill-color: #0F172A !important;
+    }
+    html:not(#_k1) body:not(#_k2) .stApp [data-testid="stMarkdownContainer"]:not(:has([style*="color"])):not(:has([style*="#064E3B"])):not(:has([style*="#0B5D3B"])):not(:has([style*="#0E2920"])):not(:has([style*="linear-gradient"])) {
+        color: #0F172A;
+        -webkit-text-fill-color: #0F172A;
     }
     html:not(#_k1) body:not(#_k2) .stApp .khafar-top-header {
         background: #0B5D3B !important;
@@ -1368,6 +1371,100 @@ _THEME_CSS = r'''
         color: #FFFFFF !important;
         -webkit-text-fill-color: #FFFFFF !important;
         fill: #FFFFFF !important;
+        opacity: 1 !important;
+    }
+
+    /* بطاقات خضراء: أظهر النص الأبيض والذهبي المضمّن */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid="stMarkdownContainer"] :is(
+        [style*="#064E3B"],
+        [style*="#0B5D3B"],
+        [style*="#0E2920"],
+        [style*="#0f5c3a"],
+        [style*="linear-gradient"]
+    ) {
+        -webkit-text-fill-color: currentColor !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid="stMarkdownContainer"] :is(
+        [style*="color:#ffffff"],
+        [style*="color:#FFFFFF"],
+        [style*="color:#fff"],
+        [style*="color:#ecfdf5"],
+        [style*="color:#FEF3C7"]
+    ),
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid="stMarkdownContainer"] :is(
+        [style*="#064E3B"],
+        [style*="#0B5D3B"],
+        [style*="#0E2920"],
+        [style*="linear-gradient"]
+    ) [style*="color:#ffffff"],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid="stMarkdownContainer"] :is(
+        [style*="#064E3B"],
+        [style*="#0B5D3B"],
+        [style*="#0E2920"],
+        [style*="linear-gradient"]
+    ) [style*="color:#FFFFFF"] {
+        color: #ffffff !important;
+        -webkit-text-fill-color: #ffffff !important;
+        opacity: 1 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid="stMarkdownContainer"] :is(
+        [style*="color:#C5A059"],
+        [style*="color:#c5a059"]
+    ),
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid="stMarkdownContainer"] :is(
+        [style*="#064E3B"],
+        [style*="#0B5D3B"],
+        [style*="linear-gradient"]
+    ) :is([style*="color:#C5A059"], [style*="color:#c5a059"]) {
+        color: #C5A059 !important;
+        -webkit-text-fill-color: #C5A059 !important;
+        opacity: 1 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp [data-testid="stMarkdownContainer"] [style*="color:#ecfdf5"] {
+        color: #ecfdf5 !important;
+        -webkit-text-fill-color: #ecfdf5 !important;
+        opacity: 1 !important;
+    }
+
+    /* توحيد أزرار Streamlit: أساسي أخضر بنص أبيض، ثانوي أبيض بنص أخضر */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        [data-testid="stBaseButton-primary"],
+        button[kind="primary"]
+    ) {
+        background: #0B5D3B !important;
+        background-color: #0B5D3B !important;
+        background-image: none !important;
+        border: 2px solid #C5A059 !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        opacity: 1 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        [data-testid="stBaseButton-primary"],
+        button[kind="primary"]
+    ) :is(p, span) {
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        opacity: 1 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        [data-testid="stBaseButton-secondary"],
+        button[kind="secondary"]
+    ) {
+        background: #FFFFFF !important;
+        background-color: #FFFFFF !important;
+        background-image: none !important;
+        border: 2px solid #0B5D3B !important;
+        color: #0B5D3B !important;
+        -webkit-text-fill-color: #0B5D3B !important;
+        opacity: 1 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        [data-testid="stBaseButton-secondary"],
+        button[kind="secondary"]
+    ) :is(p, span) {
+        color: #0B5D3B !important;
+        -webkit-text-fill-color: #0B5D3B !important;
         opacity: 1 !important;
     }
 }
