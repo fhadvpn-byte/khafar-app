@@ -143,6 +143,11 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
     menu_items={"Get Help": None, "Report a bug": None, "About": None},
 )
+try:
+    import khafar_ram_guard as _khafar_ram_guard
+    _khafar_ram_guard.enforce_ram_guard()
+except Exception:
+    _khafar_ram_guard = None
 
 # إخفاء شريط وأزرار وشعارات منصة Streamlit على الشاشة فقط — دون المساس بالطباعة أو ألوان المنظومة.
 _KHAFAR_HIDE_ST_PLATFORM_CSS = """
@@ -18129,6 +18134,14 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
         """,
         unsafe_allow_html=True,
     )
+    try:
+        if _khafar_ram_guard is None:
+            import khafar_ram_guard as _khafar_ram_guard_settings
+        else:
+            _khafar_ram_guard_settings = _khafar_ram_guard
+        _khafar_ram_guard_settings.render_ram_guard_card()
+    except Exception:
+        st.caption("تعذر قراءة حالة ذاكرة السيرفر في هذه اللحظة.")
     if st.session_state.get("settings_main") not in ("sign", "program"):
         st.session_state.settings_main = "sign"
     if st.session_state.get("settings_prog") not in ("cloud", "gps", "import", "admin"):
