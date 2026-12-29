@@ -650,11 +650,12 @@ def render_patrol_breakdown_ui(
         is_locked
         or st.session_state.get(f"_sff_locked_pb_{cfg['unit_kind']}", False)
     )
-    sff.render_gated_pdf_action_bar(
+    from khafar_pdf_slot import render_queued_pdf
+    render_queued_pdf(
         a4_html,
         file_name=f"{ref_no}.pdf",
         key_prefix=f"kpb_{cfg['unit_kind']}",
-        locked=pdf_locked,
+        prepare_now=bool(pdf_locked),
     )
     st.markdown(
         '<div style="color:#065F46;font-size:14.5px;font-weight:700;margin:8px 2px 10px 2px;">'

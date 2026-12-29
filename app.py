@@ -153,7 +153,7 @@ _KHAFAR_HIDE_ST_PLATFORM_CSS = """
   header[data-testid="stHeader"] { background: transparent !important; box-shadow: none !important; height: 0 !important; min-height: 0 !important; overflow: hidden !important; }
 }
 """
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=8, ttl=300)
 def _cached_platform_hide_css() -> str:
     return '<style id="hide-st-platform-ui">' + _KHAFAR_HIDE_ST_PLATFORM_CSS + "</style>"
 
@@ -231,7 +231,6 @@ from khafar_gps_bridge import gps_bridge
 import khafar_cloud_vault
 import khafar_secugen
 khafar_secugen = importlib.reload(khafar_secugen)
-import khafar_apk_download
 
 
 def _load_stats_module():
@@ -5266,7 +5265,7 @@ for _form_id, _form_def in TRAFFIC_FORMS.items():
 # =====================================================================
 # 3. محرك البصمة الصوري ورمز التحقق QR
 # =====================================================================
-@st.cache_data(show_spinner=False, max_entries=32, ttl=300)
+@st.cache_data(show_spinner=False, max_entries=8, ttl=300)
 def generate_qr_png_b64(data_text: str) -> str:
     buf = io.BytesIO()
     try:
@@ -8171,7 +8170,7 @@ _RECORDS_LIST_COLS = (
 )
 
 
-@st.cache_data(ttl=120, max_entries=10, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=8, show_spinner=False)
 def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool = False) -> list:
     """كل المحاضر النصية لكل الشهور والسنوات. بلا LIMIT وبلا حصر بالشهر. الصور تُحمَّل لاحقاً."""
     conn = db_connect()
@@ -8311,7 +8310,7 @@ def get_record_by_id(rec_id: int) -> dict | None:
     return record
 
 
-@st.cache_data(ttl=25, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=8, show_spinner=False)
 def count_records_db() -> int:
     """عدّ خفيف لزر الأرشيف دون تحميل صفوف السجلات أو الصور."""
     conn = db_connect()
@@ -8929,11 +8928,22 @@ def purge_closed_form_runtime(*, clear_form_media: bool = True, clear_pdf_keys: 
     for key in list(st.session_state.keys()):
         sk = str(key)
         if clear_pdf_keys and (
-            sk.startswith("_kh_pdf_bar_") or sk.startswith("_kh_pdf_prep_btn_") or sk.startswith("_kh_show_a4_prev_")
+            sk.startswith("_kh_pdf_bar_")
+            or sk.startswith("_kh_pdf_prep_btn_")
+            or sk.startswith("_kh_show_a4_prev_")
+            or sk.startswith("_kh_pdf_arm_")
+            or sk.startswith("_kh_pdf_arm_fp_")
+            or sk.startswith("_arch_dl_html_")
+            or sk.startswith("_arch_dl_name_")
         ):
             st.session_state.pop(key, None)
-        elif clear_form_media and sk in {"attachments", "attachment_b64", "_a4_preview_html", "_last_pdf_bytes"}:
+        elif clear_form_media and (
+            sk in {"attachments", "attachment_b64", "_a4_preview_html", "_last_pdf_bytes"}
+            or sk.startswith("attachment_")
+            or sk.startswith("_att_")
+        ):
             st.session_state.pop(key, None)
+    gc.collect()
     components.html(
         """<!DOCTYPE html><html><body><script>
 (function () {
@@ -15489,6 +15499,20 @@ try:
 except Exception:
     pass
 
+_kh_mem_ctx = "|".join(
+    [
+        str(st.session_state.get("nav_tab") or ""),
+        str(st.session_state.get("opened_form_id") or ""),
+        str(st.session_state.get("field_forms_gate") or ""),
+        str(st.session_state.get("_sff_active_tool") or ""),
+        str(st.session_state.get("forms_category_tab") or ""),
+    ]
+)
+_kh_mem_prev = st.session_state.get("_kh_mem_ctx")
+if _kh_mem_prev is not None and str(_kh_mem_prev) != _kh_mem_ctx:
+    purge_closed_form_runtime()
+st.session_state["_kh_mem_ctx"] = _kh_mem_ctx
+
 def _plain_html_text(fragment: str) -> str:
     text = re.sub(r"(?is)<script\b[^>]*>.*?</script>", " ", fragment or "")
     text = re.sub(r"(?is)<style\b[^>]*>.*?</style>", " ", text)
@@ -17711,12 +17735,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     st.success(f"✅ الوثيقة معتمدة ومحفوظة في الأرشيف المحلي ({ref_number}).")
                 if _just_saved_ok:
                     purge_closed_form_runtime(clear_form_media=False, clear_pdf_keys=False)
-                from khafar_pdf_gate import render_deferred_pdf_and_preview
-                render_deferred_pdf_and_preview(
+                from khafar_pdf_slot import render_queued_pdf
+                render_queued_pdf(
                     a4_html,
                     file_name=f"{ref_number or 'محضر_رسمي'}.pdf",
                     key_prefix="acc_live",
-                    prepare_now=False,
+                    prepare_now=bool(_just_saved_ok or (ref_number and doc_exists_in_archive(ref_number, hash_now, fid))),
                 )
 
 
@@ -17956,13 +17980,13 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                 ):
                     st.session_state["_arch_active_prev"] = f"chk_prev_{r['id']}"
                     _full_prev, arch_html = _prepare_archive_a4(r)
-                    from khafar_pdf_gate import render_deferred_pdf_and_preview
-                    render_deferred_pdf_and_preview(
+                    from khafar_pdf_slot import render_queued_pdf
+                    render_queued_pdf(
                         arch_html,
                         file_name=f"{_full_prev.get('doc_no') or r.get('doc_no') or 'محضر'}.pdf",
                         key_prefix=f"arch_{r['id']}",
                         show_preview=True,
-                        prepare_now=False,
+                        prepare_now=True,
                     )
 
 
@@ -18156,10 +18180,23 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                     st.session_state.settings_prog = _pk
                     safe_rerun()
 
-        try:
-            khafar_apk_download.render_apk_download_card(key_prefix="settings_prog_apk")
-        except Exception as _apk_ui_exc:
-            st.warning(f"تعذر تجهيز زر تحميل APK: {_apk_ui_exc}")
+        st.markdown("#### 📲 تطبيق الأندرويد الرسمي (APK)")
+        st.link_button(
+            "تحميل تطبيق ميدان الخفر للأندرويد (APK)",
+            "https://github.com/fhadvpn-byte/khafar-app/releases/download/android-apk-latest/Maydan-Khafar-AlAridah.apk",
+            type="primary",
+            width="stretch",
+        )
+        st.markdown(
+            '<p style="margin:8px 0 4px;direction:rtl;text-align:right;">'
+            '<a href="https://github.com/fhadvpn-byte/khafar-app/releases/download/android-apk-latest/Maydan-Khafar-AlAridah.apk" '
+            'rel="noopener noreferrer" target="_blank" '
+            'style="display:inline-block;padding:10px 14px;border-radius:10px;'
+            'background:#0f5c3a;color:#ffffff;font-weight:800;text-decoration:none;">'
+            "رابط التحميل المباشر من GitHub Releases</a></p>",
+            unsafe_allow_html=True,
+        )
+        st.caption("التحميل يتم من المتصفح مباشرة دون قراءة ملف APK داخل ذاكرة المنظومة.")
 
         if _prog == "cloud":
             try:

@@ -387,7 +387,7 @@ def _cached_resolve(bucket: int) -> dict[str, Any]:
 
 
 if st is not None:
-    _cached_resolve = st.cache_data(ttl=30, show_spinner=False, max_entries=8)(_cached_resolve)
+    _cached_resolve = st.cache_data(ttl=300, show_spinner=False, max_entries=8)(_cached_resolve)
 
 
 def _format_size(num: int) -> str:

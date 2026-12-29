@@ -585,10 +585,10 @@ def render_daily52_ui(def_off_name: str = "", def_hijri: str = "", logo_b64: str
             _vault_save(st.session_state["_sff_last_ready_doc"], a4_doc, [], None)
         except Exception:
             pass
-        from sair_field_forms import render_gated_pdf_action_bar
-        render_gated_pdf_action_bar(
+        from khafar_pdf_slot import render_queued_pdf
+        render_queued_pdf(
             a4_doc,
             file_name=f"{ref_no}.pdf",
             key_prefix=f"sff_d52_{g_iso}",
-            locked=False,
+            prepare_now=False,
         )
