@@ -18417,23 +18417,11 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                     st.session_state.settings_prog = _pk
                     safe_rerun()
 
-        st.markdown("#### 📲 تطبيق الأندرويد الرسمي (APK)")
-        st.link_button(
-            "تحميل تطبيق ميدان الخفر للأندرويد (APK)",
-            "https://github.com/fhadvpn-byte/khafar-app/releases/download/android-apk-latest/Maydan-Khafar-AlAridah.apk",
-            type="primary",
-            width="stretch",
-        )
-        st.markdown(
-            '<p style="margin:8px 0 4px;direction:rtl;text-align:right;">'
-            '<a class="khafar-apk-direct-link" href="https://github.com/fhadvpn-byte/khafar-app/releases/download/android-apk-latest/Maydan-Khafar-AlAridah.apk" '
-            'rel="noopener noreferrer" target="_blank" '
-            'style="display:inline-block;padding:10px 14px;border-radius:10px;'
-            'background:#0f5c3a;color:#ffffff;-webkit-text-fill-color:#ffffff;font-weight:800;text-decoration:none;">'
-            "رابط التحميل المباشر من GitHub Releases</a></p>",
-            unsafe_allow_html=True,
-        )
-        st.caption("التحميل يتم من المتصفح مباشرة دون قراءة ملف APK داخل ذاكرة المنظومة.")
+        try:
+            import khafar_apk_download as _khafar_apk_download
+            _khafar_apk_download.render_apk_download_card(key_prefix="settings_apk")
+        except Exception:
+            st.caption("تعذر عرض بطاقة تحميل تطبيق الأندرويد.")
 
         if _prog == "cloud":
             try:

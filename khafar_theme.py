@@ -1467,6 +1467,30 @@ _THEME_CSS = r'''
         -webkit-text-fill-color: #0B5D3B !important;
         opacity: 1 !important;
     }
+
+    /* صناديق التنبيه وشريط السحابة — خلفية فاتحة ونص داكن */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        [data-testid="stAlert"],
+        div[role="alert"],
+        [data-testid="stMarkdownContainer"] [style*="#0E2920"]
+    ) {
+        background: #ECFDF5 !important;
+        background-color: #ECFDF5 !important;
+        background-image: none !important;
+        border: 1.5px solid #0B5D3B !important;
+        color: #064E3B !important;
+        -webkit-text-fill-color: #064E3B !important;
+        opacity: 1 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9) body:not(#_k4) .stApp :is(
+        [data-testid="stAlert"],
+        div[role="alert"],
+        [data-testid="stMarkdownContainer"] [style*="#0E2920"]
+    ) :is(*, p, span, div) {
+        color: #064E3B !important;
+        -webkit-text-fill-color: #064E3B !important;
+        opacity: 1 !important;
+    }
 }
 </style>
 '''

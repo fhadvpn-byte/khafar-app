@@ -8,6 +8,7 @@ import json
 import re
 import struct
 import time
+from pathlib import Path
 import urllib.error
 import urllib.request
 import zipfile
@@ -399,109 +400,59 @@ def _format_size(num: int) -> str:
     return f"{size / 1024:.0f} ك.ب"
 
 
+def read_gradle_apk_version() -> dict[str, str]:
+    """يقرأ versionName و versionCode نصياً من build.gradle دون فتح ملف APK."""
+    out = {"version_name": "", "version_code": ""}
+    gradle = Path(__file__).resolve().parent / "android-apk" / "app" / "build.gradle"
+    try:
+        text = gradle.read_text(encoding="utf-8")
+    except Exception:
+        return out
+    name = re.search(r'versionName\s+"([^"]+)"', text)
+    code = re.search(r"versionCode\s+(\d+)", text)
+    if name:
+        out["version_name"] = name.group(1).strip()
+    if code:
+        out["version_code"] = code.group(1).strip()
+    return out
+
+
+_DIRECT_APK_URL = (
+    "https://github.com/fhadvpn-byte/khafar-app/releases/download/"
+    "android-apk-latest/Maydan-Khafar-AlAridah.apk"
+)
+
+
 def render_apk_download_card(*, key_prefix: str = "settings_apk") -> None:
     if st is None:
         return
-    prefix = str(key_prefix or "settings_apk")
-    nonce_key = f"{prefix}_bust_nonce"
-    if nonce_key not in st.session_state:
-        st.session_state[nonce_key] = cache_bust_token()
-
+    del key_prefix
+    version = read_gradle_apk_version()
+    version_name = str(version.get("version_name") or "").strip() or "—"
+    version_code = str(version.get("version_code") or "").strip() or "—"
+    safe_name = html.escape(version_name)
+    safe_code = html.escape(version_code)
+    href = html.escape(_DIRECT_APK_URL, quote=True)
     st.markdown("#### 📲 تطبيق الأندرويد الرسمي (APK)")
-    refresh_cols = st.columns([3, 1])
-    with refresh_cols[1]:
-        if st.button("تحديث الحالة", key=f"{prefix}_refresh", width="stretch"):
-            st.session_state[nonce_key] = cache_bust_token()
-            try:
-                _cached_resolve.clear()
-            except Exception:
-                pass
-
-    bucket = int(time.time() // 20)
-    try:
-        info = _cached_resolve(bucket)
-    except Exception as exc:
-        info = {
-            "source": "fallback",
-            "direct": False,
-            "filename": "",
-            "download_url": RELEASES_PAGE,
-            "page_url": RELEASES_PAGE,
-            "built_at": "",
-            "size": 0,
-            "version_name": "",
-            "version_code": "",
-            "releases_page": RELEASES_PAGE,
-            "actions_page": ACTIONS_PAGE,
-            "error": str(exc),
-        }
-
-    bust = str(st.session_state.get(nonce_key) or cache_bust_token())
-    version_name = str(info.get("version_name") or "").strip()
-    version_code = str(info.get("version_code") or "").strip()
-    filename = str(info.get("filename") or "").strip()
-    built_at = format_build_time(str(info.get("built_at") or ""))
-    size_txt = _format_size(int(info.get("size") or 0))
-    source = str(info.get("source") or "fallback")
-    source_label = {
-        "release": "GitHub Releases",
-        "actions": "GitHub Actions",
-        "fallback": "صفحة الإصدارات",
-    }.get(source, source)
-
-    version_label = version_name or "يُعرض بعد قراءة الحزمة"
-    if version_name and version_code:
-        version_label = f"{version_name} ({version_code})"
-
-    st.caption(
-        f"الإصدار الفعلي: {version_label}  •  تاريخ البناء: {built_at}  •  "
-        f"اسم الملف: {filename or 'غير محدد'}  •  المصدر: {source_label}"
-        + (f"  •  الحجم: {size_txt}" if size_txt else "")
-    )
-
-    download_url = with_cache_bust(str(info.get("download_url") or RELEASES_PAGE), bust)
-    releases_url = with_cache_bust(str(info.get("releases_page") or RELEASES_PAGE), bust)
-    actions_url = with_cache_bust(str(info.get("actions_page") or ACTIONS_PAGE), bust)
-    direct = bool(info.get("direct")) and str(info.get("download_url") or "").split("?")[0].lower().endswith(".apk")
-    primary_url = download_url if direct else (actions_url if source == "actions" else releases_url)
-
-    button_label = (
-        f"تحميل تطبيق ميدان الخفر للأندرويد (APK) — الإصدار {version_name}"
-        if version_name
-        else "تحميل تطبيق ميدان الخفر للأندرويد (APK)"
-    )
-    if not direct:
-        button_label = "فتح صفحة تحميل تطبيق الأندرويد (APK)"
-
-    st.link_button(
-        button_label,
-        primary_url,
-        type="primary",
-        width="stretch",
-        key=f"{prefix}_link_btn",
-    )
-
-    href = html.escape(primary_url, quote=True)
-    visible_name = html.escape(filename or "ملف APK")
-    download_attr = f' download="{visible_name}"' if direct else ""
     st.markdown(
         (
-            '<p style="margin:8px 0 4px;direction:rtl;text-align:right;">'
-            f'<a class="khafar-apk-direct-link" href="{href}"{download_attr} rel="noopener noreferrer" '
-            'style="display:inline-block;padding:10px 14px;border-radius:10px;'
-            'background:#0f5c3a;color:#ffffff;-webkit-text-fill-color:#ffffff;font-weight:800;text-decoration:none;">'
-            f"رابط التحميل المباشر: {visible_name}</a></p>"
+            '<div style="direction:rtl;text-align:right;background:#ECFDF5;border:1.5px solid #0B5D3B;'
+            'border-radius:12px;padding:12px 14px;margin:8px 0 12px;color:#064E3B;'
+            '-webkit-text-fill-color:#064E3B;font-weight:800;line-height:1.7;">'
+            f"📦 الإصدار المتاح حالياً: v{safe_name} — رقم البناء {safe_code}"
+            "</div>"
         ),
         unsafe_allow_html=True,
     )
-
-    if direct:
-        st.caption("ثبّت الحزمة على الجوال ثم افتح المنظومة مباشرة. الرابط يعمل من متصفح الكمبيوتر والجوال وواتساب.")
-    else:
-        st.info(
-            "تعذّر جلب رابط ملف APK المباشر مؤقتاً. استخدم زر الصفحة أعلاه أو روابط Releases و Actions الظاهرة دون إخفاء التحميل."
-        )
-        if source == "actions":
-            st.caption(
-                "آخر بناء ناجح متوفر كـ Artifact على GitHub Actions. افتح صفحة البناء ثم نزّل الحزمة من هناك."
-            )
+    st.markdown(
+        (
+            '<p style="margin:8px 0 4px;direction:rtl;text-align:right;">'
+            f'<a class="khafar-apk-direct-link" href="{href}" rel="noopener noreferrer" target="_blank" '
+            'style="display:inline-block;padding:12px 16px;border-radius:12px;border:2px solid #C5A059;'
+            'background:#0B5D3B;color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;font-weight:800;'
+            'text-decoration:none;">'
+            f"⬇️ تحميل تطبيق ميدان الخفر للأندرويد — الإصدار v{safe_name}</a></p>"
+        ),
+        unsafe_allow_html=True,
+    )
+    st.caption("التحميل يتم من المتصفح مباشرة دون قراءة ملف APK داخل ذاكرة المنظومة.")
