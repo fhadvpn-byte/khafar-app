@@ -2854,6 +2854,27 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
             box-sizing: border-box !important;
         }
     }
+    @media screen and (max-width: 768px) {
+        .stApp [data-testid="stHorizontalBlock"]:has(.auth-panel) {
+            flex-direction: column !important;
+            flex-wrap: wrap !important;
+            align-items: stretch !important;
+            gap: 10px !important;
+        }
+        .stApp [data-testid="stHorizontalBlock"]:has(.auth-panel) > [data-testid="stColumn"],
+        .stApp [data-testid="stHorizontalBlock"]:has(.auth-panel) > [data-testid="column"],
+        .stApp [data-testid="stHorizontalBlock"]:has(.auth-panel) > div {
+            width: 100% !important;
+            min-width: 100% !important;
+            max-width: 100% !important;
+            flex: 1 1 100% !important;
+        }
+        .stApp .auth-panel {
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
+        }
+    }
 } /* end @media screen */
 </style>
 """, unsafe_allow_html=True)
@@ -9773,6 +9794,56 @@ def _distinct_role(name: str, role: str) -> str:
     return role
 
 
+def _hit_run_sig_meta_html(name: str, detail: str) -> str:
+    bits = []
+    if name:
+        bits.append(f'<div class="sig-person">{html.escape(name)}</div>')
+    if detail:
+        bits.append(f'<div class="sig-role">{html.escape(detail)}</div>')
+    return "".join(bits) or "&nbsp;"
+
+
+def _build_hit_run_sig_table_html(
+    *,
+    reporter_header: str,
+    reporter_name: str,
+    reporter_detail: str,
+    reporter_inner: str,
+    officer_name: str,
+    officer_detail: str,
+    officer_inner: str,
+    duty_name: str = "",
+    duty_detail: str = "",
+    duty_inner: str = "",
+    include_duty: bool = True,
+) -> str:
+    """جدول تواقيع إقرار الصدم والهروب: ثلاثة صفوف أفقية متوازية على مسطرة واحدة."""
+    headers = [reporter_header or "توقيع وبصمة المبلّغ", "توقيع رجل المرور"]
+    metas = [
+        _hit_run_sig_meta_html(reporter_name, reporter_detail),
+        _hit_run_sig_meta_html(officer_name, officer_detail),
+    ]
+    marks = [reporter_inner or "", officer_inner or ""]
+    if include_duty:
+        headers.append("وحدة الحوادث")
+        metas.append(_hit_run_sig_meta_html(duty_name, duty_detail))
+        marks.append(duty_inner or "")
+    width = "33.33%" if include_duty else "50%"
+    colgroup = "<colgroup>" + "".join(f"<col style='width:{width}'>" for _ in headers) + "</colgroup>"
+    head = "".join(f"<th>{html.escape(title)}</th>" for title in headers)
+    meta = "".join(f"<td>{cell}</td>" for cell in metas)
+    mark = "".join(f"<td>{cell}</td>" for cell in marks)
+    cols = 3 if include_duty else 2
+    return (
+        f"<table class='sig-tbl sig-tbl-hit-run' data-hit-run-sigs='{cols}'>"
+        f"{colgroup}<tbody>"
+        f"<tr class='hit-run-sig-head'>{head}</tr>"
+        f"<tr class='hit-run-sig-meta'>{meta}</tr>"
+        f"<tr class='hit-run-sig-mark'>{mark}</tr>"
+        "</tbody></table>"
+    )
+
+
 def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, interactive_sig: bool = False) -> str:
     fields_map = rec["fields"] if isinstance(rec.get("fields"), dict) else json.loads(rec["fields_json"])
     if not isinstance(fields_map, dict):
@@ -10229,12 +10300,50 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
                 f'<div class="sig-person">{html.escape(officer_print_name)}</div>'
                 if officer_print_name else ""
             )
-            sig_table_html = f"""
+            if form_id_now == "decl_hit_run":
+                party_id_now = str(fields_map.get("party_id") or rec.get("party_id") or "").strip()
+                if party_id_now in {"", "-", "—", "غير محدد"}:
+                    party_id_now = ""
+                reporter_detail_bits = []
+                if party_id_now:
+                    reporter_detail_bits.append(f"هوية: {party_id_now}")
+                if col1_role_line:
+                    reporter_detail_bits.append(col1_role_line)
+                officer_rank_now = str(
+                    rec.get("officer_rank")
+                    or fields_map.get("officer_rank")
+                    or fields_map.get("off_rank")
+                    or ""
+                ).strip()
+                if officer_rank_now in {"", "-", "—", "غير محدد", "مستلم الخفر المناوب"}:
+                    officer_rank_now = "رجل المرور"
+                duty_detail_now = "رئيس وحدة الحوادث" if (manager_auto or duty_name_display) else "وحدة الحوادث"
+                include_duty = bool(
+                    str(duty_mode or "").strip()
+                    or manager_auto
+                    or duty_stamp_now
+                    or duty_name_display
+                )
+                sig_table_html = _build_hit_run_sig_table_html(
+                    reporter_header=col1_header,
+                    reporter_name=col1_top_name,
+                    reporter_detail=" — ".join(reporter_detail_bits),
+                    reporter_inner=citizen_box_inner,
+                    officer_name=officer_print_name,
+                    officer_detail=officer_rank_now,
+                    officer_inner=officer_box_inner,
+                    duty_name=duty_name_display,
+                    duty_detail=duty_detail_now,
+                    duty_inner=duty_box_inner,
+                    include_duty=include_duty,
+                )
+            else:
+                sig_table_html = f"""
                 <table class="sig-tbl">
                     <thead>
                         <tr>
                             <th>{html.escape(col1_header)}</th>
-                            <th>{"توقيع رجل المرور" if form_id_now == "decl_hit_run" else "مستلم الخفر المناوب"}</th>
+                            <th>مستلم الخفر المناوب</th>
                             <th>وحدة الحوادث</th>
                         </tr>
                     </thead>
@@ -10907,6 +11016,31 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     }}
     table.sig-tbl td, table.sig-tbl th, .sig-cell {{
         min-height: 95px !important;
+    }}
+    table.sig-tbl-hit-run {{
+        width: 100% !important; border-collapse: collapse !important; table-layout: fixed !important;
+    }}
+    table.sig-tbl-hit-run th, table.sig-tbl-hit-run td {{
+        min-height: 0 !important; border: 1px solid #065F46 !important; box-sizing: border-box !important;
+        vertical-align: middle !important; text-align: center !important;
+    }}
+    table.sig-tbl-hit-run tr.hit-run-sig-head th {{
+        padding: 4px 6px !important; height: 24px !important; max-height: 24px !important;
+        background: #EEF3F0 !important; font-weight: 700 !important; text-align: center !important;
+        line-height: 16px !important; font-size: 12px !important; color: #064E3B !important;
+    }}
+    table.sig-tbl-hit-run tr.hit-run-sig-meta td {{
+        height: 34px !important; vertical-align: middle !important; text-align: center !important;
+        line-height: 1.35 !important; padding: 2px 6px !important;
+    }}
+    table.sig-tbl-hit-run tr.hit-run-sig-mark td {{
+        height: 64px !important; vertical-align: middle !important; text-align: center !important;
+        padding: 4px !important;
+    }}
+    table.sig-tbl-hit-run tr.hit-run-sig-mark img.sig-slot-img,
+    table.sig-tbl-hit-run tr.hit-run-sig-mark img[id^="slot_"] {{
+        max-height: 52px !important; max-width: 85% !important; height: auto !important;
+        object-fit: contain !important; margin: 0 auto !important; display: block !important;
     }}
     /* بدون صور: flex-start + تمدد صندوق الإقرار لملء الوسط بدون فجوة بيضاء */
     #a4Sheet.no-photos,
@@ -11581,7 +11715,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
                         {center_logo_html}
                     </div>
                     <div class="hdr-left">
-                        <p class="hdr-nowrap">الرقم المرجعي: {html.escape(str(rec.get('doc_no') or '').strip())}</p>
+                        <p class="hdr-nowrap">الرقم المرجعي: {html.escape((_pure_archive_ref(rec.get('doc_no')) or str(rec.get('doc_no') or '').strip()) if form_id_now == "decl_hit_run" else str(rec.get('doc_no') or '').strip())}</p>
                         <p class="hdr-nowrap">التاريخ والوقت: {rec['created_at']}</p>
                         {gps_line_html}
                     </div>
