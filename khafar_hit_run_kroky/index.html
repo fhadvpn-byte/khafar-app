@@ -6,10 +6,14 @@
   <title>استوديو كروكي صدم وهروب</title>
   <style>
     html, body {
-      margin: 0; padding: 0; background: transparent;
+      height: auto !important;
+      min-height: 0 !important;
+      margin: 0;
+      overflow: hidden;
+      padding: 0; background: transparent;
       font-family: Cairo, Tahoma, sans-serif; color: #111827;
-      height: auto; overflow: visible;
     }
+    #krokyRoot { display: block; }
     #studio {
       background: #F8FAFC; border: 1px solid #D4AF37; border-radius: 12px;
       padding: 10px; box-sizing: border-box; direction: rtl;
@@ -54,6 +58,7 @@
   </style>
 </head>
 <body>
+  <div id="krokyRoot">
   <div id="studio">
     <h3>استوديو الكروكي التفاعلي — صدم وهروب</h3>
     <p class="hint">اسحب العناصر بالإصبع أو الفأرة. المركبة الهاربة بإطار متقطع وسهم هروب متقطع. المقبض الذهبي وسط الشارع يثني الطريق فوراً.</p>
@@ -88,6 +93,7 @@
     </div>
     <button type="button" id="approveBtn">✅ اعتماد الكروكي في الإقرار</button>
     <div class="status" id="status">جاهز للرسم</div>
+  </div>
   </div>
   <script>
 (function () {
@@ -128,6 +134,7 @@
   var saveTimer = null;
   var bendHandle = { x: 500, y: 332 };
   var booted = false;
+  var lastSentHeight = 0;
 
   function emptyState() {
     return {
@@ -155,7 +162,13 @@
     send("streamlit:componentReady", { apiVersion: 1 });
   }
   function setHeight() {
-    var h = document.documentElement.scrollHeight + 32;
+    var root = document.getElementById("krokyRoot");
+    if (!root) return;
+    var raw = root.getBoundingClientRect().height;
+    if (!raw) return;
+    var h = Math.min(900, Math.ceil(raw + 12));
+    if (lastSentHeight && Math.abs(h - lastSentHeight) <= 6) return;
+    lastSentHeight = h;
     try {
       if (window.Streamlit && typeof Streamlit.setFrameHeight === "function") {
         Streamlit.setFrameHeight(h);
@@ -190,6 +203,31 @@
     if (t.indexOf("جيب") >= 0) return "jeep";
     if (t.indexOf("شاحنة") >= 0 || t.indexOf("حافلة") >= 0) return "truck";
     return "sedan";
+  }
+  function shortVehicleType(kind, shape) {
+    var t = String(kind || "");
+    if (t.indexOf("دراجة") >= 0 || shape === "bike") return "دراجة";
+    if (t.indexOf("بيك") >= 0 || shape === "pickup") return "بيك أب";
+    if (t.indexOf("جيب") >= 0 || shape === "jeep") return "جيب";
+    if (t.indexOf("حافلة") >= 0) return "حافلة";
+    if (t.indexOf("شاحنة") >= 0 || shape === "truck") return "شاحنة";
+    if (t.indexOf("سيدان") >= 0 || shape === "sedan") return "سيدان";
+    return "مركبة";
+  }
+  function vehicleCardText(item) {
+    if (item.label === "مركبة ثالثة") return "سيدان ثالثة";
+    var kind = item.fleeing ? (labels.fleeKind || item.label) : (labels.reporterKind || item.label);
+    var role = item.fleeing ? "الهاربة" : "المبلّغ";
+    return shortVehicleType(kind, item.shape) + " " + role;
+  }
+  function carDrawIndex(item) {
+    var n = 0;
+    for (var i = 0; i < state.items.length; i++) {
+      if (state.items[i].type !== "car") continue;
+      n += 1;
+      if (state.items[i].id === item.id) return n;
+    }
+    return 1;
   }
   function roadGeom() {
     var bend = Number(state.bend) || 0;
@@ -416,7 +454,8 @@
       ctx.fill();
     }
     ctx.restore();
-    drawLabelCard(item.label, item.x, item.y - 30);
+    var cardY = (carDrawIndex(item) % 2 === 1) ? (item.y - 32) : (item.y + 50);
+    drawLabelCard(vehicleCardText(item), item.x, cardY);
   }
   function roundRect(x, y, w, h, r) {
     ctx.beginPath();
