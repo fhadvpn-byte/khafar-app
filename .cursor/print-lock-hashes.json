@@ -118,7 +118,7 @@
     "android-apk/verify_release_apk.py": "4f1a4639ab3a0f27b8597bad12be10ba24bb230a619e53cf89f2f4d9ac71a24f"
   },
   "print_surface": {
-    "media_print_sha256": "883c513a43b5e7edcfc3328dbbb12b7db32097ee542e8003a67550de9faa3c47",
+    "media_print_sha256": "9b941da329f73c59f638e38ff972920cc3d2082498b6dfcebef0101066a57f9d",
     "page_rules_sha256": "800fa1eb23e961c958fb480458e8c5d544e5a9521ee7ece45aa409f19dca048d",
     "a4_print_dims_sha256": "c1e4993add3a82e8558cd7f21bd68da156307f10ae1776254f6e9bbbaeb86081",
     "media_print_count": "28",
