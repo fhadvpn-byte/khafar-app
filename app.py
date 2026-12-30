@@ -38,6 +38,15 @@ from khafar_choice_rules import (
     WALL_SHOP_ROLE,
     WALL_SHOP_WAIVER,
     WALL_WAIVER_SUBJECTS,
+    HIT_RUN_ACCIDENT_KINDS,
+    HIT_RUN_FLEE_DIRS,
+    HIT_RUN_KROKY_ATTACH,
+    HIT_RUN_KROKY_BLANK,
+    HIT_RUN_KROKY_INTERACTIVE,
+    HIT_RUN_KROKY_METHODS,
+    HIT_RUN_PARTY_ROLES,
+    HIT_RUN_PATROL_OPTIONS,
+    HIT_RUN_VEHICLE_KINDS,
     absent_driver_fill,
     annotate_conditional_fields,
     apply_conditional_form_values,
@@ -233,6 +242,8 @@ def sig_pad(*args, **kwargs):
 from mobile_uploader import khafar_file_uploader
 from khafar_device_sync import device_sync
 from khafar_gps_bridge import gps_bridge
+from khafar_hit_run_kroky import hit_run_kroky
+import khafar_hit_run as _hit_run_mod
 import khafar_cloud_vault
 import khafar_secugen
 khafar_secugen = importlib.reload(khafar_secugen)
@@ -4366,21 +4377,7 @@ def _min_seizure_legal(values: dict) -> str:
 
 def _hit_run_legal(values: dict) -> str:
     values = apply_conditional_form_values("decl_hit_run", values)
-    pedestrian = party_has_no_vehicle(values.get("reporter_role")) or "شاهد" in str(values.get("reporter_role") or "")
-    victim_bit = (
-        "بصفتي طرفاً لا يقود مركبة وقت البلاغ"
-        if pedestrian
-        else f"بشأن تعرض مركبتي ({_val(values, 'plate_no')}) وحالة لوحاتها ({_sel(values, 'vehicle_plate_status')})"
-    )
-    flee_plate = display_choice(values.get("flee_plate_status")) or "اللوحة غير واضحة"
-    return (
-        f"أقر أنا المبلّغ ({_val(values, 'party_name')})، حامل الهوية رقم ({_val(values, 'party_id')})، "
-        f"بصفتي ({_sel(values, 'reporter_role')})، بصحة كافة البيانات والأوصاف المدونة أعلاه "
-        f"{victim_bit} لحادث صدم وهروب من قِبل المركبة الموصوفة بـ ({_val(values, 'flee_desc')})، "
-        f"وحالة لوحة المركبة الهاربة ({flee_plate})، وقائدها غير معروف (هروب من الموقع)، "
-        f"والتي غادرت الموقع باتجاه ({_val(values, 'flee_dir')})، وحالة الكاميرات بالمحيط: ({_sel(values, 'cctv_info')}). "
-        f"وأقر بعدم وجود خلاف سابق أو شبهة جنائية خارج نطاق الحادث المروري، وأتحمل المسؤولية النظامية الكاملة في حال ثبوت كيدية البلاغ أو خلاف ما ذُكر."
-    )
+    return _hit_run_mod.hit_run_legal_text(values)
 
 
 def _statement_legal(values: dict) -> str:
@@ -4733,48 +4730,54 @@ TRAFFIC_FORMS = {
     },
 
     "decl_hit_run": {
-        "title": "نموذج بلاغ وإقرار صدم وهروب",
+        "title": "إقرار صدم وهروب",
+        "official_title": "إقرار صدم وهروب",
         "icon": "🚨",
-        "subtitle": "رصد أوصاف المركبة الهاربة واتجاهها والكاميرات المحيطة بالموقع للتعميم والبحث",
+        "subtitle": "الاستمارة الرسمية لقسم مرور العارضة مع كروكي تفاعلي لواقعة الصدم والهروب",
         "category": "إقرار",
         "allow_absence": False,
         "require_image": False,
         "fields": [
-            {"key": "reporter_role", "label": "صفة المبلّغ", "type": "select", "options": [
-                "قائد المركبة المتضررة",
-                "مالك المركبة المتضررة",
-                "طرف من المشاة",
-                "صاحب منزل متضرر",
-                "صاحب محل تجاري متضرر",
-                "صاحب ممتلكات ثابتة متضررة",
-                "شاهد عيان",
-            ], "sample": "قائد المركبة المتضررة", "require_choice": True},
-            {"key": "party_name", "label": "اسم المبلّغ المتضرر الرباعي", "type": "text", "sample": "سلطان بن فهد بن ناصر الحربي"},
-            {"key": "party_id", "label": "رقم الهوية / الإقامة", "type": "text", "sample": "1092233445"},
+            {"key": "reporter_role", "label": "نوع الطرف المتضرر", "type": "select",
+             "options": HIT_RUN_PARTY_ROLES, "sample": "قائد مركبة", "require_choice": True},
+            {"key": "party_name", "label": "الاسم الرباعي للمبلّغ", "type": "text", "sample": "سلطان بن فهد بن ناصر الحربي"},
+            {"key": "party_id", "label": "رقم الهوية", "type": "text", "sample": "1092233445"},
+            {"key": "party_nationality", "label": "الجنسية", "type": "text", "sample": "سعودي"},
             {"key": "party_phone", "label": "رقم الجوال", "type": "text", "sample": "0543322110"},
-            {"key": "vehicle_plate_status", "label": "حالة لوحات مركبة المبلّغ", "type": "select",
-             "options": ACCIDENT_PLATE_STATUS, "sample": "تحمل لوحات رسمية مطابقة", "require_choice": True,
-             "ui_hide_if": {"key": "reporter_role", "contains_any": ["مشاة", "شاهد", "صاحب منزل متضرر", "صاحب محل تجاري متضرر", "صاحب ممتلكات ثابتة متضررة"]}},
-            {"key": "plate_no", "label": "مركبة المبلّغ ولوحتها وموضع الإصابة", "type": "text", "sample": "فورد تورس (د ص ق 7740) - صدم بالرفرف الخلفي الأيسر",
-             "ui_hide_if": {"key": "reporter_role", "contains_any": ["مشاة", "شاهد", "صاحب منزل متضرر", "صاحب محل تجاري متضرر", "صاحب ممتلكات ثابتة متضررة"]}},
-            {"key": "flee_plate_status", "label": "حالة لوحة المركبة الهاربة", "type": "select", "options": [
-                SELECT_PLACEHOLDER,
-                "لوحة كاملة مرصودة",
-                "لوحة جزئية مرصودة",
-                "بدون لوحات",
-                "اللوحة غير واضحة",
-            ], "sample": "لوحة جزئية مرصودة", "require_choice": True},
-            {"key": "flee_desc", "label": "أوصاف المركبة الهاربة وأرقام اللوحة المرصودة", "type": "text", "sample": "هايلوكس غمارتين أبيض - لوحة تبدأ بـ (34) بدون غطاء صندوق"},
-            {"key": "flee_dir", "label": "اتجاه الهروب وموضع التلف المتوقع بالمركبة الهاربة", "type": "text", "sample": "اتجهت شمالاً نحو الطريق العام - يتوقع كسر بالركن الأمامي الأيمن"},
-            {"key": "cctv_info", "label": "رصد الكاميرات المحيطة بالموقع", "type": "select", "options": [
-                "توجد كاميرات محلات تجارية مقابلة لموقع الاصطدام مباشرة",
-                "توجد كاميرات أمنية على التقاطع الرئيسي",
-                "يوجد توثيق بكاميرا المركبة (داش كام)",
-                "لا توجد كاميرات مراقبة ظاهرة في محيط الموقع",
-                OTHER_OPTION,
-            ], "sample": "توجد كاميرات محلات تجارية مقابلة لموقع الاصطدام مباشرة",
-             "a4_compose": {"fmt": "{value}", "append_if": "cctv_info_other", "append_fmt": " — {extra}"}},
-            _other_field("cctv_info", "اكتب تفاصيل الكاميرات يدوياً"),
+            {"key": "vehicle_type", "label": "نوع مركبة المبلّغ", "type": "select",
+             "options": HIT_RUN_VEHICLE_KINDS, "sample": "سيارة سيدان", "require_choice": True,
+             "ui_hide_if": {"key": "reporter_role", "contains_any": ["مشاة", "سور منزل", "محل تجاري", "ملكية عامة"]}},
+            {"key": "plate_no", "label": "رقم لوحة مركبة المبلّغ", "type": "text", "sample": "د ص ق 7740",
+             "ui_hide_if": {"key": "reporter_role", "contains_any": ["مشاة", "سور منزل", "محل تجاري", "ملكية عامة"]}},
+            {"key": "vehicle_color", "label": "لون مركبة المبلّغ", "type": "text", "sample": "أبيض",
+             "ui_hide_if": {"key": "reporter_role", "contains_any": ["مشاة", "سور منزل", "محل تجاري", "ملكية عامة"]}},
+            {"key": "vehicle_model", "label": "موديل مركبة المبلّغ", "type": "text", "sample": "2022",
+             "ui_hide_if": {"key": "reporter_role", "contains_any": ["مشاة", "سور منزل", "محل تجاري", "ملكية عامة"]}},
+            {"key": "impact_spot", "label": "مكان الصدمة", "type": "text", "sample": "الرفرف الخلفي الأيسر",
+             "ui_hide_if": {"key": "reporter_role", "contains_any": ["سور منزل", "محل تجاري", "ملكية عامة"]}},
+            {"key": "property_desc", "label": "وصف العين المتضررة", "type": "textarea",
+             "sample": "تضرر سور المنزل الأمامي وتهشم جزء من البلوك عند المدخل.",
+             "ui_hide_if": {"key": "reporter_role", "contains_any": ["قائد مركبة", "مشاة"]}},
+            {"key": "flee_vehicle_type", "label": "نوع المركبة الهاربة", "type": "select",
+             "options": HIT_RUN_VEHICLE_KINDS, "sample": "مركبة بيك أب", "require_choice": True},
+            {"key": "flee_plate_no", "label": "رقم اللوحة المرصود للمركبة الهاربة", "type": "text", "sample": "ح ط ك 3412"},
+            {"key": "flee_color", "label": "لون المركبة الهاربة", "type": "text", "sample": "أبيض"},
+            {"key": "flee_model", "label": "موديل المركبة الهاربة", "type": "text", "sample": "2019"},
+            {"key": "incident_time", "label": "ساعة الحادث", "type": "text", "sample": "21:40"},
+            {"key": "incident_date", "label": "تاريخ الحادث", "type": "text", "sample": "1448/07/10"},
+            {"key": "incident_loc", "label": "موقع الحادث", "type": "text", "sample": "طريق الملك فهد جنوب العارضة"},
+            {"key": "accident_kind", "label": "نوع الحادث", "type": "select",
+             "options": HIT_RUN_ACCIDENT_KINDS, "sample": "صدم مركبة متحركة", "require_choice": True},
+            {"key": "flee_dir", "label": "اتجاه الهروب", "type": "select",
+             "options": HIT_RUN_FLEE_DIRS, "sample": "شمالاً", "require_choice": True},
+            {"key": "witness_1", "label": "الشاهد الأول", "type": "text", "sample": "ماجد بن سالم القحطاني"},
+            {"key": "witness_2", "label": "الشاهد الثاني", "type": "text", "sample": ""},
+            {"key": "patrol_attended", "label": "حضور الدورية للموقع", "type": "select",
+             "options": HIT_RUN_PATROL_OPTIONS, "sample": "نعم", "require_choice": True},
+            {"key": "kroky_method", "label": "طريقة الكروكي", "type": "select",
+             "options": HIT_RUN_KROKY_METHODS, "sample": "رسم كروكي تفاعلي ذكي", "require_choice": True},
+            {"key": "incident_narrative", "label": "شرح مفصل عن كيفية وقوع الحادث", "type": "textarea",
+             "sample": "أثناء سيري النظامي فوجئت بمركبة تصدم مركبتي ثم تغادر الموقع دون توقف."},
         ],
         "legal_fn": lambda m: _hit_run_legal(m),
     },
@@ -9781,8 +9784,13 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     else:
         field_count = len(fields_map)
     dense = True
-    rows_html = _data_table_rows(form_def, fields_map, dense, str(rec.get("form_id") or ""))
-    data_tbl_cls = "data-tbl cols-4"
+    form_id_early = str(rec.get("form_id") or "")
+    if form_id_early == "decl_hit_run":
+        rows_html = _hit_run_mod.build_hit_run_a4_tables_html(fields_map)
+        data_tbl_cls = "data-tbl"
+    else:
+        rows_html = _data_table_rows(form_def, fields_map, dense, form_id_early)
+        data_tbl_cls = "data-tbl cols-4"
 
     qr_payload = f"DOC:{rec['doc_no']}|ID:{rec['party_id']}|PLATE:{rec['plate_no']}|SEAL:{rec['verify_hash']}"
     awtar_qr = normalize_western_digits(str(fields_map.get("awtar_no") or "").strip())
@@ -9861,6 +9869,14 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             col1_role_line = ""
             citizen_pad_title = "لوحة توقيع: راصد المخالفة"
             citizen_pad_sub = col1_top_name or "راصد المخالفة"
+        elif rec.get("form_id") == "decl_hit_run":
+            col1_header = "توقيع وبصمة المبلّغ"
+            col1_top_name = str(fields_map.get("party_name") or rec.get("party_name") or "").strip()
+            if col1_top_name in {"", "غير محدد", "-"}:
+                col1_top_name = ""
+            col1_role_line = str(fields_map.get("reporter_role") or "").strip()
+            citizen_pad_title = "لوحة توقيع وبصمة: المبلّغ"
+            citizen_pad_sub = col1_top_name or "المبلّغ"
         else:
             col1_header = "الطرف المعني"
             col1_top_name = (rec.get("party_name") or "").strip()
@@ -10211,7 +10227,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
                     <thead>
                         <tr>
                             <th>{html.escape(col1_header)}</th>
-                            <th>مستلم الخفر المناوب</th>
+                            <th>{"توقيع رجل المرور" if form_id_now == "decl_hit_run" else "مستلم الخفر المناوب"}</th>
                             <th>وحدة الحوادث</th>
                         </tr>
                     </thead>
@@ -11564,7 +11580,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
                     </div>
                 </div>
                 <div class="doc-banner">{banner_title}</div>
-                <table class="{data_tbl_cls}">{rows_html}</table>
+                {rows_html if form_id_now == "decl_hit_run" else f'<table class="{data_tbl_cls}">{rows_html}</table>'}
             </div>
         </div>
         <div class="a4-row a4-row-mid">
@@ -14530,6 +14546,9 @@ def reset_doc_state():
     st.session_state.attachment_b64 = ""
     st.session_state.show_attachments_in_print = True
     st.session_state.att_upload_nonce = int(st.session_state.get("att_upload_nonce") or 0) + 1
+    st.session_state.hit_run_kroky_scene = ""
+    st.session_state.hit_run_kroky_png = ""
+    st.session_state.hit_run_kroky_ts = ""
     if "live_sig_bridge" in st.session_state:
         st.session_state.live_sig_bridge = ""
     # معرّف جلسة توقيع جديد — يعزل تواقيع المواطنين عن السجل السابق
@@ -14859,6 +14878,12 @@ def consume_pending_archive_recall() -> None:
         _assign_input(field_key, value)
         if field_key != k and k not in _ARCHIVE_RECALL_SKIP_KEYS:
             _assign_input(k, value)
+
+    if fid == "decl_hit_run":
+        try:
+            _hit_run_mod.restore_kroky_from_fields(st.session_state, fields_map if isinstance(fields_map, dict) else {})
+        except Exception:
+            pass
 
     if fid == "letter_body_release":
         try:
@@ -16655,6 +16680,91 @@ if st.session_state.nav_tab == "النماذج الميدانية":
 
                 _render_settlement_pair_fields(trailer_fields)
                 st.caption("بعد اعتماد الوثيقة تظهر لوحة توقيع حي مستقلة لكل طرف مشمول، مع مستلم الخفر المناوب ووحدة الحوادث، داخل صفحة A4 واحدة.")
+            elif fid == "decl_hit_run":
+                pending_narrative = st.session_state.pop("_hit_run_apply_narrative", None)
+                if pending_narrative:
+                    st.session_state[f"inp_{fid}_incident_narrative"] = pending_narrative
+                pair_slot = 0
+                pair_cols = None
+                for fld in form_def["fields"]:
+                    if _is_unified_ref_field(fld):
+                        continue
+                    if not _field_is_visible(fld, current_values):
+                        continue
+                    if fld["key"] == "incident_narrative":
+                        if st.button("توليد صياغة عربية رسمية مقترحة للشرح", use_container_width=True, disabled=effective_locked):
+                            draft_vals = dict(current_values)
+                            for _fk in form_def["fields"]:
+                                _k = str(_fk.get("key") or "")
+                                if _k and _k not in draft_vals:
+                                    draft_vals[_k] = st.session_state.get(f"inp_{fid}_{_k}", "")
+                            st.session_state["_hit_run_apply_narrative"] = _hit_run_mod.build_hit_run_narrative(draft_vals)
+                            safe_rerun()
+                    if fld["type"] in {"textarea", "multiselect"} or fld.get("stack_under"):
+                        current_values[fld["key"]] = render_field(fld)
+                        pair_slot = 0
+                        continue
+                    if pair_slot % 2 == 0:
+                        pair_cols = st.columns(2)
+                    with pair_cols[pair_slot % 2]:
+                        current_values[fld["key"]] = render_field(fld)
+                    pair_slot += 1
+                kroky_method_now = str(
+                    current_values.get("kroky_method")
+                    or st.session_state.get(f"inp_{fid}_kroky_method")
+                    or ""
+                )
+                if kroky_method_now == HIT_RUN_KROKY_INTERACTIVE:
+                    kroky_payload = _hit_run_mod.kroky_component_payload(current_values, st.session_state)
+                    kroky_payload["locked"] = bool(effective_locked)
+                    kroky_result = hit_run_kroky(
+                        scene_json=kroky_payload.get("scene_json") or "",
+                        png=kroky_payload.get("png") or "",
+                        reporter_label=kroky_payload.get("reporter_label") or "مركبة المبلّغ",
+                        flee_label=kroky_payload.get("flee_label") or "المركبة الهاربة",
+                        reporter_kind=kroky_payload.get("reporter_kind") or "",
+                        flee_kind=kroky_payload.get("flee_kind") or "",
+                        accident_kind=kroky_payload.get("accident_kind") or "",
+                        flee_dir=kroky_payload.get("flee_dir") or "",
+                        road_name=kroky_payload.get("road_name") or "",
+                        locked=bool(effective_locked),
+                        key=f"hit_run_kroky_{st.session_state.get('doc_no') or 'doc'}",
+                    )
+                    _hit_run_mod.consume_kroky_result(kroky_result, st.session_state)
+                    saved_png = str(st.session_state.get("hit_run_kroky_png") or "")
+                    if saved_png:
+                        st.caption("الكروكي محفوظ في الجلسة ولن يختفي عند تحديث أي حقل.")
+                elif kroky_method_now == HIT_RUN_KROKY_ATTACH:
+                    kroky_upload = khafar_file_uploader(
+                        "إرفاق صورة كروكي جاهزة",
+                        key=f"hit_run_kroky_up_{st.session_state.get('doc_no') or 'doc'}",
+                        accept_multiple_files=False,
+                        allow_pdf=False,
+                        preserve_alpha=False,
+                        disabled=effective_locked,
+                    )
+                    if kroky_upload and not effective_locked:
+                        raw_bytes = b""
+                        try:
+                            raw_bytes = kroky_upload.getvalue() if hasattr(kroky_upload, "getvalue") else kroky_upload.read()
+                        except Exception:
+                            raw_bytes = b""
+                        if raw_bytes:
+                            try:
+                                from khafar_images import compress_signature_bytes
+                                png_bytes = compress_signature_bytes(raw_bytes, max_px=1100)
+                            except Exception:
+                                png_bytes = raw_bytes
+                            if png_bytes:
+                                b64_png = base64.b64encode(png_bytes).decode("ascii")
+                                st.session_state.hit_run_kroky_png = "data:image/png;base64," + b64_png
+                                st.caption("تم حفظ صورة الكروكي المرفقة في الجلسة.")
+                    saved_png = str(st.session_state.get("hit_run_kroky_png") or "")
+                    if saved_png:
+                        st.image(saved_png, caption="معاينة صورة الكروكي المرفقة", width="stretch")
+                elif kroky_method_now == HIT_RUN_KROKY_BLANK:
+                    st.info("سيظهر في ورقة A4 مربع فارغ مخصص للرسم اليدوي بعد الطباعة.")
+                current_values = _hit_run_mod.inject_kroky_into_fields(current_values, st.session_state)
             elif fid in {"decl_flee_waiver", "decl_animal_hit"}:
                 pair_slot = 0
                 pair_cols = None
@@ -16991,6 +17101,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             current_values["incident_no"] = _cand_n
                         break
 
+            if fid == "decl_hit_run":
+                current_values = _hit_run_mod.inject_kroky_into_fields(current_values, st.session_state)
             live_legal_text = normalize_official_legal_text(form_def["legal_fn"](current_values))
             st.markdown(
                 (
@@ -17788,9 +17900,13 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                 current_values["incident_no"] = _cand_n
                             break
                 current_values = apply_conditional_form_values(fid, current_values, form_def)
+                if fid == "decl_hit_run":
+                    current_values = _hit_run_mod.inject_kroky_into_fields(current_values, st.session_state)
                 live_legal_text = normalize_official_legal_text(form_def["legal_fn"](current_values))
 
                 fields_for_save = stringify_fields_map(current_values)
+                if fid == "decl_hit_run":
+                    fields_for_save = _hit_run_mod.inject_kroky_into_fields(fields_for_save, st.session_state)
                 if party_stamps:
                     fields_for_save["__party_stamps"] = party_stamps
                 if live_pads:

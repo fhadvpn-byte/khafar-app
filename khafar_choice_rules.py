@@ -294,7 +294,72 @@ NO_VEHICLE_ROLE_TOKENS = (
     "ممثل سور منشأة تجارية متضرر",
     REVIEW_REPRESENTED_PROPERTY,
     "عين متضررة",
+    "أحد المشاة",
+    "صاحب سور منزل",
+    "صاحب محل تجاري",
+    "جهة ملكية عامة",
 )
+
+HIT_RUN_PARTY_ROLES = [
+    SELECT_PLACEHOLDER,
+    "قائد مركبة",
+    "أحد المشاة",
+    "صاحب سور منزل",
+    "صاحب محل تجاري",
+    "جهة ملكية عامة",
+]
+HIT_RUN_VEHICLE_KINDS = [
+    SELECT_PLACEHOLDER,
+    "سيارة سيدان",
+    "مركبة بيك أب",
+    "مركبة جيب",
+    "شاحنة",
+    "دراجة نارية",
+    "حافلة",
+]
+HIT_RUN_ACCIDENT_KINDS = [
+    SELECT_PLACEHOLDER,
+    "صدم مركبة متحركة",
+    "صدم مركبة متوقفة",
+    "تصادم عدة مركبات",
+    "صدم دراجة نارية",
+    "صدم مشاة أثناء العبور",
+    "صدم مشاة بجانب الطريق",
+    "صدم سور منزل",
+    "صدم واجهة محل تجاري",
+    "صدم بوابة عقار",
+    "صدم عمود إنارة",
+    "صدم لوحة إرشادية",
+    "صدم حاجز خرساني",
+    "صدم رصيف",
+    "صدم إشارة ضوئية",
+]
+HIT_RUN_FLEE_DIRS = [
+    SELECT_PLACEHOLDER,
+    "شمالاً",
+    "جنوباً",
+    "شرقاً",
+    "غرباً",
+    "شمال شرق",
+    "شمال غرب",
+    "جنوب شرق",
+    "جنوب غرب",
+]
+HIT_RUN_PATROL_OPTIONS = [
+    SELECT_PLACEHOLDER,
+    "نعم",
+    "لا",
+]
+HIT_RUN_KROKY_METHODS = [
+    SELECT_PLACEHOLDER,
+    "رسم كروكي تفاعلي ذكي",
+    "إرفاق صورة كروكي جاهزة",
+    "مربع فارغ للرسم اليدوي بعد الطباعة",
+]
+HIT_RUN_KROKY_INTERACTIVE = "رسم كروكي تفاعلي ذكي"
+HIT_RUN_KROKY_ATTACH = "إرفاق صورة كروكي جاهزة"
+HIT_RUN_KROKY_BLANK = "مربع فارغ للرسم اليدوي بعد الطباعة"
+HIT_RUN_NO_VEHICLE_NA = "لا ينطبق (طرف متضرر بلا مركبة)"
 WALL_HOME_WAIVER = "تنازل عن تلفيات سور منزل"
 WALL_SHOP_WAIVER = "تنازل عن تلفيات سور تجاري"
 WALL_HOME_ROLE = "مالك سور منزل متضرر"
@@ -576,6 +641,13 @@ LEGACY_SELECT_MAP = {
     "خلل فني بالمكابح أو المقود": "خلل فني بالمكابح",
     "وجود حفريات أو عوائق": "وجود حفريات في الطريق",
     "قيادة غير مؤهل للقيادة": "قيادة شخص غير مؤهل للقيادة",
+    "قائد المركبة المتضررة": "قائد مركبة",
+    "مالك المركبة المتضررة": "قائد مركبة",
+    "طرف من المشاة": "أحد المشاة",
+    "صاحب منزل متضرر": "صاحب سور منزل",
+    "صاحب محل تجاري متضرر": "صاحب محل تجاري",
+    "صاحب ممتلكات ثابتة متضررة": "جهة ملكية عامة",
+    "شاهد عيان": "قائد مركبة",
 }
 
 
@@ -791,6 +863,9 @@ def party_is_property_owner(role: Any) -> bool:
             "ممثل سور منشأة تجارية متضرر",
             REVIEW_REPRESENTED_PROPERTY,
             "عين متضررة",
+            "صاحب سور منزل",
+            "صاحب محل تجاري",
+            "جهة ملكية عامة",
         )
     )
 
@@ -1071,6 +1146,26 @@ def apply_conditional_form_values(
     if personal_bail:
         for key in _GUARANTOR_KEYS:
             out[key] = PERSONAL_UNDERTAKING_NA
+
+    if form_id == "decl_hit_run":
+        role_now = out.get("reporter_role")
+        if party_has_no_vehicle(role_now):
+            fill_nv = HIT_RUN_NO_VEHICLE_NA
+            for key in (
+                "vehicle_type",
+                "plate_no",
+                "vehicle_color",
+                "vehicle_model",
+                "vehicle_plate_status",
+            ):
+                out[key] = fill_nv
+            pedestrian_now = party_is_pedestrian(role_now) or "مشاة" in _plain_choice(role_now)
+            if pedestrian_now:
+                out["property_desc"] = fill_nv
+            elif not str(out.get("impact_spot") or "").strip():
+                out["impact_spot"] = fill_nv
+        elif not str(out.get("property_desc") or "").strip():
+            out["property_desc"] = "لا ينطبق (الطرف المتضرر قائد مركبة)"
 
     return out
 
