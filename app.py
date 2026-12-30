@@ -9564,7 +9564,9 @@ def _settlement_elastic_css(level: str, n_parties: int, has_photos: bool) -> str
       line-height: 1.1 !important;
     }}
     #a4Sheet.settlement-elastic .settlement-sig-pad img.sig-slot-img {{
-      max-height: 42px !important;
+      height: 44px !important;
+      max-height: 46px !important;
+      object-fit: contain !important;
       margin: 2px auto 0 auto !important;
     }}
     #a4Sheet.settlement-elastic.has-photos img.att-img,
@@ -10200,6 +10202,11 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
                 inner = _sig_slot_img("", f"slot_{pad}")
             sig_slots.append((signer["header"], signer["name"], signer["role"], inner))
         duty_name_now = manager_duty_full or str(rec.get("duty_full") or "")
+        duty_name_line, duty_role_line = _hit_run_duty_lines(
+            manager_cfg if manager_auto else {},
+            duty_name_now,
+            bool(manager_auto),
+        )
         if is_toxicology:
             # صف علوي: الأطراف/الاستلام + ضابط الخفر — ثم مستطيل جازان بعرض كامل
             tox_top_slots = list(sig_slots)
@@ -10245,7 +10252,12 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             )
             official_cards = (
                 _settlement_sig_card_html("مستلم الخفر المناوب", officer_print_name, "", officer_box_inner)
-                + _settlement_sig_card_html("وحدة الحوادث", duty_name_now, "", duty_box_inner)
+                + _settlement_sig_card_html(
+                    "وحدة الحوادث",
+                    duty_name_line if (duty_name_now or manager_auto) else "",
+                    duty_role_line if (duty_name_now or manager_auto) else "",
+                    duty_box_inner,
+                )
             )
             _row4 = ""
             if n_parties_sig == 2 and len(sig_slots) >= 2:
@@ -10253,7 +10265,12 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
                     _settlement_sig_card_html(sig_slots[0][0], sig_slots[0][1], sig_slots[0][2], sig_slots[0][3])
                     + _settlement_sig_card_html(sig_slots[1][0], sig_slots[1][1], sig_slots[1][2], sig_slots[1][3])
                     + _settlement_sig_card_html("مستلم الخفر المناوب", officer_print_name, "", officer_box_inner)
-                    + _settlement_sig_card_html("وحدة الحوادث", duty_name_now, "", duty_box_inner)
+                    + _settlement_sig_card_html(
+                        "وحدة الحوادث",
+                        duty_name_line if (duty_name_now or manager_auto) else "",
+                        duty_role_line if (duty_name_now or manager_auto) else "",
+                        duty_box_inner,
+                    )
                 )
             settlement_sig_parts = {
                 "party_cards": party_cards,
@@ -10269,7 +10286,12 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             )
         else:
             sig_slots.append(("مستلم الخفر المناوب", str(rec.get("officer_full") or ""), "", officer_box_inner))
-            sig_slots.append(("وحدة الحوادث", duty_name_now, "", duty_box_inner))
+            sig_slots.append((
+                "وحدة الحوادث",
+                duty_name_line if (duty_name_now or manager_auto) else "",
+                duty_role_line if (duty_name_now or manager_auto) else "",
+                duty_box_inner,
+            ))
             grid_cols = 3 if len(sig_slots) <= 3 else 4
             sig_rows = []
             for start in range(0, len(sig_slots), grid_cols):
@@ -10295,10 +10317,15 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             )
     else:
         duty_name_display = manager_duty_full or str(rec.get("duty_full") or "")
-        duty_name_html = (
-            f'<div class="sig-person">{html.escape(duty_name_display)}</div>'
-            if duty_name_display else ""
+        duty_name_line, duty_role_line = _hit_run_duty_lines(
+            manager_cfg if manager_auto else {},
+            duty_name_display,
+            bool(manager_auto),
         )
+        if duty_name_display or manager_auto or duty_name_line:
+            duty_name_html = _hit_run_sig_meta_html(duty_name_line, duty_role_line)
+        else:
+            duty_name_html = ""
         if is_toxicology:
             officer_name_tox = str(rec.get("officer_full") or "")
             officer_name_html = (
@@ -10619,19 +10646,21 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         page-break-inside: avoid; break-inside: avoid;
     }}
     .sig-cell {{
-        border: 1.4px solid #000000 !important; text-align: center; padding: 12px 10px !important;
-        min-height: 95px; line-height: 1.65 !important; color: #000000 !important;
+        border: 1.4px solid #000000 !important; text-align: center; padding: 4px 6px !important;
+        min-height: 78px; line-height: 1.3 !important; color: #000000 !important;
         overflow: visible !important; height: auto !important; max-height: none !important;
     }}
     .sig-head {{
-        background: #f1f5f3; color: #000000 !important; font-size: 12px; font-weight: 700; padding: 9px !important; line-height: 1.65 !important; border: 1.4px solid #000000 !important;
+        background: #EEF3F0 !important; color: #064E3B !important; font-size: 11.5px !important; font-weight: 800 !important;
+        padding: 5px 8px !important; line-height: 1.3 !important; border: 1.4px solid #000000 !important;
+        height: auto !important; min-height: 0 !important; max-height: 28px !important; vertical-align: middle !important;
     }}
     .sig-grid .sig-person {{ font-size: 12px; }}
     .sig-grid .sig-role {{ font-size: 12px; }}
     .sig-grid .sig-slot-img, .sig-multi .sig-slot-img, .sig-tbl .sig-slot-img,
     img.sig-slot-img, img[id^="slot_"], #slot_duty, #slot_officer, #slot_citizen,
     #slot_p1, #slot_p2, #slot_p3, #slot_p4, #slot_p5, #slot_guarantor, #slot_bailed {{
-        height: 38px !important; max-height: 40px !important; max-width: 92% !important;
+        height: 44px !important; max-height: 46px !important; max-width: 92% !important;
         width: auto !important; object-fit: contain !important; display: block !important;
         margin: 2px auto !important;
         background: #ffffff !important; mix-blend-mode: normal !important;
@@ -10641,7 +10670,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     table.sig-tbl img#slot_duty, table.sig-tbl img#slot_officer,
     #slot_duty.sig-slot-img, #slot_officer.sig-slot-img,
     img#slot_duty, img#slot_officer {{
-        height: 38px !important; max-height: 40px !important; max-width: 92% !important;
+        height: 44px !important; max-height: 46px !important; max-width: 92% !important;
         width: auto !important; object-fit: contain !important; display: block !important;
         margin: 2px auto !important; opacity: 1 !important; filter: contrast(1.15);
         visibility: visible !important; background: #ffffff !important; mix-blend-mode: normal !important;
@@ -10665,14 +10694,14 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     @media print {{
         .sig-tbl .sig-slot-img, .sig-grid .sig-slot-img, .sig-multi .sig-slot-img, img.sig-slot-img {{
             display: inline-block !important; visibility: visible !important; opacity: 1 !important;
-            height: 38px !important; max-height: 40px !important;
+            height: 44px !important; max-height: 46px !important;
             background: #ffffff !important; mix-blend-mode: normal !important;
             border: none !important; box-shadow: none !important;
             -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
         }}
         table.sig-tbl img#slot_duty, table.sig-tbl img#slot_officer,
         img#slot_duty, img#slot_officer {{
-            height: 38px !important; max-height: 40px !important; max-width: 92% !important;
+            height: 44px !important; max-height: 46px !important; max-width: 92% !important;
             margin: 2px auto !important; opacity: 1 !important; filter: contrast(1.15);
             -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important;
         }}
@@ -11006,8 +11035,8 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         word-break: normal !important; overflow-wrap: break-word; white-space: normal;
         font-size: 12px !important;
     }}
-    table.sig-tbl th {{ background: #f1f5f3; border: 1px solid #1e293b !important; padding: 8px !important; font-size: 12px !important; line-height: 1.45 !important; color: #000000 !important; font-weight: 700 !important; }}
-    table.sig-tbl td {{ border: 1px solid #1e293b !important; padding: 8px 6px !important; width: {col_width}; vertical-align: top; height: auto !important; min-height: 90px; max-height: none !important; overflow: visible !important; line-height: 1.45 !important; color: #000000 !important; font-size: 12px !important; font-weight: 600 !important; }}
+    table.sig-tbl th {{ background: #EEF3F0 !important; border: 1px solid #1e293b !important; padding: 5px 8px !important; font-size: 11.5px !important; line-height: 1.3 !important; color: #064E3B !important; font-weight: 800 !important; height: auto !important; min-height: 0 !important; max-height: 28px !important; vertical-align: middle !important; }}
+    table.sig-tbl td {{ border: 1px solid #1e293b !important; padding: 4px 6px !important; width: {col_width}; vertical-align: top; height: 84px !important; min-height: 78px !important; max-height: 88px !important; overflow: visible !important; line-height: 1.3 !important; color: #000000 !important; font-size: 12px !important; font-weight: 600 !important; }}
     /* تخطيط تحليل السموم فقط: صف علوي (استلام + ضابط) + مستطيل جازان بعرض كامل فوق QR */
     table.sig-tbl-tox {{ margin-top: 6px !important; }}
     table.sig-tbl-tox th {{
@@ -11037,12 +11066,12 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     }}
     /* توقيع رئيس الوحدة بنفس مقاس بقية النماذج (خط متصل أصلي) */
     table.sig-tbl-tox img#slot_duty {{
-        height: 38px !important; max-height: 40px !important; max-width: 220px !important;
-        margin: 2px auto !important; filter: contrast(1.15);
+        height: 44px !important; max-height: 46px !important; max-width: 220px !important;
+        margin: 2px auto !important; filter: contrast(1.15); object-fit: contain !important;
     }}
     table.sig-tbl-tox img#slot_officer, table.sig-tbl-tox img#slot_citizen {{
-        height: 32px !important; max-height: 34px !important; max-width: 88% !important;
-        margin: 1px auto !important;
+        height: 44px !important; max-height: 46px !important; max-width: 88% !important;
+        margin: 1px auto !important; object-fit: contain !important;
     }}
     table.sig-tbl-tox .sig-head {{
         padding: 3px 6px !important; font-size: 12px !important; margin-bottom: 2px;
@@ -11063,8 +11092,35 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         margin-top: auto !important;
         padding-top: 14px !important;
     }}
-    table.sig-tbl td, table.sig-tbl th, .sig-cell {{
-        min-height: 95px !important;
+    table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td, table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) .sig-cell {{
+        position: relative !important;
+        height: 84px !important; min-height: 78px !important; max-height: 88px !important;
+        padding: 4px 6px 50px 6px !important; vertical-align: top !important; overflow: visible !important;
+    }}
+    table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td .sig-person,
+    table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td .sig-role {{
+        display: block !important; min-height: 16px !important; line-height: 1.3 !important; margin: 0 !important;
+    }}
+    table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td img.sig-slot-img,
+    table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td img[id^="slot_"] {{
+        position: absolute !important; left: 0 !important; right: 0 !important; bottom: 4px !important;
+        margin: 0 auto !important; height: 44px !important; max-height: 46px !important;
+        object-fit: contain !important; width: auto !important;
+    }}
+    table.sig-multi td.sig-cell {{
+        position: relative !important; height: auto !important; min-height: 78px !important; max-height: none !important;
+        padding: 0 6px 50px 6px !important; vertical-align: top !important; overflow: visible !important;
+    }}
+    table.sig-multi td.sig-cell img.sig-slot-img,
+    table.sig-multi td.sig-cell img[id^="slot_"] {{
+        position: absolute !important; left: 0 !important; right: 0 !important; bottom: 4px !important;
+        margin: 0 auto !important; height: 44px !important; max-height: 46px !important;
+        object-fit: contain !important; width: auto !important;
+    }}
+    table.sig-tbl th, #a4Sheet.no-photos table.sig-tbl th, .sig-head {{
+        height: auto !important; min-height: 0 !important; max-height: 28px !important;
+        padding: 5px 8px !important; line-height: 1.3 !important; background: #EEF3F0 !important;
+        font-size: 11.5px !important; font-weight: 800 !important; vertical-align: middle !important;
     }}
     table.hit-run-sig-tbl {{
         height: auto !important; min-height: 0 !important; flex: 0 0 auto !important;
@@ -11078,22 +11134,22 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         background: transparent !important;
     }}
     table.hit-run-sig-tbl tr.hit-run-sig-head th {{
-        height: 24px !important; min-height: 0 !important; max-height: 26px !important;
-        padding: 3px 6px !important; line-height: 1.25 !important; background: #EEF3F0 !important;
+        height: auto !important; min-height: 0 !important; max-height: 28px !important;
+        padding: 5px 8px !important; line-height: 1.3 !important; background: #EEF3F0 !important;
         font-size: 11.5px !important; font-weight: 800 !important; text-align: center !important;
-        color: #064E3B !important;
+        color: #064E3B !important; vertical-align: middle !important;
     }}
     table.hit-run-sig-tbl tr.hit-run-sig-meta td {{
-        min-height: 0 !important; height: auto !important; padding: 5px 6px !important;
-        vertical-align: middle !important; text-align: center !important; line-height: 1.35 !important;
+        min-height: 32px !important; height: 34px !important; max-height: 36px !important; padding: 4px 6px !important;
+        vertical-align: top !important; text-align: center !important; line-height: 1.3 !important;
     }}
     table.hit-run-sig-tbl tr.hit-run-sig-mark td {{
-        height: 58px !important; min-height: 58px !important; max-height: 58px !important;
-        vertical-align: middle !important; text-align: center !important; padding: 4px !important;
+        height: 50px !important; min-height: 48px !important; max-height: 52px !important;
+        vertical-align: middle !important; text-align: center !important; padding: 3px !important;
     }}
     table.hit-run-sig-tbl tr.hit-run-sig-mark img.sig-slot-img,
     table.hit-run-sig-tbl tr.hit-run-sig-mark img[id^="slot_"] {{
-        max-height: 50px !important; max-width: 85% !important; height: auto !important;
+        height: 44px !important; max-height: 46px !important; max-width: 85% !important;
         object-fit: contain !important; margin: 0 auto !important; display: block !important;
     }}
     /* بدون صور: flex-start + تمدد صندوق الإقرار لملء الوسط بدون فجوة بيضاء */
@@ -11161,15 +11217,19 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         font-size: 14px !important;
         line-height: 2.05 !important;
     }}
-    #a4Sheet.no-photos table.sig-tbl td,
+    #a4Sheet.no-photos table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td,
+    .a4-sheet.a4-paper.no-photos table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td,
+    #a4Sheet:not(.has-photos):not(:has(img.att-img)) table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td {{
+        height: 84px !important;
+        min-height: 78px !important;
+        max-height: 88px !important;
+    }}
     #a4Sheet.no-photos table.sig-tbl th,
-    #a4Sheet.no-photos .sig-cell,
-    .a4-sheet.a4-paper.no-photos table.sig-tbl td,
-    .a4-sheet.a4-paper.no-photos .sig-cell,
-    #a4Sheet:not(.has-photos):not(:has(img.att-img)) table.sig-tbl td,
-    #a4Sheet:not(.has-photos):not(:has(img.att-img)) .sig-cell {{
-        height: 135px !important;
-        min-height: 135px !important;
+    .a4-sheet.a4-paper.no-photos table.sig-tbl th,
+    #a4Sheet:not(.has-photos):not(:has(img.att-img)) table.sig-tbl th {{
+        height: auto !important; min-height: 0 !important; max-height: 28px !important;
+        padding: 5px 8px !important; line-height: 1.3 !important; background: #EEF3F0 !important;
+        font-size: 11.5px !important; font-weight: 800 !important; vertical-align: middle !important;
     }}
     /* مع صور مرفقة: مقاس مدمج + صور أوضح قليلاً */
     #a4Sheet.has-photos img.att-img,
@@ -11366,13 +11426,15 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         padding: 14px 16px !important; margin: 4px 0 10px !important;
     }}
     .a4-tier-spacious .legal-title {{ margin-bottom: 10px !important; }}
-    .a4-tier-spacious table.sig-tbl td, .a4-tier-spacious .sig-cell {{
-        height: 105px !important; min-height: 105px !important; padding: 10px 8px !important; font-size: 12px !important;
+    .a4-tier-spacious table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td {{
+        height: 84px !important; min-height: 78px !important; max-height: 88px !important; padding: 4px 6px 50px 6px !important; font-size: 12px !important;
     }}
     .a4-tier-spacious table.sig-tbl th, .a4-tier-spacious .sig-head {{
-        padding: 8px !important; font-size: 12px !important;
+        height: auto !important; min-height: 0 !important; max-height: 28px !important;
+        padding: 5px 8px !important; line-height: 1.3 !important; background: #EEF3F0 !important;
+        font-size: 11.5px !important; font-weight: 800 !important; vertical-align: middle !important;
     }}
-    .a4-tier-spacious img.sig-slot-img {{ max-height: 56px !important; }}
+    .a4-tier-spacious img.sig-slot-img {{ height: 44px !important; max-height: 46px !important; }}
     .a4-tier-spacious .footer-qr {{ padding: 8px 10px !important; margin-top: 8px !important; }}
 
     /* balanced — المسافات فقط؛ أحجام الخط موحّدة */
@@ -11408,10 +11470,15 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     .a4-tier-balanced .legal-box {{
         padding: 12px 14px !important; margin: 4px 0 8px !important;
     }}
-    .a4-tier-balanced table.sig-tbl td, .a4-tier-balanced .sig-cell {{
-        height: 78px !important; min-height: 78px !important; padding: 7px 6px !important; font-size: 12px !important;
+    .a4-tier-balanced table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td {{
+        height: 84px !important; min-height: 78px !important; max-height: 88px !important; padding: 4px 6px 50px 6px !important; font-size: 12px !important;
     }}
-    .a4-tier-balanced img.sig-slot-img {{ max-height: 48px !important; }}
+    .a4-tier-balanced table.sig-tbl th, .a4-tier-balanced .sig-head {{
+        height: auto !important; min-height: 0 !important; max-height: 28px !important;
+        padding: 5px 8px !important; line-height: 1.3 !important; background: #EEF3F0 !important;
+        font-size: 11.5px !important; font-weight: 800 !important; vertical-align: middle !important;
+    }}
+    .a4-tier-balanced img.sig-slot-img {{ height: 44px !important; max-height: 46px !important; }}
     .a4-tier-balanced .footer-qr {{ padding: 6px 8px !important; margin-top: 6px !important; }}
 
     /* dense — المسافات فقط؛ أحجام الخط موحّدة */
@@ -11459,9 +11526,15 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     .a4-tier-dense .legal-box, .a4-dense-print .legal-box {{
         padding: 7px 10px !important; margin: 2px 0 5px !important;
     }}
-    .a4-tier-dense table.sig-tbl td, .a4-tier-dense .sig-cell,
-    .a4-dense-print table.sig-tbl td, .a4-dense-print .sig-cell {{
-        height: 54px !important; min-height: 54px !important; padding: 4px 5px !important; font-size: 12px !important;
+    .a4-tier-dense table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td,
+    .a4-dense-print table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td {{
+        height: 84px !important; min-height: 78px !important; max-height: 88px !important; padding: 4px 5px 50px 5px !important; font-size: 12px !important;
+    }}
+    .a4-tier-dense table.sig-tbl th, .a4-tier-dense .sig-head,
+    .a4-dense-print table.sig-tbl th, .a4-dense-print .sig-head {{
+        height: auto !important; min-height: 0 !important; max-height: 28px !important;
+        padding: 5px 8px !important; line-height: 1.3 !important; background: #EEF3F0 !important;
+        font-size: 11.5px !important; font-weight: 800 !important; vertical-align: middle !important;
     }}
     .a4-tier-dense table.sig-tbl-tox td, .a4-dense-print table.sig-tbl-tox td,
     .a4-tier-balanced table.sig-tbl-tox td, .a4-tier-spacious table.sig-tbl-tox td {{
@@ -11471,7 +11544,7 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     .a4-dense-print table.sig-tbl-tox td.tox-auth-row {{
         min-height: 54px !important; padding: 2px 6px 4px !important;
     }}
-    .a4-tier-dense img.sig-slot-img, .a4-dense-print img.sig-slot-img {{ max-height: 40px !important; }}
+    .a4-tier-dense img.sig-slot-img, .a4-dense-print img.sig-slot-img {{ height: 44px !important; max-height: 46px !important; }}
     .a4-tier-dense img#slot_duty, .a4-tier-dense img#slot_officer,
     .a4-dense-print img#slot_duty, .a4-dense-print img#slot_officer,
     .a4-tier-balanced img#slot_duty, .a4-tier-balanced img#slot_officer,
@@ -11599,8 +11672,13 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         table.sig-tbl, .sig-footer, .footer-qr, .signatures, .sig-grid, .attachment-section {{
             page-break-inside: avoid !important; break-inside: avoid !important;
         }}
-        table.sig-tbl td, table.sig-tbl th, .sig-cell {{
-            min-height: 95px !important;
+        table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td {{
+            height: 84px !important; min-height: 78px !important; max-height: 88px !important;
+        }}
+        table.sig-tbl th, #a4Sheet.no-photos table.sig-tbl th, .sig-head {{
+            height: auto !important; min-height: 0 !important; max-height: 28px !important;
+            padding: 5px 8px !important; line-height: 1.3 !important; background: #EEF3F0 !important;
+            font-size: 11.5px !important; font-weight: 800 !important; vertical-align: middle !important;
         }}
         #a4Sheet.no-photos,
         .a4-sheet.a4-paper.no-photos {{
@@ -11629,10 +11707,15 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             font-size: 14px !important;
             line-height: 2.05 !important;
         }}
-        #a4Sheet.no-photos table.sig-tbl td,
-        #a4Sheet.no-photos .sig-cell {{
-            height: 135px !important;
-            min-height: 135px !important;
+        #a4Sheet.no-photos table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td {{
+            height: 84px !important;
+            min-height: 78px !important;
+            max-height: 88px !important;
+        }}
+        #a4Sheet.no-photos table.sig-tbl th, #a4Sheet.no-photos .sig-head {{
+            height: auto !important; min-height: 0 !important; max-height: 28px !important;
+            padding: 5px 8px !important; line-height: 1.3 !important; background: #EEF3F0 !important;
+            font-size: 11.5px !important; font-weight: 800 !important; vertical-align: middle !important;
         }}
         #a4Sheet.has-photos img.att-img,
         #a4Sheet.has-photos .report-attachments img {{
@@ -11657,14 +11740,45 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
             width: 100% !important; border-collapse: collapse !important; table-layout: fixed !important;
         }}
         .a4-paper table.data-tbl th, .a4-paper table.data-tbl td,
-        .a4-sheet table.data-tbl th, .a4-sheet table.data-tbl td,
-        .a4-paper table.sig-tbl th, .a4-paper table.sig-tbl td,
-        .a4-sheet table.sig-tbl th, .a4-sheet table.sig-tbl td {{
+        .a4-sheet table.data-tbl th, .a4-sheet table.data-tbl td {{
             border: 1px solid #065F46 !important;
             white-space: normal !important;
             overflow-wrap: anywhere !important;
             word-break: break-word !important;
             padding: 8px 10px !important;
+        }}
+        .a4-paper table.sig-tbl th, .a4-sheet table.sig-tbl th {{
+            border: 1px solid #065F46 !important;
+            white-space: normal !important;
+            overflow-wrap: anywhere !important;
+            word-break: break-word !important;
+            height: auto !important; min-height: 0 !important; max-height: 28px !important;
+            padding: 5px 8px !important; line-height: 1.3 !important; background: #EEF3F0 !important;
+            font-size: 11.5px !important; font-weight: 800 !important; vertical-align: middle !important;
+        }}
+        .a4-paper table.sig-tbl td, .a4-sheet table.sig-tbl td {{
+            border: 1px solid #065F46 !important;
+            white-space: normal !important;
+            overflow-wrap: anywhere !important;
+            word-break: break-word !important;
+            padding: 4px 6px !important;
+        }}
+        .a4-paper table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td,
+        .a4-sheet table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td {{
+            position: relative !important;
+            height: 84px !important; min-height: 78px !important; max-height: 88px !important;
+            padding: 4px 6px 50px 6px !important; vertical-align: top !important; overflow: visible !important;
+        }}
+        .a4-paper table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td img.sig-slot-img,
+        .a4-sheet table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td img.sig-slot-img,
+        .a4-paper table.sig-multi td.sig-cell img.sig-slot-img,
+        .a4-sheet table.sig-multi td.sig-cell img.sig-slot-img {{
+            position: absolute !important; left: 0 !important; right: 0 !important; bottom: 4px !important;
+            margin: 0 auto !important; height: 44px !important; max-height: 46px !important;
+            object-fit: contain !important;
+        }}
+        .a4-paper table.sig-multi td.sig-cell, .a4-sheet table.sig-multi td.sig-cell {{
+            position: relative !important; padding: 0 6px 50px 6px !important; overflow: visible !important;
         }}
         .a4-paper table.data-tbl td.lbl, .a4-sheet table.data-tbl td.lbl,
         .a4-paper table.data-tbl th, .a4-sheet table.data-tbl th {{
@@ -12983,8 +13097,8 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
   img.sig-slot-img {{
     background: #ffffff !important;
     mix-blend-mode: normal !important;
-    height: 38px !important;
-    max-height: 40px !important;
+    height: 44px !important;
+    max-height: 46px !important;
     width: auto !important;
     max-width: 92% !important;
     object-fit: contain !important;
@@ -13143,11 +13257,19 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
       margin-top: auto !important;
       padding-top: 14px !important;
     }}
-    #a4Sheet table.sig-tbl td,
-    #a4Sheet .sig-cell,
-    .a4-sheet.a4-paper table.sig-tbl td,
-    .a4-sheet.a4-paper .sig-cell {{
-      min-height: 95px !important;
+    #a4Sheet table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td,
+    .a4-sheet.a4-paper table.sig-tbl:not(.sig-multi):not(.sig-tbl-tox) td {{
+      height: 84px !important;
+      min-height: 78px !important;
+      max-height: 88px !important;
+    }}
+    #a4Sheet table.sig-tbl th,
+    #a4Sheet .sig-head,
+    .a4-sheet.a4-paper table.sig-tbl th,
+    .a4-sheet.a4-paper .sig-head {{
+      height: auto !important; min-height: 0 !important; max-height: 28px !important;
+      padding: 5px 8px !important; line-height: 1.3 !important; background: #EEF3F0 !important;
+      font-size: 11.5px !important; font-weight: 800 !important; vertical-align: middle !important;
     }}
     .report-attachments, .attachments-box, .attachment-grid {{
       width: 100% !important; text-align: center !important; padding: 4px 0 !important;
@@ -13628,8 +13750,8 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         img.style.setProperty('display', 'block', 'important');
         img.style.setProperty('visibility', 'visible', 'important');
         img.style.setProperty('opacity', '1', 'important');
-        img.style.setProperty('height', isDuty ? '38px' : '32px', 'important');
-        img.style.setProperty('max-height', isDuty ? '40px' : '34px', 'important');
+        img.style.setProperty('height', '44px', 'important');
+        img.style.setProperty('max-height', '46px', 'important');
         img.style.setProperty('max-width', isDuty ? '220px' : '88%', 'important');
         img.style.setProperty('margin', '2px auto', 'important');
         img.style.setProperty('object-fit', 'contain', 'important');
@@ -13787,9 +13909,29 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
         legalBody.style.setProperty('font-size', 'inherit', 'important');
         legalBody.style.setProperty('line-height', isIOSMode ? '1.65' : '1.75', 'important');
       }}
+      sigHeads.forEach(function(th) {{
+        th.style.setProperty('height', 'auto', 'important');
+        th.style.setProperty('min-height', '0', 'important');
+        th.style.setProperty('max-height', '28px', 'important');
+        th.style.setProperty('padding', '5px 8px', 'important');
+        th.style.setProperty('line-height', '1.3', 'important');
+      }});
       sigCells.forEach(function(td) {{
-        td.style.setProperty('height', isIOSMode ? (hasAtts ? '64px' : '74px') : (hasAtts ? '88px' : '102px'), 'important');
-        td.style.setProperty('padding', isIOSMode ? '5px' : '8px', 'important');
+        var multi = !!(td.closest && (td.closest('table.sig-multi') || td.closest('table.sig-tbl-tox') || td.closest('table.hit-run-sig-tbl')));
+        if (multi) {{
+          td.style.setProperty('height', 'auto', 'important');
+          td.style.setProperty('min-height', '78px', 'important');
+        }} else {{
+          td.style.setProperty('height', '84px', 'important');
+          td.style.setProperty('min-height', '78px', 'important');
+          td.style.setProperty('max-height', '88px', 'important');
+        }}
+        td.style.setProperty('padding', multi ? '4px 6px' : '4px 6px 50px 6px', 'important');
+      }});
+      sigImgs.forEach(function(im) {{
+        im.style.setProperty('height', '44px', 'important');
+        im.style.setProperty('max-height', '46px', 'important');
+        im.style.setProperty('object-fit', 'contain', 'important');
       }});
     }} else if (rowsCnt <= 8 && textLen <= 750 && sigCells.length <= 4) {{
       var midFs = isIOSMode ? 11.5 : 12.5;
@@ -13872,18 +14014,30 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
       }}
       // لا تُصغَّر صور المرفقات هنا — المقاس الثابت inline-block (130×88 / 39×26mm) من CSS
       sigHeads.forEach(function(th) {{
-        th.style.setProperty('font-size', '9.2px', 'important');
-        th.style.setProperty('padding', '2px 4px', 'important');
-        th.style.setProperty('line-height', '1.18', 'important');
+        th.style.setProperty('height', 'auto', 'important');
+        th.style.setProperty('min-height', '0', 'important');
+        th.style.setProperty('max-height', '28px', 'important');
+        th.style.setProperty('font-size', '11.5px', 'important');
+        th.style.setProperty('padding', '5px 8px', 'important');
+        th.style.setProperty('line-height', '1.3', 'important');
       }});
       sigCells.forEach(function(td) {{
-        td.style.setProperty('height', 'auto', 'important');
-        td.style.setProperty('min-height', '34px', 'important');
-        td.style.setProperty('padding', '2px 4px', 'important');
-        td.style.setProperty('line-height', '1.18', 'important');
+        var multi = !!(td.closest && (td.closest('table.sig-multi') || td.closest('table.sig-tbl-tox') || td.closest('table.hit-run-sig-tbl')));
+        if (multi) {{
+          td.style.setProperty('height', 'auto', 'important');
+          td.style.setProperty('min-height', '78px', 'important');
+        }} else {{
+          td.style.setProperty('height', '84px', 'important');
+          td.style.setProperty('min-height', '78px', 'important');
+          td.style.setProperty('max-height', '88px', 'important');
+        }}
+        td.style.setProperty('padding', multi ? '4px 6px' : '4px 6px 50px 6px', 'important');
+        td.style.setProperty('line-height', '1.3', 'important');
       }});
       sigImgs.forEach(function(im) {{
-        im.style.setProperty('max-height', '32px', 'important');
+        im.style.setProperty('height', '44px', 'important');
+        im.style.setProperty('max-height', '46px', 'important');
+        im.style.setProperty('object-fit', 'contain', 'important');
       }});
       if (footerQr) {{
         footerQr.style.setProperty('margin-top', '3px', 'important');
@@ -14289,8 +14443,8 @@ img#slot_duty.sig-slot-img,
 img#slot_officer.sig-slot-img {
   max-width: 145px !important;
   width: auto !important;
-  height: auto !important;
-  max-height: 44px !important;
+  height: 44px !important;
+  max-height: 46px !important;
   object-fit: contain !important;
   object-position: center center !important;
   display: block !important;
@@ -14313,8 +14467,8 @@ img#slot_p4.sig-slot-img,
 img#slot_p5.sig-slot-img {
   max-width: 92% !important;
   width: auto !important;
-  height: 66px !important;
-  max-height: 66px !important;
+  height: 44px !important;
+  max-height: 46px !important;
   object-fit: contain !important;
   object-position: center center !important;
   display: block !important;
@@ -14341,8 +14495,8 @@ table.sig-tbl-tox img#slot_officer {
 .a4-dense-print img#slot_p3,
 .a4-dense-print img#slot_p4,
 .a4-dense-print img#slot_p5 {
-  height: 66px !important;
-  max-height: 66px !important;
+  height: 44px !important;
+  max-height: 46px !important;
   max-width: 92% !important;
 }
 #a4Sheet .sig-cell:has(img#slot_duty[src^="data:image"]) .sig-approved-badge,
@@ -14355,8 +14509,8 @@ table.sig-tbl-tox img#slot_officer {
   #a4Sheet img#slot_officer,
   #a4Sheet img#slot_officer.sig-slot-img {
     max-width: 145px !important;
-    max-height: 44px !important;
-    height: auto !important;
+    max-height: 46px !important;
+    height: 44px !important;
     object-fit: contain !important;
     transform: none !important;
   }
@@ -14375,8 +14529,8 @@ table.sig-tbl-tox img#slot_officer {
   #a4Sheet img#slot_p3,
   #a4Sheet img#slot_p4,
   #a4Sheet img#slot_p5 {
-    max-height: 66px !important;
-    height: 66px !important;
+    max-height: 46px !important;
+    height: 44px !important;
     max-width: 92% !important;
     object-fit: contain !important;
   }
@@ -14390,8 +14544,8 @@ table.sig-tbl-tox img#slot_officer {
         var psrc = String(pimg.getAttribute('src') || pimg.src || '');
         if (psrc.indexOf('data:image') !== 0) return;
         pimg.style.setProperty('max-width', '92%', 'important');
-        pimg.style.setProperty('max-height', '66px', 'important');
-        pimg.style.setProperty('height', '66px', 'important');
+        pimg.style.setProperty('max-height', '46px', 'important');
+        pimg.style.setProperty('height', '44px', 'important');
         pimg.style.setProperty('object-fit', 'contain', 'important');
         pimg.style.setProperty('margin', '1px auto', 'important');
       });
@@ -14401,8 +14555,8 @@ table.sig-tbl-tox img#slot_officer {
         if (osrc.indexOf('data:image') === 0) {
           officer.style.setProperty('transform', 'none', 'important');
           officer.style.setProperty('max-width', '145px', 'important');
-          officer.style.setProperty('max-height', '44px', 'important');
-          officer.style.setProperty('height', 'auto', 'important');
+          officer.style.setProperty('max-height', '46px', 'important');
+          officer.style.setProperty('height', '44px', 'important');
           officer.style.setProperty('object-fit', 'contain', 'important');
           officer.style.setProperty('margin', '1px auto', 'important');
         }
@@ -14413,8 +14567,8 @@ table.sig-tbl-tox img#slot_officer {
       if (src.indexOf('data:image') !== 0) return;
       img.style.setProperty('transform', 'none', 'important');
       img.style.setProperty('max-width', '145px', 'important');
-      img.style.setProperty('max-height', '44px', 'important');
-      img.style.setProperty('height', 'auto', 'important');
+      img.style.setProperty('max-height', '46px', 'important');
+      img.style.setProperty('height', '44px', 'important');
       img.style.setProperty('object-fit', 'contain', 'important');
       img.style.setProperty('margin-left', 'auto', 'important');
       img.style.setProperty('margin-right', 'auto', 'important');
