@@ -9803,6 +9803,51 @@ def _hit_run_sig_meta_html(name: str, detail: str) -> str:
     return "".join(bits) or "&nbsp;"
 
 
+def _hit_run_duty_lines(manager_cfg: dict | None, duty_name_display: str, manager_auto: bool) -> tuple[str, str]:
+    """سطر الاسم والرتبة ثم سطر المنصب مرة واحدة لعمود وحدة الحوادث."""
+    cfg = manager_cfg if isinstance(manager_cfg, dict) else {}
+    title_default = "رئيس وحدة الحوادث بقسم مرور العارضة"
+    name = str(cfg.get("manager_name") or "").strip()
+    rank = str(cfg.get("manager_rank") or cfg.get("rank") or "").strip()
+    title = str(cfg.get("manager_title") or "").strip()
+    display = str(duty_name_display or "").strip()
+    if not name and "—" in display:
+        left, right = display.split("—", 1)
+        name = left.strip()
+        if not title:
+            title = right.strip()
+    elif not name and display and display not in {
+        title_default,
+        "مدير وحدة الحوادث بقسم مرور العارضة",
+        "رئيس وحدة الحوادث",
+        "وحدة الحوادث",
+        DEFAULT_MANAGER_TITLE,
+    }:
+        name = display
+    for phrase in (
+        title_default,
+        "مدير وحدة الحوادث بقسم مرور العارضة",
+        "رئيس وحدة الحوادث",
+        "مدير وحدة الحوادث",
+        "وحدة الحوادث",
+    ):
+        if phrase and phrase in name:
+            name = name.replace(phrase, "").strip(" —-/")
+    if rank and name and not name.startswith(rank):
+        name_line = f"{rank}/ {name}"
+    else:
+        name_line = name
+    if manager_auto or "رئيس وحدة الحوادث" in title or "رئيس وحدة الحوادث" in display:
+        role_line = title_default
+    elif title:
+        role_line = title
+    else:
+        role_line = "وحدة الحوادث"
+    if role_line and role_line in name_line:
+        name_line = name_line.replace(role_line, "").strip(" —-/")
+    return name_line, role_line
+
+
 def _build_hit_run_sig_table_html(
     *,
     reporter_header: str,
@@ -9835,7 +9880,7 @@ def _build_hit_run_sig_table_html(
     mark = "".join(f"<td>{cell}</td>" for cell in marks)
     cols = 3 if include_duty else 2
     return (
-        f"<table class='sig-tbl sig-tbl-hit-run' data-hit-run-sigs='{cols}'>"
+        f"<table class='hit-run-sig-tbl' data-hit-run-sigs='{cols}'>"
         f"{colgroup}<tbody>"
         f"<tr class='hit-run-sig-head'>{head}</tr>"
         f"<tr class='hit-run-sig-meta'>{meta}</tr>"
@@ -10317,7 +10362,11 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
                 ).strip()
                 if officer_rank_now in {"", "-", "—", "غير محدد", "مستلم الخفر المناوب"}:
                     officer_rank_now = "رجل المرور"
-                duty_detail_now = "رئيس وحدة الحوادث" if (manager_auto or duty_name_display) else "وحدة الحوادث"
+                duty_name_line, duty_role_line = _hit_run_duty_lines(
+                    manager_cfg if manager_auto else {},
+                    duty_name_display,
+                    bool(manager_auto),
+                )
                 include_duty = bool(
                     str(duty_mode or "").strip()
                     or manager_auto
@@ -10332,8 +10381,8 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
                     officer_name=officer_print_name,
                     officer_detail=officer_rank_now,
                     officer_inner=officer_box_inner,
-                    duty_name=duty_name_display,
-                    duty_detail=duty_detail_now,
+                    duty_name=duty_name_line,
+                    duty_detail=duty_role_line,
                     duty_inner=duty_box_inner,
                     include_duty=include_duty,
                 )
@@ -11017,29 +11066,34 @@ def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, inte
     table.sig-tbl td, table.sig-tbl th, .sig-cell {{
         min-height: 95px !important;
     }}
-    table.sig-tbl-hit-run {{
-        width: 100% !important; border-collapse: collapse !important; table-layout: fixed !important;
+    table.hit-run-sig-tbl {{
+        height: auto !important; min-height: 0 !important; flex: 0 0 auto !important;
+        width: 100% !important; table-layout: fixed !important; border-collapse: collapse !important;
+        margin-top: 8px; text-align: center; page-break-inside: avoid; break-inside: avoid;
+        box-sizing: border-box !important;
     }}
-    table.sig-tbl-hit-run th, table.sig-tbl-hit-run td {{
-        min-height: 0 !important; border: 1px solid #065F46 !important; box-sizing: border-box !important;
-        vertical-align: middle !important; text-align: center !important;
+    table.hit-run-sig-tbl th, table.hit-run-sig-tbl td {{
+        min-height: 0 !important; height: auto !important; border: 1px solid #065F46 !important;
+        box-sizing: border-box !important; vertical-align: middle !important; text-align: center !important;
+        background: transparent !important;
     }}
-    table.sig-tbl-hit-run tr.hit-run-sig-head th {{
-        padding: 4px 6px !important; height: 24px !important; max-height: 24px !important;
-        background: #EEF3F0 !important; font-weight: 700 !important; text-align: center !important;
-        line-height: 16px !important; font-size: 12px !important; color: #064E3B !important;
+    table.hit-run-sig-tbl tr.hit-run-sig-head th {{
+        height: 24px !important; min-height: 0 !important; max-height: 26px !important;
+        padding: 3px 6px !important; line-height: 1.25 !important; background: #EEF3F0 !important;
+        font-size: 11.5px !important; font-weight: 800 !important; text-align: center !important;
+        color: #064E3B !important;
     }}
-    table.sig-tbl-hit-run tr.hit-run-sig-meta td {{
-        height: 34px !important; vertical-align: middle !important; text-align: center !important;
-        line-height: 1.35 !important; padding: 2px 6px !important;
+    table.hit-run-sig-tbl tr.hit-run-sig-meta td {{
+        min-height: 0 !important; height: auto !important; padding: 5px 6px !important;
+        vertical-align: middle !important; text-align: center !important; line-height: 1.35 !important;
     }}
-    table.sig-tbl-hit-run tr.hit-run-sig-mark td {{
-        height: 64px !important; vertical-align: middle !important; text-align: center !important;
-        padding: 4px !important;
+    table.hit-run-sig-tbl tr.hit-run-sig-mark td {{
+        height: 58px !important; min-height: 58px !important; max-height: 58px !important;
+        vertical-align: middle !important; text-align: center !important; padding: 4px !important;
     }}
-    table.sig-tbl-hit-run tr.hit-run-sig-mark img.sig-slot-img,
-    table.sig-tbl-hit-run tr.hit-run-sig-mark img[id^="slot_"] {{
-        max-height: 52px !important; max-width: 85% !important; height: auto !important;
+    table.hit-run-sig-tbl tr.hit-run-sig-mark img.sig-slot-img,
+    table.hit-run-sig-tbl tr.hit-run-sig-mark img[id^="slot_"] {{
+        max-height: 50px !important; max-width: 85% !important; height: auto !important;
         object-fit: contain !important; margin: 0 auto !important; display: block !important;
     }}
     /* بدون صور: flex-start + تمدد صندوق الإقرار لملء الوسط بدون فجوة بيضاء */
