@@ -1079,6 +1079,28 @@ _THEME_CSS = r'''
         }
     }
 
+    @media screen and (max-width: 768px) {
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stHorizontalBlock"]:has(.auth-panel) {
+            flex-direction: column !important;
+            flex-wrap: wrap !important;
+            align-items: stretch !important;
+            gap: 10px !important;
+        }
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stHorizontalBlock"]:has(.auth-panel) > [data-testid="stColumn"],
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stHorizontalBlock"]:has(.auth-panel) > [data-testid="column"],
+        html:not(#_k1) body:not(#_k2) .stApp [data-testid="stHorizontalBlock"]:has(.auth-panel) > div {
+            width: 100% !important;
+            min-width: 100% !important;
+            max-width: 100% !important;
+            flex: 1 1 100% !important;
+        }
+        html:not(#_k1) body:not(#_k2) .stApp .auth-panel {
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
+        }
+    }
+
     @media only screen and (min-width: 1200px) {
         html:not(#_k1) body:not(#_k2) .stApp .block-container,
         html:not(#_k1) body:not(#_k2) .stApp [data-testid="stMainBlockContainer"] {
