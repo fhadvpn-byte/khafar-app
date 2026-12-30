@@ -16740,7 +16740,9 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     _hit_run_mod.consume_kroky_result(kroky_result, st.session_state)
                     saved_png = str(st.session_state.get("hit_run_kroky_png") or "")
                     if saved_png:
-                        st.caption("الكروكي محفوظ في الجلسة ولن يختفي عند تحديث أي حقل.")
+                        st.caption("الكروكي محفوظ في الجلسة بعد الاعتماد أو بعد توقف الرسم، ولن يختفي عند تحديث أي حقل.")
+                    else:
+                        st.caption("ارسم الكروكي ثم اضغط زر اعتماد الكروكي في الإقرار أسفل الاستوديو لحفظه في الورقة.")
                 elif kroky_method_now == HIT_RUN_KROKY_ATTACH:
                     kroky_upload = khafar_file_uploader(
                         "إرفاق صورة كروكي جاهزة",

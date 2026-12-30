@@ -8,6 +8,7 @@
     html, body {
       margin: 0; padding: 0; background: transparent;
       font-family: Cairo, Tahoma, sans-serif; color: #111827;
+      height: auto; overflow: visible;
     }
     #studio {
       background: #F8FAFC; border: 1px solid #D4AF37; border-radius: 12px;
@@ -29,7 +30,8 @@
       font-size: 12px; font-family: inherit;
     }
     button.active { background: #0f5132; color: #FFFFFF; border-color: #0f5132; }
-    button.gold { background: #D4AF37; border-color: #B8941F; color: #111827; }
+    button.danger { background: #FEF2F2; border-color: #FECACA; color: #991B1B; }
+    button.warn { background: #FFFBEB; border-color: #FCD34D; color: #92400E; }
     canvas#board {
       width: 100%; height: 420px; display: block; background: #FFFFFF;
       border: 1.5px solid #111827; border-radius: 8px;
@@ -38,18 +40,23 @@
       cursor: crosshair; overscroll-behavior: none;
     }
     #selBar {
-      display: none; margin-top: 6px; padding: 6px; background: #FFFFFF;
+      display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+      margin-top: 6px; padding: 8px; background: #FFFFFF;
       border: 1px solid #E2E8F0; border-radius: 8px;
     }
-    #selBar.show { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .status { font-size: 12px; font-weight: 700; color: #0f5132; margin-top: 6px; }
     .compass { display: flex; gap: 4px; }
+    #approveBtn {
+      display: block; width: 100%; margin-top: 10px; height: 46px;
+      background: #0B6B3A; color: #FFFFFF; border: none; border-radius: 10px;
+      font-size: 16px; font-weight: 800; cursor: pointer;
+    }
   </style>
 </head>
 <body>
   <div id="studio">
     <h3>استوديو الكروكي التفاعلي — صدم وهروب</h3>
-    <p class="hint">اسحب العناصر بالإصبع أو الفأرة. المركبة الهاربة بإطار متقطع وسهم هروب متقطع لتظهر بوضوح حتى في الطباعة بالأبيض والأسود.</p>
+    <p class="hint">اسحب العناصر بالإصبع أو الفأرة. المركبة الهاربة بإطار متقطع وسهم هروب متقطع. المقبض الذهبي وسط الشارع يثني الطريق فوراً.</p>
     <div class="row">
       <label class="lbl">نوع الطريق</label>
       <select id="roadType"></select>
@@ -73,15 +80,13 @@
     </div>
     <canvas id="board" width="1000" height="640"></canvas>
     <div id="selBar">
-      <button type="button" id="rotP">تدوير +15</button>
-      <button type="button" id="rotM">تدوير -15</button>
-      <label class="lbl">الزاوية</label>
+      <button type="button" id="rotP">تدوير +15°</button>
+      <button type="button" id="rotM">تدوير -15°</button>
+      <label class="lbl">زاوية 360°</label>
       <input id="angle" type="range" min="0" max="360" value="0" />
       <input id="itemLabel" type="text" maxlength="60" placeholder="تسمية العنصر" />
-      <button type="button" id="undoBtn">تراجع خطوة</button>
-      <button type="button" id="delBtn">حذف العنصر المحدد فقط</button>
-      <button type="button" id="clearBtn">مسح الكل</button>
     </div>
+    <button type="button" id="approveBtn">✅ اعتماد الكروكي في الإقرار</button>
     <div class="status" id="status">جاهز للرسم</div>
   </div>
   <script>
@@ -90,34 +95,19 @@
   var canvas = document.getElementById("board");
   var ctx = canvas.getContext("2d");
   var ROAD_TYPES = [
-    "طريق مستقيم فردي",
-    "طريق مستقيم مزدوج",
-    "طريق بجزيرة وسطية",
-    "طريق منحني قابل للانثناء",
-    "تقاطع رباعي",
-    "تقاطع ثلاثي",
-    "دوار مروري",
-    "منعطف جبلي",
-    "موقف مركبات جانبي"
+    "طريق مستقيم فردي", "طريق مستقيم مزدوج", "طريق بجزيرة وسطية",
+    "طريق منحني قابل للانثناء", "تقاطع رباعي", "تقاطع ثلاثي",
+    "دوار مروري", "منعطف جبلي", "موقف مركبات جانبي"
   ];
   var SCENARIOS = [
-    "صدم مركبة متحركة وهروب",
-    "صدم مركبة متوقفة وهروب",
-    "تصادم عدة مركبات وهروب المتسبب",
-    "صدم دراجة نارية وهروب",
-    "صدم مشاة أثناء العبور وهروب",
-    "صدم مشاة بجانب الطريق وهروب",
-    "صدم سور منزل وهروب",
-    "صدم واجهة محل تجاري وهروب",
-    "صدم بوابة عقار وهروب",
-    "صدم عمود إنارة وهروب",
-    "صدم لوحة إرشادية وهروب",
-    "صدم حاجز خرساني وهروب",
-    "صدم رصيف وهروب",
-    "صدم إشارة ضوئية وهروب"
+    "صدم مركبة متحركة وهروب", "صدم مركبة متوقفة وهروب", "تصادم عدة مركبات وهروب المتسبب",
+    "صدم دراجة نارية وهروب", "صدم مشاة أثناء العبور وهروب", "صدم مشاة بجانب الطريق وهروب",
+    "صدم سور منزل وهروب", "صدم واجهة محل تجاري وهروب", "صدم بوابة عقار وهروب",
+    "صدم عمود إنارة وهروب", "صدم لوحة إرشادية وهروب", "صدم حاجز خرساني وهروب",
+    "صدم رصيف وهروب", "صدم إشارة ضوئية وهروب"
   ];
   var TOOLS = [
-    ["select", "تحديد"],
+    ["select", "تحديد وتحريك"],
     ["car", "+ مركبة"],
     ["ped", "+ مشاة"],
     ["wall", "+ سور منزل"],
@@ -134,20 +124,15 @@
   var undoStack = [];
   var locked = false;
   var lastSent = "";
-  var lastArgsSig = "";
   var labels = { reporter: "مركبة المبلّغ", flee: "المركبة الهاربة", reporterKind: "", fleeKind: "" };
   var saveTimer = null;
-  var bendHandle = { x: 500, y: 320 };
+  var bendHandle = { x: 500, y: 332 };
+  var booted = false;
 
   function emptyState() {
     return {
-      roadType: "طريق مستقيم فردي",
-      bend: 0,
-      roadName: "",
-      north: "شمال",
-      items: [],
-      strokes: [],
-      scenario: SCENARIOS[0]
+      roadType: "طريق مستقيم فردي", bend: 0, roadName: "", north: "شمال",
+      items: [], strokes: [], scenario: SCENARIOS[0]
     };
   }
   function uid() { return "i" + Math.random().toString(36).slice(2, 9); }
@@ -170,12 +155,10 @@
     send("streamlit:componentReady", { apiVersion: 1 });
   }
   function setHeight() {
-    var card = document.getElementById("studio");
-    var h = Math.ceil((card ? card.getBoundingClientRect().height : 840) + 8);
+    var h = document.documentElement.scrollHeight + 32;
     try {
       if (window.Streamlit && typeof Streamlit.setFrameHeight === "function") {
         Streamlit.setFrameHeight(h);
-        return;
       }
     } catch (eH) {}
     send("streamlit:setFrameHeight", { height: h });
@@ -212,143 +195,146 @@
     var bend = Number(state.bend) || 0;
     var midY = H * 0.52;
     var amp = (bend / 90) * 150;
-    if (state.roadType === "منعطف جبلي") amp = (bend === 0 ? 110 : amp);
-    if (state.roadType === "طريق منحني قابل للانثناء" && bend === 0) amp = 70;
+    if (state.roadType === "منعطف جبلي" && bend === 0) amp = 110;
     return {
-      x0: 40, y0: midY,
-      x1: W - 40, y1: midY,
+      x0: 40, y0: midY, x1: W - 40, y1: midY,
       cx: W * 0.5, cy: midY + amp,
       bend: bend, amp: amp, midY: midY
     };
   }
-  function pointOnRoad(t) {
-    var g = roadGeom();
+  function pointOnQuad(t, g, yOff) {
+    yOff = yOff || 0;
     var u = 1 - t;
     var x = u * u * g.x0 + 2 * u * t * g.cx + t * t * g.x1;
-    var y = u * u * g.y0 + 2 * u * t * g.cy + t * t * g.y1;
+    var y = u * u * (g.y0 + yOff) + 2 * u * t * (g.cy + yOff) + t * t * (g.y1 + yOff);
     var dx = 2 * u * (g.cx - g.x0) + 2 * t * (g.x1 - g.cx);
-    var dy = 2 * u * (g.cy - g.y0) + 2 * t * (g.y1 - g.cy);
-    var ang = Math.atan2(dy, dx);
-    return { x: x, y: y, ang: ang };
+    var dy = 2 * u * ((g.cy + yOff) - (g.y0 + yOff)) + 2 * t * ((g.y1 + yOff) - (g.cy + yOff));
+    return { x: x, y: y, ang: Math.atan2(dy, dx) };
   }
-  function drawQuadRoad(width, color) {
+  function pointOnRoad(t) { return pointOnQuad(t, roadGeom(), 0); }
+  function strokeQuad(width, color, yOff) {
+    var g = roadGeom();
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
     ctx.lineCap = "round";
     ctx.beginPath();
-    var g = roadGeom();
-    ctx.moveTo(g.x0, g.y0);
-    ctx.quadraticCurveTo(g.cx, g.cy, g.x1, g.y1);
+    ctx.moveTo(g.x0, g.y0 + (yOff || 0));
+    ctx.quadraticCurveTo(g.cx, g.cy + (yOff || 0), g.x1, g.y1 + (yOff || 0));
     ctx.stroke();
   }
-  function drawLaneMarks() {
+  function dashQuad(yOff) {
+    var g = roadGeom();
     ctx.save();
     ctx.strokeStyle = "#F8FAFC";
     ctx.lineWidth = 3;
     ctx.setLineDash([16, 14]);
     ctx.beginPath();
     for (var i = 0; i <= 40; i++) {
-      var p = pointOnRoad(i / 40);
-      if (i === 0) ctx.moveTo(p.x, p.y);
-      else ctx.lineTo(p.x, p.y);
+      var p = pointOnQuad(i / 40, g, yOff || 0);
+      if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
     }
     ctx.stroke();
     ctx.restore();
   }
-  function drawStraight(dual, island) {
-    var y = H * 0.52;
-    ctx.fillStyle = "#4B5563";
-    if (dual || island) {
-      ctx.fillRect(30, y - 118, W - 60, 78);
-      ctx.fillRect(30, y + 40, W - 60, 78);
-      if (island) {
-        ctx.fillStyle = "#86A36A";
-        ctx.fillRect(30, y - 28, W - 60, 56);
-        ctx.strokeStyle = "#365314";
-        ctx.strokeRect(30, y - 28, W - 60, 56);
-      } else {
-        ctx.fillStyle = "#F8FAFC";
-        ctx.fillRect(30, y - 8, W - 60, 16);
-      }
-      ctx.strokeStyle = "#F8FAFC";
-      ctx.setLineDash([16, 14]);
-      ctx.beginPath(); ctx.moveTo(40, y - 79); ctx.lineTo(W - 40, y - 79); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(40, y + 79); ctx.lineTo(W - 40, y + 79); ctx.stroke();
-      ctx.setLineDash([]);
-    } else {
-      ctx.fillRect(30, y - 70, W - 60, 140);
-      ctx.strokeStyle = "#F8FAFC";
-      ctx.setLineDash([16, 14]);
-      ctx.beginPath(); ctx.moveTo(40, y); ctx.lineTo(W - 40, y); ctx.stroke();
-      ctx.setLineDash([]);
-    }
+  function drawBentSingle() {
+    strokeQuad(140, "#4B5563", 0);
+    dashQuad(0);
   }
-  function drawIntersection(three) {
-    var cx = W * 0.5, cy = H * 0.52;
-    ctx.fillStyle = "#4B5563";
-    ctx.fillRect(30, cy - 70, W - 60, 140);
-    ctx.fillRect(cx - 70, 30, 140, H - 60);
-    if (three) {
-      ctx.fillStyle = "#E5E7EB";
-      ctx.fillRect(cx - 70, 30, 140, cy - 100);
-    }
+  function drawBentDual(island) {
+    strokeQuad(78, "#4B5563", -78);
+    strokeQuad(78, "#4B5563", 78);
+    if (island) strokeQuad(52, "#86A36A", 0);
+    else strokeQuad(10, "#F8FAFC", 0);
+    dashQuad(-78);
+    dashQuad(78);
+  }
+  function drawBentIntersection(three) {
+    var g = roadGeom();
+    strokeQuad(140, "#4B5563", 0);
+    ctx.save();
+    ctx.strokeStyle = "#4B5563";
+    ctx.lineWidth = 140;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    var topY = three ? g.midY : 36;
+    ctx.moveTo(g.cx, topY);
+    ctx.quadraticCurveTo(g.cx + g.amp, (topY + H - 36) / 2, g.cx, H - 36);
+    ctx.stroke();
+    ctx.restore();
+    dashQuad(0);
+    ctx.save();
     ctx.strokeStyle = "#F8FAFC";
+    ctx.lineWidth = 3;
     ctx.setLineDash([14, 12]);
-    ctx.beginPath(); ctx.moveTo(40, cy); ctx.lineTo(W - 40, cy); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(cx, three ? cy : 40); ctx.lineTo(cx, H - 40); ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(g.cx, three ? g.midY : 46);
+    ctx.quadraticCurveTo(g.cx + g.amp, H * 0.5, g.cx, H - 46);
+    ctx.stroke();
+    ctx.restore();
   }
-  function drawRoundabout() {
-    var cx = W * 0.5, cy = H * 0.52;
+  function drawBentRoundabout() {
+    var g = roadGeom();
+    var cx = g.cx, cy = g.midY + g.amp * 0.35;
+    strokeQuad(124, "#4B5563", 0);
+    ctx.save();
+    ctx.strokeStyle = "#4B5563";
+    ctx.lineWidth = 124;
+    ctx.beginPath();
+    ctx.moveTo(cx, 36);
+    ctx.quadraticCurveTo(cx + g.amp, H * 0.5, cx, H - 36);
+    ctx.stroke();
+    ctx.restore();
     ctx.fillStyle = "#4B5563";
-    ctx.fillRect(30, cy - 62, W - 60, 124);
-    ctx.fillRect(cx - 62, 30, 124, H - 60);
     ctx.beginPath(); ctx.arc(cx, cy, 118, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#86A36A";
     ctx.beginPath(); ctx.arc(cx, cy, 52, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = "#F8FAFC"; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.arc(cx, cy, 86, 0, Math.PI * 2); ctx.stroke();
   }
-  function drawParking() {
-    drawStraight(false, false);
-    ctx.fillStyle = "#6B7280";
-    ctx.fillRect(80, H * 0.52 + 78, W - 160, 70);
+  function drawBentParking() {
+    drawBentSingle();
+    var g = roadGeom();
+    ctx.save();
     ctx.strokeStyle = "#F8FAFC";
+    ctx.fillStyle = "#6B7280";
     for (var i = 0; i < 8; i++) {
-      ctx.strokeRect(100 + i * 100, H * 0.52 + 86, 80, 54);
+      var p = pointOnQuad(0.12 + i * 0.1, g, 92);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.ang);
+      ctx.fillRect(-36, -22, 72, 44);
+      ctx.strokeRect(-36, -22, 72, 44);
+      ctx.restore();
     }
+    ctx.restore();
   }
   function drawRoad() {
     ctx.fillStyle = "#E5E7EB";
     ctx.fillRect(0, 0, W, H);
     var rt = state.roadType;
-    if (rt === "طريق مستقيم فردي") drawStraight(false, false);
-    else if (rt === "طريق مستقيم مزدوج") drawStraight(true, false);
-    else if (rt === "طريق بجزيرة وسطية") drawStraight(true, true);
-    else if (rt === "تقاطع رباعي") drawIntersection(false);
-    else if (rt === "تقاطع ثلاثي") drawIntersection(true);
-    else if (rt === "دوار مروري") drawRoundabout();
-    else if (rt === "موقف مركبات جانبي") drawParking();
-    else {
-      drawQuadRoad(state.roadType === "منعطف جبلي" ? 150 : 132, "#4B5563");
-      drawLaneMarks();
-    }
+    if (rt === "طريق مستقيم فردي" || rt === "طريق منحني قابل للانثناء" || rt === "منعطف جبلي") drawBentSingle();
+    else if (rt === "طريق مستقيم مزدوج") drawBentDual(false);
+    else if (rt === "طريق بجزيرة وسطية") drawBentDual(true);
+    else if (rt === "تقاطع رباعي") drawBentIntersection(false);
+    else if (rt === "تقاطع ثلاثي") drawBentIntersection(true);
+    else if (rt === "دوار مروري") drawBentRoundabout();
+    else if (rt === "موقف مركبات جانبي") drawBentParking();
+    else drawBentSingle();
     var g = roadGeom();
     bendHandle.x = g.cx;
     bendHandle.y = g.cy;
-    if (rt === "طريق منحني قابل للانثناء" || rt === "منعطف جبلي") {
-      ctx.beginPath();
-      ctx.fillStyle = "#D4AF37";
-      ctx.strokeStyle = "#7A5B10";
-      ctx.lineWidth = 2;
-      ctx.arc(bendHandle.x, bendHandle.y, 12, 0, Math.PI * 2);
-      ctx.fill(); ctx.stroke();
-    }
+    ctx.beginPath();
+    ctx.fillStyle = "#D4AF37";
+    ctx.strokeStyle = "#7A5B10";
+    ctx.lineWidth = 3;
+    ctx.arc(bendHandle.x, bendHandle.y, 16, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = "#111827";
+    ctx.font = "bold 11px Cairo, Tahoma, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("اسحب", bendHandle.x, bendHandle.y + 4);
     if (state.roadName) {
-      ctx.fillStyle = "#111827";
-      ctx.font = "bold 18px Cairo, Tahoma, sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText(state.roadName, W * 0.5, 28);
+      drawLabelCard(state.roadName, W * 0.5, 28);
     }
     drawCompass();
   }
@@ -366,6 +352,22 @@
     ctx.fillText("ج", x, y + 20);
     ctx.fillText("ق", x + 16, y + 4);
     ctx.fillText("غ", x - 16, y + 4);
+    ctx.restore();
+  }
+  function drawLabelCard(text, x, y) {
+    if (!text) return;
+    ctx.save();
+    ctx.font = "bold 13px Cairo, Tahoma, sans-serif";
+    var w = Math.max(54, ctx.measureText(text).width + 16);
+    var h = 22;
+    ctx.fillStyle = "#FFFFFF";
+    ctx.strokeStyle = "#111827";
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(x - w / 2, y - h + 4, w, h);
+    ctx.strokeRect(x - w / 2, y - h + 4, w, h);
+    ctx.fillStyle = "#111827";
+    ctx.textAlign = "center";
+    ctx.fillText(text, x, y);
     ctx.restore();
   }
   function drawVehicle(item) {
@@ -414,7 +416,7 @@
       ctx.fill();
     }
     ctx.restore();
-    drawLabel(item);
+    drawLabelCard(item.label, item.x, item.y - 30);
   }
   function roundRect(x, y, w, h, r) {
     ctx.beginPath();
@@ -425,18 +427,9 @@
     ctx.arcTo(x, y, x + w, y, r);
     ctx.closePath();
   }
-  function drawLabel(item) {
-    if (!item.label) return;
-    ctx.save();
-    ctx.font = "bold 13px Cairo, Tahoma, sans-serif";
-    ctx.fillStyle = "#111827";
-    ctx.textAlign = "center";
-    ctx.fillText(item.label, item.x, item.y - 28);
-    ctx.restore();
-  }
   function drawItem(item) {
     ctx.save();
-    if (item.type === "car") drawVehicle(item);
+    if (item.type === "car") { ctx.restore(); drawVehicle(item); }
     else if (item.type === "ped") {
       ctx.translate(item.x, item.y);
       ctx.rotate((item.rot || 0) * Math.PI / 180);
@@ -444,60 +437,72 @@
       ctx.beginPath(); ctx.arc(0, -12, 6, 0, Math.PI * 2); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(0, 10); ctx.moveTo(-8, 0); ctx.lineTo(8, 0);
       ctx.moveTo(0, 10); ctx.lineTo(-7, 22); ctx.moveTo(0, 10); ctx.lineTo(7, 22); ctx.stroke();
-      ctx.restore(); drawLabel(item); return;
+      ctx.restore();
     } else if (item.type === "wall") {
       ctx.translate(item.x, item.y); ctx.rotate((item.rot || 0) * Math.PI / 180);
       ctx.fillStyle = "#D6D3D1"; ctx.strokeStyle = "#111827"; ctx.lineWidth = 2;
       ctx.fillRect(-50, -10, 100, 20); ctx.strokeRect(-50, -10, 100, 20);
+      ctx.restore();
     } else if (item.type === "lamp") {
       ctx.translate(item.x, item.y);
       ctx.strokeStyle = "#111827"; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.moveTo(0, 22); ctx.lineTo(0, -18); ctx.lineTo(14, -18); ctx.stroke();
       ctx.beginPath(); ctx.arc(16, -18, 5, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
     } else if (item.type === "bump") {
       ctx.translate(item.x, item.y); ctx.rotate((item.rot || 0) * Math.PI / 180);
       ctx.fillStyle = "#FACC15"; ctx.strokeStyle = "#111827";
       ctx.fillRect(-36, -7, 72, 14); ctx.strokeRect(-36, -7, 72, 14);
+      ctx.restore();
     } else if (item.type === "arrow") {
       ctx.translate(item.x, item.y); ctx.rotate((item.rot || 0) * Math.PI / 180);
       ctx.strokeStyle = "#111827"; ctx.fillStyle = "#111827"; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(-24, 0); ctx.lineTo(16, 0); ctx.stroke();
       ctx.beginPath(); ctx.moveTo(24, 0); ctx.lineTo(12, -7); ctx.lineTo(12, 7); ctx.closePath(); ctx.fill();
+      ctx.restore();
     } else if (item.type === "hit") {
       ctx.translate(item.x, item.y);
       ctx.strokeStyle = "#111827"; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.moveTo(-10, -10); ctx.lineTo(10, 10); ctx.moveTo(10, -10); ctx.lineTo(-10, 10); ctx.stroke();
       ctx.beginPath(); ctx.arc(0, 0, 14, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
     } else if (item.type === "shop") {
       ctx.translate(item.x, item.y);
       ctx.fillStyle = "#FDE68A"; ctx.strokeStyle = "#111827";
       ctx.fillRect(-40, -24, 80, 48); ctx.strokeRect(-40, -24, 80, 48);
+      ctx.restore();
     } else if (item.type === "gate") {
       ctx.translate(item.x, item.y);
       ctx.strokeStyle = "#111827"; ctx.lineWidth = 3;
       ctx.strokeRect(-28, -22, 56, 44);
+      ctx.restore();
     } else if (item.type === "sign") {
       ctx.translate(item.x, item.y);
       ctx.fillStyle = "#FFFFFF"; ctx.strokeStyle = "#111827";
       ctx.fillRect(-22, -16, 44, 22); ctx.strokeRect(-22, -16, 44, 22);
       ctx.beginPath(); ctx.moveTo(0, 6); ctx.lineTo(0, 24); ctx.stroke();
+      ctx.restore();
     } else if (item.type === "barrier") {
       ctx.translate(item.x, item.y); ctx.rotate((item.rot || 0) * Math.PI / 180);
       ctx.fillStyle = "#9CA3AF"; ctx.strokeStyle = "#111827";
       ctx.fillRect(-48, -8, 96, 16); ctx.strokeRect(-48, -8, 96, 16);
+      ctx.restore();
     } else if (item.type === "curb") {
       ctx.translate(item.x, item.y); ctx.rotate((item.rot || 0) * Math.PI / 180);
       ctx.strokeStyle = "#111827"; ctx.lineWidth = 4;
       ctx.beginPath(); ctx.moveTo(-50, 0); ctx.lineTo(50, 0); ctx.stroke();
+      ctx.restore();
     } else if (item.type === "light") {
       ctx.translate(item.x, item.y);
       ctx.fillStyle = "#111827"; ctx.fillRect(-8, -28, 16, 40);
       ctx.fillStyle = "#FFFFFF"; ctx.beginPath(); ctx.arc(0, -18, 4, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.arc(0, -8, 4, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.arc(0, 2, 4, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.restore();
     }
-    ctx.restore();
-    if (item.type !== "car") drawLabel(item);
+    if (item.type !== "car") drawLabelCard(item.label, item.x, item.y - 30);
     if (item.id === selectedId) {
       ctx.save();
       ctx.strokeStyle = "#D4AF37"; ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
@@ -527,6 +532,7 @@
     drawStrokes();
     for (var i = 0; i < state.items.length; i++) drawItem(state.items[i]);
     syncSelBar();
+    setHeight();
   }
   function hitItem(x, y) {
     for (var i = state.items.length - 1; i >= 0; i--) {
@@ -554,9 +560,42 @@
     selectedId = item.id;
     return item;
   }
+  function defaultLabel(type) {
+    if (type === "car") return labels.flee || "مركبة";
+    if (type === "ped") return "مشاة";
+    if (type === "wall") return "سور منزل";
+    if (type === "lamp") return "عمود إنارة";
+    if (type === "bump") return "مطب صناعي";
+    if (type === "arrow") return "اتجاه";
+    if (type === "hit") return "نقطة صدم";
+    return "";
+  }
+  function activateSelectTool() {
+    tool = "select";
+    var toolsEl = document.getElementById("tools");
+    Array.prototype.forEach.call(toolsEl.querySelectorAll("button[data-tool]"), function (x) {
+      x.className = x.getAttribute("data-tool") === "select" ? "active" : (x.getAttribute("data-tool") ? "" : x.className);
+    });
+  }
+  function addAtRoadCenter(type) {
+    if (locked) return;
+    pushUndo();
+    var p = pointOnRoad(0.5);
+    var extra = { label: defaultLabel(type) };
+    if (type === "car") {
+      extra.shape = vehicleShape(labels.fleeKind);
+      extra.fleeing = true;
+      extra.label = labels.flee;
+    }
+    addItem(type, p.x, p.y, extra);
+    activateSelectTool();
+    render();
+    scheduleQuietSave();
+  }
   function applyScenario(name) {
     pushUndo();
     state.scenario = name;
+    document.getElementById("scenario").value = name;
     state.items = [];
     state.strokes = [];
     var p = pointOnRoad(0.42);
@@ -612,19 +651,19 @@
     }
     selectedId = state.items.length ? state.items[state.items.length - 1].id : "";
     render();
-    scheduleSave();
+    scheduleQuietSave();
   }
   function selectedItem() {
     for (var i = 0; i < state.items.length; i++) if (state.items[i].id === selectedId) return state.items[i];
     return null;
   }
   function syncSelBar() {
-    var bar = document.getElementById("selBar");
     var it = selectedItem();
-    if (!it) { bar.className = ""; return; }
-    bar.className = "show";
+    if (!it) return;
     document.getElementById("angle").value = String(Math.round(it.rot || 0) % 360);
-    document.getElementById("itemLabel").value = it.label || "";
+    if (document.activeElement !== document.getElementById("itemLabel")) {
+      document.getElementById("itemLabel").value = it.label || "";
+    }
   }
   function exportPng() {
     var off = document.createElement("canvas");
@@ -656,12 +695,12 @@
     if (sig === lastSent) return;
     lastSent = sig;
     setValue(payload);
-    document.getElementById("status").textContent = "تم حفظ الكروكي في الجلسة";
+    document.getElementById("status").textContent = "تم اعتماد الكروكي في الإقرار";
     setHeight();
   }
-  function scheduleSave() {
+  function scheduleQuietSave() {
     if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(publish, 180);
+    saveTimer = setTimeout(publish, 1500);
   }
   function restoreScene(raw) {
     if (!raw) return false;
@@ -679,6 +718,16 @@
       return true;
     } catch (e) { return false; }
   }
+  function refreshVehicleLabels() {
+    for (var i = 0; i < state.items.length; i++) {
+      if (state.items[i].fleeing) state.items[i].label = labels.flee;
+      else if (state.items[i].type === "car" && !state.items[i].fleeing) {
+        if (!state.items[i].label || state.items[i].label === "مركبة المبلّغ" || i === 0) {
+          if (state.items[i].label !== "مركبة ثالثة") state.items[i].label = labels.reporter;
+        }
+      }
+    }
+  }
   function applyArgs(args) {
     args = args || {};
     locked = !!args.locked;
@@ -686,14 +735,15 @@
     labels.flee = args.flee_label || labels.flee;
     labels.reporterKind = args.reporter_kind || "";
     labels.fleeKind = args.flee_kind || "";
-    var sig = JSON.stringify({
-      s: args.scene_json || "",
-      r: labels.reporter, f: labels.flee, l: locked
-    });
-    if (sig === lastArgsSig) { setHeight(); return; }
-    lastArgsSig = sig;
+    if (window.__krokyBooted || booted) {
+      refreshVehicleLabels();
+      render();
+      return;
+    }
+    window.__krokyBooted = true;
+    booted = true;
     if (args.scene_json) restoreScene(args.scene_json);
-    else if (!state.items.length) {
+    else {
       if (args.road_name) {
         state.roadName = args.road_name;
         document.getElementById("roadName").value = args.road_name;
@@ -703,14 +753,46 @@
         if (SCENARIOS.indexOf(mapped) >= 0) applyScenario(mapped);
       }
     }
-    for (var i = 0; i < state.items.length; i++) {
-      if (state.items[i].fleeing) state.items[i].label = labels.flee;
-      else if (state.items[i].type === "car" && (state.items[i].label === "مركبة المبلّغ" || !state.items[i].fleeing && state.items[i].label.indexOf("هارب") < 0 && i === 0)) {
-        if (!state.items[i].fleeing && state.items[i].type === "car") state.items[i].label = labels.reporter;
-      }
-    }
+    refreshVehicleLabels();
     render();
-    setHeight();
+  }
+  function undoStep() {
+    if (locked || !undoStack.length) return;
+    state = undoStack.pop();
+    selectedId = "";
+    document.getElementById("roadType").value = state.roadType;
+    document.getElementById("scenario").value = state.scenario || SCENARIOS[0];
+    document.getElementById("bend").value = String(state.bend || 0);
+    document.getElementById("bendVal").textContent = String(state.bend || 0) + "°";
+    document.getElementById("roadName").value = state.roadName || "";
+    render();
+    scheduleQuietSave();
+  }
+  function deleteSelectedOrLastStroke() {
+    if (locked) return;
+    if (selectedId) {
+      pushUndo();
+      state.items = state.items.filter(function (it) { return it.id !== selectedId; });
+      selectedId = "";
+      render();
+      scheduleQuietSave();
+      return;
+    }
+    if (state.strokes.length) {
+      pushUndo();
+      state.strokes.pop();
+      render();
+      scheduleQuietSave();
+    }
+  }
+  function clearAll() {
+    if (locked) return;
+    pushUndo();
+    state.items = [];
+    state.strokes = [];
+    selectedId = "";
+    render();
+    scheduleQuietSave();
   }
 
   fillSelect("roadType", ROAD_TYPES, state.roadType);
@@ -723,17 +805,34 @@
     b.setAttribute("data-tool", pair[0]);
     if (pair[0] === "select") b.className = "active";
     b.addEventListener("click", function () {
-      tool = pair[0];
-      Array.prototype.forEach.call(toolsEl.querySelectorAll("button"), function (x) { x.className = ""; });
-      b.className = "active";
+      if (pair[0] === "select" || pair[0] === "pen") {
+        tool = pair[0];
+        Array.prototype.forEach.call(toolsEl.querySelectorAll("button[data-tool]"), function (x) { x.className = ""; });
+        b.className = "active";
+        return;
+      }
+      addAtRoadCenter(pair[0]);
     });
     toolsEl.appendChild(b);
   });
+  [["undoTop", "↩️ تراجع خطوة", "warn", undoStep],
+   ["delTop", "🗑️ مسح العنصر المحدد", "danger", deleteSelectedOrLastStroke],
+   ["clearTop", "🧹 مسح الكل", "danger", clearAll]].forEach(function (row) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.id = row[0];
+    b.textContent = row[1];
+    b.className = row[2];
+    b.addEventListener("click", row[3]);
+    toolsEl.appendChild(b);
+  });
+
   document.getElementById("roadType").addEventListener("change", function () {
     if (locked) return;
     pushUndo();
     state.roadType = this.value;
-    render(); scheduleSave();
+    render();
+    scheduleQuietSave();
   });
   document.getElementById("scenario").addEventListener("change", function () {
     if (locked) return;
@@ -747,13 +846,18 @@
   });
   document.getElementById("bend").addEventListener("change", function () {
     if (locked) return;
-    pushUndo(); scheduleSave();
+    pushUndo();
+    scheduleQuietSave();
+  });
+  document.getElementById("roadName").addEventListener("input", function () {
+    if (locked) return;
+    state.roadName = this.value;
+    render();
   });
   document.getElementById("roadName").addEventListener("change", function () {
     if (locked) return;
     pushUndo();
-    state.roadName = this.value;
-    render(); scheduleSave();
+    scheduleQuietSave();
   });
   Array.prototype.forEach.call(document.querySelectorAll(".compass button"), function (btn) {
     btn.addEventListener("click", function () {
@@ -761,42 +865,33 @@
       pushUndo();
       state.north = btn.getAttribute("data-dir");
       addItem("arrow", 90, 70, { label: state.north, rot: { شمال: -90, جنوب: 90, شرق: 0, غرب: 180 }[state.north] || 0 });
-      render(); scheduleSave();
+      activateSelectTool();
+      render();
+      scheduleQuietSave();
     });
   });
   document.getElementById("rotP").addEventListener("click", function () {
     var it = selectedItem(); if (!it || locked) return;
-    pushUndo(); it.rot = ((it.rot || 0) + 15) % 360; render(); scheduleSave();
+    pushUndo(); it.rot = ((it.rot || 0) + 15) % 360; render(); scheduleQuietSave();
   });
   document.getElementById("rotM").addEventListener("click", function () {
     var it = selectedItem(); if (!it || locked) return;
-    pushUndo(); it.rot = ((it.rot || 0) - 15 + 360) % 360; render(); scheduleSave();
+    pushUndo(); it.rot = ((it.rot || 0) - 15 + 360) % 360; render(); scheduleQuietSave();
   });
   document.getElementById("angle").addEventListener("input", function () {
     var it = selectedItem(); if (!it || locked) return;
     it.rot = Number(this.value) || 0; render();
   });
   document.getElementById("angle").addEventListener("change", function () {
-    if (locked) return; pushUndo(); scheduleSave();
+    if (locked) return; pushUndo(); scheduleQuietSave();
   });
   document.getElementById("itemLabel").addEventListener("change", function () {
     var it = selectedItem(); if (!it || locked) return;
-    pushUndo(); it.label = this.value; render(); scheduleSave();
+    pushUndo(); it.label = this.value; render(); scheduleQuietSave();
   });
-  document.getElementById("undoBtn").addEventListener("click", function () {
-    if (locked || !undoStack.length) return;
-    state = undoStack.pop(); selectedId = ""; render(); scheduleSave();
-  });
-  document.getElementById("delBtn").addEventListener("click", function () {
-    if (locked || !selectedId) return;
-    pushUndo();
-    state.items = state.items.filter(function (it) { return it.id !== selectedId; });
-    selectedId = ""; render(); scheduleSave();
-  });
-  document.getElementById("clearBtn").addEventListener("click", function () {
-    if (locked) return;
-    pushUndo();
-    state.items = []; state.strokes = []; selectedId = ""; render(); scheduleSave();
+  document.getElementById("approveBtn").addEventListener("click", function () {
+    if (saveTimer) clearTimeout(saveTimer);
+    publish();
   });
 
   function onDown(ev) {
@@ -804,8 +899,7 @@
     ev.preventDefault();
     var p = canvasPos(ev);
     var g = roadGeom();
-    if ((state.roadType === "طريق منحني قابل للانثناء" || state.roadType === "منعطف جبلي") &&
-        Math.hypot(p.x - g.cx, p.y - g.cy) <= 16) {
+    if (Math.hypot(p.x - g.cx, p.y - g.cy) <= 20) {
       pushUndo();
       drag = { kind: "bend" };
       return;
@@ -818,27 +912,12 @@
       return;
     }
     var it = hitItem(p.x, p.y);
-    if (tool === "select" || it) {
-      selectedId = it ? it.id : "";
-      if (it) {
-        pushUndo();
-        drag = { kind: "move", id: it.id, dx: p.x - it.x, dy: p.y - it.y };
-      }
-      render();
-      return;
+    selectedId = it ? it.id : "";
+    if (it) {
+      pushUndo();
+      drag = { kind: "move", id: it.id, dx: p.x - it.x, dy: p.y - it.y };
     }
-    pushUndo();
-    var typeMap = { car: "car", ped: "ped", wall: "wall", lamp: "lamp", bump: "bump", arrow: "arrow", hit: "hit" };
-    if (typeMap[tool]) {
-      var extra = { label: "" };
-      if (tool === "car") {
-        extra.label = labels.flee;
-        extra.shape = vehicleShape(labels.fleeKind);
-        extra.fleeing = true;
-      }
-      addItem(typeMap[tool], p.x, p.y, extra);
-      render(); scheduleSave();
-    }
+    render();
   }
   function onMove(ev) {
     if (!drag || locked) return;
@@ -868,7 +947,7 @@
     if (!drag) return;
     ev.preventDefault();
     drag = null;
-    scheduleSave();
+    scheduleQuietSave();
   }
   canvas.addEventListener("mousedown", onDown);
   canvas.addEventListener("mousemove", onMove);

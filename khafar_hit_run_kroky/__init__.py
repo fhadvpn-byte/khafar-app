@@ -40,5 +40,5 @@ def hit_run_kroky(
         locked=bool(locked),
         key=key,
         default=default,
-        height=860,
+        height=980,
     )
