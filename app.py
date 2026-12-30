@@ -16,6 +16,10 @@ import khafar_box_fix
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from abu_arish_impound import ABU_ARISH_IMPOUND_TEMPLATE
+# أعد تحميل قواعد الخيارات قبل الاستيراد حتى لا تبقى نسخة قديمة في ذاكرة السيرفر بعد سحب GitHub.
+import importlib as _khafar_importlib_boot
+import khafar_choice_rules as _khafar_choice_rules_boot
+_khafar_choice_rules_boot = _khafar_importlib_boot.reload(_khafar_choice_rules_boot)
 from khafar_choice_rules import (
     ABSENT_DRIVER_SIGNATURE,
     ACCIDENT_DRIVER_STATUS,
@@ -242,8 +246,11 @@ def sig_pad(*args, **kwargs):
 from mobile_uploader import khafar_file_uploader
 from khafar_device_sync import device_sync
 from khafar_gps_bridge import gps_bridge
+import khafar_hit_run_kroky as _khafar_hit_run_kroky_boot
+_khafar_hit_run_kroky_boot = _khafar_importlib_boot.reload(_khafar_hit_run_kroky_boot)
 from khafar_hit_run_kroky import hit_run_kroky
 import khafar_hit_run as _hit_run_mod
+_hit_run_mod = _khafar_importlib_boot.reload(_hit_run_mod)
 import khafar_cloud_vault
 import khafar_secugen
 khafar_secugen = importlib.reload(khafar_secugen)
