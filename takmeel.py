@@ -1277,7 +1277,7 @@ def compute_monthly_stats(cases: list[dict]) -> dict:
     place_inc = {"داخل المدينة": set(), "خارج المدينة": set()}
     place_p = {"داخل المدينة": 0, "خارج المدينة": 0}
     gender = {"ذكر": 0, "أنثى": 0}
-    nation = {"سعودي": 0, "غير سعودي": 0}
+    nation = {"سعودي": 0, "غير سعودي": 0, "مجهول": 0}
     ages = {k: 0 for k in AGE_BUCKETS}
     for c in approved:
         inc = str(c.get("incident_no") or "").strip() or f"id-{c.get('id')}"
@@ -1290,9 +1290,13 @@ def compute_monthly_stats(cases: list[dict]) -> dict:
         g = c.get("gender") or "ذكر"
         if g in gender:
             gender[g] += 1
-        n = c.get("nationality") or "سعودي"
+        n = str(c.get("nationality") or "سعودي").strip()
+        if n in ("غير معروف", "مجهول / هروب", "هروب"):
+            n = "مجهول"
         if n in nation:
             nation[n] += 1
+        elif n:
+            nation["مجهول"] += 1
         ag = _normalize_age_bucket(c.get("age_group") or AGE_BUCKETS[1])
         if ag in ages:
             ages[ag] += 1
@@ -1307,6 +1311,7 @@ def compute_monthly_stats(cases: list[dict]) -> dict:
         "female": gender.get("أنثى", 0),
         "saudi": nation.get("سعودي", 0),
         "nonsaudi": nation.get("غير سعودي", 0),
+        "unknown": nation.get("مجهول", 0),
         "ages": ages,
         "approved_count": len(approved),
     }
@@ -1394,6 +1399,7 @@ tbody td,td{{height:34px!important;max-height:34px!important;min-height:34px!imp
 .a4-monthly table{{height:auto!important;flex:0 0 auto!important}}
 .a4-monthly thead tr,.a4-monthly th{{height:36px!important;max-height:38px!important;padding:6px 5px!important;font-size:12.5px!important;font-weight:800!important;vertical-align:middle!important}}
 .a4-monthly tbody td,.a4-monthly td{{height:34px!important;max-height:34px!important;padding:4px 5px!important;font-size:13px!important;font-weight:600!important;vertical-align:middle!important}}
+.a4-monthly table td.kh-nowrap,.a4-monthly table th.kh-nowrap{{white-space:nowrap!important;overflow-wrap:normal!important;word-break:keep-all!important}}
 @media print{{
   @page{{size:A4 portrait;margin:5mm}}
   html,body{{margin:0!important;padding:0!important;width:100%!important;height:auto!important;min-height:0!important;background:#fff!important;overflow:visible!important;-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}}
@@ -1894,6 +1900,20 @@ def build_monthly_injured_a4(stats: dict, month_ar: str, year: int, prepared_by:
         f"بسبب الحادث خلال شهر {month_ar} عام {year} م (حسب المكان والجنس والجنسية والعمر) قسم مرور العارضة"
     )
     ages = stats.get("ages") or {}
+    saudi_n = _i(stats.get("saudi"))
+    nonsaudi_n = _i(stats.get("nonsaudi"))
+    unknown_n = _i(stats.get("unknown"))
+    nat_total = saudi_n + nonsaudi_n + unknown_n
+    unknown_cells = ""
+    injured_total_span = 1
+    injured_head_span = 6
+    if unknown_n:
+        unknown_cells = (
+            f'<td class="lbl">مجهول</td><td>{unknown_n}</td>'
+        )
+        injured_total_span = 3
+        injured_head_span = 8
+    injured_total_attr = f' colspan="{injured_total_span}"' if injured_total_span > 1 else ""
     body = f"""
     <div class="a4-monthly">
     <div class="hdr">
@@ -1905,34 +1925,35 @@ def build_monthly_injured_a4(stats: dict, month_ar: str, year: int, prepared_by:
     <table class="takmeel-fill-tbl">
       <thead>
       <tr>
-        <th colspan="4">عدد الحوادث الإصابات (حسب المكان)</th>
-        <th colspan="9">عدد الأشخاص المصابين</th>
+        <th colspan="7">عدد الحوادث الإصابات (حسب المكان)</th>
+        <th colspan="{injured_head_span}">عدد الأشخاص المصابين</th>
       </tr>
       </thead>
       <tbody>
       <tr>
-        <td class="lbl">داخل المدينة</td><td>{stats.get('accidents_in',0)}</td>
+        <td class="lbl" colspan="2">داخل المدينة</td><td>{stats.get('accidents_in',0)}</td>
         <td class="lbl">خارج المدينة</td><td>{stats.get('accidents_out',0)}</td>
-        <td class="lbl">المجموع</td><td>{stats.get('accidents_total',0)}</td>
+        <td class="lbl kh-nowrap">المجموع</td><td>{stats.get('accidents_total',0)}</td>
         <td class="lbl">حسب المكان داخل</td><td>{stats.get('injured_in',0)}</td>
-        <td class="lbl">خارج</td><td>{stats.get('injured_out',0)}</td>
-        <td class="lbl">المجموع</td><td colspan="2">{stats.get('injured_total',0)}</td>
+        <td class="lbl kh-nowrap">خارج</td><td>{stats.get('injured_out',0)}</td>
+        <td class="lbl kh-nowrap">المجموع</td><td{injured_total_attr}>{stats.get('injured_total',0)}</td>
       </tr>
       <tr>
-        <td class="lbl" colspan="2">حسب الجنس</td>
-        <td class="lbl">ذكر</td><td>{stats.get('male',0)}</td>
-        <td class="lbl">أنثى</td><td>{stats.get('female',0)}</td>
-        <td class="lbl">المجموع</td><td>{_i(stats.get('male'))+_i(stats.get('female'))}</td>
-        <td class="lbl">سعودي</td><td>{stats.get('saudi',0)}</td>
-        <td class="lbl">غير سعودي</td><td>{stats.get('nonsaudi',0)}</td>
-        <td>{_i(stats.get('saudi'))+_i(stats.get('nonsaudi'))}</td>
+        <td class="lbl">حسب الجنس</td>
+        <td class="lbl kh-nowrap">ذكر</td><td>{stats.get('male',0)}</td>
+        <td class="lbl kh-nowrap">أنثى</td><td>{stats.get('female',0)}</td>
+        <td class="lbl kh-nowrap">المجموع</td><td>{_i(stats.get('male'))+_i(stats.get('female'))}</td>
+        <td class="lbl kh-nowrap">سعودي</td><td>{saudi_n}</td>
+        <td class="lbl">غير سعودي</td><td>{nonsaudi_n}</td>
+        {unknown_cells}
+        <td class="lbl kh-nowrap">المجموع</td><td>{nat_total}</td>
       </tr>
       </tbody>
     </table>
     <table class="takmeel-fill-tbl">
       <thead>
       <tr><th colspan="6">عدد الأشخاص المصابين حسب العمر التي مضى عليهم أكثر من (24) ساعة منومين بسبب الإصابة</th></tr>
-      <tr><th>أقل من 18</th><th>من 19 إلى 30</th><th>من 31 إلى 40</th><th>من 41 إلى 50</th><th>من 51 وأكثر</th><th>المجموع</th></tr>
+      <tr><th class="kh-nowrap">أقل من 18</th><th>من 19 إلى 30</th><th>من 31 إلى 40</th><th>من 41 إلى 50</th><th>من 51 وأكثر</th><th class="kh-nowrap">المجموع</th></tr>
       </thead>
       <tbody>
       <tr>
@@ -3076,6 +3097,7 @@ def render_injured_monthly(logo_b64: str, shift: dict) -> None:
     with e3:
         stats["saudi"] = _num("سعودي", f"m_sa_{mk}", meta.get("saudi", stats["saudi"]))
         stats["nonsaudi"] = _num("غير سعودي", f"m_ns_{mk}", meta.get("nonsaudi", stats["nonsaudi"]))
+        stats["unknown"] = _num("مجهول", f"m_unk_{mk}", meta.get("unknown", stats.get("unknown", 0)))
         ages = dict(stats.get("ages") or {})
         for bucket in AGE_BUCKETS:
             _meta_ages = meta.get("ages") or {}
