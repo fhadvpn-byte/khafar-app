@@ -1300,7 +1300,7 @@ def fetch_record_media_if_missing(record_id: int, doc_no: str, db_path: str | No
         except Exception:
             index = None
     if not isinstance(index, dict):
-        return False
+        index = {}
     wanted = []
     for item in index.get("media") or []:
         if not isinstance(item, dict):
@@ -1309,6 +1309,42 @@ def fetch_record_media_if_missing(record_id: int, doc_no: str, db_path: str | No
         same_id = (not doc) and rid > 0 and int(item.get("record_id") or 0) == rid
         if same_doc or same_id:
             wanted.append(item)
+    if not wanted:
+        try:
+            tree = _cached_shard_tree(cfg)
+        except Exception:
+            tree = {}
+        token = _safe_shard_token(doc) if doc else ""
+        scanned: list[dict] = []
+        for path in tree or {}:
+            rel = str(path or "")
+            if "/media/" not in rel or not rel.endswith(".json"):
+                continue
+            name = rel.rsplit("/", 1)[-1]
+            if "__" not in name:
+                continue
+            stem, slot_part = name.split("__", 1)
+            slot = slot_part[:-5] if slot_part.endswith(".json") else slot_part
+            if not slot:
+                continue
+            same_doc = bool(token) and (stem.startswith(token + "_") or token in stem)
+            same_id = rid > 0 and stem.endswith("_" + str(rid))
+            if same_doc or (not doc and same_id):
+                media_rid = 0
+                try:
+                    media_rid = int(stem.rsplit("_", 1)[-1])
+                except Exception:
+                    media_rid = 0
+                scanned.append(
+                    {
+                        "doc_no": doc,
+                        "record_id": media_rid,
+                        "slot": slot,
+                        "path": rel,
+                    }
+                )
+        scanned.sort(key=lambda item: 1 if int(item.get("record_id") or 0) == rid else 0)
+        wanted = scanned
     if not wanted:
         return False
     if rid <= 0:

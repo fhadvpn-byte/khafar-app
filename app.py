@@ -6,6 +6,7 @@ import base64
 import gc
 import io
 import html
+from html.parser import HTMLParser
 import os
 import tempfile
 import random
@@ -7763,7 +7764,7 @@ def _pure_archive_ref(value) -> str:
 def _bind_offline_officer_identity(rec: dict | None) -> dict:
     """اربط رتبة رجل المرور واسمه بمفاتيح قوالب A4 وقوالب السير."""
     out = dict(rec or {})
-    fields = out.get("fields") if isinstance(out.get("fields"), dict) else {}
+    fields = _record_fields_map(out)
     if not isinstance(fields, dict):
         fields = {}
     rank = _archive_safe_text(
@@ -7824,11 +7825,672 @@ def _normalize_archive_list_record(rec: dict | None) -> dict:
     return out
 
 
+_ARCHIVE_BLANK_TOKENS = {
+    "",
+    "-",
+    "—",
+    "–",
+    "none",
+    "null",
+    "undefined",
+    "................",
+    "....................",
+    "-- حدد الخيار بدقة --",
+}
+_FIELD_KEY_SYNONYMS = {
+    "party_name": (
+        "الاسم", "الاسم الرباعي", "الاسم الرباعي للمدلي بالأقوال", "اسم الطرف",
+        "اسم المستلم", "اسم المقر", "party", "name",
+    ),
+    "party_id": (
+        "الهوية", "رقم الهوية", "رقم الهوية / الإقامة", "رقم الإقامة", "هوية", "id_no", "nid",
+    ),
+    "party_phone": (
+        "الجوال", "رقم الجوال", "جوال", "الهاتف", "رقم الهاتف", "phone", "mobile", "tel",
+    ),
+    "plate_no": (
+        "المركبة", "رقم اللوحة", "اللوحة", "المركبة ورقم اللوحة", "المركبة ورقم اللوحة (إن وجدت)",
+        "لوحة المركبة", "plate", "vehicle",
+    ),
+    "speaker_role": (
+        "الصفة", "صفة المدلي بالأقوال", "صفة الطرف", "صفة المقر", "role",
+    ),
+    "driver_license_status": (
+        "حالة رخصة القيادة", "حالة الرخصة", "رخصة القيادة", "license_status",
+    ),
+    "vehicle_plate_status": (
+        "حالة لوحات المركبة", "حالة اللوحات", "حالة اللوحة", "plate_status",
+    ),
+    "insurance_status": (
+        "حالة التأمين", "التأمين", "insurance",
+    ),
+    "insurance_company": (
+        "شركة التأمين", "اسم شركة التأمين", "شركة", "bail_insurance_company",
+    ),
+    "insurance_policy": (
+        "رقم وثيقة التأمين", "وثيقة التأمين", "رقم الوثيقة", "bail_insurance_policy",
+    ),
+    "lane_speed": (
+        "المسار", "المسار والاتجاه والسرعة", "المسار والاتجاه والسرعة التقديرية قبل الحادث",
+        "المسار والاتجاه والسرعة التقديرية قبل الحادث (اختياري للشاهد)",
+    ),
+    "statement_text": (
+        "نص الإفادة", "نص الإفادة الميدانية الفورية", "الإفادة", "الأقوال", "statement",
+    ),
+    "receiver_role": ("صفة المستلم",),
+    "party_role": ("صفة الطرف المقر", "صفة الطرف"),
+    "fault_ratio": ("نسبة الخطأ", "نسبة الخطأ المعتمدة على المقر"),
+    "fault_cause": ("سبب الخطأ", "المخالفة / السبب المباشر للحادث"),
+    "other_party": ("الطرف الآخر", "بيانات الطرف الآخر ومركبته"),
+    "incident_loc": ("موقع الحادث", "موقع الواقعة", "الموقع"),
+    "incident_no": ("رقم الحادث", "رقم البلاغ", "رقم مرجعي", "الرقم المرجعي"),
+}
+_PROTECTED_ARCHIVE_COLS = (
+    "citizen_stamp_b64",
+    "officer_stamp_b64",
+    "duty_stamp_b64",
+    "signatures_json",
+    "created_at",
+    "gps_coords",
+    "doc_no",
+    "verify_hash",
+)
+
+
+def _is_blank_archive_value(value) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, (list, tuple, set, dict)):
+        return len(value) == 0
+    text = str(value).strip()
+    if not text:
+        return True
+    if text.lower() in _ARCHIVE_BLANK_TOKENS:
+        return True
+    if set(text) <= {".", "…", "-", "—", "–", " "}:
+        return True
+    return False
+
+
+def _parse_fields_blob(raw) -> dict:
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            return {}
+    return {}
+
+
+def _norm_field_alias(value: object) -> str:
+    text = str(value or "").strip().casefold()
+    text = text.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ة", "ه").replace("ى", "ي")
+    text = re.sub(r"[\s_\-:/\\|()\[\]{}،,]+", "", text)
+    return text
+
+
+def _record_fields_map(rec: dict | None) -> dict:
+    rec = rec or {}
+    merged: dict = {}
+    parsed = _parse_fields_blob(rec.get("fields_json"))
+    merged.update(parsed)
+    raw_fields = rec.get("fields")
+    extra = raw_fields if isinstance(raw_fields, dict) else _parse_fields_blob(raw_fields)
+    if isinstance(extra, dict):
+        for key, value in extra.items():
+            if key not in merged or _is_blank_archive_value(merged.get(key)):
+                merged[key] = value
+            elif not _is_blank_archive_value(value) and str(key).startswith("__"):
+                merged[key] = value
+    return merged
+
+
+def _form_def_for_record(rec: dict | None) -> dict:
+    rec = rec or {}
+    fid = str(rec.get("form_id") or "").strip()
+    try:
+        _ensure_takmeel_forms_registered()
+    except Exception:
+        pass
+    form_def = TRAFFIC_FORMS.get(fid) if "TRAFFIC_FORMS" in globals() else None
+    if isinstance(form_def, dict):
+        return form_def
+    try:
+        if _is_takmeel_form_id(fid):
+            tak = _load_takmeel_module().TAKMEEL_FORMS.get(fid)
+            if isinstance(tak, dict):
+                return tak
+    except Exception:
+        pass
+    return {}
+
+
+def _field_alias_lookup(form_id: str, form_def: dict | None = None) -> dict[str, str]:
+    lookup: dict[str, str] = {}
+    form_def = form_def if isinstance(form_def, dict) else (TRAFFIC_FORMS.get(form_id) or {})
+    for field in form_def.get("fields") or []:
+        key = str(field.get("key") or "").strip()
+        if not key:
+            continue
+        lookup[_norm_field_alias(key)] = key
+        for label_key in ("label", "a4_label"):
+            label = str(field.get(label_key) or "").strip()
+            if label:
+                lookup[_norm_field_alias(label)] = key
+    for key, aliases in _FIELD_KEY_SYNONYMS.items():
+        lookup.setdefault(_norm_field_alias(key), key)
+        for alias in aliases:
+            lookup.setdefault(_norm_field_alias(alias), key)
+    return lookup
+
+
+def _fill_blank_field(fields: dict, key: str, value) -> bool:
+    if not key or str(key).startswith("__"):
+        return False
+    if _is_blank_archive_value(value):
+        return False
+    if not _is_blank_archive_value(fields.get(key)):
+        return False
+    fields[key] = value if not isinstance(value, str) else str(value).strip()
+    return True
+
+
+def _canonicalize_fields_to_form_keys(form_id: str, fields: dict | None, form_def: dict | None = None) -> dict:
+    src = dict(fields or {})
+    lookup = _field_alias_lookup(form_id, form_def)
+    out = dict(src)
+    for raw_key, value in src.items():
+        key_s = str(raw_key or "")
+        if not key_s or key_s.startswith("__"):
+            continue
+        canon = lookup.get(_norm_field_alias(key_s))
+        if not canon or canon == key_s:
+            continue
+        _fill_blank_field(out, canon, value)
+    return out
+
+
+def _plain_archive_text(raw: object) -> str:
+    text = str(raw or "")
+    text = re.sub(r"(?is)<script\b[^>]*>.*?</script>", " ", text)
+    text = re.sub(r"(?is)<style\b[^>]*>.*?</style>", " ", text)
+    text = re.sub(r"(?is)<[^>]+>", " ", text)
+    text = html.unescape(text)
+    text = text.replace("\u2060", "").replace("\xa0", " ")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+class _ArchiveDataTableParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.in_data = False
+        self.depth = 0
+        self.in_cell = False
+        self.cell = ""
+        self.row: list[str] | None = None
+        self.rows: list[list[str]] = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs_d = dict(attrs or [])
+        cls = str(attrs_d.get("class") or "")
+        if tag == "table" and "data-tbl" in cls:
+            self.in_data = True
+            self.depth = 1
+            return
+        if self.in_data and tag == "table":
+            self.depth += 1
+        if self.in_data and tag == "tr":
+            self.row = []
+        if self.in_data and tag in ("td", "th"):
+            self.in_cell = True
+            self.cell = ""
+        if self.in_data and tag == "br" and self.in_cell:
+            self.cell += "\n"
+
+    def handle_endtag(self, tag):
+        if self.in_data and tag in ("td", "th") and self.in_cell:
+            self.in_cell = False
+            if self.row is not None:
+                self.row.append(re.sub(r"\s+", " ", self.cell).strip())
+        if self.in_data and tag == "tr" and self.row is not None:
+            if self.row:
+                self.rows.append(self.row)
+            self.row = None
+        if tag == "table" and self.in_data:
+            self.depth -= 1
+            if self.depth <= 0:
+                self.in_data = False
+
+    def handle_data(self, data):
+        if self.in_cell:
+            self.cell += data
+
+
+def _extract_data_tbl_pairs(raw_html: str) -> list[tuple[str, str]]:
+    parser = _ArchiveDataTableParser()
+    try:
+        parser.feed(str(raw_html or ""))
+        parser.close()
+    except Exception:
+        return []
+    pairs: list[tuple[str, str]] = []
+    for row in parser.rows:
+        idx = 0
+        while idx < len(row):
+            label = str(row[idx] or "").strip()
+            value = str(row[idx + 1] or "").strip() if idx + 1 < len(row) else ""
+            if label:
+                pairs.append((label, value))
+            idx += 2
+    return pairs
+
+
+def _extract_after_marker(text: str, start: str, end_markers: tuple[str, ...]) -> str:
+    blob = str(text or "")
+    pos = blob.find(start)
+    if pos < 0:
+        return ""
+    pos += len(start)
+    ends = [blob.find(marker, pos) for marker in end_markers]
+    ends = [item for item in ends if item >= 0]
+    chunk = blob[pos: min(ends)] if ends else blob[pos:]
+    return chunk.strip(" \t\r\n()،,.:")
+
+
+def _extract_paren_value(text: str, marker: str) -> str:
+    blob = str(text or "")
+    pos = blob.find(marker)
+    if pos < 0:
+        return ""
+    idx = pos + len(marker)
+    depth = 1
+    chars: list[str] = []
+    while idx < len(blob) and depth:
+        ch = blob[idx]
+        if ch == "(":
+            depth += 1
+            chars.append(ch)
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                break
+            chars.append(ch)
+        else:
+            chars.append(ch)
+        idx += 1
+    return "".join(chars).strip()
+
+
+def _extract_decl_statement_from_legal(legal_text: str) -> dict:
+    text = _plain_archive_text(legal_text)
+    out: dict = {}
+    if not text:
+        return out
+    name = _extract_paren_value(text, "أقر أنا (")
+    nid = _extract_paren_value(text, "حامل الهوية رقم (")
+    role = _extract_paren_value(text, "بصفتي (")
+    plate = _extract_paren_value(text, "للمركبة (")
+    if not plate:
+        plate = _extract_paren_value(text, "المركبة/العين (")
+    license_st = _extract_paren_value(text, "حالة رخصة القيادة (")
+    plates_st = _extract_paren_value(text, "حالة اللوحات (")
+    ins_st = _extract_paren_value(text, "حالة التأمين (")
+    company = _extract_paren_value(text, "شركة التأمين (")
+    policy = _extract_paren_value(text, "رقم الوثيقة (")
+    lane = _extract_paren_value(text, "كنت أسير في (")
+    if not lane:
+        lane = _extract_paren_value(text, "مرتبطة بـ (")
+    statement = ""
+    quote = re.search(r"[\"«“](.+?)[\"»”]", text)
+    if quote:
+        statement = quote.group(1).strip()
+    phone = ""
+    phone_m = re.search(r"(?:جوال|هاتف)\s*(?:رقم)?\s*\(?\s*(05\d{8}|5\d{8})\s*\)?", text)
+    if phone_m:
+        phone = phone_m.group(1)
+    mapping = {
+        "party_name": name,
+        "party_id": nid,
+        "party_phone": phone,
+        "speaker_role": role,
+        "plate_no": plate,
+        "driver_license_status": license_st,
+        "vehicle_plate_status": plates_st,
+        "insurance_status": ins_st,
+        "insurance_company": company,
+        "insurance_policy": policy,
+        "lane_speed": lane,
+        "statement_text": statement,
+    }
+    for key, value in mapping.items():
+        if not _is_blank_archive_value(value) and "...................." not in str(value):
+            out[key] = str(value).strip()
+    return out
+
+
+def _extract_generic_legal_fields(legal_text: str, form_def: dict | None) -> dict:
+    text = _plain_archive_text(legal_text)
+    out: dict = {}
+    if not text or not isinstance(form_def, dict):
+        return out
+    for field in form_def.get("fields") or []:
+        key = str(field.get("key") or "").strip()
+        label = str(field.get("label") or "").strip()
+        if not key or not label:
+            continue
+        for marker in (f"{label} (", f"{label}:", f"{label}："):
+            value = _extract_after_marker(text, marker, ("(", "،", ".", " وحالة", " و"))
+            if marker.endswith("("):
+                value = _extract_after_marker(text, marker, (")",))
+            if not _is_blank_archive_value(value):
+                out[key] = value
+                break
+    quote = re.search(r"[\"«“](.+?)[\"»”]", text)
+    if quote and "statement_text" not in out:
+        out["statement_text"] = quote.group(1).strip()
+    return out
+
+
+def _archive_media_payloads(rec: dict | None) -> dict[str, str]:
+    rec = rec or {}
+    payloads: dict[str, str] = {}
+    rid = int(rec.get("id") or 0)
+    if rid <= 0:
+        return payloads
+    conn = None
+    try:
+        conn = db_connect()
+        khafar_cloud_vault._ensure_archive_media(conn)
+        rows = conn.execute(
+            "SELECT slot, payload FROM archive_media WHERE record_id=?",
+            (rid,),
+        ).fetchall()
+        for slot, payload in rows:
+            payloads[str(slot or "")] = str(payload or "")
+    except Exception:
+        payloads = {}
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return payloads
+
+
+def restore_archive_table_fields(rec: dict | None, *, fetch_media: bool = True) -> dict:
+    """استعد خلايا الجدول الناقصة دون الكتابة فوق أي قيمة موجودة."""
+    out = dict(rec or {})
+    form_id = str(out.get("form_id") or "").strip()
+    form_def = _form_def_for_record(out)
+    fields = _canonicalize_fields_to_form_keys(form_id, _record_fields_map(out), form_def)
+
+    media = {}
+    if fetch_media:
+        try:
+            media = _archive_media_payloads(out)
+        except Exception:
+            media = {}
+        heavy = _parse_fields_blob(media.get("fields_heavy"))
+        if heavy:
+            for key, value in heavy.items():
+                if str(key).startswith("__"):
+                    if key not in fields:
+                        fields[key] = value
+                else:
+                    _fill_blank_field(fields, str(key), value)
+            fields = _canonicalize_fields_to_form_keys(form_id, fields, form_def)
+        media_fields = _parse_fields_blob(media.get("fields_json"))
+        if media_fields:
+            for key, value in media_fields.items():
+                if str(key).startswith("__"):
+                    fields.setdefault(key, value)
+                else:
+                    _fill_blank_field(fields, str(key), value)
+            fields = _canonicalize_fields_to_form_keys(form_id, fields, form_def)
+
+    html_doc = str(out.get("archived_html") or media.get("archived_html") or "")
+    if html_doc:
+        lookup = _field_alias_lookup(form_id, form_def)
+        for label, value in _extract_data_tbl_pairs(html_doc):
+            if _is_blank_archive_value(value):
+                continue
+            canon = lookup.get(_norm_field_alias(label))
+            if canon:
+                _fill_blank_field(fields, canon, value)
+
+    legal_text = str(out.get("legal_text") or "")
+    extracted = {}
+    if form_id == "decl_statement" or "أقوال سريعة" in str(out.get("form_title") or ""):
+        extracted.update(_extract_decl_statement_from_legal(legal_text))
+    extracted_generic = _extract_generic_legal_fields(legal_text, form_def)
+    for key, value in extracted_generic.items():
+        extracted.setdefault(key, value)
+    for key, value in extracted.items():
+        _fill_blank_field(fields, key, value)
+
+    _fill_blank_field(fields, "party_name", out.get("party_name") if str(out.get("party_name") or "") != "غير محدد" else "")
+    _fill_blank_field(fields, "party_id", out.get("party_id"))
+    _fill_blank_field(fields, "plate_no", out.get("plate_no"))
+
+    fields = _canonicalize_fields_to_form_keys(form_id, fields, form_def)
+    out["fields"] = fields
+    out["fields_json"] = json.dumps(fields, ensure_ascii=False)
+    if _is_blank_archive_value(out.get("party_name")) or str(out.get("party_name") or "") == "غير محدد":
+        if not _is_blank_archive_value(fields.get("party_name")):
+            out["party_name"] = fields.get("party_name")
+    if _is_blank_archive_value(out.get("party_id")) and not _is_blank_archive_value(fields.get("party_id")):
+        out["party_id"] = fields.get("party_id")
+    if _is_blank_archive_value(out.get("plate_no")) and not _is_blank_archive_value(fields.get("plate_no")):
+        out["plate_no"] = fields.get("plate_no")
+    return out
+
+
+def _public_fields_have_data(fields: dict | None) -> bool:
+    if not isinstance(fields, dict):
+        return False
+    for key, value in fields.items():
+        if str(key).startswith("__"):
+            continue
+        if not _is_blank_archive_value(value):
+            return True
+    return False
+
+
+def _snapshot_protected_archive_cols(rec: dict | None) -> dict:
+    rec = rec or {}
+    snap = {col: rec.get(col) for col in _PROTECTED_ARCHIVE_COLS}
+    media = {}
+    try:
+        media = _archive_media_payloads(rec)
+    except Exception:
+        media = {}
+    for col in ("citizen_stamp_b64", "officer_stamp_b64", "duty_stamp_b64", "signatures_json"):
+        current = str(snap.get(col) or "")
+        stored = str(media.get(col) or "")
+        if len(stored) > len(current):
+            snap[col] = stored
+    return snap
+
+
+def _persist_restored_archive_fields(rec: dict | None) -> bool:
+    """حدّث fields_json والمعاينة فقط مع الإبقاء على التوثيق الأصلي."""
+    if not isinstance(rec, dict):
+        return False
+    rid = int(rec.get("id") or 0)
+    if rid <= 0:
+        return False
+    protected_before = _snapshot_protected_archive_cols(rec)
+    fields = rec.get("fields") if isinstance(rec.get("fields"), dict) else _record_fields_map(rec)
+    archived_html = str(rec.get("archived_html") or "")
+    conn = db_connect()
+    try:
+        conn.execute(
+            "UPDATE records SET fields_json=? WHERE id=?",
+            (json.dumps(fields, ensure_ascii=False), rid),
+        )
+        if archived_html.strip():
+            conn.execute(
+                "UPDATE records SET archived_html=? WHERE id=?",
+                (archived_html, rid),
+            )
+        conn.commit()
+        try:
+            khafar_cloud_vault.spill_record_heavy(conn, rid)
+            conn.commit()
+        except Exception:
+            pass
+        conn.row_factory = sqlite3.Row
+        row = conn.execute("SELECT * FROM records WHERE id=? LIMIT 1", (rid,)).fetchone()
+        after = dict(row) if row is not None else {}
+        try:
+            khafar_cloud_vault.hydrate_record_media(conn, after)
+        except Exception:
+            pass
+    except Exception:
+        return False
+    finally:
+        conn.close()
+    protected_after = _snapshot_protected_archive_cols({**after, "id": rid})
+    for col in _PROTECTED_ARCHIVE_COLS:
+        before_val = str(protected_before.get(col) or "")
+        after_val = str(protected_after.get(col) or "")
+        if col in ("created_at", "gps_coords", "doc_no", "verify_hash"):
+            if before_val != after_val:
+                return False
+        elif before_val and before_val != after_val and len(after_val) < len(before_val):
+            return False
+    try:
+        khafar_cloud_vault.schedule_record_cloud_push(
+            rid,
+            str(protected_before.get("doc_no") or rec.get("doc_no") or ""),
+            str(protected_before.get("created_at") or rec.get("created_at") or ""),
+        )
+    except Exception:
+        pass
+    try:
+        search_records_db.clear()
+    except Exception:
+        pass
+    return True
+
+
+def _rebuild_archive_preview_html(rec: dict) -> str:
+    form_def = _form_def_for_record(rec)
+    try:
+        logo = get_traffic_logo_b64()
+    except Exception:
+        logo = ""
+    try:
+        html_doc = build_official_a4_html(rec, form_def or None, logo, interactive_sig=False)
+        sigs = collect_signatures_map(rec, include_session=False)
+        return embed_signatures_in_html(html_doc, sigs)
+    except Exception:
+        return str(rec.get("archived_html") or "")
+
+
+def restore_and_persist_archive_record(rec: dict | None, *, rebuild_html: bool = True) -> dict:
+    original = dict(rec or {})
+    restored = restore_archive_table_fields(original)
+    rid = int(original.get("id") or restored.get("id") or 0)
+    stored_fields = _parse_fields_blob(original.get("fields_json"))
+    if rid > 0:
+        conn = None
+        try:
+            conn = db_connect()
+            row = conn.execute("SELECT fields_json FROM records WHERE id=? LIMIT 1", (rid,)).fetchone()
+            if row is not None:
+                stored_fields = _parse_fields_blob(row[0])
+        except Exception:
+            stored_fields = _parse_fields_blob(original.get("fields_json"))
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+    after_fields = restored.get("fields") if isinstance(restored.get("fields"), dict) else {}
+    stored_public = {
+        str(k): stored_fields.get(k)
+        for k in stored_fields
+        if not str(k).startswith("__")
+    }
+    after_public = {
+        str(k): after_fields.get(k)
+        for k in after_fields
+        if not str(k).startswith("__")
+    }
+    changed = json.dumps(stored_public, ensure_ascii=False, sort_keys=True) != json.dumps(
+        after_public, ensure_ascii=False, sort_keys=True
+    )
+    if changed and rebuild_html:
+        preview = dict(restored)
+        preview["fields"] = after_fields
+        rebuilt = _rebuild_archive_preview_html(preview)
+        if rebuilt.strip():
+            restored["archived_html"] = rebuilt
+    if changed and int(restored.get("id") or 0) > 0:
+        _persist_restored_archive_fields(restored)
+    return restored
+
+
+def restore_all_archive_table_fields() -> int:
+    """ترميم شامل لكل صفوف records عند تحميل الأرشيف."""
+    ids: list[int] = []
+    conn = db_connect()
+    try:
+        ids = [int(row[0]) for row in conn.execute("SELECT id FROM records ORDER BY id").fetchall()]
+    except Exception:
+        ids = []
+    finally:
+        conn.close()
+    changed = 0
+    for rid in ids:
+        light = None
+        conn = db_connect()
+        try:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute("SELECT * FROM records WHERE id=? LIMIT 1", (rid,)).fetchone()
+            light = dict(row) if row is not None else None
+        except Exception:
+            light = None
+        finally:
+            conn.close()
+        if not isinstance(light, dict):
+            continue
+        probe = restore_archive_table_fields(light, fetch_media=False)
+        before = json.dumps(_record_fields_map(light), ensure_ascii=False, sort_keys=True)
+        probed = json.dumps(_record_fields_map(probe), ensure_ascii=False, sort_keys=True)
+        needs_media = (not _public_fields_have_data(_record_fields_map(light))) or before != probed
+        full = light
+        if needs_media:
+            try:
+                full = get_record_by_id(rid) or light
+            except Exception:
+                full = light
+        else:
+            full = probe
+        restored = restore_and_persist_archive_record(full, rebuild_html=True)
+        after = json.dumps(_record_fields_map(restored), ensure_ascii=False, sort_keys=True)
+        if before != after:
+            changed += 1
+    return changed
+
+
 def _prepare_archive_record(rec: dict) -> dict:
     """توحيد حقول السجل قبل الحفظ (بحث الأرشيف + منع KeyError)."""
     out = dict(rec or {})
     fid = str(out.get("form_id") or "").strip()
-    fields = out.get("fields") if isinstance(out.get("fields"), dict) else {}
+    fields = _record_fields_map(out)
+    if not _public_fields_have_data(fields):
+        restored = restore_archive_table_fields({**out, "fields": fields}, fetch_media=False)
+        fields = restored.get("fields") if isinstance(restored.get("fields"), dict) else fields
+    else:
+        fields = _canonicalize_fields_to_form_keys(fid, fields, _form_def_for_record(out))
+    out["fields"] = fields
     # كفالة: املأ حقول البحث من بيانات الكفيل/المكفول
     if fid in ("decl_accident_bail", "decl_bail") or "كفالة" in str(out.get("form_title") or ""):
         out["party_name"] = _archive_safe_text(
@@ -7912,6 +8574,18 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
         for pad_key, pad_b64 in signatures.items():
             fields_map[f"__sig_{pad_key}"] = pad_b64
     rec["fields"] = stringify_fields_map(fields_map)
+    rec = restore_archive_table_fields(rec, fetch_media=False)
+    fields_map = rec.get("fields") if isinstance(rec.get("fields"), dict) else fields_map
+    if (not _public_fields_have_data(fields_map)) and (
+        str(rec.get("legal_text") or "").strip()
+        or not _is_blank_archive_value(rec.get("party_name"))
+        or not _is_blank_archive_value(rec.get("party_id"))
+        or not _is_blank_archive_value(rec.get("plate_no"))
+    ):
+        rec = restore_archive_table_fields(rec, fetch_media=False)
+        fields_map = rec.get("fields") if isinstance(rec.get("fields"), dict) else fields_map
+        rec["fields"] = fields_map
+    rec["fields"] = stringify_fields_map(rec.get("fields") or fields_map)
     rec["signatures_json"] = json.dumps(signatures, ensure_ascii=False)
     try:
         rec = khafar_cloud_vault.compress_record_photos(rec)
@@ -8531,6 +9205,10 @@ def get_record_by_id(rec_id: int) -> dict | None:
         conn.close()
     try:
         record = _upgrade_offline_archive_record(record) or record
+    except Exception:
+        pass
+    try:
+        record = restore_archive_table_fields(record, fetch_media=True)
     except Exception:
         pass
     return record
@@ -9892,7 +10570,28 @@ def _build_hit_run_sig_table_html(
 
 
 def build_official_a4_html(rec: dict, form_def: dict | None, logo_b64: str, interactive_sig: bool = False) -> str:
-    fields_map = rec["fields"] if isinstance(rec.get("fields"), dict) else json.loads(rec["fields_json"])
+    fields_map = rec["fields"] if isinstance(rec.get("fields"), dict) else {}
+    parsed_fields = {}
+    try:
+        raw_fj = rec.get("fields_json")
+        parsed_fields = raw_fj if isinstance(raw_fj, dict) else json.loads(raw_fj or "{}")
+    except Exception:
+        parsed_fields = {}
+    if not isinstance(parsed_fields, dict):
+        parsed_fields = {}
+    if not isinstance(fields_map, dict):
+        fields_map = {}
+    public_now = any(
+        (not str(k).startswith("__")) and str(v or "").strip() not in ("", "-", "None")
+        for k, v in fields_map.items()
+    )
+    if (not public_now) and parsed_fields:
+        fields_map = dict(parsed_fields)
+    elif parsed_fields:
+        for _fk, _fv in parsed_fields.items():
+            if _fk not in fields_map or str(fields_map.get(_fk) or "").strip() in ("", "-", "None"):
+                if str(_fv or "").strip() not in ("", "-", "None"):
+                    fields_map[_fk] = _fv
     if not isinstance(fields_map, dict):
         fields_map = {}
     if str(rec.get("form_id") or "") == "med_injury":
@@ -15062,39 +15761,18 @@ def _resolve_form_id_from_archive_rec(rec: dict) -> str:
 
 def _extract_archive_field_map(rec: dict) -> dict:
     """دمج fields / fields_json / payload / data من سجل الأرشيف."""
-    out: dict = {}
-    raw_fields = (rec or {}).get("fields")
-    if isinstance(raw_fields, dict):
-        out.update(raw_fields)
-    elif isinstance(raw_fields, str) and raw_fields.strip():
-        try:
-            parsed = json.loads(raw_fields)
-            if isinstance(parsed, dict):
-                out.update(parsed)
-        except Exception:
-            pass
-    if not out:
-        try:
-            parsed = json.loads((rec or {}).get("fields_json") or "{}")
-            if isinstance(parsed, dict):
-                out.update(parsed)
-        except Exception:
-            pass
+    restored = restore_archive_table_fields(rec or {}, fetch_media=True)
+    out = restored.get("fields") if isinstance(restored.get("fields"), dict) else _record_fields_map(rec)
+    if not isinstance(out, dict):
+        out = {}
     for alt_key in ("payload", "data"):
         alt = (rec or {}).get(alt_key)
-        if isinstance(alt, dict):
-            for k, v in alt.items():
-                if k not in out:
-                    out[k] = v
-        elif isinstance(alt, str) and alt.strip():
-            try:
-                parsed = json.loads(alt)
-                if isinstance(parsed, dict):
-                    for k, v in parsed.items():
-                        if k not in out:
-                            out[k] = v
-            except Exception:
-                pass
+        extra = alt if isinstance(alt, dict) else _parse_fields_blob(alt)
+        if isinstance(extra, dict):
+            for k, v in extra.items():
+                if k not in out or _is_blank_archive_value(out.get(k)):
+                    if not _is_blank_archive_value(v) or k not in out:
+                        out[k] = v
     return out
 
 
@@ -15699,7 +16377,10 @@ def _offline_record_to_archive(raw: dict) -> dict:
         "plate_no": str(src.get("plate_no") or fields.get("plate_no") or "-"),
         "gps_coords": str(src.get("gps_coords") or "بانتظار رصد الموقع"),
         "created_at": str(src.get("created_at") or datetime.now(KSA_TZ).strftime("%Y/%m/%d - %H:%M")),
-        "fields": dict(fields),
+        "fields": _canonicalize_fields_to_form_keys(
+            str(src.get("form_id") or "offline_maydan").strip(),
+            dict(fields),
+        ),
         "legal_text": str(src.get("legal_text") or ""),
         "citizen_stamp_b64": _strip_data_url_b64(src.get("citizen_stamp_b64")),
         "officer_stamp_b64": _strip_data_url_b64(src.get("officer_stamp_b64")),
@@ -15727,6 +16408,7 @@ def _offline_record_to_archive(raw: dict) -> dict:
     if photos:
         rec["fields"]["offline_photo_count"] = str(len(photos))
     rec = _bind_offline_officer_identity(rec)
+    rec = restore_archive_table_fields(rec, fetch_media=False)
     rec["doc_no"] = _pure_archive_ref(rec.get("doc_no")) or str(rec.get("doc_no") or "")
     try:
         from khafar_offline_archive import prepare_official_offline_record
@@ -18448,6 +19130,12 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
         _offline_upgrade_done = bool(_upgrade_offline_archive_list())
     except Exception:
         _offline_upgrade_done = False
+    try:
+        if not st.session_state.get("_kh_archive_fields_restored_once"):
+            restore_all_archive_table_fields()
+            st.session_state["_kh_archive_fields_restored_once"] = True
+    except Exception:
+        pass
     records = search_records_db(search_q, DEVICE_HASH, all_devices=show_all_dept)
     if search_q and not records:
         pool = search_records_db("", DEVICE_HASH, all_devices=show_all_dept)
@@ -18479,17 +19167,28 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
         """حمّل السجل الكامل وابنِ HTML فقط عند الطلب (معاينة/تنزيل/تعديل)."""
         full = get_record_by_id(int(rec_light.get("id") or 0)) or dict(rec_light)
         raw_doc_no = str(full.get("doc_no") or rec_light.get("doc_no_raw") or rec_light.get("doc_no") or "")
+        try:
+            full = restore_and_persist_archive_record(full, rebuild_html=True)
+        except Exception:
+            try:
+                full = restore_archive_table_fields(full, fetch_media=True)
+            except Exception:
+                pass
         full = _bind_offline_officer_identity(full)
         pure_doc_no = _pure_archive_ref(raw_doc_no) or raw_doc_no
         if pure_doc_no:
             full["doc_no"] = pure_doc_no
         f_def = TRAFFIC_FORMS.get(full.get("form_id") or "")
-        arch_fields = full.get("fields")
-        if not isinstance(arch_fields, dict):
+        arch_fields = _record_fields_map(full)
+        if not _public_fields_have_data(arch_fields):
             try:
-                arch_fields = json.loads(full.get("fields_json") or "{}")
+                restored_full = restore_archive_table_fields(full, fetch_media=True)
+                arch_fields = restored_full.get("fields") if isinstance(restored_full.get("fields"), dict) else arch_fields
+                full = {**full, **{k: restored_full.get(k) for k in ("party_name", "party_id", "plate_no", "fields", "fields_json") if k in restored_full}}
             except Exception:
-                arch_fields = {}
+                pass
+        if not isinstance(arch_fields, dict):
+            arch_fields = {}
         arch_sigs = {}
         raw_sigs = full.get("signatures_json")
         if isinstance(raw_sigs, str) and raw_sigs.strip():
