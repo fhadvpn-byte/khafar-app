@@ -646,7 +646,7 @@ def _ensure_deleted_ids(conn: sqlite3.Connection) -> None:
 
 
 def _blank_deleted_index() -> dict[str, set[str]]:
-    return {"docs": set(), "ids": set(), "vhs": set()}
+    return {"docs": set(), "ids": set(), "vhs": set(), "vhs_loose": set()}
 
 
 def _remember_deleted_row(index: dict[str, set[str]], doc_no: str, record_id: Any, verify_hash: str) -> None:
@@ -655,10 +655,13 @@ def _remember_deleted_row(index: dict[str, set[str]], doc_no: str, record_id: An
     rid = str(record_id or "").strip()
     if doc:
         index["docs"].add(doc)
-    if vh:
-        index["vhs"].add(vh)
     if rid and rid not in ("0", "None"):
         index["ids"].add(rid)
+        if vh:
+            index["vhs"].add(vh)
+    elif vh:
+        index.setdefault("vhs_loose", set()).add(vh)
+        index["vhs"].add(vh)
 
 
 def _deleted_index_from_conn(conn: sqlite3.Connection) -> dict[str, set[str]]:
@@ -674,26 +677,87 @@ def _deleted_index_from_conn(conn: sqlite3.Connection) -> dict[str, set[str]]:
     return index
 
 
+def record_uid_of(row: dict | None) -> str:
+    """المعرّف الفريد للمحضر. لا يُشتق من الرقم المرجعي ولا من التاريخ."""
+    data = row if isinstance(row, dict) else {}
+    direct = str(data.get("record_uid") or data.get("__record_uid") or "").strip()
+    if direct:
+        return direct
+    fields = data.get("fields")
+    if not isinstance(fields, dict):
+        fields = _parse_fields_obj(data.get("fields_json"))
+    if isinstance(fields, dict):
+        return str(fields.get("__record_uid") or fields.get("record_uid") or "").strip()
+    return ""
+
+
+def _stable_public_fields_blob(row: dict | None) -> str:
+    """بصمة الحقول النصية بعد نزع الصور حتى يتطابق السجل المحلي مع ملف الشهر."""
+    data = row if isinstance(row, dict) else {}
+    raw = data.get("fields_json")
+    if not raw and isinstance(data.get("fields"), dict):
+        raw = json.dumps(data.get("fields"), ensure_ascii=False)
+    light, _heavy = _split_fields_json(str(raw or ""))
+    try:
+        parsed = json.loads(light) if str(light or "").strip().startswith("{") else {}
+    except Exception:
+        parsed = {}
+    if not isinstance(parsed, dict):
+        return str(light or "")
+    parsed.pop("__record_uid", None)
+    parsed.pop("record_uid", None)
+    return json.dumps(parsed, ensure_ascii=False, sort_keys=True)
+
+
+def record_identity_key(row: dict | None) -> str:
+    """مفتاح دمج لا يعتمد على doc_no وحده حتى لا تُطمس محاضر تشترك في الرقم المرجعي."""
+    data = row if isinstance(row, dict) else {}
+    uid = record_uid_of(data)
+    if uid:
+        return f"uid:{uid}"
+    raw = "|".join(
+        [
+            str(data.get("verify_hash") or "").strip(),
+            str(data.get("created_at") or "").strip(),
+            str(data.get("form_id") or "").strip(),
+            _stable_public_fields_blob(data),
+            str(data.get("legal_text") or ""),
+            str(data.get("party_name") or "").strip(),
+            str(data.get("party_id") or "").strip(),
+            str(data.get("plate_no") or "").strip(),
+        ]
+    )
+    return "leg:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def _row_is_deleted(row: dict, index: dict[str, set[str]]) -> bool:
-    """الاستبعاد السحابي بالمرجع الثابت doc_no / verify_hash. رقم id المحلي لا يُسقط سجلاً آخر."""
+    """شاهد الحذف يُسقط صفاً بمعرّفه أو ببصمته، لا بمجرد تطابق الرقم المرجعي."""
     if not isinstance(row, dict) or not index:
         return False
-    doc = str(row.get("doc_no") or "").strip()
-    if doc and doc in index.get("docs", ()):
+    rid = str(row.get("id") or row.get("record_id") or "").strip()
+    if rid and rid not in ("0", "None") and rid in index.get("ids", ()):
+        return True
+    uid = record_uid_of(row)
+    if uid and uid in index.get("ids", ()):
         return True
     vh = str(row.get("verify_hash") or "").strip()
-    if vh and vh in index.get("vhs", ()):
+    if vh and vh in index.get("vhs_loose", ()):
         return True
     return False
 
 
 def note_deleted_record(conn: sqlite3.Connection, *, doc_no: str, record_id: Any, verify_hash: str) -> str:
-    """يسجّل شاهد حذف متعمد. المفتاح الأساسي هو doc_no حتى يبقى ثابتاً بين الأجهزة."""
+    """يسجّل شاهد حذف بمعرّف السجل أو بصمته حتى لا يُسقط محضراً آخر بنفس الرقم المرجعي."""
     _ensure_deleted_ids(conn)
     doc = str(doc_no or "").strip()
     vh = str(verify_hash or "").strip()
     rid = str(record_id or "").strip()
-    key = doc or (f"vh:{vh}" if vh else f"id:{rid}")
+    if rid and rid not in ("0", "None"):
+        key = f"rid:{rid}"
+    elif vh:
+        key = f"vh:{vh}"
+    else:
+        key = doc or "unknown"
     conn.execute(
         """
         INSERT INTO deleted_ids (doc_no, record_id, verify_hash, deleted_at)
@@ -780,20 +844,24 @@ def tombstone_doc_set(db_path: str | None = None) -> set[str]:
 def purge_tombstoned_records(conn: sqlite3.Connection) -> int:
     """يحذف من القاعدة المحلية أي صف عاد رغم وجوده في شواهد الحذف، مع وسائطه."""
     index = _deleted_index_from_conn(conn)
-    if not index["docs"] and not index["vhs"]:
+    if not index["docs"] and not index["vhs"] and not index["ids"] and not index.get("vhs_loose"):
         return 0
     _ensure_archive_media(conn)
     removed = 0
     targets: list[tuple[int, str]] = []
-    for row in conn.execute("SELECT id, doc_no, verify_hash FROM records"):
-        item = {"id": row[0], "doc_no": row[1], "verify_hash": row[2]}
+    conn.row_factory = sqlite3.Row
+    for row in conn.execute("SELECT id, doc_no, verify_hash, fields_json FROM records"):
+        item = {
+            "id": row["id"],
+            "doc_no": row["doc_no"],
+            "verify_hash": row["verify_hash"],
+            "fields_json": row["fields_json"],
+        }
         if _row_is_deleted(item, index):
             targets.append((int(row[0] or 0), str(row[1] or "")))
     for rid, doc in targets:
         if rid:
             conn.execute("DELETE FROM archive_media WHERE record_id=?", (rid,))
-        if doc:
-            conn.execute("DELETE FROM archive_media WHERE doc_no=?", (doc,))
         cur = conn.execute("DELETE FROM records WHERE id=?", (rid,))
         removed += int(cur.rowcount or 0)
     return removed
@@ -1232,34 +1300,21 @@ def migrate_archive_media_once(db_path: str | None = None) -> dict:
         _gc_now()
 
 
-def _clone_key(row: Any) -> tuple[str, str, str, str]:
-    data = row if isinstance(row, dict) else {}
-    return (
-        str(data.get("doc_no") or "").strip(),
-        str(data.get("created_at") or "").strip(),
-        str(data.get("form_id") or "").strip(),
-        str(data.get("party_name") or "").strip(),
-    )
+def _clone_key(row: Any) -> str:
+    return record_identity_key(row if isinstance(row, dict) else {})
 
 
 def _dedup_exact_clone_rows(conn: sqlite3.Connection) -> list[int]:
     """يحذف النسخ المتطابقة ويبقي الصف الأثقل وسائطًا ثم الأقدم id. لا يسجّل doc_no في deleted_ids."""
     _ensure_archive_media(conn)
-    groups: dict[tuple[str, str, str, str], list[int]] = {}
-    for row in conn.execute(
-        "SELECT id, doc_no, created_at, form_id, party_name FROM records"
-    ):
-        key = _clone_key(
-            {
-                "doc_no": row[1],
-                "created_at": row[2],
-                "form_id": row[3],
-                "party_name": row[4],
-            }
-        )
-        if not key[0]:
+    groups: dict[str, list[int]] = {}
+    conn.row_factory = sqlite3.Row
+    for row in conn.execute("SELECT * FROM records"):
+        item = dict(row)
+        key = _clone_key(item)
+        if not key:
             continue
-        groups.setdefault(key, []).append(int(row[0] or 0))
+        groups.setdefault(key, []).append(int(item.get("id") or 0))
     removed: list[int] = []
     for ids in groups.values():
         live = [rid for rid in ids if rid > 0]
@@ -1274,29 +1329,14 @@ def _dedup_exact_clone_rows(conn: sqlite3.Connection) -> list[int]:
 
 
 def _drop_confirmed_clone(conn: sqlite3.Connection, clone_id: int, source_id: int) -> bool:
-    clone = conn.execute(
-        "SELECT id, doc_no, created_at, form_id, party_name FROM records WHERE id=?",
-        (int(clone_id),),
-    ).fetchone()
-    source = conn.execute(
-        "SELECT id, doc_no, created_at, form_id, party_name FROM records WHERE id=?",
-        (int(source_id),),
-    ).fetchone()
+    conn.row_factory = sqlite3.Row
+    clone = conn.execute("SELECT * FROM records WHERE id=?", (int(clone_id),)).fetchone()
+    source = conn.execute("SELECT * FROM records WHERE id=?", (int(source_id),)).fetchone()
     if not clone or not source:
         return False
-    clone_row = {
-        "doc_no": clone[1],
-        "created_at": clone[2],
-        "form_id": clone[3],
-        "party_name": clone[4],
-    }
-    source_row = {
-        "doc_no": source[1],
-        "created_at": source[2],
-        "form_id": source[3],
-        "party_name": source[4],
-    }
-    if _clone_key(clone_row) != _clone_key(source_row) or not _clone_key(clone_row)[0]:
+    clone_row = dict(clone)
+    source_row = dict(source)
+    if _clone_key(clone_row) != _clone_key(source_row) or not _clone_key(clone_row):
         return False
     conn.execute("DELETE FROM archive_media WHERE record_id=?", (int(clone_id),))
     conn.execute("DELETE FROM records WHERE id=?", (int(clone_id),))
@@ -1737,14 +1777,8 @@ def _row_richness(row: dict) -> tuple:
 
 
 def _record_logic_keys(row: dict) -> list[str]:
-    keys: list[str] = []
-    doc = str(row.get("doc_no") or "").strip()
-    vh = str(row.get("verify_hash") or "").strip()
-    if doc:
-        keys.append(f"doc:{doc}")
-    if vh:
-        keys.append(f"vh:{vh}")
-    return keys
+    key = record_identity_key(row)
+    return [key] if key else []
 
 
 def _merge_record_lists(local_rows: list[dict], remote_rows: list[dict]) -> list[dict]:
@@ -2234,35 +2268,35 @@ def _upsert_records_smart(conn: sqlite3.Connection, rows: list[dict]) -> int:
         data = {k: v for k, v in row.items() if k in existing_cols and k != "id"}
         if not data:
             continue
-        doc = str(data.get("doc_no") or "").strip()
-        vh = str(data.get("verify_hash") or "").strip()
         existing = None
         existing_cur = None
-        fid_merge = str(data.get("form_id") or "").strip()
-        if doc and fid_merge:
-            existing_cur = conn.execute(
-                "SELECT * FROM records WHERE doc_no=? AND COALESCE(form_id,'')=? ORDER BY id DESC LIMIT 1",
-                (doc, fid_merge),
-            )
-            existing = existing_cur.fetchone()
-            if existing is None:
-                existing_cur = conn.execute(
-                    "SELECT * FROM records WHERE doc_no=? AND COALESCE(form_id,'')='' ORDER BY id DESC LIMIT 1",
-                    (doc,),
-                )
-                existing = existing_cur.fetchone()
-        elif doc:
-            existing_cur = conn.execute(
-                "SELECT * FROM records WHERE doc_no=? ORDER BY id DESC LIMIT 1",
-                (doc,),
-            )
-            existing = existing_cur.fetchone()
-        if existing is None and vh:
-            existing_cur = conn.execute(
-                "SELECT * FROM records WHERE verify_hash=? ORDER BY id DESC LIMIT 1",
-                (vh,),
-            )
-            existing = existing_cur.fetchone()
+        incoming_uid = record_uid_of(data)
+        incoming_key = record_identity_key(data)
+        prev_factory = conn.row_factory
+        conn.row_factory = sqlite3.Row
+        try:
+            if incoming_uid:
+                for cand in conn.execute("SELECT * FROM records"):
+                    item = dict(cand)
+                    if record_uid_of(item) == incoming_uid:
+                        existing_cur = conn.execute(
+                            "SELECT * FROM records WHERE id=?",
+                            (int(item.get("id") or 0),),
+                        )
+                        existing = existing_cur.fetchone()
+                        break
+            if existing is None and incoming_key:
+                for cand in conn.execute("SELECT * FROM records"):
+                    item = dict(cand)
+                    if record_identity_key(item) == incoming_key:
+                        existing_cur = conn.execute(
+                            "SELECT * FROM records WHERE id=?",
+                            (int(item.get("id") or 0),),
+                        )
+                        existing = existing_cur.fetchone()
+                        break
+        finally:
+            conn.row_factory = prev_factory
         if existing is not None and existing_cur is not None:
             colnames = [d[0] for d in (existing_cur.description or [])]
             cur = dict(zip(colnames, existing))
@@ -2275,7 +2309,12 @@ def _upsert_records_smart(conn: sqlite3.Connection, rows: list[dict]) -> int:
             }
             if not winner:
                 continue
-            if _fields_json_blank(winner.get("fields_json")) and not _fields_json_blank(cur.get("fields_json")):
+            if (
+                _fields_json_blank(winner.get("fields_json"))
+                and not _fields_json_blank(cur.get("fields_json"))
+                and not str(winner.get("form_title") or cur.get("form_title") or "").strip()
+                and not str(winner.get("legal_text") or cur.get("legal_text") or "").strip()
+            ):
                 winner["fields_json"] = cur.get("fields_json")
             sets = ", ".join(f"{c}=?" for c in winner.keys())
             conn.execute(
@@ -3849,6 +3888,8 @@ def _stage_monthly_shards(cfg: dict, db_path: str, tree_entries: list[dict]) -> 
             _gc_now()
         for month, rows in by_month.items():
             rel = f"vault_shards/records_{month}.json"
+            remote_rows = _fetch_remote_month_rows(cfg, month)
+            rows = _merge_record_lists(remote_rows, rows)
             raw = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
             blob_sha, berr = _blob_sha_for_upload(cfg, raw, rel)
             del raw
@@ -3957,29 +3998,37 @@ def _upload_vault_state(
                 conn.close()
         except Exception:
             deleted_index = _blank_deleted_index()
+        remote_keys: set[str] = set()
         for row in rem_data.get("archive") or []:
             if not isinstance(row, dict):
                 continue
             if _row_is_deleted(row, deleted_index or _blank_deleted_index()):
                 continue
+            key = record_identity_key(row)
+            if key:
+                remote_keys.add(key)
             doc = str(row.get("doc_no") or "").strip()
             if doc:
                 remote_docs.add(doc)
         state = _merge_state_with_remote(state or {}, rem_data, dbp)
         rem_data = None
         _gc_now()
+    else:
+        remote_keys = set()
 
     checkpoint_wal(dbp)
     state = export_vault_state(dbp)
     local_docs: set[str] = set()
+    local_keys: set[str] = set()
     for row in (state or {}).get("archive") or []:
         if isinstance(row, dict):
             doc = str(row.get("doc_no") or "").strip()
             if doc:
                 local_docs.add(doc)
-    missing_remote = remote_docs - local_docs
-    # الحذف الرسمي لا يُحسب تقليصاً حتى في الحفظ العادي، مع بقاء المنع على أي سجل غير محذوف.
-    missing_remote -= tombstone_doc_set(dbp)
+            key = record_identity_key(row)
+            if key:
+                local_keys.add(key)
+    missing_remote = remote_keys - local_keys
     if missing_remote:
         return False, f"refuse_shrink:{len(missing_remote)}"
     arch_len = len((state or {}).get("archive") or [])
@@ -4282,11 +4331,6 @@ def _snapshot_record_shard(db_path: str, record_id: int, doc_no: str, created_at
     local_docs = {str(item.get("doc_no") or "").strip() for item in month_rows if str(item.get("doc_no") or "").strip()}
     if doc and doc not in local_docs:
         local_docs.add(doc)
-    known = set(_MEM_MONTH_DOCS.get(month) or ())
-    # أرقام الحذف المتعمد لا تُحسب نقصاً عرضياً، فيُسمح برفع شهر أصغر بعدها.
-    known -= tombstone_doc_set(db_path)
-    if known - local_docs:
-        return None
     index_copy = None
     if isinstance(_SHARD_INDEX_CACHE, dict):
         try:
@@ -4304,13 +4348,37 @@ def _snapshot_record_shard(db_path: str, record_id: int, doc_no: str, created_at
     }
 
 
+def _fetch_remote_month_rows(cfg: dict, month: str) -> list[dict]:
+    """اسحب أحدث ملف شهر من GitHub قبل أي رفع حتى لا تُفقد سجلات سحابية سابقة."""
+    rel = f"vault_shards/records_{month}.json"
+    try:
+        tree = _text_shard_tree(cfg, force_refresh=True)
+    except Exception:
+        tree = {}
+    sha = str((tree or {}).get(rel) or "")
+    if not sha:
+        return []
+    raw, err = _fetch_blob_bytes(cfg, sha)
+    if err or not raw:
+        return []
+    try:
+        rows = json.loads(raw.decode("utf-8"))
+    except Exception:
+        return []
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict)]
+
+
 def _push_one_record_shard(cfg: dict, snap: dict) -> tuple[bool, str]:
     """يرفع ملف شهر واحد ومرفقات هذا المحضر. لا يستدعي Streamlit."""
     global _SHARD_INDEX_CACHE
     month = str(snap.get("month") or "unknown")
+    remote_rows = _fetch_remote_month_rows(cfg, month)
+    merged_rows = _merge_record_lists(remote_rows, list(snap.get("month_rows") or []))
     files: dict[str, bytes] = {
         f"vault_shards/records_{month}.json": json.dumps(
-            snap.get("month_rows") or [],
+            merged_rows,
             ensure_ascii=False,
             separators=(",", ":"),
         ).encode("utf-8")
@@ -4374,7 +4442,12 @@ def _push_one_record_shard(cfg: dict, snap: dict) -> tuple[bool, str]:
     )
     if not ok:
         return False, str(msg or "cloud_push_failed")
-    docs = set(snap.get("local_docs") or ())
+    docs = {
+        str(item.get("doc_no") or "").strip()
+        for item in merged_rows
+        if isinstance(item, dict) and str(item.get("doc_no") or "").strip()
+    }
+    docs.update(set(snap.get("local_docs") or ()))
     _MEM_MONTH_DOCS.setdefault(month, set()).update(docs)
     if isinstance(index, dict):
         _SHARD_INDEX_CACHE = index
@@ -4406,12 +4479,18 @@ def _union_deleted_items(*groups: list) -> list[dict]:
                 continue
             doc = str(item.get("doc_no") or "").strip()
             vh = str(item.get("verify_hash") or "").strip()
-            key = doc or (f"vh:{vh}" if vh else "")
+            rid = str(item.get("record_id") or "").strip()
+            if rid and rid not in ("0", "None"):
+                key = f"rid:{rid}"
+            elif vh:
+                key = f"vh:{vh}"
+            else:
+                key = doc
             if not key:
                 continue
             current = {
                 "doc_no": doc or key,
-                "record_id": str(item.get("record_id") or ""),
+                "record_id": rid,
                 "verify_hash": vh,
                 "deleted_at": str(item.get("deleted_at") or ""),
             }

@@ -1,114 +1,101 @@
 # -*- coding: utf-8 -*-
-"""اختبار فعلي لمسار زر الإقفال: معالجة مصابين + محضر نظامي + وحدة السير."""
+"""اختبار فعلي: محضران طبيان ثم محضر نظامي ثم محضر سير بنفس الرقم المرجعي."""
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timedelta, timezone
 
 import khafar_archive_sections as arch_sec
 import khafar_cloud_vault as kcv
 
-TEST_PREFIX = "KH-CLOSETEST"
-KSA = timezone(timedelta(hours=3))
-NOW = datetime.now(KSA).strftime("%Y/%m/%d - %H:%M")
-HIJRI_STAMP = "2026/12/31 - 1448/06/18"
+SHARED_REF = "2026/12/31 - 1448/06/18"
+HIJRI_STAMP = SHARED_REF
 
 
-def _count(conn: sqlite3.Connection) -> int:
+def _search_len(app_mod) -> int:
     try:
-        kcv._ensure_deleted_ids(conn)
-        row = conn.execute(
-            """
-            SELECT COUNT(*) FROM records r
-            WHERE NOT EXISTS (
-                SELECT 1 FROM deleted_ids d
-                WHERE (COALESCE(d.doc_no, '') != '' AND d.doc_no = r.doc_no)
-                   OR (COALESCE(d.verify_hash, '') != '' AND d.verify_hash = r.verify_hash)
-            )
-            """
-        ).fetchone()
-        return int((row[0] if row else 0) or 0)
+        app_mod.search_records_db.clear()
     except Exception:
-        row = conn.execute("SELECT COUNT(*) FROM records").fetchone()
-        return int((row[0] if row else 0) or 0)
+        pass
+    try:
+        app_mod.st.cache_data.clear()
+    except Exception:
+        pass
+    return len(app_mod.search_records_db())
 
 
-def _section_counts(conn: sqlite3.Connection) -> dict[str, int]:
-    conn.row_factory = sqlite3.Row
-    rows = conn.execute(
-        "SELECT form_id, form_title, category, fields_json FROM records"
-    ).fetchall()
-    recs = []
-    for row in rows:
-        recs.append(
-            {
-                "form_id": row["form_id"],
-                "form_title": row["form_title"],
-                "category": row["category"],
-                "fields_json": row["fields_json"],
-            }
-        )
-    return arch_sec.tally_archive_sections(recs)
+def _reset_identity(app_mod) -> None:
+    for key in ("_kh_archive_edit_id", "_kh_close_record_id", "_kh_close_record_uid"):
+        app_mod.st.session_state.pop(key, None)
 
 
-def _fetch(conn: sqlite3.Connection, doc_no: str) -> dict | None:
+def _fetch_id(conn: sqlite3.Connection, record_id: int) -> dict | None:
     conn.row_factory = sqlite3.Row
     row = conn.execute(
-        "SELECT id, doc_no, form_id, form_title, category, created_at FROM records WHERE doc_no=? ORDER BY id DESC LIMIT 1",
-        (doc_no,),
+        "SELECT id, doc_no, form_id, form_title, category, created_at, fields_json, receiver_name FROM records WHERE id=?",
+        (int(record_id),),
     ).fetchone()
     return dict(row) if row is not None else None
 
 
-def _cleanup(app_mod, docs: list[str]) -> None:
-    for doc in docs:
-        try:
-            app_mod.delete_record_db(doc, "KHAFAR-CLOSETEST", force=True)
-        except Exception:
-            conn = kcv.db_connect()
-            try:
-                conn.execute("DELETE FROM records WHERE doc_no=?", (doc,))
-                conn.commit()
-            finally:
-                conn.close()
+def _cleanup_ids(ids: list[int]) -> None:
+    conn = kcv.db_connect()
+    try:
+        for rid in ids:
+            conn.execute("DELETE FROM archive_media WHERE record_id=?", (int(rid),))
+            conn.execute("DELETE FROM records WHERE id=?", (int(rid),))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def main() -> None:
     import app as app_mod
 
-    stamp = datetime.now(KSA).strftime("%H%M%S")
-    docs = {
-        "med": f"{TEST_PREFIX}-MED-{stamp}",
-        "min": f"{TEST_PREFIX}-MIN-{stamp}",
-        "sair": f"{TEST_PREFIX}-SAIR-{stamp}",
-    }
     shift = {
         "dept_name": "قسم مرور العارضة",
         "officer_name": "فهد اختبار",
         "duty_name": "وحدة الحوادث",
         "default_gps": "17.4,42.8",
     }
+    med_def = app_mod.TRAFFIC_FORMS["med_injury"]
+    min_def = app_mod.TRAFFIC_FORMS["min_inspection"]
     cases = [
         (
-            "med",
+            "med1",
             "med_injury",
-            app_mod.TRAFFIC_FORMS["med_injury"],
+            med_def,
             {
-                "incident_no": docs["med"],
+                "incident_no": SHARED_REF,
                 "hospital_name": "مستشفى العارضة العام",
                 "injured_count": "1",
-                "inj1_name": "مصاب اختبار الإقفال",
+                "inj1_name": "مصاب اختبار أول",
                 "inj1_id": "1000000091",
                 "inj1_role": "سائق",
+                "receiver_name": "",
+            },
+            arch_sec.ARCH_SECTION_MED,
+        ),
+        (
+            "med2",
+            "med_injury",
+            med_def,
+            {
+                "incident_no": SHARED_REF,
+                "hospital_name": "مستشفى العارضة العام",
+                "injured_count": "1",
+                "inj1_name": "مصاب اختبار ثان",
+                "inj1_id": "1000000094",
+                "inj1_role": "راكب",
+                "receiver_name": "",
             },
             arch_sec.ARCH_SECTION_MED,
         ),
         (
             "min",
             "min_inspection",
-            app_mod.TRAFFIC_FORMS["min_inspection"],
+            min_def,
             {
-                "incident_no": docs["min"],
+                "incident_no": SHARED_REF,
                 "driver_status": "تم ضبطه في الموقع",
                 "legal_reason": "تفتيش احترازي لوجود شبهة مرورية بالموقع",
                 "plate_no": "اختبار 1234",
@@ -130,7 +117,7 @@ def main() -> None:
                 "legal_fn": lambda _m: "محضر سير اختباري لمسار زر الإقفال.",
             },
             {
-                "incident_no": docs["sair"],
+                "incident_no": SHARED_REF,
                 "party_name": "مخالف اختبار الإقفال",
                 "party_id": "1000000093",
                 "plate_no": "س ي ر 100",
@@ -139,25 +126,25 @@ def main() -> None:
         ),
     ]
 
-    conn = kcv.db_connect()
+    start_n = _search_len(app_mod)
+    saved_ids: list[int] = []
     try:
-        before_total = _count(conn)
-        before_sec = _section_counts(conn)
-    finally:
-        conn.close()
-
-    saved_docs: list[str] = []
-    try:
+        expected = start_n
         for key, fid, form_def, values, section in cases:
-            app_mod.st.session_state["manual_ref_no"] = docs[key]
-            app_mod.st.session_state["doc_no"] = docs[key]
+            _reset_identity(app_mod)
+            app_mod.st.session_state["manual_ref_no"] = SHARED_REF
+            app_mod.st.session_state["doc_no"] = SHARED_REF
             app_mod.st.session_state["doc_time"] = HIJRI_STAMP
             app_mod.st.session_state["officer_full_override"] = "رقيب اختبار"
+            app_mod.st.session_state["receiver_name"] = ""
+            before = _search_len(app_mod)
+            if before != expected:
+                raise SystemExit(f"العداد قبل {key} = {before} والمتوقع {expected}")
             if key == "sair":
                 app_mod.st.session_state["_sff_last_ready_doc"] = {
                     "form_type": "orig_sair",
                     "title": "محضر إثبات مخالفة رصد آلي متنقل (ساهر)",
-                    "ref_no": docs[key],
+                    "ref_no": SHARED_REF,
                     "party_name": values.get("party_name"),
                     "party_id": values.get("party_id"),
                     "plate_no": values.get("plate_no"),
@@ -166,62 +153,59 @@ def main() -> None:
                     "wa_text": "محضر سير اختباري لمسار زر الإقفال.",
                     "values": values,
                 }
-                result = app_mod.save_locked_custom_form_now("orig_sair", docs[key])
+                result = app_mod.save_locked_custom_form_now("orig_sair", SHARED_REF)
             else:
                 result = app_mod._save_closed_form_before_rerun(fid, form_def, values, shift)
             if not result.get("local_ok"):
-                raise SystemExit(f"فشل حفظ {fid}: {result.get('error') or result}")
-            saved_docs.append(docs[key])
+                raise SystemExit(f"فشل حفظ {key}: {result.get('error') or result}")
+            rid = int(result.get("record_id") or 0)
+            if rid <= 0:
+                raise SystemExit(f"لا يوجد record_id بعد حفظ {key}")
+            saved_ids.append(rid)
+            after = _search_len(app_mod)
+            expected = before + 1
+            if after != expected:
+                raise SystemExit(f"search_records_db بعد {key}: {before} -> {after} والمتوقع {expected}")
+            visible_ids = {int(row.get("id") or 0) for row in app_mod.search_records_db()}
+            if rid not in visible_ids:
+                raise SystemExit(f"السجل {rid} غير ظاهر في search_records_db بعد حفظ {key}")
             conn = kcv.db_connect()
             try:
-                row = _fetch(conn, docs[key])
+                row = _fetch_id(conn, rid)
             finally:
                 conn.close()
             if not row:
-                raise SystemExit(f"السجل {docs[key]} لم يُكتب في SQLite بعد زر الإقفال")
+                raise SystemExit(f"السجل {rid} لم يُكتب في SQLite")
+            if str(row.get("doc_no") or "") != SHARED_REF:
+                raise SystemExit(f"الرقم المرجعي تغيّر لـ {key}: {row.get('doc_no')}")
             if str(row.get("created_at") or "") != HIJRI_STAMP:
-                raise SystemExit(f"صيغة التاريخ رُفضت أو تغيّرت لـ {fid}: {row.get('created_at')}")
+                raise SystemExit(f"صيغة التاريخ رُفضت أو تغيّرت لـ {key}: {row.get('created_at')}")
+            if key.startswith("med") and str(row.get("receiver_name") or "").strip():
+                raise SystemExit("اسم المناوب المستلم لم يبقَ فارغاً كما في الحالة الحقيقية")
             got = arch_sec.classify_archive_section(row)
             if got != section:
-                raise SystemExit(f"تصنيف {fid} = {got} والمتوقع {section}")
+                raise SystemExit(f"تصنيف {key} = {got} والمتوقع {section}")
+            fields = {}
+            try:
+                import json
+                fields = json.loads(row.get("fields_json") or "{}")
+            except Exception:
+                fields = {}
+            for need in ("form_title", "unit", "category", "ref_no", "officer_name", "closed_at", "__record_uid"):
+                if not str((fields or {}).get(need) or "").strip():
+                    raise SystemExit(f"الحقل الملخص {need} غير محفوظ في {key}")
 
-        conn = kcv.db_connect()
-        try:
-            after_total = _count(conn)
-            after_sec = _section_counts(conn)
-        finally:
-            conn.close()
-        if after_total < before_total + 3:
-            raise SystemExit(f"العداد لم يزد كما يجب: قبل {before_total} بعد {after_total}")
-        for section in (
-            arch_sec.ARCH_SECTION_MED,
-            arch_sec.ARCH_SECTION_MIN,
-            arch_sec.ARCH_SECTION_SAIR,
-        ):
-            if int(after_sec.get(section) or 0) < int(before_sec.get(section) or 0) + 1:
-                raise SystemExit(
-                    f"فلتر {section} لم يزد: قبل {before_sec.get(section)} بعد {after_sec.get(section)}"
-                )
-        print(
-            "CLOSE_SAVE_OK",
-            f"total {before_total}->{after_total}",
-            f"med {before_sec.get(arch_sec.ARCH_SECTION_MED)}->{after_sec.get(arch_sec.ARCH_SECTION_MED)}",
-            f"min {before_sec.get(arch_sec.ARCH_SECTION_MIN)}->{after_sec.get(arch_sec.ARCH_SECTION_MIN)}",
-            f"sair {before_sec.get(arch_sec.ARCH_SECTION_SAIR)}->{after_sec.get(arch_sec.ARCH_SECTION_SAIR)}",
-        )
+        if len(set(saved_ids)) != 4:
+            raise SystemExit(f"المعرّفات ليست فريدة: {saved_ids}")
+        final_n = _search_len(app_mod)
+        if final_n != start_n + 4:
+            raise SystemExit(f"الارتفاع النهائي ليس +4: {start_n} -> {final_n}")
+        print("CLOSE_SAVE_OK", f"search {start_n}->{start_n+1}->{start_n+2}->{start_n+3}->{start_n+4}", f"ids {saved_ids}")
     finally:
-        _cleanup(app_mod, saved_docs or list(docs.values()))
-        conn = kcv.db_connect()
-        try:
-            leftover = [
-                doc
-                for doc in docs.values()
-                if conn.execute("SELECT 1 FROM records WHERE doc_no=? LIMIT 1", (doc,)).fetchone()
-            ]
-        finally:
-            conn.close()
-        if leftover:
-            raise SystemExit("بقيت سجلات الاختبار بعد الحذف: " + ", ".join(leftover))
+        _cleanup_ids(saved_ids)
+        leftover = _search_len(app_mod)
+        if leftover != start_n:
+            raise SystemExit(f"بعد حذف سجلات الاختبار بقي العدد {leftover} بدل {start_n}")
         print("CLOSE_SAVE_CLEANED")
 
 
