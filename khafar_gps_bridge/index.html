@@ -19,7 +19,7 @@
     try { window.parent.postMessage(msg, "*"); } catch (e) {}
   }
   function setReady() { send("streamlit:componentReady", { apiVersion: 1 }); }
-  function setHeight() { send("streamlit:setFrameHeight", { height: 0 }); }
+  function setHeight() { send("streamlit:setFrameHeight", { height: 1 }); }
   function setValue(value) { send("streamlit:setComponentValue", { value: value, dataType: "json" }); }
 
   function hostStore() {

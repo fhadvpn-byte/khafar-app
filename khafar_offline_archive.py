@@ -166,7 +166,11 @@ def is_offline_archive_record(rec: dict | None) -> bool:
     html = str(rec.get("archived_html") or "")
     if doc_no.startswith("KH-OFF"):
         return True
-    if form_id in OFFLINE_FORM_IDS:
+    if form_id in OFFLINE_FORM_IDS and (
+        doc_no.startswith("KH-OFF")
+        or str(fields.get("offline_source") or "") == "mountain_field_mode"
+        or str(fields.get("offline_form_id") or "").strip()
+    ):
         return True
     if str(fields.get("offline_source") or "") == "mountain_field_mode":
         upgraded = str(fields.get("offline_official_upgraded") or "") == "1"

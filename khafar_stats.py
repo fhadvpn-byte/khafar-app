@@ -415,7 +415,10 @@ def _record_completeness(rec: dict) -> dict:
                 has_attachment = len(att.strip()) > 40
         else:
             has_attachment = len(att.strip()) > 40
-    is_complete = int(has_signature and has_stamp and has_gps and has_attachment)
+    needs_attachment = bool(rec.get("require_image")) or str(rec.get("form_id") or "") in {
+        "min_wrong_viol",
+    }
+    is_complete = int(bool(has_signature) and bool(has_gps) and (has_attachment or not needs_attachment))
     return {
         "has_signature": int(bool(has_signature)),
         "has_stamp": int(bool(has_stamp)),
@@ -423,6 +426,47 @@ def _record_completeness(rec: dict) -> dict:
         "has_attachment": int(bool(has_attachment)),
         "is_complete": 1 if str(rec.get("category") or "") == "تكميل" else is_complete,
     }
+
+
+def log_session_visit() -> None:
+    """تسجيل دخول المتصفح مرة واحدة لكل جلسة Streamlit فعلية."""
+    try:
+        if st.session_state.get("_khafar_visit_counted"):
+            return
+        init_stats_db()
+        device = _detect_device_type()
+        ua = ""
+        try:
+            headers = getattr(getattr(st, "context", None), "headers", None)
+            if headers:
+                ua = str(headers.get("User-Agent") or headers.get("user-agent") or "")[:400]
+        except Exception:
+            ua = ""
+        if ua and _is_bot_ua(ua):
+            st.session_state["_khafar_visit_counted"] = True
+            return
+        token = str(st.session_state.get("_khafar_visit_token") or "")
+        if not token:
+            token = f"v-{_now_ksa().strftime('%Y%m%d%H%M%S')}-{os.getpid()}"
+            st.session_state["_khafar_visit_token"] = token
+        c = _conn()
+        c.execute(
+            "INSERT INTO khafar_visits (visited_at, device_type, user_agent, session_token) VALUES (?, ?, ?, ?)",
+            (_fmt_dt(), device, ua, token),
+        )
+        c.commit()
+        c.close()
+        st.session_state["_khafar_visit_counted"] = True
+        try:
+            import khafar_cloud_vault as _vault
+            _vault.trigger_vault_backup(from_visit=True)
+        except Exception:
+            pass
+    except Exception:
+        try:
+            st.session_state["_khafar_visit_counted"] = True
+        except Exception:
+            pass
 
 
 def log_document_certified(rec: dict | None) -> bool:

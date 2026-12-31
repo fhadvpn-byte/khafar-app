@@ -546,7 +546,7 @@ def _collect_gaps(cfg: dict[str, Any], d: dict[str, str], reasons: list[str]) ->
     if choice_is_unset(d["role"]):
         gaps.append("صفة المُقِر")
     mode = str(d.get("case_mode") or "vehicle")
-    if cfg.get("unit_kind") == "accidents" and d.get("role") in REVIEW_REPRESENTATIVE_ROLES:
+    if d.get("role") in REVIEW_REPRESENTATIVE_ROLES:
         if choice_is_unset(d.get("represented_nature")):
             gaps.append("طبيعة الطرف الممثَّل")
     if mode == "vehicle":
@@ -632,7 +632,7 @@ def render_review_decl_ui(
     phone = c5.text_input("رقم الجوال للتبليغ والتواصل", key=f"{pfx}phone", disabled=is_locked)
     role = sff._exclusive_select(st, "صفة المُقِر", cfg["roles"], f"{pfx}role", disabled=is_locked)
     represented_nature = ""
-    if cfg["unit_kind"] == "accidents" and str(role or "") in REVIEW_REPRESENTATIVE_ROLES:
+    if str(role or "") in REVIEW_REPRESENTATIVE_ROLES:
         represented_nature = sff._exclusive_select(
             st,
             "طبيعة الطرف الممثَّل",
@@ -640,7 +640,7 @@ def render_review_decl_ui(
             f"{pfx}represented_nature",
             disabled=is_locked,
         )
-    case_mode = review_case_mode(role, represented_nature) if cfg["unit_kind"] == "accidents" else "vehicle"
+    case_mode = review_case_mode(role, represented_nature)
     location_label = _location_label(cfg, case_mode)
     st.markdown(f"#### {_section_two_title(case_mode)}")
     veh_type = veh_model = veh_color = plate_status = plate_no = ""

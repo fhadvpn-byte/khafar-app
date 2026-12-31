@@ -10,6 +10,7 @@ import html
 import json
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 _SHIELD_BOOT_FLAG = "_khafar_draft_shield_booted"
 
@@ -724,10 +725,8 @@ _SHIELD_JS = r"""
 
 
 def _inject_html(markup: str) -> None:
-    try:
-        st.html(markup, unsafe_allow_javascript=True)
-    except TypeError:
-        st.markdown(markup, unsafe_allow_html=True)
+    """شغّل سكربت الدرع داخل إطار مخفي ثم احقنه في window.parent."""
+    components.html(markup, height=0, scrolling=False)
 
 
 def boot_draft_shield() -> None:
@@ -754,15 +753,35 @@ def sync_draft_shield_context(*, form_name: str = "", gate: str = "", capture: b
     """يحدّث اسم النموذج الحالي ويعيد إظهار شريط الاستعادة عند وجود مسودة."""
     if not st.session_state.get(_SHIELD_BOOT_FLAG):
         boot_draft_shield()
+    form_attr = html.escape(str(form_name or ""), quote=True)
+    gate_attr = html.escape(str(gate or ""), quote=True)
+    capture_attr = "1" if capture else "0"
     marker = (
         '<div id="khafar-draft-shield-ctx" class="compact-status-bar"'
-        f' data-form="{html.escape(str(form_name or ""), quote=True)}"'
-        f' data-gate="{html.escape(str(gate or ""), quote=True)}"'
-        f' data-capture="{"1" if capture else "0"}"></div>'
+        f' data-form="{form_attr}"'
+        f' data-gate="{gate_attr}"'
+        f' data-capture="{capture_attr}"></div>'
+    )
+    try:
+        st.markdown(marker, unsafe_allow_html=True)
+    except Exception:
+        pass
+    boot = (
         "<script>\n"
         "(function(){\n"
         "  try {\n"
         "    var root = window.parent && window.parent.document ? window.parent : window;\n"
+        "    var doc = root.document;\n"
+        "    var node = doc.getElementById('khafar-draft-shield-ctx');\n"
+        "    if (!node) {\n"
+        "      node = doc.createElement('div');\n"
+        "      node.id = 'khafar-draft-shield-ctx';\n"
+        "      node.className = 'compact-status-bar';\n"
+        "      (doc.body || doc.documentElement).appendChild(node);\n"
+        "    }\n"
+        f"    node.setAttribute('data-form', {json.dumps(str(form_name or ''))});\n"
+        f"    node.setAttribute('data-gate', {json.dumps(str(gate or ''))});\n"
+        f"    node.setAttribute('data-capture', {json.dumps(capture_attr)});\n"
         "    if (root.__KHAFAR_DRAFT_SHIELD__ && root.__KHAFAR_DRAFT_SHIELD__.refresh) {\n"
         "      root.__KHAFAR_DRAFT_SHIELD__.refresh();\n"
         "    }\n"
@@ -770,7 +789,7 @@ def sync_draft_shield_context(*, form_name: str = "", gate: str = "", capture: b
         "})();\n"
         "</script>"
     )
-    _inject_html(marker)
+    _inject_html(boot)
 
 
 def resolve_field_gate_context(

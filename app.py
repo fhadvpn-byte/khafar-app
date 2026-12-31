@@ -219,7 +219,8 @@ except Exception:
 try:
     _khafar_ensure_fresh_module("khafar_draft_shield")
     import khafar_draft_shield as _khafar_draft_shield
-    _khafar_draft_shield.boot_draft_shield()
+    _shield_boot_done = _khafar_draft_shield.boot_draft_shield()
+    del _shield_boot_done
     _khafar_stamp_module_mtime("khafar_draft_shield")
 except Exception:
     pass
@@ -2876,6 +2877,41 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
             box-sizing: border-box !important;
         }
     }
+    .stApp iframe[title*="khafar_gps_bridge"],
+    .stApp [data-testid="stCustomComponentV1"]:has(iframe[title*="khafar_gps_bridge"]) {
+        height: 1px !important;
+        min-height: 0 !important;
+        max-height: 1px !important;
+        overflow: hidden !important;
+        border: 0 !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+    .stApp .khafar-form-grid div.stButton > button,
+    .stApp .khafar-form-grid div.stButton > button p,
+    .stApp .khafar-form-grid div.stButton > button span {
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: unset !important;
+        height: auto !important;
+        max-height: none !important;
+        word-break: break-word !important;
+        overflow-wrap: anywhere !important;
+    }
+    .stApp [data-testid="stTextInput"] label p,
+    .stApp [data-testid="stWidgetLabel"] p {
+        white-space: normal !important;
+        overflow: visible !important;
+        text-overflow: unset !important;
+        word-break: break-word !important;
+    }
+    .stApp .st-key-arch_search_q input,
+    .stApp .st-key-arch_search_q input::placeholder {
+        text-overflow: clip !important;
+        overflow: visible !important;
+        white-space: nowrap !important;
+        font-size: 13px !important;
+    }
 } /* end @media screen */
 </style>
 """, unsafe_allow_html=True)
@@ -4300,7 +4336,13 @@ def _toxicology_legal(values: dict) -> str:
     body = (
         f"استناداً إلى أحكام نظام المرور ولائحته التنفيذية وإجراءات الاستدلال في الحادث/المحضر رقم ({_val(values, 'incident_no')})"
         f"{awtar_clause}، "
-        f"نبعث لسعادتكم المدعو ({_val(values, 'party_name')})، حامل الهوية رقم ({_val(values, 'party_id')})، وعلاقته بالواقعة ({_val(values, 'plate_no')})، "
+        f"نبعث لسعادتكم المدعو ({_val(values, 'party_name')})، حامل الهوية رقم ({_val(values, 'party_id')})، وصفته ({_sel(values, 'party_role')})"
+        + (
+            f"، وبيانات مركبته ({_val(values, 'plate_no')})"
+            if ("سائق" in str((values or {}).get("party_role") or "") or "قائد" in str((values or {}).get("party_role") or ""))
+            else ""
+        )
+        + "، "
         f"وذلك بناءً على المسوغ النظامي: ({_sel(values, 'suspicion_signs')}). نأمل توجيه المختصين بإجراء ({_sel(values, 'sample_type')}) وفق الأصول الفنية المعتمدة "
         f"وتوثيق وقت أخذ العينة وسلسلة الحيازة النظامية، وموافاتنا بالتقرير المخبري القطعي السري في مظروف رسمي مختوم، مع مراعاة الترتيب الأمني: ({_val(values, 'escort_info')})."
     )
@@ -4865,7 +4907,7 @@ TRAFFIC_FORMS = {
     },
 
     "decl_settlement": {
-        "title": "إقرار صلح وتنازل بين طرفين أو أكثر",
+        "title": "إقرار صلح وتنازل بين أطراف الحادث",
         "icon": "🤝",
         "subtitle": "صلح ميداني متعدد الأطراف وإسقاط الحق الخاص أمام قسم مرور العارضة",
         "category": "إقرار",
@@ -5233,7 +5275,7 @@ TRAFFIC_FORMS = {
 
     # ==================== ثالثاً: النماذج الطبية والجنائية (3) ====================
     "med_injury": {
-        "title": "نموذج معالجة مصاب / مصابين",
+        "title": "نموذج معالجة مصاب",
         "icon": "🚑",
         "subtitle": "إحالة مصاب أو عدة مصابين في حادث مروري للمستشفى وطلب التقرير الطبي وتحديد وضع التحفظ",
         "category": "إحالة طبية",
@@ -5256,7 +5298,7 @@ TRAFFIC_FORMS = {
     },
 
     "med_morgue": {
-        "title": "نموذج إيداع جثمان / جثامين",
+        "title": "نموذج إيداع جثمان",
         "icon": "🏥",
         "subtitle": "إيداع جثمان متوفى أو عدة جثامين بثلاجة الموتى إثر حادث مروري وطلب تقرير الوفاة وعدم التسليم إلا بفسح",
         "category": "إحالة طبية",
@@ -5311,7 +5353,15 @@ TRAFFIC_FORMS = {
             {"key": "lab_dest", "label": "الجهة المحال إليها (المستشفى / مركز مراقبة السموم)", "type": "text", "sample": "قسم الطوارئ والمختبر / مركز مراقبة السموم والكيمياء الشرعية"},
             {"key": "party_name", "label": "اسم الشخص المحال للفحص رباعياً", "type": "text", "sample": "ماجد بن سالم بن عوض القحطاني"},
             {"key": "party_id", "label": "رقم الهوية / الإقامة والجنسية", "type": "text", "sample": "1089911223 - سعودي"},
-            {"key": "plate_no", "label": "بيانات المركبة وصفته بالواقعة", "type": "text", "sample": "هيونداي إلنترا (ط س ع 6120) - قائد المركبة الطرف الأول"},
+            {"key": "party_role", "label": "صفة الشخص المحال", "type": "select", "options": [
+                SELECT_PLACEHOLDER,
+                "قائد المركبة",
+                "راكب",
+                "مشاة",
+                "طرف آخر في الواقعة",
+            ], "sample": "قائد المركبة", "require_choice": True},
+            {"key": "plate_no", "label": "بيانات المركبة", "type": "text", "sample": "هيونداي إلنترا (ط س ع 6120)",
+             "visible_if": {"key": "party_role", "contains_any": ["قائد", "سائق"]}},
             {"key": "suspicion_signs", "label": "المسوغ النظامي والقرائن الميدانية لطلب التحليل", "type": "select", "options": [
                 "الاشتباه بالقيادة تحت تأثير مسكر لقرائن المعاينة الميدانية",
                 "الاشتباه بالقيادة تحت تأثير مخدر لقرائن المعاينة الميدانية",
@@ -8669,6 +8719,12 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
         or _fid_arch in {"letter_body_release", "decl_review_visit", "min_patrol_breakdown"}
     ):
         archived_html = str(rec.get("archived_html") or "")
+        if not archived_html.strip():
+            archived_html = _rebuild_missing_archive_html(
+                rec,
+                rec.get("fields") if isinstance(rec.get("fields"), dict) else {},
+                logo,
+            )
     elif rec.get("_kh_a4_prebuilt") and str(rec.get("archived_html") or "").strip():
         archived_html = str(rec.get("archived_html") or "")
     else:
@@ -9320,6 +9376,108 @@ def _enforce_single_archive_a4_preview() -> None:
         gc.collect()
     except Exception:
         pass
+
+
+def _rebuild_missing_archive_html(full: dict, arch_fields: dict | None, logo: str) -> str:
+    """أعد توليد HTML للمعاينة والطباعة إذا كان archived_html فارغاً."""
+    rec = dict(full or {})
+    fields = arch_fields if isinstance(arch_fields, dict) else {}
+    if not fields and isinstance(rec.get("fields"), dict):
+        fields = rec.get("fields") or {}
+    fid = str(rec.get("form_id") or "")
+    logo_b64 = str(logo or "")
+    try:
+        if fid in {"sair_daily52", "daily52"} or str(rec.get("doc_no") or "").startswith("D52-"):
+            from datetime import date as _date
+            from sair_daily52 import build_daily52_a4, date_bundle
+
+            g_iso = str(fields.get("g_iso") or fields.get("period_key") or "").strip()
+            doc_no = str(rec.get("doc_no") or "")
+            if not g_iso and doc_no.startswith("D52-") and len(doc_no) >= 12:
+                raw = "".join(ch for ch in doc_no[4:] if ch.isdigit())
+                if len(raw) >= 8:
+                    g_iso = f"{raw[:4]}-{raw[4:6]}-{raw[6:8]}"
+            day = None
+            if g_iso:
+                try:
+                    day = _date.fromisoformat(g_iso[:10])
+                except Exception:
+                    day = None
+            dates = date_bundle(day, str(fields.get("hijri_override") or fields.get("hijri_date") or "") or None)
+            return str(build_daily52_a4(fields, dates, logo_b64) or "")
+        if fid.startswith("tak_"):
+            import takmeel as _tk
+
+            prepared = str(fields.get("prepared_by") or rec.get("party_name") or "")
+            phone = str(fields.get("phone") or rec.get("party_id") or "")
+            dates = fields.get("dates") if isinstance(fields.get("dates"), dict) else {}
+            rows = fields.get("rows") if isinstance(fields.get("rows"), list) else []
+            if fid == "tak_daily_incidents":
+                payload = dict(fields)
+                payload.setdefault("dates", dates)
+                payload.setdefault("prepared_by", prepared)
+                payload.setdefault("phone", phone)
+                return str(_tk.build_daily_incidents_a4(payload, logo_b64) or "")
+            if fid == "tak_accidents_daily":
+                return str(_tk.build_accidents_a4(rows, dates, prepared, phone, logo_b64) or "")
+            if fid == "tak_violations_daily":
+                return str(_tk.build_violations_a4(rows, dates, prepared, phone, logo_b64) or "")
+            if fid == "tak_injured_monthly":
+                month_ar = str(fields.get("month_ar") or "")
+                year = int(fields.get("year") or 0) or 2026
+                return str(_tk.build_monthly_injured_a4(fields, month_ar, year, prepared, phone, logo_b64) or "")
+            if fid == "tak_positive_tox_monthly":
+                cases = fields.get("cases") if isinstance(fields.get("cases"), list) else []
+                summary = fields.get("summary") if isinstance(fields.get("summary"), dict) else fields
+                month_ar = str(fields.get("month_ar") or "")
+                year = int(fields.get("year") or 0) or 2026
+                return str(_tk.build_positive_tox_a4(cases, summary, month_ar, year, logo_b64) or "")
+        if fid in {"min_patrol_breakdown", "sair_patrol_breakdown"}:
+            from khafar_patrol_breakdown import _cfg, build_patrol_breakdown_a4
+
+            unit = "accidents" if fid == "min_patrol_breakdown" else "sair"
+            cfg = _cfg(unit)
+            data = {
+                "patrol_no": str(fields.get("patrol_no") or fields.get("رقم / نداء الدورية") or ""),
+                "veh_model": str(fields.get("veh_model") or fields.get("نوع وطراز المركبة") or ""),
+                "plate_no": str(fields.get("plate_no") or fields.get("رقم اللوحة الرسمية") or rec.get("plate_no") or ""),
+                "odometer": str(fields.get("odometer") or fields.get("قراءة العداد") or ""),
+                "hijri_dt": str(fields.get("hijri_dt") or fields.get("التاريخ الهجري") or ""),
+                "tm": str(fields.get("tm") or fields.get("وقت حدوث التعطل") or ""),
+                "location": str(fields.get("location") or fields.get("موقع التعطل") or ""),
+                "fault_type": str(fields.get("fault_type") or ""),
+                "fault_other": str(fields.get("fault_other") or ""),
+                "veh_status": str(fields.get("veh_status") or fields.get("حالة المركبة") or ""),
+                "alt_status": str(fields.get("alt_status") or fields.get("التغطية الميدانية") or ""),
+            }
+            return str(
+                build_patrol_breakdown_a4(
+                    cfg=cfg,
+                    ref_no=str(rec.get("doc_no") or ""),
+                    hijri_dt=data["hijri_dt"],
+                    d=data,
+                    off_rank=str(fields.get("off_rank") or fields.get("رتبة قائد الدورية") or ""),
+                    off_name=str(fields.get("off_name") or fields.get("اسم قائد الدورية") or ""),
+                    off_contact=str(fields.get("off_contact") or fields.get("رقم الجوال / الرقم العسكري") or ""),
+                    narrative=str(fields.get("narrative") or fields.get("نص المحضر") or rec.get("legal_text") or ""),
+                    sig_blocks=[],
+                    seal_info=None,
+                )
+                or ""
+            )
+        if fid == "sair_report" or fid.startswith("sair_"):
+            from sair import build_sair_a4_html
+
+            if fid in {"sair_report", ""} or str(rec.get("form_title") or "").find("محضر سير") >= 0:
+                return str(build_sair_a4_html(data=fields, logo_b64=logo_b64) or "")
+    except Exception:
+        pass
+    try:
+        form_def = TRAFFIC_FORMS.get(fid) if "TRAFFIC_FORMS" in globals() else None
+        rebuilt = build_official_a4_html({**rec, "fields": fields}, form_def, logo_b64, interactive_sig=False)
+        return str(rebuilt or "")
+    except Exception:
+        return ""
 
 
 def get_record_by_id(rec_id: int) -> dict | None:
@@ -15500,6 +15658,12 @@ if DEVICE_HASH and not _wipe_shift and not device_shift_exists(DEVICE_HASH):
     elif isinstance(_sync_val, dict) and _sync_val.get("ready"):
         _adopt_device_sync_result(_sync_val)
 consume_live_gps_query(DEVICE_HASH)
+try:
+    _stats_boot = _load_stats_module()
+    _stats_boot.configure(DB_PATH)
+    _stats_boot.log_session_visit()
+except Exception:
+    pass
 
 # ربط نماذج التكميل الأربعة بأرشيف records الموحّد (UPSERT بنفس الرقم المرجعي)
 def _takmeel_archive_bridge(rec: dict) -> bool:
@@ -15562,9 +15726,11 @@ _MED_FORM_COUNT = sum(1 for _f in TRAFFIC_FORMS.values() if _f.get("category") =
 _MED_TAB_LABEL = f"🚑 الطبية والجنائية ({_MED_FORM_COUNT})"
 _TAK_FORM_COUNT = len(_load_takmeel_module().TAKMEEL_FORMS)
 _TAK_TAB_LABEL = f"📊 التكميل ({_TAK_FORM_COUNT})"
+_MIN_FORM_COUNT = sum(1 for _f in TRAFFIC_FORMS.values() if _f.get("category") == "محضر")
+_MIN_TAB_LABEL = f"🚓 المحاضر النظامية ({_MIN_FORM_COUNT})"
 CATEGORY_TAB_MAP = {
     _DECL_TAB_LABEL: "إقرار",
-    "🚓 المحاضر النظامية (5)": "محضر",
+    _MIN_TAB_LABEL: "محضر",
     _MED_TAB_LABEL: "إحالة طبية",
     _TAK_TAB_LABEL: "تكميل",
     "🛣️ السير": "السير",
@@ -15573,6 +15739,7 @@ CATEGORY_TAB_ALIASES = {
     "✍️ الإقرارات الميدانية (6)": _DECL_TAB_LABEL,
     "✍️ الإقرارات الميدانية (7)": _DECL_TAB_LABEL,
     "✍️ الإقرارات الميدانية (8)": _DECL_TAB_LABEL,
+    "🚓 المحاضر النظامية (5)": _MIN_TAB_LABEL,
     "🚑 الطبية والجنائية (3)": _MED_TAB_LABEL,
     "📊 التكميل (4)": _TAK_TAB_LABEL,
     "📊 التكميل (5)": _TAK_TAB_LABEL,
@@ -15841,11 +16008,41 @@ def apply_last_incident_meta(fid: str, form_def: dict | None = None) -> int:
     return applied
 
 
+def _remember_form_category_tab(fid: str) -> None:
+    """ثبّت التبويب الفرعي الذي فُتح منه النموذج حتى تعود إليه زر العودة."""
+    fid_s = str(fid or "").strip()
+    if not fid_s:
+        return
+    if _is_takmeel_form_id(fid_s):
+        st.session_state.forms_category_tab = _TAK_TAB_LABEL
+        st.session_state.active_category_tab = _TAK_TAB_LABEL
+        return
+    form_def = TRAFFIC_FORMS.get(fid_s) or _lookup_traffic_form(fid_s) or {}
+    cat = str(form_def.get("category") or "")
+    for label, cval in CATEGORY_TAB_MAP.items():
+        if cval == cat:
+            st.session_state.forms_category_tab = label
+            st.session_state.active_category_tab = label
+            return
+
+
+def _return_to_forms_catalog() -> None:
+    fid = str(st.session_state.get("opened_form_id") or "")
+    _remember_form_category_tab(fid)
+    st.session_state.opened_form_id = None
+    rotate_doc_sig_nonce(clear_party_sigs=True)
+    purge_closed_form_runtime()
+    safe_rerun()
+
+
 def open_form_from_catalog(fid: str):
+    already_open = str(st.session_state.get("opened_form_id") or "") == str(fid or "")
+    _remember_form_category_tab(fid)
     st.session_state.opened_form_id = fid
     st.session_state["_kh_home_runtime_clean"] = False
     khafar_secugen.clear_capture_errors()
-    reset_doc_state()
+    if not already_open:
+        reset_doc_state()
     safe_rerun()
 
 
@@ -16153,10 +16350,7 @@ def render_compact_form_buttons(category: str | None = None, primary: bool = Fal
             f_item = TRAFFIC_FORMS.get(fid) or {}
             if not f_item:
                 continue
-            hint = form_short_hint(f_item.get("subtitle", ""), 3)
             label = f"{f_item['icon']}  {f_item['title']}"
-            if hint:
-                label = f"{label}  ·  {hint}"
             with col:
                 if st.button(
                     label,
@@ -16679,9 +16873,14 @@ def _upgrade_offline_archive_record(record: dict | None) -> dict | None:
     except Exception:
         return record
     rec_id = int(record.get("id") or 0)
+    saved_doc_no = str(record.get("doc_no") or "").strip()
+    if saved_doc_no:
+        upgraded["doc_no"] = saved_doc_no
     if rec_id:
         _persist_official_offline_record(rec_id, upgraded)
         upgraded["id"] = rec_id
+        if saved_doc_no:
+            upgraded["doc_no"] = saved_doc_no
     return upgraded
 
 
@@ -16693,12 +16892,6 @@ def _upgrade_offline_archive_list() -> bool:
             """
             SELECT id FROM records
             WHERE doc_no LIKE 'KH-OFF%'
-               OR form_id IN (
-                    'decl_settlement_vehicles','decl_settlement_wall_home','decl_settlement_wall_shop',
-                    'decl_review_visit_acc','decl_review_visit_sair','invest_s1j1','min_scene_inspect',
-                    'sair_seizure','sair_violation','sair_fleeing','sair_wrong_v','sair_checkpoint',
-                    'sair_refusal','sair_hazard','sair_patrol_breakdown','offline_maydan'
-               )
                OR fields_json LIKE '%mountain_field_mode%'
                OR legal_text LIKE '%وضع الميدان الجبلي%'
                OR legal_text LIKE '%تُزامن لاحقاً%'
@@ -16747,9 +16940,35 @@ def _import_pending_offline_records(records: list, device_hash: str) -> list[str
     return imported
 
 
+def _ensure_offline_static_page() -> str:
+    """انشر واجهة الميدان المحلية لمسار ثابت يفتحه المتصفح العادي."""
+    src = Path(__file__).resolve().parent / "android-apk" / "app" / "src" / "main" / "assets" / "offline_maydan.html"
+    dst_dir = Path(__file__).resolve().parent / "static"
+    dst = dst_dir / "offline_maydan.html"
+    try:
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        if src.is_file() and (
+            (not dst.is_file())
+            or dst.stat().st_mtime < src.stat().st_mtime
+            or dst.stat().st_size != src.stat().st_size
+        ):
+            dst.write_bytes(src.read_bytes())
+    except Exception:
+        pass
+    return "/app/static/offline_maydan.html"
+
+
 def render_mountain_offline_sync_bar() -> None:
-    """شريط شاشة فقط لاستيراد محاضر وضع الجبال من جسر KhafarAndroid."""
+    """شريط شاشة فقط لفتح وضع عدم توفر الإنترنت داخل التطبيق أو المتصفح العادي."""
     if not _running_inside_android_apk():
+        mountain_cols = st.columns([2.2, 1.3])
+        with mountain_cols[1]:
+            if st.button("📵 وضع عدم توفر إنترنت", key="kh_open_mountain_mode_browser", width="stretch"):
+                st.session_state["_kh_open_offline_browser"] = True
+        if st.session_state.get("_kh_open_offline_browser"):
+            offline_url = _ensure_offline_static_page()
+            st.link_button("فتح واجهة الميدان دون إنترنت", offline_url, width="stretch")
+            st.caption("تعمل هذه الواجهة في المتصفح العادي وتحفظ المحاضر محلياً إلى حين عودة الاتصال.")
         return
     st.markdown(
         """
@@ -16875,11 +17094,12 @@ try:
         sair_tool=_shield_tool,
         sair_tool_title=_shield_tool_title,
     )
-    _khafar_draft_shield_sync.sync_draft_shield_context(
+    _shield_sync_done = _khafar_draft_shield_sync.sync_draft_shield_context(
         form_name=_shield_form,
         gate=_shield_gate_now,
         capture=_shield_capture,
     )
+    del _shield_sync_done
 except Exception:
     pass
 
@@ -17232,7 +17452,20 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     render_compact_form_buttons(None, primary=False, search_q=forms_quick_q)
                 else:
                     _accident_labels = [lbl for lbl, val in CATEGORY_TAB_MAP.items() if val != "السير"]
-                    tab_decl, tab_min, tab_med, tab_tak = st.tabs(_accident_labels)
+                    _tab_wanted = str(st.session_state.get("forms_category_tab") or "")
+                    if _tab_wanted not in _accident_labels:
+                        _tab_wanted = _accident_labels[0]
+                    if st.session_state.get("forms_category_tabs") != _tab_wanted:
+                        st.session_state.forms_category_tabs = _tab_wanted
+                    tab_decl, tab_min, tab_med, tab_tak = st.tabs(
+                        _accident_labels,
+                        default=_tab_wanted,
+                        key="forms_category_tabs",
+                        on_change="rerun",
+                    )
+                    st.session_state.forms_category_tab = str(
+                        st.session_state.get("forms_category_tabs") or _tab_wanted
+                    )
                     with tab_decl:
                         render_compact_form_buttons("إقرار", primary=False)
                     with tab_min:
@@ -17277,10 +17510,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
             top_bar1, top_bar2 = st.columns([1.2, 2.8])
             with top_bar1:
                 if st.button("↩️ العودة للنماذج", use_container_width=True, key="tak_back"):
-                    st.session_state.opened_form_id = None
-                    rotate_doc_sig_nonce(clear_party_sigs=True)
-                    purge_closed_form_runtime()
-                    safe_rerun()
+                    _return_to_forms_catalog()
             with top_bar2:
                 st.markdown(
                     f"<div class='badge-tak' style='display:inline-block;margin-top:8px'>"
@@ -17306,10 +17536,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
             top_bar1, top_bar2 = st.columns([1.2, 2.8])
             with top_bar1:
                 if st.button("↩️ العودة للنماذج", use_container_width=True, key="pb_acc_back"):
-                    st.session_state.opened_form_id = None
-                    rotate_doc_sig_nonce(clear_party_sigs=True)
-                    purge_closed_form_runtime()
-                    safe_rerun()
+                    _return_to_forms_catalog()
             with top_bar2:
                 st.markdown(
                     f"<div class='badge-gold' style='display:inline-block;margin-top:8px'>"
@@ -17330,10 +17557,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
             top_bar1, top_bar2 = st.columns([1.2, 2.8])
             with top_bar1:
                 if st.button("↩️ العودة للنماذج", key="body_release_acc_back", width="stretch"):
-                    st.session_state.opened_form_id = None
-                    rotate_doc_sig_nonce(clear_party_sigs=True)
-                    purge_closed_form_runtime()
-                    safe_rerun()
+                    _return_to_forms_catalog()
             with top_bar2:
                 st.markdown(
                     f"<div class='badge-gold' style='display:inline-block;margin-top:8px'>"
@@ -17352,10 +17576,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
             top_bar1, top_bar2 = st.columns([1.2, 2.8])
             with top_bar1:
                 if st.button("↩️ العودة للنماذج", key="review_decl_acc_back", width="stretch"):
-                    st.session_state.opened_form_id = None
-                    rotate_doc_sig_nonce(clear_party_sigs=True)
-                    purge_closed_form_runtime()
-                    safe_rerun()
+                    _return_to_forms_catalog()
             with top_bar2:
                 st.markdown(
                     f"<div class='badge-gold' style='display:inline-block;margin-top:8px'>"
@@ -17414,8 +17635,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 warn_c1, warn_c2 = st.columns([3.2, 1.4])
                 with warn_c1:
                     st.markdown(
-                        "<div style='background:#13382B;border:1.5px solid #D4AF37;border-radius:10px;"
-                        "padding:10px 12px;color:#FEF3C7;font-weight:800;margin:4px 0 8px 0;'>"
+                        "<div style='background:#FFFBEB;border:1.5px solid #B45309;border-radius:10px;"
+                        "padding:10px 12px;color:#1F2937;font-weight:800;margin:4px 0 8px 0;'>"
                         "⚠️ لم يُسجَّل اسم مستلم الخفر المناوب — سجّل الاسم والتوقيع قبل الطباعة لتجنب وثائق ناقصة."
                         "</div>",
                         unsafe_allow_html=True,
@@ -17431,10 +17652,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
             top_bar1, top_bar2, top_bar3, top_bar4 = st.columns([1.15, 1.25, 1.2, 1.4])
             with top_bar1:
                 if st.button("↩️ العودة للنماذج", use_container_width=True):
-                    st.session_state.opened_form_id = None
-                    rotate_doc_sig_nonce(clear_party_sigs=True)
-                    purge_closed_form_runtime()
-                    safe_rerun()
+                    _return_to_forms_catalog()
             with top_bar4:
                 if st.button(
                     "📋 تعبئة بيانات آخر حادث بالجلسة",
@@ -17741,7 +17959,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         role_cols = st.columns(2)
                         with role_cols[0]:
                             current_values["receiver_role_other"] = render_field(by_key["receiver_role_other"])
-                render_field_grid([by_key[key] for key in ("party_phone", "vehicle_desc", "plate_no", "vehicle_state")])
+                render_field_grid([by_key[key] for key in ("party_phone", "vehicle_desc", "vehicle_plate_status", "plate_no", "vehicle_state")])
                 if "أخرى" in str(current_values.get("vehicle_state") or ""):
                     current_values["vehicle_state_other"] = render_field(by_key["vehicle_state_other"])
             elif fid == "med_injury":
@@ -17771,9 +17989,11 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 # وسيلة الوصول والتوجيه الأمني (+ حقول أخرى إن وُجدت)
                 for fld in form_def["fields"]:
                     k = str(fld.get("key") or "")
-                    if not k or k in current_values or _is_unified_ref_field(fld):
+                    if not k or _is_unified_ref_field(fld):
                         continue
                     if k.startswith("inj"):
+                        continue
+                    if k in {"hospital_name", "injured_count"}:
                         continue
                     if not _field_is_visible(fld, current_values):
                         continue
@@ -18623,7 +18843,14 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 _auth_sk = _stable_form_session_key()
                 officer_name_key = f"officer_full_input_{_auth_sk}"
                 if officer_name_key not in st.session_state:
-                    st.session_state[officer_name_key] = st.session_state.officer_full_override or unit_display
+                    _officer_seed = str(
+                        st.session_state.officer_full_override
+                        or (shift or {}).get("officer_name")
+                        or ""
+                    ).strip()
+                    if _officer_seed in {"مستلم الخفر المناوب", str(unit_display or "").strip()}:
+                        _officer_seed = str((shift or {}).get("officer_name") or "").strip()
+                    st.session_state[officer_name_key] = _officer_seed
 
                 st.text_input(
                     "رتبة واسم ضابط الخفر" if is_toxicology_form else "رتبة واسم مستلم الخفر المناوب",
@@ -19230,7 +19457,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
 # القسم الثاني: الأرشيف المحلي
 # =====================================================================
 elif st.session_state.nav_tab == "الأرشيف المحلي":
-    _ensure_takmeel_forms_registered()
+    _takmeel_reg_done = _ensure_takmeel_forms_registered()
+    del _takmeel_reg_done
     try:
         if not st.session_state.get("_kh_archive_fields_healed_once"):
             _heal_local_archive_fields_once()
@@ -19243,13 +19471,15 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
     </div>
     """, unsafe_allow_html=True)
 
-    search_q = st.text_input("🔍 ابحث برقم الهوية، رقم اللوحة، اسم الطرف، أو الرقم المرجعي:")
-    if st.session_state.get("arch_show_all_dept_records") is None:
-        st.session_state["arch_show_all_dept_records"] = True
+    search_q = st.text_input(
+        "بحث في الأرشيف",
+        placeholder="الرقم المرجعي، رقم الهوية، رقم اللوحة، اسم الطرف",
+        key="arch_search_q",
+    )
+    st.session_state.setdefault("arch_show_all_dept_records", True)
     show_all_dept = bool(
         st.toggle(
             "عرض جميع سجلات القسم المحفوظة على السيرفر",
-            value=True,
             key="arch_show_all_dept_records",
             help="مفيد على الآيفون عند اختفاء كوكي الجهاز: يعرض كل وثائق القسم دون الاعتماد على device_hash فقط.",
         )
@@ -19306,9 +19536,8 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
         except Exception:
             pass
         full = _bind_offline_officer_identity(full)
-        pure_doc_no = _pure_archive_ref(raw_doc_no) or raw_doc_no
-        if pure_doc_no:
-            full["doc_no"] = pure_doc_no
+        if raw_doc_no:
+            full["doc_no"] = raw_doc_no
         f_def = TRAFFIC_FORMS.get(full.get("form_id") or "")
         arch_fields = _record_fields_map(full)
         if not _public_fields_have_data(arch_fields):
@@ -19398,11 +19627,15 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                 )
                 arch_html = arch_html.replace("</head>", _sair_hdr_patch + "</head>", 1) if "</head>" in arch_html else (_sair_hdr_patch + arch_html)
         else:
-            full = _refresh_settlement_legal_text(full)
-            arch_html = build_official_a4_html(full, f_def, logo_b64_global, interactive_sig=False)
+            rebuilt_html = ""
+            if not saved_html:
+                rebuilt_html = _rebuild_missing_archive_html(full, arch_fields if isinstance(arch_fields, dict) else {}, logo_b64_global)
+            if rebuilt_html:
+                arch_html = rebuilt_html
+            else:
+                full = _refresh_settlement_legal_text(full)
+                arch_html = build_official_a4_html(full, f_def, logo_b64_global, interactive_sig=False)
             arch_html = embed_signatures_in_html(arch_html, arch_sigs_only)
-        if raw_doc_no and pure_doc_no and raw_doc_no != pure_doc_no:
-            arch_html = str(arch_html or "").replace(raw_doc_no, pure_doc_no)
         officer_full_now = str(full.get("officer_full") or "").strip()
         officer_rank_now = str(full.get("officer_rank") or "").strip()
         if officer_full_now and officer_rank_now and officer_rank_now not in str(arch_html or ""):
@@ -19428,7 +19661,8 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
             if st.button("التالي", key="arch_page_next", disabled=_page_now >= _page_count, width="stretch"):
                 st.session_state["_arch_page"] = _page_now + 1
                 safe_rerun()
-        _enforce_single_archive_a4_preview()
+        _archive_preview_guard = _enforce_single_archive_a4_preview()
+        del _archive_preview_guard
         for r in page_records:
             rec_raw = r.get("id")
             rec_key = str(rec_raw if rec_raw is not None else r.get("doc_no") or "").strip()
@@ -19524,10 +19758,11 @@ elif st.session_state.nav_tab == "الإحصائيات":
     try:
         _stats_view = _load_stats_module()
         _stats_view.configure(DB_PATH)
-        _stats_view.render_stats_dashboard(
+        _stats_rendered = _stats_view.render_stats_dashboard(
             archive_records=all_archived,
             current_officer_name=unit_display,
         )
+        del _stats_rendered
     except Exception as _stats_exc:
         st.error(f"تعذّر فتح لوحة الإحصائيات: {_stats_exc}")
 
@@ -19723,8 +19958,17 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
         if _prog == "cloud":
             try:
                 khafar_cloud_vault.render_vault_status_badge(key_prefix="settings_vault")
-            except Exception:
-                pass
+            except Exception as _cloud_exc:
+                st.error(f"تعذر عرض حالة السحابة: {_cloud_exc}")
+            try:
+                _cloud_status = khafar_cloud_vault.get_last_backup_status()
+                if _cloud_status.get("ok") is False:
+                    st.error(
+                        "فشل الدفع السحابي: "
+                        + str(_cloud_status.get("msg") or "سبب غير محدد")
+                    )
+            except Exception as _cloud_status_exc:
+                st.error(f"تعذر قراءة حالة الدفع السحابي: {_cloud_status_exc}")
             try:
                 khafar_cloud_vault.render_local_db_download(key_prefix="settings_local_db")
             except Exception:

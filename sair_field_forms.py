@@ -63,10 +63,10 @@ VIOLATION_TAKMEEL_ITEMS: list[tuple[str, str]] = [
     ("", "مخالفة عدم وجود سواتر للشاحنات والمقطورات"),
     ("", "مخالفة تغطية الحمولة وتثبيتها"),
     ("", "تجهيزات"),
-    ("", "مخالفة عدم التزام الشاحنات بالمسار الايمن"),
+    ("", "مخالفة عدم التزام الشاحنات بالمسار الأيمن"),
     ("", "تنظيمات السير"),
     ("", "استخدام الجوال"),
-    ("", "عدم اعطاء الافضلية لمن داخل الدوار"),
+    ("", "عدم إعطاء الأفضلية لمن داخل الدوار"),
     ("", "ذروة"),
     ("", "مخالفة قيادة مركبة بدون لوحات"),
     ("", "عدم ترك مسافة كافية"),
@@ -85,11 +85,11 @@ SAIR_TOOLS: list[tuple[str, str]] = [
     ("takmeel_v", "📝 تكميل المخالفات (واتساب + طباعة)"),
     ("orig_sair", "📸 محضر الرصد الآلي المتنقل (ساهر)"),
     ("wrong_v", "📋 محضر مخالفة بالخطأ"),
-    ("seizure", "🚓 محضر قبض مركبة / دراجة"),
-    ("checkpoint", "🛂 تقرير نقطة تفتيش / حملة"),
-    ("fleeing", "🚨 محضر هروب / عدم انصياع"),
-    ("refusal", "⛔ محضر امتناع / عرقلة ضبط"),
-    ("hazard", "⚠️ محضر عائق / خطر طريق"),
+    ("seizure", "🚓 محضر قبض مركبة ودراجة آلية"),
+    ("checkpoint", "🛂 تقرير نقطة تفتيش وحملة ضبط مروري"),
+    ("fleeing", "🚨 محضر هروب مركبة وعدم الانصياع"),
+    ("refusal", "⛔ محضر امتناع سائق وعرقلة الضبط"),
+    ("hazard", "⚠️ محضر عائق وخطر على الطريق"),
     ("patrol_breakdown", "🚓 محضر تعطل دورية رسمية"),
     ("review_decl", "📝 إقرار وتعهد مراجعة قسم مرور محافظة العارضة"),
 ]
@@ -817,7 +817,8 @@ def render_accidents_style_signatures_section(
         hdr_prefix = f"{ordinals[idx]}: " if len(signatories) > 1 and idx < len(ordinals) else " "
         _clean_p = person_line if (_is_real_person_name(person_line) and "/" in person_line and len(person_line.split("/",1)[1].strip()) > 1) else (person_line if _is_real_person_name(person_line) else "")
         _p_suffix = f" ({_clean_p})" if _clean_p else ""
-        st.markdown(f"#### {hdr_prefix}بصمة / توقيع  {role_title}{_p_suffix}")
+        _sig_heading = role_title if str(role_title).startswith("توقيع") else f"توقيع  {role_title}"
+        st.markdown(f"#### {hdr_prefix}بصمة / {_sig_heading}{_p_suffix}")
 
         col_opt, col_pad = st.columns([1.05, 1.75])
         with col_opt:
@@ -1003,9 +1004,9 @@ def render_accidents_style_signatures_section(
                     if not _uri_now.startswith("data:image/"):
                         _role = str(_sg.get("role_title") or _slot)
                         if _mode_now == _AUTH_FP:
-                            _missing_marks.append(f"بصمة {_role}")
+                            _missing_marks.append(_role if _role.startswith("بصمة") else f"بصمة {_role}")
                         else:
-                            _missing_marks.append(f"توقيع {_role}")
+                            _missing_marks.append(_role if _role.startswith("توقيع") else f"توقيع {_role}")
                 if _gaps:
                     st.error("حدد الخيار بدقة قبل الاعتماد والطباعة: " + "، ".join(_gaps))
                 elif _missing_marks:
@@ -2482,11 +2483,11 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
     )
     st.markdown(
         '<div style="color:#065F46;font-size:14.5px;font-weight:700;margin:8px 2px 10px 2px;">'
-        "✅ يُحفظ تلقائياً في الأرشيف الرسمي والسحابة"
+        "✅ يُحفظ في الأرشيف الرسمي عند الضغط على زر الحفظ أو الاعتماد"
         "</div>",
         unsafe_allow_html=True,
     )
-    if pending_save or str(a4_html or "").strip():
+    if pending_save and str(a4_html or "").strip():
         _maybe_autosave_sair_doc(doc_pack, a4_html, sig_blocks, seal_info, form_id)
 
     _act_c1, _act_c2 = st.columns(2)
@@ -2854,7 +2855,7 @@ def build_seizure_a4_html(d: dict, sig_blocks: list | None = None, seal_info: di
         f'<td class="lbl-cell">حالة اللوحة</td><td>{html.escape(d["plate_status"])}</td>'
         "</tr><tr>"
         f'<td class="lbl-cell">رقم اللوحة</td><td>{html.escape(d["plate_no"] or ("بدون لوحات" if plates_are_absent(d.get("plate_status")) else "غير مدخل"))}</td>'
-        f'<td class="lbl-cell">رقم الهيكل (الشاصي)</td><td style="font-family:monospace;font-size:12.5px;font-weight:800;">{html.escape(d["chassis"] or "غير ظاهر / يطابق بالحجز")}</td>'
+        f'<td class="lbl-cell">رقم الهيكل (الشاصي)</td><td style="font-family:monospace;font-size:12.5px;font-weight:800;">{html.escape(d["chassis"] or "غير مدخل")}</td>'
         "</tr></table>"
         '<div class="sec-title">ثانياً: بيانات القائد / الحائز وقت القبض</div>'
         '<table class="grid-tbl">'
@@ -3004,7 +3005,7 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
     hijri_dt = _hijri_date_input(c3, "التاريخ الهجري", def_hijri, "_sff_vt_date", disabled=is_locked)
 
     c4, c5, c6 = st.columns([1.3, 1.4, 0.8])
-    recipient = c4.text_input("الموجّه إليه", value="سعادة مدير ادارة مرور منطقة جازان", key="_sff_vt_rec", disabled=is_locked)
+    recipient = c4.text_input("الموجّه إليه", value="سعادة مدير إدارة مرور منطقة جازان", key="_sff_vt_rec", disabled=is_locked)
     preset_k = c5.selectbox("نوع الضبط / الحملة", list(CAMPAIGN_PRESETS.keys()), index=0, key="_sff_vt_preset", disabled=is_locked)
     shift_lbl = c6.selectbox("الفترة (للطباعة)", ["اليوم الكامل", "الفترة الصباحية", "الفترة المسائية", "الفترة الليلية"], key="_sff_vt_shift", disabled=is_locked)
 
@@ -3018,8 +3019,10 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
     _, top_b2 = st.columns([3, 1])
     with top_b2:
         if not is_locked and st.button(" تصفير الأعداد", use_container_width=True, key="_sff_vt_reset"):
-            for idx in range(len(VIOLATION_TAKMEEL_ITEMS) + 3):
+            for idx in range(len(VIOLATION_TAKMEEL_ITEMS)):
                 st.session_state[f"_sff_vt_n_{idx}"] = 0
+            for ex_i in range(3):
+                st.session_state[f"_sff_vt_excnt_{ex_i}"] = 0
             st.rerun()
 
     cols = st.columns(2)
@@ -3039,7 +3042,7 @@ def _render_violations_takmeel_ui(def_off_name: str, def_off_rank: str, def_hijr
             ec1, ec2 = st.columns([3, 1])
             ex_num = _to_arabic_indic(14 + ex_i)
             ex_lbl = ec1.text_input(f"مسمى البند الإضافي ({ex_num})", value="", key=f"_sff_vt_exlbl_{ex_i}", disabled=is_locked)
-            ex_cnt = ec2.number_input(f"العدد ({ex_num})", min_value=0, max_value=9999, value=0, step=1, key=f"_sff_vt_n_{13 + ex_i}", disabled=is_locked)
+            ex_cnt = ec2.number_input(f"العدد ({ex_num})", min_value=0, max_value=9999, value=0, step=1, key=f"_sff_vt_excnt_{ex_i}", disabled=is_locked)
             if ex_lbl.strip():
                 collected.append((ex_num, ex_lbl.strip(), int(ex_cnt)))
 
@@ -3089,7 +3092,7 @@ def _render_wrong_violation_ui(def_off_name: str, def_off_rank: str, def_off_id:
     st.markdown(
         '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
         'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
-        '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> محضر مخالفة مرورية مسجلة بالخطأ (إلغاء / تعديل مخالفة)</div>'
+        '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> محضر مخالفة مرورية مسجلة بالخطأ</div>'
         '<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">يتحدث نص الإفادة تلقائياً فور اختيار نوع الخطأ أو الإجراء المطلوب.</div>'
         "</div>",
         unsafe_allow_html=True,
@@ -3210,7 +3213,7 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
     st.markdown(
         '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
         'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
-        '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> محضر قبض وحجز مركبة أو دراجة آلية مخالفة</div>'
+        '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> محضر قبض وحجز مركبة ودراجة آلية مخالفة</div>'
         '<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">يتحدث نص المحضر تلقائياً عند تغيير تصنيف المضبوط أو أسباب القبض أو جهة الإيداع.</div>'
         "</div>",
         unsafe_allow_html=True,
@@ -3337,7 +3340,7 @@ def _render_seizure_ui(def_off_name: str, def_off_rank: str, def_off_id: str, de
         f" التاريخ والوقت: {hijri_dt} هـ ({tm})\n"
         f" الموقع: {location}\n"
         f" المضبوط: {veh_desc or cat} | اللوحة: {plate_no or plate_status}\n"
-        f" رقم الشاصي: {chassis or 'يطابق بالحجز'}\n"
+        f" رقم الشاصي: {chassis or 'غير مدخل'}\n"
         f" القائد: {driver_status if driver_absent else (driver_name or driver_status)} ({'' if driver_absent else (driver_id or '')})\n"
         f" سبب القبض: {rsn_joined}\n"
         f" جهة الإيداع: {yard}\n"
@@ -3396,7 +3399,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
         st.markdown(
             '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
             'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
-            '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> تقرير ومحضر نقطة تفتيش / حملة ضبط مروري</div>'
+            '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> تقرير ومحضر نقطة تفتيش وحملة ضبط مروري</div>'
             '<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">يتحدث ملخص المهمة تلقائياً عند تغيير نوع المهمة أو الموقع أو الأعداد.</div>'
             "</div>",
             unsafe_allow_html=True,
@@ -3408,9 +3411,9 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
         period = c4.text_input("وقت البداية والنهاية", value="16:00 إلى 19:00", key="_sff_cp_per", disabled=is_locked)
 
         n1, n2, n3, n4, n5 = st.columns(5)
-        patrols = n1.number_input("عدد الدوريات", 1, 50, 2, key="_sff_cp_p", disabled=is_locked)
-        checked = n2.number_input("مركبات تم فحصها", 0, 5000, 35, key="_sff_cp_chk", disabled=is_locked)
-        viols = n3.number_input("مخالفات مضبوطة", 0, 5000, 8, key="_sff_cp_v", disabled=is_locked)
+        patrols = n1.number_input("عدد الدوريات", 0, 50, 0, key="_sff_cp_p", disabled=is_locked)
+        checked = n2.number_input("مركبات تم فحصها", 0, 5000, 0, key="_sff_cp_chk", disabled=is_locked)
+        viols = n3.number_input("مخالفات مضبوطة", 0, 5000, 0, key="_sff_cp_v", disabled=is_locked)
         imp_cars = n4.number_input("مركبات محجوزة", 0, 500, 0, key="_sff_cp_ic", disabled=is_locked)
         imp_bikes = n5.number_input("دراجات مقبوضة", 0, 500, 0, key="_sff_cp_ib", disabled=is_locked)
 
@@ -3469,7 +3472,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
         st.markdown(
             '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
             'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
-            '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> محضر هروب مركبة / عدم الانصياع لأمر الوقوف</div>'
+            '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> محضر هروب مركبة وعدم الانصياع لأمر الوقوف</div>'
             '<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">يتحدث نص الواقعة تلقائياً فور إدخال الموقع وأوصاف المركبة واتجاه الهروب.</div>'
             "</div>",
             unsafe_allow_html=True,
@@ -3559,7 +3562,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
         st.markdown(
             '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
             'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
-            '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> محضر امتناع سائق / عرقلة إجراء ضبط مروري</div>'
+            '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> محضر امتناع سائق وعرقلة إجراء ضبط مروري</div>'
             '<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">يتحدث نص المحضر تلقائياً فور اختيار نوع الامتناع أو الإجراء المتخذ.</div>'
             "</div>",
             unsafe_allow_html=True,
@@ -3654,7 +3657,7 @@ def _render_extra_field_report_ui(mode: str, def_off_name: str, def_off_rank: st
         st.markdown(
             '<div class="khafar-form-header-card" style="background:#F8FAFC;border:1.5px solid #CBD5E1;border-right:5px solid #047857;'
             'border-radius:14px;padding:12px 16px;margin-bottom:12px;color:#334155;">'
-            '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> محضر رصد عائق أو خطر على سلامة الطريق</div>'
+            '<div class="khafar-form-header-title" style="font-size:17px;font-weight:800;color:#064E3B;"> محضر رصد عائق وخطر على سلامة الطريق</div>'
             '<div class="khafar-form-header-sub" style="font-size:13px;color:#334155;font-weight:600;margin-top:3px;">يتحدث وصف الحالة تلقائياً وفورياً بمجرد اختيار نوع الخطر المرصود أو الطريق أو الجهة المبلّغة.</div>'
             "</div>",
             unsafe_allow_html=True,

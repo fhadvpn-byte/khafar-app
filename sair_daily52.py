@@ -573,8 +573,6 @@ def render_daily52_ui(def_off_name: str = "", def_hijri: str = "", logo_b64: str
         "values": values,
         "dates": dates,
     }
-    st.session_state["_sff_pending_autosave_daily52"] = True
-
     # شريط PDF + معاينة + حفظ أرشيف وحدة السير (استيراد مؤجّل لتفادي الحلقة)
     try:
         from sair_field_forms import _render_archive_and_print_tail as _tail

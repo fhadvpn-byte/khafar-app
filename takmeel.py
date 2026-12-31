@@ -14,7 +14,7 @@ from pathlib import Path
 import streamlit as st
 import khafar_box_fix
 import khafar_preview_studio as _kps
-from khafar_choice_rules import apply_takmeel_accident_row, takmeel_driver_absent
+from khafar_choice_rules import apply_takmeel_accident_row, stringify_fields_map, takmeel_driver_absent
 
 TAKMEEL_DB = Path(__file__).resolve().parent / "takmeel_records.db"
 # يُحقن من app.py لربط لقطات التكميل بأرشيف records الموحّد
@@ -27,15 +27,40 @@ AR_MONTHS = [
     "", "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
     "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر",
 ]
-AGE_BUCKETS = ["أقل من 18", "من 19 إلى 30", "من 31 إلى 40", "من 41 إلى 50", "من 51 وأكثر", "غير معروف"]
+AGE_BUCKETS = [
+    "أقل من 18 سنة",
+    "من 18 إلى 30 سنة",
+    "من 31 إلى 40 سنة",
+    "من 41 إلى 50 سنة",
+    "من 51 سنة وأكثر",
+    "غير معروف",
+]
 AGE_KEYS = ["u18", "a19_30", "a31_40", "a41_50", "a51"]
 AGE_LABELS = {
-    "u18": "18- أقل من 18",
-    "a19_30": "18+ من 19-30",
-    "a31_40": "30+ من 31-40",
-    "a41_50": "40+ من 41-50",
-    "a51": "50+ من 51 فأكثر",
+    "u18": "أقل من 18 سنة",
+    "a19_30": "من 18 إلى 30 سنة",
+    "a31_40": "من 31 إلى 40 سنة",
+    "a41_50": "من 41 إلى 50 سنة",
+    "a51": "من 51 سنة وأكثر",
 }
+AGE_BUCKET_ALIASES = {
+    "أقل من 18": "أقل من 18 سنة",
+    "18- أقل من 18": "أقل من 18 سنة",
+    "من 19 إلى 30": "من 18 إلى 30 سنة",
+    "18+ من 19-30": "من 18 إلى 30 سنة",
+    "من 31 إلى 40": "من 31 إلى 40 سنة",
+    "30+ من 31-40": "من 31 إلى 40 سنة",
+    "من 41 إلى 50": "من 41 إلى 50 سنة",
+    "40+ من 41-50": "من 41 إلى 50 سنة",
+    "من 51 وأكثر": "من 51 سنة وأكثر",
+    "50+ من 51 فأكثر": "من 51 سنة وأكثر",
+}
+
+
+def _normalize_age_bucket(value) -> str:
+    text = str(value or "").strip()
+    mapped = AGE_BUCKET_ALIASES.get(text, text)
+    return mapped if mapped in AGE_BUCKETS else AGE_BUCKETS[1]
 CAUSE_KEYS = [
     ("sudden_swerve", "انحراف مفاجئ"),
     ("illegal_turn", "دوران غير نظامي"),
@@ -57,6 +82,18 @@ NATIONALITY_DRIVER_OPTIONS = [
 VIOLATION_ACCIDENT_TYPES = [
     "تلفيات", "إصابات", "وفيات", "وفيات وإصابات", "تصادم", "دهس", "انقلاب",
     "صدم جسم ثابت", "صدم حيوان", "أخرى (كتابة يدوية)",
+]
+ACCIDENT_STATS_TYPES = [
+    "تصادم",
+    "دهس",
+    "انقلاب",
+    "صدم جسم ثابت",
+    "صدم حيوان",
+    "تلفيات",
+    "إصابات",
+    "وفيات",
+    "وفيات وإصابات",
+    "أخرى (كتابة يدوية)",
 ]
 HOSPITAL_STATUS = [
     "تحت المتابعة أقل من 24 ساعة",
@@ -161,7 +198,7 @@ def push_takmeel_to_main_archive(
     doc_no = f"TAK-{form_id}-{period_slug}"
     raw_seal = f"{doc_no}|{form_id}|{period_slug}"
     verify_hash = "KHF-" + hashlib.sha256(raw_seal.encode("utf-8")).hexdigest()[:16].upper()
-    payload_fields = dict(fields or {})
+    payload_fields = stringify_fields_map(dict(fields or {}))
     payload_fields["prepared_by"] = _tak_dash(prepared_by, "")
     payload_fields["phone"] = _tak_dash(phone, "")
     payload_fields["period_key"] = period
@@ -1256,7 +1293,7 @@ def compute_monthly_stats(cases: list[dict]) -> dict:
         n = c.get("nationality") or "سعودي"
         if n in nation:
             nation[n] += 1
-        ag = c.get("age_group") or AGE_BUCKETS[1]
+        ag = _normalize_age_bucket(c.get("age_group") or AGE_BUCKETS[1])
         if ag in ages:
             ages[ag] += 1
     return {
@@ -2424,7 +2461,7 @@ def render_daily_incidents(logo_b64: str, shift: dict) -> None:
                     age_group = st.selectbox(
                         "الفئة العمرية",
                         AGE_BUCKETS,
-                        index=AGE_BUCKETS.index(seed.get("age_group")) if seed.get("age_group") in AGE_BUCKETS else 1,
+                        index=AGE_BUCKETS.index(_normalize_age_bucket(seed.get("age_group"))),
                         key=f"inj_age_{g_date}_{i}",
                     )
                     gender_key = f"inj_g_{g_date}_{i}"
@@ -2571,7 +2608,22 @@ def _accident_form_fields(prefix: str, seed: dict | None = None) -> dict:
     with b:
         sev_idx = SEVERITY_OPTIONS.index(seed["severity"]) if seed.get("severity") in SEVERITY_OPTIONS else 0
         severity = st.selectbox("جسامة الحادث", SEVERITY_OPTIONS, index=sev_idx, key=f"{prefix}_sev")
-        accident_type = st.text_input("نوع الحادث", value=seed.get("accident_type", ""), key=f"{prefix}_atype")
+        _atype_seed = str(seed.get("accident_type") or "").strip()
+        _atype_other_seed = str(seed.get("accident_type_other") or "").strip()
+        if _atype_seed and _atype_seed not in ACCIDENT_STATS_TYPES:
+            _atype_other_seed = _atype_other_seed or _atype_seed
+            _atype_seed = "أخرى (كتابة يدوية)"
+        _atype_idx = ACCIDENT_STATS_TYPES.index(_atype_seed) if _atype_seed in ACCIDENT_STATS_TYPES else 0
+        accident_type = st.selectbox("نوع الحادث", ACCIDENT_STATS_TYPES, index=_atype_idx, key=f"{prefix}_atype")
+        accident_type_other = ""
+        if "أخرى" in str(accident_type):
+            accident_type_other = st.text_input(
+                "تفصيل نوع الحادث",
+                value=_atype_other_seed,
+                key=f"{prefix}_atype_other",
+            )
+        if "أخرى" in str(accident_type) and str(accident_type_other).strip():
+            accident_type = str(accident_type_other).strip()
         _legacy_causes = {
             "الإرهاق أو النعاس": "الإرهاق أثناء القيادة",
             "التفحيط أو القيادة بتهور": "ممارسة التفحيط",
@@ -2582,18 +2634,25 @@ def _accident_form_fields(prefix: str, seed: dict | None = None) -> dict:
         }
         _cause_key = f"{prefix}_cause"
         _cause_now = st.session_state.get(_cause_key)
+        _cause_fallback = next((lab for lab in CAUSE_LABELS if lab != "أخرى"), CAUSE_LABELS[0])
         if _cause_now and _cause_now not in CAUSE_LABELS:
-            st.session_state[_cause_key] = _legacy_causes.get(_cause_now, "أخرى" if "أخرى" in CAUSE_LABELS else CAUSE_LABELS[0])
+            st.session_state[_cause_key] = _legacy_causes.get(_cause_now, _cause_fallback)
         _cause_seed = seed.get("cause_category") or seed.get("cause") or ""
         if _cause_seed not in CAUSE_LABELS:
-            _cause_seed = _legacy_causes.get(_cause_seed, "أخرى" if "أخرى" in CAUSE_LABELS else "")
+            _cause_seed = _legacy_causes.get(_cause_seed, _cause_fallback)
+        if not _cause_seed or _cause_seed == "أخرى" and not (seed.get("cause_category") == "أخرى" or seed.get("cause") == "أخرى"):
+            _cause_seed = _cause_fallback
         cause_idx = CAUSE_LABELS.index(_cause_seed) if _cause_seed in CAUSE_LABELS else 0
+        if CAUSE_LABELS[cause_idx] == "أخرى" and not seed.get("cause_category") and not seed.get("cause"):
+            cause_idx = 0
         cause_category = st.selectbox("سبب الحادث", CAUSE_LABELS, index=cause_idx, key=_cause_key)
-        cause_detail = st.text_input(
-            "تفصيل السبب (يظهر في الكشف عند اختيار أخرى)",
-            value=seed.get("cause_detail", "") if seed.get("cause_category") == "أخرى" or seed.get("cause") not in CAUSE_LABELS else seed.get("cause_detail", ""),
-            key=f"{prefix}_cause_detail",
-        )
+        cause_detail = ""
+        if cause_category == "أخرى":
+            cause_detail = st.text_input(
+                "تفصيل السبب",
+                value=seed.get("cause_detail", ""),
+                key=f"{prefix}_cause_detail",
+            )
     with c:
         if st.session_state.get(f"{prefix}_gender") == "مجهول / هروب":
             st.session_state[f"{prefix}_gender"] = "مجهول"
@@ -2752,11 +2811,13 @@ def _violation_form_fields(prefix: str, seed: dict | None = None) -> dict:
         if at_seed and at_seed not in VIOLATION_ACCIDENT_TYPES and seed.get("accident_type_other"):
             at_idx = VIOLATION_ACCIDENT_TYPES.index("أخرى (كتابة يدوية)")
         accident_type = st.selectbox("نوع الحادث", VIOLATION_ACCIDENT_TYPES, index=at_idx, key=f"{prefix}_atype")
-        accident_type_other = st.text_input(
-            "تفصيل نوع الحادث (عند اختيار أخرى)",
-            value=seed.get("accident_type_other", "") if "أخرى" in str(at_seed) or seed.get("accident_type_other") else seed.get("accident_type_other", ""),
-            key=f"{prefix}_atype_other",
-        )
+        accident_type_other = ""
+        if "أخرى" in str(accident_type):
+            accident_type_other = st.text_input(
+                "تفصيل نوع الحادث",
+                value=seed.get("accident_type_other", "") if "أخرى" in str(at_seed) or seed.get("accident_type_other") else seed.get("accident_type_other", ""),
+                key=f"{prefix}_atype_other",
+            )
     final_type = accident_type_other.strip() if "أخرى" in accident_type and str(accident_type_other).strip() else accident_type
     return {
         "incident_no": incident_no,
@@ -2920,7 +2981,7 @@ def render_injured_monthly(logo_b64: str, shift: dict) -> None:
                     age_group = st.selectbox(
                         "الفئة العمرية",
                         AGE_BUCKETS,
-                        index=AGE_BUCKETS.index(c["age_group"]) if c.get("age_group") in AGE_BUCKETS else 1,
+                        index=AGE_BUCKETS.index(_normalize_age_bucket(c.get("age_group"))),
                         key=f"e_age_{c['id']}",
                     )
                     hospital_status = st.selectbox(
@@ -3017,7 +3078,14 @@ def render_injured_monthly(logo_b64: str, shift: dict) -> None:
         stats["nonsaudi"] = _num("غير سعودي", f"m_ns_{mk}", meta.get("nonsaudi", stats["nonsaudi"]))
         ages = dict(stats.get("ages") or {})
         for bucket in AGE_BUCKETS:
-            ages[bucket] = _num(bucket, f"m_age_{bucket}_{mk}", meta.get("ages", {}).get(bucket, ages.get(bucket, 0)))
+            _meta_ages = meta.get("ages") or {}
+        _seed_age = _meta_ages.get(bucket, ages.get(bucket, 0))
+        if not _seed_age:
+            for _old_age, _new_age in AGE_BUCKET_ALIASES.items():
+                if _new_age == bucket and _meta_ages.get(_old_age):
+                    _seed_age = _meta_ages.get(_old_age)
+                    break
+        ages[bucket] = _num(bucket, f"m_age_{bucket}_{mk}", _seed_age)
         stats["ages"] = ages
 
     prepared_by = st.text_input(
@@ -3622,12 +3690,7 @@ def render_archive_to_main_button(*args, **kwargs):
         _fp_k = f"_kh_tak_autosync_fp_{_fid_b}_{_prd_b}"
         _cur_fp = hashlib.sha256(_htm_b.encode("utf-8")).hexdigest()[:24] if _htm_b else ""
         _explicit_pending = bool(_st.session_state.pop("_khafar_tk_auto_push_pending", False))
-        _auto_changed = bool(
-            _cur_fp
-            and _tak_period_has_saved_data(_fid_b, _prd_b, _fld_b)
-            and _st.session_state.get(_fp_k) != _cur_fp
-        )
-        if (_explicit_pending or _auto_changed) and "push_takmeel_to_main_archive" in globals():
+        if _explicit_pending and "push_takmeel_to_main_archive" in globals():
             _psig = _insp.signature(_orig_kh_push_takmeel_to_main_archive)
             _p_kwargs = {}
             _p_pos = []
