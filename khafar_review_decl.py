@@ -424,8 +424,11 @@ def _archive_record(
         "citizen_stamp_b64": citizen_uri,
         "officer_stamp_b64": officer_uri,
     }
-    if sff.save_unified_archive_record(unified_rec):
-        return True, doc_no, "saved:unified"
+    try:
+        if sff.save_unified_archive_record(unified_rec):
+            return True, doc_no, "saved:unified"
+    except Exception:
+        pass
 
     con = kcv.db_connect() if hasattr(kcv, "db_connect") else sqlite3.connect(str(kcv.get_unified_db_path()))
     saved_id = 0
@@ -548,6 +551,10 @@ def _archive_record(
     except Exception:
         pass
 
+    try:
+        sff.clear_unified_archive_count_caches()
+    except Exception:
+        pass
     try:
         push_fn = getattr(kcv, "schedule_record_cloud_push", None)
         if callable(push_fn):

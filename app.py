@@ -5471,6 +5471,22 @@ def _is_sair_form_id(fid) -> bool:
     return bool(fid_s) and (fid_s == SAIR_FORM_ID or fid_s.startswith("sair_"))
 
 
+def _form_is_officer_led_archive(fid: str | None = None, form_def: dict | None = None) -> bool:
+    """محاضر نظامية وإحالات طبية ووحدة السير: الاعتماد والحفظ بتوقيع رجل المرور دون إلزام ختم الطرف."""
+    fid_s = str(fid or "").strip()
+    form_def = form_def if isinstance(form_def, dict) else {}
+    cat = str(form_def.get("category") or "")
+    if not cat and fid_s:
+        cat = str((TRAFFIC_FORMS.get(fid_s) or {}).get("category") or "")
+        if not form_def:
+            form_def = TRAFFIC_FORMS.get(fid_s) or {}
+    if cat in ("محضر", "إحالة طبية", "السير"):
+        return True
+    if bool(form_def.get("is_official_letter")):
+        return True
+    return _is_sair_form_id(fid_s)
+
+
 def _is_takmeel_form_id(fid) -> bool:
     fid_s = _normalize_opened_form_id(fid)
     if not fid_s:
@@ -7005,6 +7021,8 @@ def _party_signer_label(signer: dict, index: int) -> str:
 
 def _party_auth_missing_labels(form_id: str, values: dict | None) -> list[str]:
     """أسماء الأطراف التي لم يصل ختمها إلى مفتاح الجلسة الذي يفحصه الاعتماد."""
+    if _form_is_officer_led_archive(form_id):
+        return []
     signers = _waiver_signers(form_id, values or {}) or [{"pad": "party_1", "label": "الطرف المعني"}]
     missing: list[str] = []
     for index, signer in enumerate(signers, start=1):
@@ -9072,11 +9090,7 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
         pass
     conn.close()
     try:
-        search_records_db.clear()
-    except Exception:
-        pass
-    try:
-        count_records_db.clear()
+        _clear_archive_count_caches()
     except Exception:
         pass
     try:
@@ -9131,6 +9145,10 @@ def _khafar_caller_is_manual_gate() -> bool:
 
 def _khafar_clear_archive_caches():
     import streamlit as _st
+    try:
+        _clear_archive_count_caches()
+    except Exception:
+        pass
     for _rname in _KHAFAR_READER_FN_NAMES:
         _rfn = globals().get(_rname)
         if _rfn is not None and hasattr(_rfn, "clear"):
@@ -17792,6 +17810,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
             st.session_state["_khafar_draft_form"] = str(fid)
             # قيم ابتدائية آمنة قبل أي استخدام (النماذج بلا رقم مرجعي لا تدخل بلوك المزامنة)
             is_med_form = form_def.get("category") == "إحالة طبية"
+            is_officer_led = _form_is_officer_led_archive(fid, form_def)
             _typed_ref = ""
             _norm_ref = ""
             med_ref_missing = False
@@ -18874,6 +18893,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         btn_lbl = "✅ اعتماد الخطاب وقفل الحقول النصية"
                     elif is_med_form:
                         btn_lbl = "✅ اعتماد صيغة الإحالة وقفل الحقول النصية"
+                    elif is_officer_led:
+                        btn_lbl = "✅ قفل الحقول تمهيداً لاعتماد المحضر"
                     else:
                         btn_lbl = "🧬 اعتماد التوثيق وقفل الحقول النصية"
                     approve_clicked = st.button(btn_lbl, type="primary", use_container_width=True)
@@ -18899,6 +18920,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             st.error("هذا النموذج يتطلب إرفاق صورة قبل اعتماد التوثيق.")
                         elif (
                             _use_secugen_citizen
+                            and not is_officer_led
                             and not _party_auth_marks_ready(fid, current_values)
                         ):
                             if (approve_clicked or batch_approve_triggered) and not _pending_approve:
@@ -19095,7 +19117,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         officer_auth_opts,
                         index=officer_default_idx,
                         key=f"officer_auth_radio_{_auth_sk}",
-                        disabled=st.session_state.officer_approved or not st.session_state.citizen_locked or med_ref_missing,
+                        disabled=st.session_state.officer_approved or (not st.session_state.citizen_locked and not is_officer_led) or med_ref_missing,
                     )
                     if "بصمة" in str(chosen_officer_auth or ""):
                         st.info("التقط بصمة المناوب عبر SecuGen OTG قبل اعتماد الوثيقة.")
@@ -19170,7 +19192,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         duty_auth_opts,
                         index=duty_default_idx,
                         key=f"duty_auth_radio_tox_{_form_sk}",
-                        disabled=st.session_state.officer_approved or not st.session_state.citizen_locked or med_ref_missing,
+                        disabled=st.session_state.officer_approved or (not st.session_state.citizen_locked and not is_officer_led) or med_ref_missing,
                     )
                 else:
                     duty_auth_opts = [
@@ -19186,11 +19208,11 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         duty_auth_opts,
                         index=duty_default_idx,
                         key=f"duty_auth_radio_{_form_sk}",
-                        disabled=st.session_state.officer_approved or not st.session_state.citizen_locked or med_ref_missing,
+                        disabled=st.session_state.officer_approved or (not st.session_state.citizen_locked and not is_officer_led) or med_ref_missing,
                     )
 
                 if (
-                    st.session_state.citizen_locked
+                    (st.session_state.citizen_locked or is_officer_led)
                     and not st.session_state.officer_approved
                     and not med_ref_missing
                     and not use_saved_officer_sig
@@ -19238,7 +19260,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         _apply_sig_pad_event_to_session("officer", officer_ev)
 
                 if (
-                    st.session_state.citizen_locked
+                    (st.session_state.citizen_locked or is_officer_led)
                     and not st.session_state.officer_approved
                     and not med_ref_missing
                     and (not manager_auto_now)
@@ -19299,7 +19321,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 if med_ref_missing:
                     st.warning("⚠️ لا يمكن اعتماد الوثيقة الطبية أو إصدار معاينة A4 قبل إدخال الرقم المرجعي من (تنسيق).")
                 elif not st.session_state.officer_approved:
-                    officer_approve_clicked = st.button("🛡️ اعتماد الوثيقة وإصدار رمز التحقق QR", type="primary", use_container_width=True, disabled=not st.session_state.citizen_locked)
+                    officer_approve_clicked = st.button(
+                        "🛡️ اعتماد الوثيقة وإصدار رمز التحقق QR",
+                        type="primary",
+                        use_container_width=True,
+                        disabled=not (st.session_state.citizen_locked or is_officer_led),
+                    )
                     if officer_approve_clicked or consume_batch_approve("اعتماد الوثيقة"):
                         officer_label = (st.session_state.get(officer_name_key) or "").strip() or unit_display
                         st.session_state.officer_full_override = officer_label
@@ -19361,6 +19388,10 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             st.error("حدد الخيار بدقة قبل الاعتماد والطباعة: " + "، ".join(_choice_gaps_final))
                             _officer_ok = False
                         if _officer_ok:
+                            if is_officer_led:
+                                st.session_state.citizen_locked = True
+                                if not str(st.session_state.get("citizen_auth_mode") or "").strip():
+                                    st.session_state.citizen_auth_mode = "توثيق رجل المرور / المناوب"
                             st.session_state.officer_approved = True
                             safe_rerun()
                 else:
@@ -19578,11 +19609,21 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 _doc_cache_key = _approved_document_cache_key(ready_record)
                 a4_html = _cached_active_doc_html(_doc_cache_key)
                 if not a4_html:
-                    a4_html = build_official_a4_html(
-                        ready_record, form_def, logo_b64_global, interactive_sig=False
-                    )
-                    a4_html = embed_signatures_in_html(a4_html, _sigs_for_html)
-                    _store_active_doc_html(_doc_cache_key, a4_html, str(ready_record.get("doc_no") or ""))
+                    try:
+                        a4_html = build_official_a4_html(
+                            ready_record, form_def, logo_b64_global, interactive_sig=False
+                        )
+                        a4_html = embed_signatures_in_html(a4_html, _sigs_for_html)
+                        _store_active_doc_html(_doc_cache_key, a4_html, str(ready_record.get("doc_no") or ""))
+                    except Exception as _a4_exc:
+                        a4_html = str(ready_record.get("archived_html") or "").strip()
+                        if not a4_html:
+                            a4_html = (
+                                '<div dir="rtl" style="text-align:right;font-family:Tahoma,Arial,sans-serif">'
+                                + html.escape(str(live_legal_text or ready_record.get("legal_text") or ""))
+                                + "</div>"
+                            )
+                        st.warning(f"تعذر تجهيز معاينة A4، وسيُحفظ النص الرسمي في الأرشيف: {_a4_exc}")
                 ready_record["archived_html"] = a4_html
                 ready_record["_kh_a4_prebuilt"] = True
                 st.write("")

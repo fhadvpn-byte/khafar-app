@@ -1808,6 +1808,11 @@ def push_sair_to_archive(data: dict, html_doc: str, shift: dict | None = None) -
     if callable(_ARCHIVE_SAVER):
         try:
             if _ARCHIVE_SAVER(rec):
+                try:
+                    import sair_field_forms as _sff_clear
+                    _sff_clear.clear_unified_archive_count_caches()
+                except Exception:
+                    pass
                 return True
         except Exception:
             pass
@@ -1820,7 +1825,20 @@ def push_sair_to_archive(data: dict, html_doc: str, shift: dict | None = None) -
                 or str(getattr(_main, "DEVICE_HASH", "") or "").strip()
                 or "SAIR-UNIT"
             )
-            return bool(_main.save_record_to_db(rec, _dh))
+            ok = bool(_main.save_record_to_db(rec, _dh))
+            if ok:
+                try:
+                    import sair_field_forms as _sff_clear
+                    _sff_clear.clear_unified_archive_count_caches()
+                except Exception:
+                    pass
+            return ok
+    except Exception:
+        pass
+    try:
+        from sair_field_forms import save_unified_archive_record as _unified_save
+        if _unified_save(rec):
+            return True
     except Exception:
         pass
     return False
