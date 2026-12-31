@@ -85,6 +85,7 @@ _LAST_CORE_DIGEST = ""
 _LAST_AUX_DIGEST = ""
 _LAST_UPLOAD_TS = 0.0
 _MAX_LOCAL_RECS = 0
+_LAST_RECORD_PUSH: dict[str, Any] = {"ok": False, "error": "", "total_count": 0}
 
 _PENDING_SYNC = False
 _PENDING_IMMEDIATE = False
@@ -991,6 +992,39 @@ def compress_record_photos(rec: dict) -> dict:
     return rec
 
 
+def _lighten_month_row(item: dict | None) -> dict:
+    """أبقِ ملف الشهر النصي خفيفاً: الصور والتواقيع تُرفع في ملفات media مستقلة."""
+    out = dict(item or {})
+    light, heavy = _split_fields_json(str(out.get("fields_json") or ""))
+    if heavy:
+        out["fields_json"] = light
+    for col in (
+        "citizen_stamp_b64",
+        "officer_stamp_b64",
+        "duty_stamp_b64",
+        "attachment_b64",
+        "archived_html",
+        "signatures_json",
+    ):
+        if col in out:
+            out.pop(col, None)
+    return out
+
+
+def _encode_media_blob(raw: bytes) -> bytes:
+    body = raw if isinstance(raw, (bytes, bytearray)) else bytes(raw or b"")
+    if len(body) < 80_000:
+        return bytes(body)
+    return gzip.compress(bytes(body), compresslevel=6)
+
+
+def _decode_media_blob(raw: bytes | None) -> bytes:
+    body = raw if isinstance(raw, (bytes, bytearray)) else b""
+    if len(body) >= 2 and body[:2] == b"\x1f\x8b":
+        return gzip.decompress(bytes(body))
+    return bytes(body)
+
+
 def _split_fields_json(raw: str) -> tuple[str, str]:
     """يفصل مفاتيح الصور عن الفهرس النصي دون حذفها."""
     if not raw or not str(raw).strip().startswith("{"):
@@ -1655,7 +1689,7 @@ def fetch_record_media_if_missing(record_id: int, doc_no: str, db_path: str | No
             if err or not raw:
                 continue
             try:
-                body = json.loads(raw.decode("utf-8"))
+                body = json.loads(_decode_media_blob(raw).decode("utf-8"))
             except Exception:
                 body = {}
             payload = str((body or {}).get("payload") or "")
@@ -3362,82 +3396,119 @@ def _atomic_git_commit_files(
     global _LAST_REMOTE_SHA, _LAST_MANIFEST
     repo = cfg["repo"]
     token = cfg["token"]
-    parent_sha, base_tree, err = _get_branch_head(cfg, branch)
-    if err and not parent_sha:
-        return False, err, None
+    last_err = ""
+    last_commit = None
+    for attempt in range(4):
+        parent_sha, base_tree, err = _get_branch_head(cfg, branch)
+        if err and not parent_sha:
+            return False, err, None
 
-    tree_entries: list[dict[str, Any]] = []
-    for path, raw in files.items():
-        blob_sha, berr = _blob_sha_for_upload(cfg, raw, path)
-        if berr or not blob_sha:
-            return False, berr or f"blob:{path}", None
-        tree_entries.append(
-            {
-                "path": path,
-                "mode": "100644",
-                "type": "blob",
-                "sha": blob_sha,
-            }
-        )
+        tree_entries: list[dict[str, Any]] = []
+        blob_failed = ""
+        for path, raw in files.items():
+            blob_sha, berr = _blob_sha_for_upload(cfg, raw, path)
+            if berr or not blob_sha:
+                blob_failed = berr or f"blob:{path}"
+                break
+            tree_entries.append(
+                {
+                    "path": path,
+                    "mode": "100644",
+                    "type": "blob",
+                    "sha": blob_sha,
+                }
+            )
+        if blob_failed:
+            return False, blob_failed, None
 
-    tree_body: dict[str, Any] = {"tree": tree_entries}
-    if base_tree:
-        tree_body["base_tree"] = base_tree
-    tc, tree_payload = _github_api(
-        "POST",
-        f"https://api.github.com/repos/{repo}/git/trees",
-        token,
-        tree_body,
-        timeout=_NET_TIMEOUT,
-    )
-    if tc not in (200, 201) or not isinstance(tree_payload, dict):
-        msg = (tree_payload or {}).get("message") if isinstance(tree_payload, dict) else f"HTTP {tc}"
-        return False, f"tree {tc}: {msg}", None
-    new_tree = str(tree_payload.get("sha") or "") or None
-    if not new_tree:
-        return False, "tree: empty sha", None
-
-    commit_body: dict[str, Any] = {
-        "message": message,
-        "tree": new_tree,
-    }
-    if parent_sha:
-        commit_body["parents"] = [parent_sha]
-    cc, commit_payload = _github_api(
-        "POST",
-        f"https://api.github.com/repos/{repo}/git/commits",
-        token,
-        commit_body,
-        timeout=_NET_TIMEOUT,
-    )
-    if cc not in (200, 201) or not isinstance(commit_payload, dict):
-        msg = (commit_payload or {}).get("message") if isinstance(commit_payload, dict) else f"HTTP {cc}"
-        return False, f"commit {cc}: {msg}", None
-    new_commit = str(commit_payload.get("sha") or "") or None
-    if not new_commit:
-        return False, "commit: empty sha", None
-
-    ref_url = f"https://api.github.com/repos/{repo}/git/refs/heads/{branch}"
-    rc, ref_payload = _github_api(
-        "PATCH",
-        ref_url,
-        token,
-        {"sha": new_commit, "force": False},
-        timeout=_NET_TIMEOUT,
-    )
-    if rc == 404:
-        # Branch missing — create it.
-        rc, ref_payload = _github_api(
+        tree_body: dict[str, Any] = {"tree": tree_entries}
+        if base_tree:
+            tree_body["base_tree"] = base_tree
+        tc, tree_payload = _github_api(
             "POST",
-            f"https://api.github.com/repos/{repo}/git/refs",
+            f"https://api.github.com/repos/{repo}/git/trees",
             token,
-            {"ref": f"refs/heads/{branch}", "sha": new_commit},
+            tree_body,
             timeout=_NET_TIMEOUT,
         )
-    if rc not in (200, 201):
+        if tc not in (200, 201) or not isinstance(tree_payload, dict):
+            msg = (tree_payload or {}).get("message") if isinstance(tree_payload, dict) else f"HTTP {tc}"
+            last_err = f"tree {tc}: {msg}"
+            if tc in (409, 422) and attempt < 3:
+                invalidate_remote_shard_caches()
+                time.sleep(0.35 * (attempt + 1))
+                continue
+            return False, last_err, None
+        new_tree = str(tree_payload.get("sha") or "") or None
+        if not new_tree:
+            return False, "tree: empty sha", None
+
+        commit_body: dict[str, Any] = {
+            "message": message,
+            "tree": new_tree,
+        }
+        if parent_sha:
+            commit_body["parents"] = [parent_sha]
+        cc, commit_payload = _github_api(
+            "POST",
+            f"https://api.github.com/repos/{repo}/git/commits",
+            token,
+            commit_body,
+            timeout=_NET_TIMEOUT,
+        )
+        if cc not in (200, 201) or not isinstance(commit_payload, dict):
+            msg = (commit_payload or {}).get("message") if isinstance(commit_payload, dict) else f"HTTP {cc}"
+            last_err = f"commit {cc}: {msg}"
+            if cc in (409, 422) and attempt < 3:
+                invalidate_remote_shard_caches()
+                time.sleep(0.35 * (attempt + 1))
+                continue
+            return False, last_err, None
+        new_commit = str(commit_payload.get("sha") or "") or None
+        if not new_commit:
+            return False, "commit: empty sha", None
+        last_commit = new_commit
+
+        # أعد جلب أحدث sha للفرع قبل تحديث المرجع مباشرة حتى لا يُرفع فوق كتابة أحدث.
+        fresh_parent, _fresh_tree, fresh_err = _get_branch_head(cfg, branch)
+        if fresh_err and not fresh_parent:
+            return False, fresh_err, last_commit
+        if parent_sha and fresh_parent and fresh_parent != parent_sha:
+            last_err = f"ref 409: branch moved from {parent_sha[:12]} to {fresh_parent[:12]}"
+            if attempt < 3:
+                invalidate_remote_shard_caches()
+                time.sleep(0.35 * (attempt + 1))
+                continue
+            return False, last_err, last_commit
+
+        ref_url = f"https://api.github.com/repos/{repo}/git/refs/heads/{branch}"
+        rc, ref_payload = _github_api(
+            "PATCH",
+            ref_url,
+            token,
+            {"sha": new_commit, "force": False},
+            timeout=_NET_TIMEOUT,
+        )
+        if rc == 404:
+            rc, ref_payload = _github_api(
+                "POST",
+                f"https://api.github.com/repos/{repo}/git/refs",
+                token,
+                {"ref": f"refs/heads/{branch}", "sha": new_commit},
+                timeout=_NET_TIMEOUT,
+            )
+        if rc in (200, 201):
+            _LAST_REMOTE_SHA = new_commit
+            return True, "ok", new_commit
         msg = (ref_payload or {}).get("message") if isinstance(ref_payload, dict) else f"HTTP {rc}"
-        return False, f"ref {rc}: {msg}", new_commit
-    return True, "ok", new_commit
+        last_err = f"ref {rc}: {msg}"
+        if rc in (409, 422) and attempt < 3:
+            # أعد جلب أحدث sha للفرع قبل إعادة الرفع.
+            invalidate_remote_shard_caches()
+            time.sleep(0.35 * (attempt + 1))
+            continue
+        return False, last_err, last_commit
+    return False, last_err or "ref 409: conflict", last_commit
 
 
 def _month_key(created_at: str) -> str:
@@ -3730,7 +3801,7 @@ def _stage_monthly_shards(cfg: dict, db_path: str, tree_entries: list[dict]) -> 
         cols = [c for c in light_cols if c in present]
         by_month: dict[str, list[dict]] = {}
         for row in conn.execute(f"SELECT {', '.join(cols)} FROM records ORDER BY id"):
-            item = dict(row)
+            item = _lighten_month_row(dict(row))
             month = _month_key(str(item.get("created_at") or ""))
             by_month.setdefault(month, []).append(item)
         media_index: list[dict] = []
@@ -3761,7 +3832,7 @@ def _stage_monthly_shards(cfg: dict, db_path: str, tree_entries: list[dict]) -> 
                 ensure_ascii=False,
                 separators=(",", ":"),
             ).encode("utf-8")
-            blob_sha, berr = _blob_sha_for_upload(cfg, body, rel)
+            blob_sha, berr = _blob_sha_for_upload(cfg, _encode_media_blob(body), rel)
             del body
             if berr or not blob_sha:
                 continue
@@ -3814,7 +3885,17 @@ def _stage_monthly_shards(cfg: dict, db_path: str, tree_entries: list[dict]) -> 
             "covers_legacy": True,
             "months": sorted(by_month.keys()),
             "records_count": sum(len(v) for v in by_month.values()),
-            "media": media_index,
+            "media": [
+                {
+                    "doc_no": str(item.get("doc_no") or ""),
+                    "record_id": int(item.get("record_id") or 0),
+                    "slot": str(item.get("slot") or ""),
+                    "month": str(item.get("month") or ""),
+                    "path": str(item.get("path") or ""),
+                }
+                for item in media_index
+                if isinstance(item, dict) and str(item.get("path") or "")
+            ],
             "uploaded_at": _now_label(),
         }
         index_raw = json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -3915,6 +3996,10 @@ def _upload_vault_state(
     parent_sha, base_tree, err = _get_branch_head(cfg, "main")
     if err and not parent_sha:
         return False, err
+    # أعد جلب أحدث sha للفرع قبل بناء الالتزام مباشرة.
+    parent_sha, base_tree, err = _get_branch_head(cfg, "main")
+    if err and not parent_sha:
+        return False, err
 
     tree_entries: list[dict[str, Any]] = []
     tree = _cached_shard_tree(cfg)
@@ -3967,15 +4052,20 @@ def _upload_vault_state(
         timeout=_NET_TIMEOUT,
     )
     if cc not in (200, 201) or not isinstance(commit_payload, dict):
-        if _retry < 1 and (
+        if _retry < 3 and (
             cc in (409, 422) or "conflict" in str((commit_payload or {}).get("message") or "").lower()
         ):
+            invalidate_remote_shard_caches()
+            parent_sha, base_tree, _head_err = _get_branch_head(cfg, "main")
             rem2, _covers2 = _fetch_remote_archive_for_sync(cfg)
             if rem2:
                 state2 = _merge_state_with_remote({}, rem2, dbp)
                 return _upload_vault_state(
                     cfg, state2, None, db_path=dbp, _retry=_retry + 1, allow_delete=allow_delete
                 )
+            return _upload_vault_state(
+                cfg, state, None, db_path=dbp, _retry=_retry + 1, allow_delete=allow_delete
+            )
         msg = (commit_payload or {}).get("message") if isinstance(commit_payload, dict) else f"HTTP {cc}"
         return False, f"commit {cc}: {msg}"
     new_commit = str(commit_payload.get("sha") or "") or None
@@ -3989,15 +4079,18 @@ def _upload_vault_state(
         {"sha": new_commit, "force": False},
         timeout=_NET_TIMEOUT,
     )
-    if rc == 422 and _retry < 1:
+    if rc in (409, 422) and _retry < 3:
+        invalidate_remote_shard_caches()
+        _get_branch_head(cfg, "main")
         rem2, _covers2 = _fetch_remote_archive_for_sync(cfg)
         if rem2:
             state2 = _merge_state_with_remote({}, rem2, dbp)
             return _upload_vault_state(
                 cfg, state2, None, db_path=dbp, _retry=_retry + 1, allow_delete=allow_delete
             )
-        msg = (ref_payload or {}).get("message") if isinstance(ref_payload, dict) else f"HTTP {rc}"
-        return False, f"ref {rc}: {msg}"
+        return _upload_vault_state(
+            cfg, state, None, db_path=dbp, _retry=_retry + 1, allow_delete=allow_delete
+        )
     if rc == 404:
         rc, ref_payload = _github_api(
             "POST",
@@ -4158,7 +4251,7 @@ def _snapshot_record_shard(db_path: str, record_id: int, doc_no: str, created_at
         month_rows: list[dict] = []
         if cols:
             for row in conn.execute(f"SELECT {', '.join(cols)} FROM records ORDER BY id"):
-                item = {k: row[k] for k in row.keys()}
+                item = _lighten_month_row({k: row[k] for k in row.keys()})
                 if _month_key(str(item.get("created_at") or "")) == month:
                     month_rows.append(item)
         media: list[dict] = []
@@ -4183,7 +4276,7 @@ def _snapshot_record_shard(db_path: str, record_id: int, doc_no: str, created_at
                     ensure_ascii=False,
                     separators=(",", ":"),
                 ).encode("utf-8")
-                media.append({"path": rel, "body": body, "doc_no": str(doc_v or doc), "slot": str(slot or ""), "record_id": int(record_id_v)})
+                media.append({"path": rel, "body": _encode_media_blob(body), "doc_no": str(doc_v or doc), "slot": str(slot or ""), "record_id": int(record_id_v)})
     finally:
         conn.close()
     local_docs = {str(item.get("doc_no") or "").strip() for item in month_rows if str(item.get("doc_no") or "").strip()}
@@ -4211,7 +4304,7 @@ def _snapshot_record_shard(db_path: str, record_id: int, doc_no: str, created_at
     }
 
 
-def _push_one_record_shard(cfg: dict, snap: dict) -> None:
+def _push_one_record_shard(cfg: dict, snap: dict) -> tuple[bool, str]:
     """يرفع ملف شهر واحد ومرفقات هذا المحضر. لا يستدعي Streamlit."""
     global _SHARD_INDEX_CACHE
     month = str(snap.get("month") or "unknown")
@@ -4257,24 +4350,35 @@ def _push_one_record_shard(cfg: dict, snap: dict) -> None:
                 kept.append(old)
         kept.extend(media_index)
         index["months"] = sorted(months)
-        index["media"] = kept
+        index["media"] = [
+            {
+                "doc_no": str(item.get("doc_no") or ""),
+                "record_id": int(item.get("record_id") or 0),
+                "slot": str(item.get("slot") or ""),
+                "month": str(item.get("month") or ""),
+                "path": str(item.get("path") or ""),
+            }
+            for item in kept
+            if isinstance(item, dict) and str(item.get("path") or "")
+        ]
         index["covers_legacy"] = bool(index.get("covers_legacy"))
         index["uploaded_at"] = _now_label()
         files["vault_shards/index.json"] = json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     deleted_items = snap.get("deleted_items")
     if isinstance(deleted_items, list):
         files[_DELETED_FILE] = json.dumps(deleted_items, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    ok, _msg, _sha = _atomic_git_commit_files(
+    ok, msg, _sha = _atomic_git_commit_files(
         cfg,
         files=files,
         message=f"shard {snap.get('doc_no') or month}",
     )
     if not ok:
-        return
+        return False, str(msg or "cloud_push_failed")
     docs = set(snap.get("local_docs") or ())
     _MEM_MONTH_DOCS.setdefault(month, set()).update(docs)
     if isinstance(index, dict):
         _SHARD_INDEX_CACHE = index
+    return True, "ok"
 
 
 def _fetch_remote_deleted_items(cfg: dict) -> list[dict]:
@@ -4458,7 +4562,7 @@ def _snapshot_month_text_shard(db_path: str, month: str) -> dict | None:
         rows: list[dict] = []
         if cols:
             for row in conn.execute(f"SELECT {', '.join(cols)} FROM records ORDER BY id"):
-                item = {k: row[k] for k in row.keys()}
+                item = _lighten_month_row({k: row[k] for k in row.keys()})
                 if _month_key(str(item.get("created_at") or "")) == month:
                     rows.append(item)
         return {"month": month, "month_rows": rows}
@@ -4477,7 +4581,10 @@ def _push_month_text_shard(cfg: dict, snap: dict) -> None:
                 "month": month,
                 "doc_no": "",
                 "record_id": 0,
-                "month_rows": snap.get("month_rows") or [],
+                "month_rows": [
+                    _lighten_month_row(item) if isinstance(item, dict) else item
+                    for item in (snap.get("month_rows") or [])
+                ],
                 "local_docs": {
                     str(item.get("doc_no") or "").strip()
                     for item in (snap.get("month_rows") or [])
@@ -4491,45 +4598,143 @@ def _push_month_text_shard(cfg: dict, snap: dict) -> None:
         return
 
 
-def schedule_record_cloud_push(record_id: int, doc_no: str, created_at: str, db_path: str | None = None) -> dict:
-    """صفّ رفع المحضر في خيط خلفي. اللقطة والشبكة لا تعملان على خيط الواجهة."""
+def _local_records_count(db_path: str | None = None) -> int:
+    path = str(db_path or get_unified_db_path())
+    conn = db_connect(path)
+    try:
+        row = conn.execute("SELECT COUNT(*) FROM records").fetchone()
+        return int((row[0] if row else 0) or 0)
+    except Exception:
+        return 0
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def push_record_now(record_id: int, doc_no: str, created_at: str, db_path: str | None = None) -> dict:
+    """ارفع هذا المحضر فوراً إلى الخزنة وأعد نتيجة واضحة بلا ابتلاع للخطأ."""
+    global _LAST_RECORD_PUSH, _LAST_UPLOAD_TS
+    dbp = str(db_path or get_unified_db_path())
+    total = _local_records_count(dbp)
     cfg = dict(get_vault_config() or {})
     if not cfg.get("configured"):
-        return {"ok": False, "at": _now_label(), "msg": "unconfigured"}
-    payload = {
-        "token": str(cfg.get("token") or ""),
-        "repo": str(cfg.get("repo") or ""),
-        "configured": True,
-        "record_id": int(record_id or 0),
-        "doc_no": str(doc_no or ""),
-        "created_at": str(created_at or ""),
-        "db_path": str(db_path or get_unified_db_path()),
+        result = {
+            "ok": False,
+            "error": "الخزنة السحابية غير مُعدّة: GITHUB_VAULT_TOKEN أو GITHUB_VAULT_REPO غير موجود في Secrets.",
+            "total_count": total,
+            "http_code": 0,
+        }
+        _LAST_RECORD_PUSH = dict(result)
+        return result
+    try:
+        _seed_mem_month_docs(dbp)
+        snap = _snapshot_record_shard(
+            dbp,
+            int(record_id or 0),
+            str(doc_no or ""),
+            str(created_at or ""),
+        )
+        if not snap:
+            result = {
+                "ok": False,
+                "error": "تعذّر تجهيز لقطة الرفع السحابي لهذا المحضر (لقطة فارغة أو منع تقليص الشهر).",
+                "total_count": total,
+                "http_code": 0,
+            }
+            _LAST_RECORD_PUSH = dict(result)
+            return result
+        with _record_push_lock:
+            ok, msg = _push_one_record_shard(cfg, snap)
+        result = {
+            "ok": bool(ok),
+            "error": "" if ok else str(msg or "فشل الرفع السحابي"),
+            "total_count": total,
+            "http_code": _http_code_from_error("" if ok else str(msg or "")),
+        }
+        if ok:
+            _LAST_UPLOAD_TS = time.time()
+        _LAST_RECORD_PUSH = dict(result)
+        return result
+    except Exception as exc:
+        result = {
+            "ok": False,
+            "error": str(exc),
+            "total_count": total,
+            "http_code": 0,
+        }
+        _LAST_RECORD_PUSH = dict(result)
+        return result
+
+
+def _http_code_from_error(text: str) -> int:
+    matched = re.search(r"\b(401|403|404|409|422|500|502|503)\b", str(text or ""))
+    if not matched:
+        return 0
+    try:
+        return int(matched.group(1))
+    except Exception:
+        return 0
+
+
+def get_last_record_push() -> dict:
+    return dict(_LAST_RECORD_PUSH or {})
+
+
+def probe_vault_write_access() -> dict:
+    """اختبر الكتابة الفعلية في مستودع الخزنة وأعد رمز HTTP وسبب الرفض إن وُجد."""
+    cfg = dict(get_vault_config() or {})
+    if not cfg.get("configured"):
+        return {
+            "ok": False,
+            "error": "الخزنة غير مُعدّة: لا يوجد توكن أو اسم مستودع في Secrets.",
+            "http_code": 0,
+            "repo": str(cfg.get("repo") or ""),
+        }
+    repo = str(cfg.get("repo") or "")
+    token = str(cfg.get("token") or "")
+    code, payload = _github_api("GET", f"https://api.github.com/repos/{repo}", token)
+    if code != 200:
+        msg = (payload or {}).get("message") if isinstance(payload, dict) else f"HTTP {code}"
+        return {
+            "ok": False,
+            "error": f"GET repo HTTP {code}: {msg}",
+            "http_code": int(code or 0),
+            "repo": repo,
+        }
+    stamp = _now_label()
+    body = json.dumps(
+        {"probe": True, "at": stamp, "source": "streamlit"},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    ok, msg, sha = _atomic_git_commit_files(
+        cfg,
+        files={"vault_probe/last_check.json": body},
+        message=f"vault write probe {stamp}",
+    )
+    if ok:
+        return {
+            "ok": True,
+            "error": "",
+            "http_code": 200,
+            "repo": repo,
+            "commit": str(sha or ""),
+            "at": stamp,
+        }
+    return {
+        "ok": False,
+        "error": str(msg or "فشل اختبار الكتابة"),
+        "http_code": _http_code_from_error(str(msg or "")),
+        "repo": repo,
+        "commit": str(sha or ""),
     }
 
-    def _job(box: dict = payload) -> None:
-        # الخيط الخلفي يستلم قاموساً صافياً فقط، ولا يقرأ جلسة Streamlit.
-        box_cfg = {
-            "token": str(box.get("token") or ""),
-            "repo": str(box.get("repo") or ""),
-            "configured": True,
-        }
-        with _record_push_lock:
-            try:
-                dbp = str(box.get("db_path") or "")
-                _seed_mem_month_docs(dbp)
-                snap = _snapshot_record_shard(
-                    dbp,
-                    int(box.get("record_id") or 0),
-                    str(box.get("doc_no") or ""),
-                    str(box.get("created_at") or ""),
-                )
-                if snap:
-                    _push_one_record_shard(box_cfg, snap)
-            except Exception:
-                return
 
-    threading.Thread(target=_job, name="khafar-record-shard", daemon=True).start()
-    return {"ok": None, "at": _now_label(), "msg": "queued_shard"}
+def schedule_record_cloud_push(record_id: int, doc_no: str, created_at: str, db_path: str | None = None) -> dict:
+    """ارفع المحضر فوراً. أُبقي الاسم القديم حتى لا ينكسر أي مستدعٍ سابق."""
+    return push_record_now(record_id, doc_no, created_at, db_path)
 
 
 def trigger_vault_backup(*, immediate: bool = False, from_visit: bool = False, wait_seconds: float = 45.0) -> dict:
