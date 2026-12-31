@@ -18,10 +18,42 @@ import khafar_box_fix
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from abu_arish_impound import ABU_ARISH_IMPOUND_TEMPLATE
-# أعد تحميل قواعد الخيارات قبل الاستيراد حتى لا تبقى نسخة قديمة في ذاكرة السيرفر بعد سحب GitHub.
 import importlib as _khafar_importlib_boot
+
+
+def _khafar_ensure_fresh_module(mod_name: str) -> None:
+    """يعيد تحميل وحدة بايثون إذا تغيّر ملفها على القرص بعد سحب GitHub."""
+    try:
+        import importlib as _il, os as _os, sys as _sys
+        _mod = _sys.modules.get(mod_name)
+        _mfile = getattr(_mod, "__file__", None) if _mod is not None else None
+        if _mod is None or not _mfile or not _os.path.isfile(_mfile):
+            return
+        _cur_mt = _os.path.getmtime(_mfile)
+        if getattr(_mod, "_KHAFAR_HOT_MTIME", None) == _cur_mt:
+            return
+        setattr(_mod, "_KHAFAR_HOT_MTIME", _cur_mt)
+        _mod = _il.reload(_mod)
+        setattr(_mod, "_KHAFAR_HOT_MTIME", _cur_mt)
+    except Exception:
+        pass
+
+
+def _khafar_stamp_module_mtime(mod_name: str) -> None:
+    try:
+        import os as _os, sys as _sys
+        _mod = _sys.modules.get(mod_name)
+        _mfile = getattr(_mod, "__file__", None) if _mod is not None else None
+        if _mod is not None and _mfile and _os.path.isfile(_mfile):
+            setattr(_mod, "_KHAFAR_HOT_MTIME", _os.path.getmtime(_mfile))
+    except Exception:
+        pass
+
+
+# أعد تحميل قواعد الخيارات فقط إذا تغيّر ملفها بعد سحب GitHub.
 import khafar_choice_rules as _khafar_choice_rules_boot
-_khafar_choice_rules_boot = _khafar_importlib_boot.reload(_khafar_choice_rules_boot)
+_khafar_ensure_fresh_module("khafar_choice_rules")
+import khafar_choice_rules as _khafar_choice_rules_boot
 from khafar_choice_rules import (
     ABSENT_DRIVER_SIGNATURE,
     ACCIDENT_DRIVER_STATUS,
@@ -75,35 +107,6 @@ from khafar_choice_rules import (
     with_placeholder,
 )
 _ARCHIVE_LOG = logging.getLogger("khafar.archive")
-
-
-def _khafar_ensure_fresh_module(mod_name: str) -> None:
-    """يعيد تحميل وحدة بايثون إذا تغيّر ملفها على القرص بعد سحب GitHub."""
-    try:
-        import importlib as _il, os as _os, sys as _sys
-        _mod = _sys.modules.get(mod_name)
-        _mfile = getattr(_mod, "__file__", None) if _mod is not None else None
-        if _mod is None or not _mfile or not _os.path.isfile(_mfile):
-            return
-        _cur_mt = _os.path.getmtime(_mfile)
-        if getattr(_mod, "_KHAFAR_HOT_MTIME", None) == _cur_mt:
-            return
-        setattr(_mod, "_KHAFAR_HOT_MTIME", _cur_mt)
-        _mod = _il.reload(_mod)
-        setattr(_mod, "_KHAFAR_HOT_MTIME", _cur_mt)
-    except Exception:
-        pass
-
-
-def _khafar_stamp_module_mtime(mod_name: str) -> None:
-    try:
-        import os as _os, sys as _sys
-        _mod = _sys.modules.get(mod_name)
-        _mfile = getattr(_mod, "__file__", None) if _mod is not None else None
-        if _mod is not None and _mfile and _os.path.isfile(_mfile):
-            setattr(_mod, "_KHAFAR_HOT_MTIME", _os.path.getmtime(_mfile))
-    except Exception:
-        pass
 
 
 SAIR_FORM_ID = "sair_case_report"
@@ -253,15 +256,18 @@ from mobile_uploader import khafar_file_uploader
 from khafar_device_sync import device_sync
 from khafar_gps_bridge import gps_bridge
 import khafar_hit_run_kroky as _khafar_hit_run_kroky_boot
-_khafar_hit_run_kroky_boot = _khafar_importlib_boot.reload(_khafar_hit_run_kroky_boot)
+_khafar_ensure_fresh_module("khafar_hit_run_kroky")
+import khafar_hit_run_kroky as _khafar_hit_run_kroky_boot
 from khafar_hit_run_kroky import hit_run_kroky
 import khafar_hit_run as _hit_run_mod
-_hit_run_mod = _khafar_importlib_boot.reload(_hit_run_mod)
+_khafar_ensure_fresh_module("khafar_hit_run")
+import khafar_hit_run as _hit_run_mod
 import khafar_cloud_vault
 _khafar_ensure_fresh_module("khafar_cloud_vault")
 import khafar_cloud_vault
 import khafar_secugen
-khafar_secugen = importlib.reload(khafar_secugen)
+_khafar_ensure_fresh_module("khafar_secugen")
+import khafar_secugen
 import khafar_archive_sections as _kh_arch_sec
 _khafar_ensure_fresh_module("khafar_archive_sections")
 import khafar_archive_sections as _kh_arch_sec
@@ -4670,6 +4676,8 @@ def _include_field_on_a4(field: dict, fields_map: dict) -> bool:
         return False
     if _field_rule_matches(field.get("hide_if") or {}, fields_map):
         return False
+    if _field_rule_matches(field.get("ui_hide_if") or {}, fields_map):
+        return False
     rule = field.get("visible_if") or {}
     if not rule:
         return True
@@ -6444,17 +6452,6 @@ def clean_fingerprint_noise(img: Image.Image) -> Image.Image:
     dst = out.load()
     for y in range(h):
         for x in range(w):
-            neighbors = 0
-            if active[y][x]:
-                for dy in (-1, 0, 1):
-                    for dx in (-1, 0, 1):
-                        if dx == 0 and dy == 0:
-                            continue
-                        sx, sy = x + dx, y + dy
-                        if sx < 0 or sy < 0 or sx >= w or sy >= h:
-                            continue
-                        if active[sy][sx]:
-                            neighbors += 1
             # خطوط البصمة رفيعة؛ اشتراط الجيران كان يقطّع الحبر إلى نقاط باهتة.
             na = alpha[y][x] if keep[y][x] else 0.0
             if na < 28:
@@ -7341,16 +7338,67 @@ def _read_manager_sig_png_file() -> str:
         return ""
 
 
+_MANAGER_SIG_SETTINGS_CACHE = {"key": "", "data": None}
+
+
+def _manager_sig_settings_cache_key(name, title, sig_b64, auto_insert) -> str:
+    blob = "\n".join(
+        (
+            str(name or ""),
+            str(title or ""),
+            str(sig_b64 or ""),
+            "1" if auto_insert else "0",
+        )
+    )
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _clear_manager_sig_settings_cache() -> None:
+    _MANAGER_SIG_SETTINGS_CACHE["key"] = ""
+    _MANAGER_SIG_SETTINGS_CACHE["data"] = None
+
+
+def _save_manager_signature_settings_if_changed(
+    manager_name: str,
+    manager_title: str,
+    manager_sig_b64: str,
+    auto_insert: bool,
+    write_backup: bool,
+    previous: dict,
+) -> None:
+    prev_name = str((previous or {}).get("manager_name") or "")
+    prev_title = str((previous or {}).get("manager_title") or DEFAULT_MANAGER_TITLE) or DEFAULT_MANAGER_TITLE
+    prev_sig = strip_signature_data_url(str((previous or {}).get("manager_sig_b64") or ""))
+    prev_auto = bool((previous or {}).get("auto_insert", True))
+    next_sig = strip_signature_data_url(str(manager_sig_b64 or ""))
+    next_name = str(manager_name or "")
+    next_title = str(manager_title or DEFAULT_MANAGER_TITLE) or DEFAULT_MANAGER_TITLE
+    if (
+        prev_name == next_name
+        and prev_title == next_title
+        and prev_sig == next_sig
+        and prev_auto == bool(auto_insert)
+    ):
+        return
+    save_manager_signature_settings(
+        next_name,
+        next_title,
+        manager_sig_b64,
+        auto_insert,
+        write_backup=write_backup,
+    )
+
+
 def get_manager_signature_settings() -> dict:
     """اقرأ توقيع المدير: SQLite → ملف JSON/PNG → st.secrets (دائم)."""
     out = _default_manager_settings()
+    conn = None
     try:
         conn = db_connect()
         row = conn.execute(
             "SELECT manager_name, manager_title, manager_sig_b64, auto_insert, updated_at "
             "FROM manager_settings WHERE id=1"
         ).fetchone()
-        conn.close()
         if row:
             out["manager_name"] = str(row[0] or "")
             out["manager_title"] = str(row[1] or DEFAULT_MANAGER_TITLE) or DEFAULT_MANAGER_TITLE
@@ -7359,6 +7407,14 @@ def get_manager_signature_settings() -> dict:
             out["updated_at"] = str(row[4] or "")
     except Exception:
         pass
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    stored_snapshot = dict(out)
 
     if not out["manager_sig_b64"]:
         try:
@@ -7371,12 +7427,13 @@ def get_manager_signature_settings() -> dict:
                     out["manager_sig_b64"] = str(backup.get("manager_sig_b64") or "")
                     out["auto_insert"] = bool(backup.get("auto_insert", out["auto_insert"]))
                     out["updated_at"] = str(backup.get("updated_at") or out["updated_at"])
-                    save_manager_signature_settings(
+                    _save_manager_signature_settings_if_changed(
                         out["manager_name"],
                         out["manager_title"],
                         out["manager_sig_b64"],
                         out["auto_insert"],
-                        write_backup=False,
+                        False,
+                        stored_snapshot,
                     )
         except Exception:
             pass
@@ -7386,12 +7443,13 @@ def get_manager_signature_settings() -> dict:
         if png_b64:
             out["manager_sig_b64"] = png_b64
             try:
-                save_manager_signature_settings(
+                _save_manager_signature_settings_if_changed(
                     out["manager_name"],
                     out["manager_title"],
                     png_b64,
                     out["auto_insert"],
-                    write_backup=True,
+                    True,
+                    stored_snapshot,
                 )
             except Exception:
                 pass
@@ -7404,12 +7462,13 @@ def get_manager_signature_settings() -> dict:
             out["manager_sig_b64"] = str(secrets_data.get("manager_sig_b64") or "")
             out["updated_at"] = out.get("updated_at") or "from secrets"
             try:
-                save_manager_signature_settings(
+                _save_manager_signature_settings_if_changed(
                     out["manager_name"],
                     out["manager_title"],
                     out["manager_sig_b64"],
                     out["auto_insert"],
-                    write_backup=True,
+                    True,
+                    stored_snapshot,
                 )
             except Exception:
                 pass
@@ -7421,17 +7480,28 @@ def get_manager_signature_settings() -> dict:
         if (not out["manager_title"] or out["manager_title"] == DEFAULT_MANAGER_TITLE) and secrets_data.get("manager_title"):
             out["manager_title"] = secrets_data["manager_title"]
 
-    # تنظيف المستطيل الأزرق التالف أو تعزيز التوقيع الباهت بأمان
     raw_sig = str(out.get("manager_sig_b64") or "").strip()
+    cache_key = _manager_sig_settings_cache_key(
+        out.get("manager_name"),
+        out.get("manager_title"),
+        raw_sig,
+        bool(out.get("auto_insert", True)),
+    )
+    cached = _MANAGER_SIG_SETTINGS_CACHE.get("data")
+    if cache_key and _MANAGER_SIG_SETTINGS_CACHE.get("key") == cache_key and isinstance(cached, dict):
+        return dict(cached)
+
+    # تنظيف المستطيل الأزرق التالف أو تعزيز التوقيع الباهت بأمان
     if raw_sig and _signature_is_solid_blue_blob(raw_sig):
         out["manager_sig_b64"] = ""
         try:
-            save_manager_signature_settings(
+            _save_manager_signature_settings_if_changed(
                 out.get("manager_name", ""),
                 out.get("manager_title", DEFAULT_MANAGER_TITLE),
                 "",
                 bool(out.get("auto_insert", True)),
-                write_backup=True,
+                True,
+                stored_snapshot,
             )
         except Exception:
             pass
@@ -7442,12 +7512,13 @@ def get_manager_signature_settings() -> dict:
             out["manager_sig_b64"] = cleaned_now
             if cleaned_now != strip_signature_data_url(raw_sig):
                 try:
-                    save_manager_signature_settings(
+                    _save_manager_signature_settings_if_changed(
                         out.get("manager_name", ""),
                         out.get("manager_title", DEFAULT_MANAGER_TITLE),
                         cleaned_now,
                         bool(out.get("auto_insert", True)),
-                        write_backup=True,
+                        True,
+                        stored_snapshot,
                     )
                 except Exception:
                     pass
@@ -7457,6 +7528,8 @@ def get_manager_signature_settings() -> dict:
     name = (out["manager_name"] or "").strip()
     title = (out["manager_title"] or DEFAULT_MANAGER_TITLE).strip()
     out["display_name"] = f"{name} — {title}".strip(" —") if name else title
+    _MANAGER_SIG_SETTINGS_CACHE["key"] = cache_key
+    _MANAGER_SIG_SETTINGS_CACHE["data"] = dict(out)
     return out
 
 
@@ -7525,22 +7598,30 @@ def save_manager_signature_settings(
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     name = str(manager_name or "")[:180]
     title = str(manager_title or DEFAULT_MANAGER_TITLE)[:180] or DEFAULT_MANAGER_TITLE
-    conn = db_connect()
-    conn.execute(
-        """
-        INSERT INTO manager_settings (id, manager_name, manager_title, manager_sig_b64, auto_insert, updated_at)
-        VALUES (1, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-            manager_name=excluded.manager_name,
-            manager_title=excluded.manager_title,
-            manager_sig_b64=excluded.manager_sig_b64,
-            auto_insert=excluded.auto_insert,
-            updated_at=excluded.updated_at
-        """,
-        (name, title, cleaned_sig[:350000], 1 if auto_insert else 0, now),
-    )
-    conn.commit()
-    conn.close()
+    _clear_manager_sig_settings_cache()
+    conn = None
+    try:
+        conn = db_connect()
+        conn.execute(
+            """
+            INSERT INTO manager_settings (id, manager_name, manager_title, manager_sig_b64, auto_insert, updated_at)
+            VALUES (1, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                manager_name=excluded.manager_name,
+                manager_title=excluded.manager_title,
+                manager_sig_b64=excluded.manager_sig_b64,
+                auto_insert=excluded.auto_insert,
+                updated_at=excluded.updated_at
+            """,
+            (name, title, cleaned_sig[:350000], 1 if auto_insert else 0, now),
+        )
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
     data = {
         "manager_name": name,
         "manager_title": title,
@@ -7804,13 +7885,21 @@ def get_device_shift(device_hash: str) -> dict:
     cols = "dept_name, officer_rank, officer_name, duty_rank, duty_name, default_gps"
     if not sig_ready:
         cols += ", duty_sig_b64"
-    conn = db_connect()
-    conn.row_factory = sqlite3.Row
-    row = conn.execute(
-        f"SELECT {cols} FROM device_shifts WHERE device_hash=?",
-        (device_hash,),
-    ).fetchone()
-    conn.close()
+    conn = None
+    row = None
+    try:
+        conn = db_connect()
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            f"SELECT {cols} FROM device_shifts WHERE device_hash=?",
+            (device_hash,),
+        ).fetchone()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
     if not row:
         return _blank_shift()
     cleaned = _clean_shift(dict(row))
@@ -7824,25 +7913,32 @@ def persist_device_signature(device_hash: str, signature_b64: str) -> None:
     if not device_hash:
         return
     payload = str(signature_b64 or "")[:250000]
-    conn = db_connect()
-    found = conn.execute(
-        "SELECT 1 FROM device_shifts WHERE device_hash=?",
-        (device_hash,),
-    ).fetchone()
-    if found:
-        conn.execute(
-            "UPDATE device_shifts SET duty_sig_b64=? WHERE device_hash=?",
-            (payload, device_hash),
-        )
-    else:
-        conn.execute(
-            """INSERT INTO device_shifts (
-                device_hash, dept_name, officer_rank, officer_name, duty_rank, duty_name, default_gps, duty_sig_b64
-            ) VALUES (?, 'قسم مرور العارضة', 'مستلم الخفر المناوب', '', 'وحدة الحوادث', '', '', ?)""",
-            (device_hash, payload),
-        )
-    conn.commit()
-    conn.close()
+    conn = None
+    try:
+        conn = db_connect()
+        found = conn.execute(
+            "SELECT 1 FROM device_shifts WHERE device_hash=?",
+            (device_hash,),
+        ).fetchone()
+        if found:
+            conn.execute(
+                "UPDATE device_shifts SET duty_sig_b64=? WHERE device_hash=?",
+                (payload, device_hash),
+            )
+        else:
+            conn.execute(
+                """INSERT INTO device_shifts (
+                    device_hash, dept_name, officer_rank, officer_name, duty_rank, duty_name, default_gps, duty_sig_b64
+                ) VALUES (?, 'قسم مرور العارضة', 'مستلم الخفر المناوب', '', 'وحدة الحوادث', '', '', ?)""",
+                (device_hash, payload),
+            )
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def remember_personal_signature(payload: str) -> str:
@@ -7861,9 +7957,17 @@ def remember_personal_signature(payload: str) -> str:
 def device_shift_exists(device_hash: str) -> bool:
     if not device_hash:
         return False
-    conn = db_connect()
-    found = conn.execute("SELECT 1 FROM device_shifts WHERE device_hash=?", (device_hash,)).fetchone()
-    conn.close()
+    conn = None
+    found = None
+    try:
+        conn = db_connect()
+        found = conn.execute("SELECT 1 FROM device_shifts WHERE device_hash=?", (device_hash,)).fetchone()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
     return bool(found)
 
 
@@ -7871,26 +7975,33 @@ def save_device_shift(device_hash: str, data: dict) -> dict:
     cleaned = _clean_shift(data)
     if not device_hash:
         return cleaned
-    conn = db_connect()
-    conn.execute("""
-        INSERT INTO device_shifts (
-            device_hash, dept_name, officer_rank, officer_name, duty_rank, duty_name, default_gps, duty_sig_b64
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(device_hash) DO UPDATE SET
-            dept_name=excluded.dept_name,
-            officer_rank=excluded.officer_rank,
-            officer_name=excluded.officer_name,
-            duty_rank=excluded.duty_rank,
-            duty_name=excluded.duty_name,
-            default_gps=excluded.default_gps,
-            duty_sig_b64=excluded.duty_sig_b64
-    """, (
-        device_hash, cleaned["dept_name"], cleaned["officer_rank"], cleaned["officer_name"],
-        cleaned["duty_rank"], cleaned["duty_name"], cleaned["default_gps"], cleaned.get(DUTY_SIG_KEY, ""),
-    ))
-    conn.commit()
-    conn.close()
+    conn = None
+    try:
+        conn = db_connect()
+        conn.execute("""
+            INSERT INTO device_shifts (
+                device_hash, dept_name, officer_rank, officer_name, duty_rank, duty_name, default_gps, duty_sig_b64
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(device_hash) DO UPDATE SET
+                dept_name=excluded.dept_name,
+                officer_rank=excluded.officer_rank,
+                officer_name=excluded.officer_name,
+                duty_rank=excluded.duty_rank,
+                duty_name=excluded.duty_name,
+                default_gps=excluded.default_gps,
+                duty_sig_b64=excluded.duty_sig_b64
+        """, (
+            device_hash, cleaned["dept_name"], cleaned["officer_rank"], cleaned["officer_name"],
+            cleaned["duty_rank"], cleaned["duty_name"], cleaned["default_gps"], cleaned.get(DUTY_SIG_KEY, ""),
+        ))
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
     try:
         khafar_cloud_vault.trigger_vault_backup(immediate=True)
     except Exception:
@@ -7901,10 +8012,17 @@ def save_device_shift(device_hash: str, data: dict) -> dict:
 def clear_device_shift(device_hash: str) -> None:
     if not device_hash:
         return
-    conn = db_connect()
-    conn.execute("DELETE FROM device_shifts WHERE device_hash=?", (device_hash,))
-    conn.commit()
-    conn.close()
+    conn = None
+    try:
+        conn = db_connect()
+        conn.execute("DELETE FROM device_shifts WHERE device_hash=?", (device_hash,))
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def shift_from_cookie() -> dict | None:
@@ -9393,146 +9511,158 @@ def _save_archive_record_local(rec: dict, device_hash: str) -> dict:
 
     doc_no = str(rec.get("doc_no") or "").strip()
     fid_for_lookup = str(rec.get("form_id") or "").strip()
-    conn = db_connect()
-    if hasattr(khafar_cloud_vault, "revive_deleted_record"):
-        khafar_cloud_vault.revive_deleted_record(
-            conn,
-            doc_no="",
-            verify_hash=str(rec.get("verify_hash") or ""),
-        )
+    conn = None
     existing_id = None
-    edit_id = 0
+    rid = 0
     try:
-        edit_id = int(rec.get("archive_edit_id") or 0)
-    except Exception:
+        conn = db_connect()
+        if hasattr(khafar_cloud_vault, "revive_deleted_record"):
+            khafar_cloud_vault.revive_deleted_record(
+                conn,
+                doc_no="",
+                verify_hash=str(rec.get("verify_hash") or ""),
+            )
         edit_id = 0
-    if edit_id > 0:
-        row = conn.execute("SELECT id FROM records WHERE id=? LIMIT 1", (edit_id,)).fetchone()
-        if row:
-            existing_id = int(row[0])
-    if existing_id is None:
-        uid = str(rec.get("record_uid") or "").strip()
-        if uid:
-            conn.row_factory = sqlite3.Row
-            for cand in conn.execute("SELECT id, fields_json FROM records"):
-                fields_now = _vault_parse_fields_obj(cand["fields_json"] if isinstance(cand, sqlite3.Row) else cand[1])
-                if str((fields_now or {}).get("__record_uid") or (fields_now or {}).get("record_uid") or "").strip() == uid:
-                    existing_id = int((cand["id"] if isinstance(cand, sqlite3.Row) else cand[0]) or 0)
-                    break
-            conn.row_factory = None
-
-    values = (
-        rec["doc_no"], rec["form_id"], rec["form_title"], rec["category"],
-        rec["party_name"], rec["party_id"], rec["plate_no"], rec["gps_coords"],
-        rec["created_at"], json.dumps(rec["fields"], ensure_ascii=False),
-        rec["legal_text"], rec.get("citizen_stamp_b64") or "", rec["citizen_auth_mode"],
-        rec.get("officer_stamp_b64") or "", rec["attachment_b64"], rec["officer_full"],
-        rec["duty_full"], rec["dept_name"], rec["verify_hash"],
-        rec.get("officer_auth_mode", ""), rec.get("duty_auth_mode", ""),
-        rec.get("duty_stamp_b64", ""),
-        rec.get("receiver_name", ""), rec.get("receiver_role", ""),
-        device_hash,
-        rec.get("signatures_json") or "{}",
-        rec.get("archived_html") or "",
-    )
-
-    if existing_id is not None:
         try:
-            prev = conn.execute(
-                """
-                SELECT fields_json, citizen_stamp_b64, officer_stamp_b64, duty_stamp_b64,
-                       signatures_json, created_at, gps_coords, doc_no, verify_hash,
-                       archived_html, attachment_b64
-                FROM records WHERE id=? LIMIT 1
-                """,
-                (existing_id,),
-            ).fetchone()
+            edit_id = int(rec.get("archive_edit_id") or 0)
         except Exception:
-            prev = None
-        if prev is not None:
-            prev_fields = prev[0]
-            incoming_fields = rec.get("fields") if isinstance(rec.get("fields"), dict) else {}
-            if (
-                _vault_fields_json_blank(incoming_fields)
-                and not _vault_fields_json_blank(prev_fields)
-                and not str(rec.get("form_title") or "").strip()
-                and not str(rec.get("legal_text") or "").strip()
-            ):
-                rec["fields"] = _vault_parse_fields_obj(prev_fields)
-            else:
-                merged_fields = dict(_vault_parse_fields_obj(prev_fields))
-                for field_key, field_val in dict(incoming_fields).items():
-                    if not _vault_blank_text(field_val) or field_key not in merged_fields:
-                        merged_fields[field_key] = field_val
-                rec["fields"] = merged_fields
-            if _vault_blank_text(rec.get("citizen_stamp_b64")) and not _vault_blank_text(prev[1]):
-                rec["citizen_stamp_b64"] = prev[1]
-            if _vault_blank_text(rec.get("officer_stamp_b64")) and not _vault_blank_text(prev[2]):
-                rec["officer_stamp_b64"] = prev[2]
-            if _vault_blank_text(rec.get("duty_stamp_b64")) and not _vault_blank_text(prev[3]):
-                rec["duty_stamp_b64"] = prev[3]
-            if _vault_blank_text(rec.get("signatures_json")) and not _vault_blank_text(prev[4]):
-                rec["signatures_json"] = prev[4]
-            if not _vault_blank_text(prev[5]):
-                rec["created_at"] = prev[5]
-            if not _vault_blank_text(prev[6]):
-                rec["gps_coords"] = prev[6]
-            if not _vault_blank_text(prev[7]):
-                rec["doc_no"] = prev[7]
-            if not _vault_blank_text(prev[8]):
-                rec["verify_hash"] = prev[8]
-            if _vault_blank_text(rec.get("archived_html")) and not _vault_blank_text(prev[9]):
-                rec["archived_html"] = prev[9]
-            if _vault_blank_text(rec.get("attachment_b64")) and not _vault_blank_text(prev[10]):
-                rec["attachment_b64"] = prev[10]
-        conn.execute(
-            """
-            UPDATE records SET
-                form_id=?, form_title=?, category=?, party_name=?, party_id=?, plate_no=?,
-                gps_coords=?, created_at=?, fields_json=?, legal_text=?, citizen_stamp_b64=?,
-                citizen_auth_mode=?, officer_stamp_b64=?, attachment_b64=?, officer_full=?,
-                duty_full=?, dept_name=?, verify_hash=?, officer_auth_mode=?, duty_auth_mode=?,
-                duty_stamp_b64=?, receiver_name=?, receiver_role=?, device_hash=?,
-                signatures_json=?, archived_html=?
-            WHERE id=?
-            """,
-            (
-                rec["form_id"], rec["form_title"], rec["category"],
-                rec["party_name"], rec["party_id"], rec["plate_no"], rec["gps_coords"],
-                rec["created_at"], json.dumps(rec["fields"], ensure_ascii=False),
-                rec["legal_text"], rec.get("citizen_stamp_b64") or "", rec["citizen_auth_mode"],
-                rec.get("officer_stamp_b64") or "", rec["attachment_b64"], rec["officer_full"],
-                rec["duty_full"], rec["dept_name"], rec["verify_hash"],
-                rec.get("officer_auth_mode", ""), rec.get("duty_auth_mode", ""),
-                rec.get("duty_stamp_b64", ""),
-                rec.get("receiver_name", ""), rec.get("receiver_role", ""),
-                device_hash,
-                rec.get("signatures_json") or "{}",
-                rec.get("archived_html") or "",
-                existing_id,
-            ),
+            edit_id = 0
+        if edit_id > 0:
+            row = conn.execute("SELECT id FROM records WHERE id=? LIMIT 1", (edit_id,)).fetchone()
+            if row:
+                existing_id = int(row[0])
+        if existing_id is None and not rec.get("is_new_record"):
+            uid = str(rec.get("record_uid") or "").strip()
+            if uid:
+                conn.row_factory = sqlite3.Row
+                like_uid = f"%{uid}%"
+                for cand in conn.execute(
+                    "SELECT id, fields_json FROM records WHERE fields_json LIKE ?",
+                    (like_uid,),
+                ):
+                    fields_now = _vault_parse_fields_obj(cand["fields_json"] if isinstance(cand, sqlite3.Row) else cand[1])
+                    if str((fields_now or {}).get("__record_uid") or (fields_now or {}).get("record_uid") or "").strip() == uid:
+                        existing_id = int((cand["id"] if isinstance(cand, sqlite3.Row) else cand[0]) or 0)
+                        break
+                conn.row_factory = None
+
+        values = (
+            rec["doc_no"], rec["form_id"], rec["form_title"], rec["category"],
+            rec["party_name"], rec["party_id"], rec["plate_no"], rec["gps_coords"],
+            rec["created_at"], json.dumps(rec["fields"], ensure_ascii=False),
+            rec["legal_text"], rec.get("citizen_stamp_b64") or "", rec["citizen_auth_mode"],
+            rec.get("officer_stamp_b64") or "", rec["attachment_b64"], rec["officer_full"],
+            rec["duty_full"], rec["dept_name"], rec["verify_hash"],
+            rec.get("officer_auth_mode", ""), rec.get("duty_auth_mode", ""),
+            rec.get("duty_stamp_b64", ""),
+            rec.get("receiver_name", ""), rec.get("receiver_role", ""),
+            device_hash,
+            rec.get("signatures_json") or "{}",
+            rec.get("archived_html") or "",
         )
-    else:
-        conn.execute(
-            """
-            INSERT INTO records (
-                doc_no, form_id, form_title, category, party_name, party_id, plate_no,
-                gps_coords, created_at, fields_json, legal_text, citizen_stamp_b64,
-                citizen_auth_mode, officer_stamp_b64, attachment_b64, officer_full,
-                duty_full, dept_name, verify_hash, officer_auth_mode, duty_auth_mode,
-                duty_stamp_b64, receiver_name, receiver_role, device_hash,
-                signatures_json, archived_html
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            values,
-        )
-    conn.commit()
-    rid = int(existing_id or 0)
-    rid = existing_id or int((conn.execute("SELECT last_insert_rowid()").fetchone() or [0])[0] or 0)
-    if rid:
-        khafar_cloud_vault.spill_record_heavy(conn, rid)
+
+        if existing_id is not None:
+            try:
+                prev = conn.execute(
+                    """
+                    SELECT fields_json, citizen_stamp_b64, officer_stamp_b64, duty_stamp_b64,
+                           signatures_json, created_at, gps_coords, doc_no, verify_hash,
+                           archived_html, attachment_b64
+                    FROM records WHERE id=? LIMIT 1
+                    """,
+                    (existing_id,),
+                ).fetchone()
+            except Exception:
+                prev = None
+            if prev is not None:
+                prev_fields = prev[0]
+                incoming_fields = rec.get("fields") if isinstance(rec.get("fields"), dict) else {}
+                if (
+                    _vault_fields_json_blank(incoming_fields)
+                    and not _vault_fields_json_blank(prev_fields)
+                    and not str(rec.get("form_title") or "").strip()
+                    and not str(rec.get("legal_text") or "").strip()
+                ):
+                    rec["fields"] = _vault_parse_fields_obj(prev_fields)
+                else:
+                    merged_fields = dict(_vault_parse_fields_obj(prev_fields))
+                    for field_key, field_val in dict(incoming_fields).items():
+                        if not _vault_blank_text(field_val) or field_key not in merged_fields:
+                            merged_fields[field_key] = field_val
+                    rec["fields"] = merged_fields
+                if _vault_blank_text(rec.get("citizen_stamp_b64")) and not _vault_blank_text(prev[1]):
+                    rec["citizen_stamp_b64"] = prev[1]
+                if _vault_blank_text(rec.get("officer_stamp_b64")) and not _vault_blank_text(prev[2]):
+                    rec["officer_stamp_b64"] = prev[2]
+                if _vault_blank_text(rec.get("duty_stamp_b64")) and not _vault_blank_text(prev[3]):
+                    rec["duty_stamp_b64"] = prev[3]
+                if _vault_blank_text(rec.get("signatures_json")) and not _vault_blank_text(prev[4]):
+                    rec["signatures_json"] = prev[4]
+                if not _vault_blank_text(prev[5]):
+                    rec["created_at"] = prev[5]
+                if not _vault_blank_text(prev[6]):
+                    rec["gps_coords"] = prev[6]
+                if not _vault_blank_text(prev[7]):
+                    rec["doc_no"] = prev[7]
+                if not _vault_blank_text(prev[8]):
+                    rec["verify_hash"] = prev[8]
+                if _vault_blank_text(rec.get("archived_html")) and not _vault_blank_text(prev[9]):
+                    rec["archived_html"] = prev[9]
+                if _vault_blank_text(rec.get("attachment_b64")) and not _vault_blank_text(prev[10]):
+                    rec["attachment_b64"] = prev[10]
+            conn.execute(
+                """
+                UPDATE records SET
+                    form_id=?, form_title=?, category=?, party_name=?, party_id=?, plate_no=?,
+                    gps_coords=?, created_at=?, fields_json=?, legal_text=?, citizen_stamp_b64=?,
+                    citizen_auth_mode=?, officer_stamp_b64=?, attachment_b64=?, officer_full=?,
+                    duty_full=?, dept_name=?, verify_hash=?, officer_auth_mode=?, duty_auth_mode=?,
+                    duty_stamp_b64=?, receiver_name=?, receiver_role=?, device_hash=?,
+                    signatures_json=?, archived_html=?
+                WHERE id=?
+                """,
+                (
+                    rec["form_id"], rec["form_title"], rec["category"],
+                    rec["party_name"], rec["party_id"], rec["plate_no"], rec["gps_coords"],
+                    rec["created_at"], json.dumps(rec["fields"], ensure_ascii=False),
+                    rec["legal_text"], rec.get("citizen_stamp_b64") or "", rec["citizen_auth_mode"],
+                    rec.get("officer_stamp_b64") or "", rec["attachment_b64"], rec["officer_full"],
+                    rec["duty_full"], rec["dept_name"], rec["verify_hash"],
+                    rec.get("officer_auth_mode", ""), rec.get("duty_auth_mode", ""),
+                    rec.get("duty_stamp_b64", ""),
+                    rec.get("receiver_name", ""), rec.get("receiver_role", ""),
+                    device_hash,
+                    rec.get("signatures_json") or "{}",
+                    rec.get("archived_html") or "",
+                    existing_id,
+                ),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO records (
+                    doc_no, form_id, form_title, category, party_name, party_id, plate_no,
+                    gps_coords, created_at, fields_json, legal_text, citizen_stamp_b64,
+                    citizen_auth_mode, officer_stamp_b64, attachment_b64, officer_full,
+                    duty_full, dept_name, verify_hash, officer_auth_mode, duty_auth_mode,
+                    duty_stamp_b64, receiver_name, receiver_role, device_hash,
+                    signatures_json, archived_html
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                values,
+            )
         conn.commit()
-    conn.close()
+        rid = int(existing_id or 0)
+        rid = existing_id or int((conn.execute("SELECT last_insert_rowid()").fetchone() or [0])[0] or 0)
+        if rid:
+            khafar_cloud_vault.spill_record_heavy(conn, rid)
+            conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
     try:
         _load_stats_module().log_document_certified(rec)
     except Exception:
@@ -9817,6 +9947,57 @@ _CUSTOM_LOCK_FORM_MAP = {
 }
 
 
+_CUSTOM_LOCK_SESSION_PREFIXES = {
+    "br_acc": ("_kbr_",),
+    "letter_body_release": ("_kbr_",),
+    "rd_accidents": ("_krd_acc_",),
+    "decl_review_visit": ("_krd_acc_",),
+    "rd_sair": ("_krd_sair_",),
+    "sair_review_decl": ("_krd_sair_",),
+    "pb_accidents": ("_kpb_acc_",),
+    "min_patrol_breakdown": ("_kpb_acc_",),
+    "pb_sair": ("_kpb_sair_",),
+    "sair_patrol_breakdown": ("_kpb_sair_",),
+}
+
+
+def _custom_lock_session_prefixes(lock_id: str, form_id: str = "") -> tuple[str, ...]:
+    for key in (str(lock_id or "").strip(), str(form_id or "").strip()):
+        mapped = _CUSTOM_LOCK_SESSION_PREFIXES.get(key)
+        if mapped:
+            return mapped
+    lock_s = str(lock_id or "").strip() or str(form_id or "").strip() or "custom"
+    return (f"_sff_{lock_s}_",)
+
+
+def _custom_lock_stamp_role(key: str) -> str:
+    text = str(key or "").lower()
+    if any(tok in text for tok in ("officer", "duty", "sair_officer", "مناوب", "مرور")):
+        return "officer"
+    if any(tok in text for tok in ("review", "receiver", "citizen", "party", "مراجع", "مستلم", "مقر", "مُقِر")):
+        return "citizen"
+    return ""
+
+
+def _custom_lock_officer_stamp(stamps: dict) -> str:
+    for key, value in (stamps or {}).items():
+        if _custom_lock_stamp_role(key) == "officer" and str(value or "").strip():
+            return str(value)
+    for key, value in (stamps or {}).items():
+        if _custom_lock_stamp_role(key) == "citizen":
+            continue
+        if str(value or "").strip():
+            return str(value)
+    return ""
+
+
+def _custom_lock_citizen_stamp(stamps: dict) -> str:
+    for key, value in (stamps or {}).items():
+        if _custom_lock_stamp_role(key) == "citizen" and str(value or "").strip():
+            return str(value)
+    return ""
+
+
 def save_locked_custom_form_now(lock_form_id: str, ref_no: str = "") -> dict:
     """احفظ نموذج الإقفال المخصص (سير/خطاب/مراجعة/دورية) قبل st.rerun."""
     lock_id = str(lock_form_id or "").strip()
@@ -9849,23 +10030,20 @@ def save_locked_custom_form_now(lock_form_id: str, ref_no: str = "") -> dict:
     extra_vals = last_ready.get("values")
     if isinstance(extra_vals, dict):
         fields.update(stringify_fields_map(extra_vals))
-    prefixes = (
-        f"_sff_{lock_id}_",
-        "_kbr_",
-        "_krd_acc_",
-        "_krd_sair_",
-        "_kpb_acc_",
-        "_kpb_sair_",
-        "sair_",
-    )
+    prefixes = _custom_lock_session_prefixes(lock_id, mapped.get("form_id") or "")
     try:
         session_items = list(st.session_state.items())
     except Exception:
         session_items = []
     stamps = {}
+    sair_lock = any(str(pfx).startswith("_sff_") for pfx in prefixes)
     for key, value in session_items:
         key_s = str(key or "")
-        if key_s.startswith(f"_sff_uri_{lock_id}_") and str(value or "").startswith("data:image/"):
+        value_s = str(value or "")
+        if value_s.startswith("data:image/") and (
+            (sair_lock and key_s.startswith("_sff_uri_"))
+            or any(key_s.startswith(pfx) for pfx in prefixes)
+        ):
             stamps[key_s] = value
             continue
         if any(key_s.startswith(pfx) for pfx in prefixes) and not key_s.startswith("_sff_uri_"):
@@ -9899,7 +10077,8 @@ def save_locked_custom_form_now(lock_form_id: str, ref_no: str = "") -> dict:
         "duty_full": officer_full,
         "dept_name": "قسم مرور العارضة",
         "verify_hash": "KHF-" + hashlib.sha256(f"{doc_no}|{mapped.get('form_id')}|{created_at}".encode("utf-8")).hexdigest()[:16].upper(),
-        "officer_stamp_b64": next(iter(stamps.values()), ""),
+        "officer_stamp_b64": _custom_lock_officer_stamp(stamps),
+        "citizen_stamp_b64": _custom_lock_citizen_stamp(stamps),
         "archived_html": str(st.session_state.get("_sff_last_ready_html") or ""),
         "signatures_json": json.dumps(stamps, ensure_ascii=False),
         "live_sig_pads": stamps,
@@ -10433,13 +10612,13 @@ def _rebuild_missing_archive_html(full: dict, arch_fields: dict | None, logo: st
                 return str(_tk.build_violations_a4(rows, dates, prepared, phone, logo_b64) or "")
             if fid == "tak_injured_monthly":
                 month_ar = str(fields.get("month_ar") or "")
-                year = int(fields.get("year") or 0) or 2026
+                year = int(fields.get("year") or 0) or datetime.now(KSA_TZ).year
                 return str(_tk.build_monthly_injured_a4(fields, month_ar, year, prepared, phone, logo_b64) or "")
             if fid == "tak_positive_tox_monthly":
                 cases = fields.get("cases") if isinstance(fields.get("cases"), list) else []
                 summary = fields.get("summary") if isinstance(fields.get("summary"), dict) else fields
                 month_ar = str(fields.get("month_ar") or "")
-                year = int(fields.get("year") or 0) or 2026
+                year = int(fields.get("year") or 0) or datetime.now(KSA_TZ).year
                 return str(_tk.build_positive_tox_a4(cases, summary, month_ar, year, logo_b64) or "")
         if fid in {"min_patrol_breakdown", "sair_patrol_breakdown"}:
             from khafar_patrol_breakdown import _cfg, build_patrol_breakdown_a4
@@ -18074,6 +18253,8 @@ def _import_pending_offline_records(records: list, device_hash: str) -> list[str
         if not isinstance(raw, dict):
             continue
         rec_id = str(raw.get("id") or "").strip()
+        if raw.get("draft") is True or str(raw.get("draft") or "").strip().lower() in ("true", "1", "yes"):
+            continue
         rec = _offline_record_to_archive(raw)
         try:
             existing_id = _find_offline_archive_row(
@@ -18117,7 +18298,8 @@ def _ensure_offline_static_page() -> str:
 
 def render_mountain_offline_sync_bar() -> None:
     """شريط شاشة فقط لفتح وضع عدم توفر الإنترنت داخل التطبيق أو المتصفح العادي."""
-    if not _running_inside_android_apk():
+    inside_apk = _running_inside_android_apk()
+    if not inside_apk:
         mountain_cols = st.columns([2.2, 1.3])
         with mountain_cols[1]:
             if st.button("📵 وضع عدم توفر إنترنت", key="kh_open_mountain_mode_browser", width="stretch"):
@@ -18126,7 +18308,6 @@ def render_mountain_offline_sync_bar() -> None:
             offline_url = _ensure_offline_static_page()
             st.link_button("فتح واجهة الميدان دون إنترنت", offline_url, width="stretch")
             st.caption("تعمل هذه الواجهة في المتصفح العادي وتحفظ المحاضر محلياً إلى حين عودة الاتصال.")
-        return
     st.markdown(
         """
 <style>
@@ -18147,7 +18328,11 @@ def render_mountain_offline_sync_bar() -> None:
         return
     mark_ids = list(st.session_state.get("_kh_offline_mark_ids") or [])
     mark_nonce = int(st.session_state.get("_kh_offline_mark_nonce") or 0)
-    payload = offline_sync(mark_ids=mark_ids, mark_nonce=mark_nonce, key="khafar_offline_sync_apk")
+    payload = offline_sync(
+        mark_ids=mark_ids,
+        mark_nonce=mark_nonce,
+        key="khafar_offline_sync_apk" if inside_apk else "khafar_offline_sync_browser",
+    )
     if mark_ids and isinstance(payload, dict) and payload.get("marked"):
         st.session_state["_kh_offline_mark_ids"] = []
     records = []
@@ -18161,7 +18346,7 @@ def render_mountain_offline_sync_bar() -> None:
         pending_count = len(records)
     mountain_cols = st.columns([2.2, 1.3])
     with mountain_cols[1]:
-        if st.button("📵 وضع عدم توفر إنترنت", key="kh_open_mountain_mode", width="stretch"):
+        if inside_apk and st.button("📵 وضع عدم توفر إنترنت", key="kh_open_mountain_mode", width="stretch"):
             st.html(
                 """
 <script>
@@ -18369,17 +18554,12 @@ def _extract_archived_html_meta(raw_html: str, filename: str = "") -> dict:
     }
 
 
-def _doc_no_exists(doc_no: str) -> bool:
+def _doc_no_exists(doc_no: str, form_id: str = "") -> bool:
     ref = str(doc_no or "").strip()
     if not ref:
         return False
     init_db()
-    conn = db_connect()
-    try:
-        row = conn.execute("SELECT 1 FROM records WHERE doc_no=? LIMIT 1", (ref,)).fetchone()
-        return bool(row)
-    finally:
-        conn.close()
+    return doc_exists_in_archive(ref, "", str(form_id or "").strip())
 
 
 def _smart_merge_archived_html(meta: dict, html_doc: str, device_hash: str) -> str:
@@ -20303,7 +20483,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                     st.session_state.citizen_auth_mode = "توثيق رجل المرور / المناوب"
                             st.session_state.officer_approved = True
                             st.session_state["_kh_qr_ready"] = True
-                            _save_archive_after_lock(fid, form_def, current_values, shift)
+                            if med_ref_missing:
+                                _save_archive_after_lock(fid, form_def, current_values, shift)
                             st.success("تم اعتماد الوثيقة. معاينة A4 ورمز التحقق يظهران في هذه الدورة.")
                 else:
                     if is_toxicology_form:
@@ -21790,7 +21971,7 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                 st.error("صيغة التاريخ: 2026/12/13 - 14:30")
             elif chosen is None:
                 st.error("اختر نوع المحضر أو الإقرار.")
-            elif _doc_no_exists(ref):
+            elif _doc_no_exists(ref, chosen[0] if chosen else ""):
                 st.warning(f"الرقم {ref} موجود في الأرشيف. لم يُنشأ تكرار.")
             else:
                 photo_b64 = ""
