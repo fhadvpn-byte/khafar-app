@@ -258,6 +258,9 @@ _khafar_ensure_fresh_module("khafar_cloud_vault")
 import khafar_cloud_vault
 import khafar_secugen
 khafar_secugen = importlib.reload(khafar_secugen)
+import khafar_archive_sections as _kh_arch_sec
+_khafar_ensure_fresh_module("khafar_archive_sections")
+import khafar_archive_sections as _kh_arch_sec
 
 
 def _fallback_blank_text(val) -> bool:
@@ -1609,6 +1612,78 @@ img[src*="avatars.githubusercontent.com"] {
     display: flex;
     align-items: center;
     gap: 12px;
+}
+@media only screen {
+    .stApp .kh-arch-filter-mark { display: none !important; height: 0 !important; }
+    .stApp div[data-testid="stVerticalBlock"] > div:has(.kh-arch-filter-mark) + div [data-testid="stHorizontalBlock"] {
+        display: flex !important;
+        flex-direction: row !important;
+        flex-wrap: wrap !important;
+        gap: 8px !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        overflow-x: hidden !important;
+        direction: rtl !important;
+    }
+    .stApp div[data-testid="stVerticalBlock"] > div:has(.kh-arch-filter-mark) + div [data-testid="stHorizontalBlock"] > div,
+    .stApp div[data-testid="stVerticalBlock"] > div:has(.kh-arch-filter-mark) + div [data-testid="stColumn"],
+    .stApp div[data-testid="stVerticalBlock"] > div:has(.kh-arch-filter-mark) + div [data-testid="column"] {
+        flex: 1 1 156px !important;
+        min-width: min(100%, 148px) !important;
+        max-width: 100% !important;
+        width: auto !important;
+        box-sizing: border-box !important;
+    }
+    .stApp div[data-testid="stVerticalBlock"] > div:has(.kh-arch-filter-mark) + div [data-testid="stHorizontalBlock"] div.stButton {
+        width: 100% !important;
+    }
+    .stApp div[data-testid="stVerticalBlock"] > div:has(.kh-arch-filter-mark) + div [data-testid="stHorizontalBlock"] div.stButton > button {
+        width: 100% !important;
+        min-height: 58px !important;
+        border-radius: 14px !important;
+        border: 1.5px solid #86EFAC !important;
+        background: #FFFFFF !important;
+        color: #064E3B !important;
+        font-weight: 800 !important;
+        font-size: 13px !important;
+        line-height: 1.35 !important;
+        white-space: normal !important;
+        text-align: center !important;
+        padding: 8px 10px !important;
+        overflow-wrap: anywhere !important;
+        direction: rtl !important;
+    }
+    .stApp div[data-testid="stVerticalBlock"] > div:has(.kh-arch-filter-mark) + div [data-testid="stHorizontalBlock"] div.stButton > button p {
+        white-space: normal !important;
+        text-align: center !important;
+        overflow-wrap: anywhere !important;
+        color: inherit !important;
+    }
+    .stApp div[data-testid="stVerticalBlock"] > div:has(.kh-arch-filter-mark) + div [data-testid="stHorizontalBlock"] div.stButton > button[kind="primary"],
+    .stApp div[data-testid="stVerticalBlock"] > div:has(.kh-arch-filter-mark) + div [data-testid="stHorizontalBlock"] div.stButton > button[data-testid="stBaseButton-primary"] {
+        background: linear-gradient(180deg, #0B5D3B 0%, #064E3B 100%) !important;
+        border-color: #C5A059 !important;
+        color: #FACC15 !important;
+    }
+}
+@media only screen and (max-width: 820px) {
+    .stApp div[data-testid="stVerticalBlock"] > div:has(.kh-arch-filter-mark) + div [data-testid="stHorizontalBlock"] {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 8px !important;
+        overflow-x: hidden !important;
+    }
+    .stApp div[data-testid="stVerticalBlock"] > div:has(.kh-arch-filter-mark) + div [data-testid="stHorizontalBlock"] > div,
+    .stApp div[data-testid="stVerticalBlock"] > div:has(.kh-arch-filter-mark) + div [data-testid="stColumn"] {
+        flex: none !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        width: 100% !important;
+    }
+    .stApp div[data-testid="stVerticalBlock"] > div:has(.kh-arch-filter-mark) + div [data-testid="stHorizontalBlock"] div.stButton > button {
+        min-height: 62px !important;
+        font-size: 12.4px !important;
+    }
 }
 .stApp .sec-heading-gold {
     border-right: 4px solid #D4AF37;
@@ -5886,7 +5961,7 @@ def _clear_archive_count_caches(*, clear_all_data: bool = False) -> None:
             st.cache_data.clear()
         except Exception:
             pass
-    for fn_name in ("search_records_db", "count_records_db"):
+    for fn_name in ("search_records_db", "count_records_db", "count_archive_sections_db"):
         fn = globals().get(fn_name)
         clearer = getattr(fn, "clear", None) if fn is not None else None
         if callable(clearer):
@@ -9713,6 +9788,38 @@ def get_record_by_id(rec_id: int) -> dict | None:
 
 
 @st.cache_data(ttl=300, max_entries=8, show_spinner=False)
+def count_archive_sections_db() -> dict:
+    """عدّادات أقسام الأرشيف من نفس مصدر زر الأرشيف، دون سحب الصور."""
+    counts = _kh_arch_sec.empty_archive_section_counts()
+    conn = db_connect()
+    try:
+        try:
+            khafar_cloud_vault._ensure_deleted_ids(conn)
+            rows = conn.execute(
+                """
+                SELECT r.form_id, r.form_title, r.category
+                FROM records r
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM deleted_ids d
+                    WHERE (COALESCE(d.doc_no, '') != '' AND d.doc_no = r.doc_no)
+                       OR (COALESCE(d.verify_hash, '') != '' AND d.verify_hash = r.verify_hash)
+                )
+                """
+            ).fetchall()
+        except Exception:
+            rows = conn.execute("SELECT form_id, form_title, category FROM records").fetchall()
+        recs = [
+            {"form_id": row[0], "form_title": row[1], "category": row[2]}
+            for row in (rows or [])
+        ]
+        return _kh_arch_sec.tally_archive_sections(recs)
+    except Exception:
+        return counts
+    finally:
+        conn.close()
+
+
+@st.cache_data(ttl=300, max_entries=8, show_spinner=False)
 def count_records_db() -> int:
     """عدّ خفيف لزر الأرشيف دون تحميل صفوف السجلات أو الصور."""
     conn = db_connect()
@@ -9849,11 +9956,7 @@ def delete_record_db(rec_id: int | str, device_hash: str = "", *, force: bool = 
     if not ok:
         return False
     try:
-        search_records_db.clear()
-    except Exception:
-        pass
-    try:
-        count_records_db.clear()
+        _clear_archive_count_caches()
     except Exception:
         pass
     try:
@@ -19719,6 +19822,42 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
     </div>
     """, unsafe_allow_html=True)
 
+    _arch_section_counts = count_archive_sections_db()
+    _arch_filter_items = (
+        (_kh_arch_sec.ARCH_SECTION_ALL, "📂 الكل"),
+        (_kh_arch_sec.ARCH_SECTION_DECL, "✍️ إقرارات الحوادث"),
+        (_kh_arch_sec.ARCH_SECTION_MIN, "🚓 محاضر نظامية"),
+        (_kh_arch_sec.ARCH_SECTION_MED, "🚑 طبية وجنائية"),
+        (_kh_arch_sec.ARCH_SECTION_SAIR, "🚦 وحدة السير"),
+    )
+    if st.session_state.get("arch_section_filter") not in {
+        _kh_arch_sec.ARCH_SECTION_ALL,
+        *_kh_arch_sec.ARCH_SECTION_KEYS,
+    }:
+        st.session_state.arch_section_filter = _kh_arch_sec.ARCH_SECTION_ALL
+    st.markdown('<div class="kh-arch-filter-mark"></div>', unsafe_allow_html=True)
+    _arch_filter_cols = st.columns(5, gap="small", wrap=True)
+    for _idx, (_sec_key, _sec_short) in enumerate(_arch_filter_items):
+        _sec_n = int(_arch_section_counts.get(_sec_key) or 0)
+        _sec_full = _kh_arch_sec.ARCH_SECTION_LABELS.get(_sec_key) or _sec_short
+        _sec_hint = _kh_arch_sec.ARCH_SECTION_HINTS.get(_sec_key) or _sec_full
+        with _arch_filter_cols[_idx]:
+            if st.button(
+                f"{_sec_short}\n({_sec_n})",
+                key=f"arch_sec_btn_{_sec_key}",
+                type="primary" if st.session_state.arch_section_filter == _sec_key else "secondary",
+                use_container_width=True,
+                help=f"{_sec_full} — {_sec_hint}",
+            ):
+                st.session_state.arch_section_filter = _sec_key
+                st.session_state["_arch_page"] = 1
+                safe_rerun()
+    st.caption(
+        f"{_kh_arch_sec.ARCH_SECTION_LABELS.get(st.session_state.arch_section_filter)} "
+        f"({int(_arch_section_counts.get(st.session_state.arch_section_filter) or 0)})"
+        " — الأعداد من كامل الأرشيف وتطابق زر الأرشيف في الشريط العلوي."
+    )
+
     if st.button(
         "مزامنة شاملة الآن",
         type="primary",
@@ -19774,8 +19913,25 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
             records = [_normalize_archive_list_record(item) for item in _fallback_local_archive_list()]
         except Exception:
             records = _fallback_local_archive_list()
+    _arch_section_now = str(st.session_state.get("arch_section_filter") or _kh_arch_sec.ARCH_SECTION_ALL)
+    if _arch_section_now != _kh_arch_sec.ARCH_SECTION_ALL:
+        records = [
+            item
+            for item in (records or [])
+            if _kh_arch_sec.record_matches_archive_section(item, _arch_section_now)
+        ]
+    _date_from = str(st.session_state.get("arch_date_from") or st.session_state.get("arch_filter_date_from") or "").strip()
+    _date_to = str(st.session_state.get("arch_date_to") or st.session_state.get("arch_filter_date_to") or "").strip()
+    if _date_from or _date_to:
+        def _arch_created_key(item: dict) -> str:
+            return str((item or {}).get("created_at") or "")
+
+        if _date_from:
+            records = [item for item in (records or []) if _arch_created_key(item) >= _date_from]
+        if _date_to:
+            records = [item for item in (records or []) if _arch_created_key(item) <= _date_to + "\uffff"]
     _page_size = 20
-    _page_sig = f"{search_q}|{int(bool(show_all_dept))}"
+    _page_sig = f"{search_q}|{int(bool(show_all_dept))}|{_arch_section_now}|{_date_from}|{_date_to}"
     if st.session_state.get("_arch_page_sig") != _page_sig:
         st.session_state["_arch_page_sig"] = _page_sig
         st.session_state["_arch_page"] = 1
@@ -20666,11 +20822,7 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                     finally:
                         raw = b""
                 try:
-                    search_records_db.clear()
-                except Exception:
-                    pass
-                try:
-                    count_records_db.clear()
+                    _clear_archive_count_caches()
                 except Exception:
                     pass
                 gc.collect()
