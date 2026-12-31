@@ -114,12 +114,38 @@ def _text(value: Any, default: str = "") -> str:
             if len(items) == 1:
                 return items[0]
             return " ، بالإضافة إلى ".join(items)
-    text = str(value or "").strip()
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        text = str(value).strip()
+    elif isinstance(value, (int, float)):
+        text = str(value).strip()
+    else:
+        text = str(value).strip()
     return text if text else default
 
 
+def _first_kept(*values: Any, default: Any = "") -> Any:
+    """أبقِ الصفر والقيم المدخلة، وتجاوز الفراغ فقط."""
+    for value in values:
+        if value is None:
+            continue
+        if isinstance(value, str) and not value.strip():
+            continue
+        if value == "":
+            continue
+        return value
+    return default
+
+
+def _stamp_payload(value: Any) -> Any:
+    if isinstance(value, dict):
+        return value.get("stamp") or value.get("data_uri") or value.get("b64") or value.get("payload") or ""
+    return value
+
+
 def _strip_b64(value: Any) -> str:
-    text = str(value or "").strip()
+    text = str(_stamp_payload(value) or "").strip()
     if text.startswith("data:") and "," in text:
         return text.split(",", 1)[1]
     return text
@@ -390,6 +416,39 @@ def _inject_photos(html: str, photos: list[dict]) -> str:
     return html + block
 
 
+def _preserve_official_fields(mapped_form_id: str, fields: dict) -> dict:
+    """أبقِ الصفر وغياب القائد والعمر الطبي كما أُدخلت قبل بناء المحضر الرسمي."""
+    out = dict(fields or {})
+    for key, value in list(out.items()):
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)):
+            out[key] = str(value)
+    try:
+        from khafar_choice_rules import apply_conditional_form_values
+
+        out = apply_conditional_form_values(mapped_form_id, out, _form_def_for(mapped_form_id))
+    except Exception:
+        pass
+    if str(mapped_form_id or "").startswith("med_"):
+        age = ""
+        for key in (f"{mapped_form_id}_person_age", "med_person_age", "person_age", "inj1_age", "age"):
+            raw = out.get(key)
+            if raw not in (None, "") and str(raw).strip() != "":
+                age = str(raw).strip()
+                break
+        if age:
+            if out.get(f"{mapped_form_id}_person_age") in (None, ""):
+                out[f"{mapped_form_id}_person_age"] = age
+            if out.get("person_age") in (None, ""):
+                out["person_age"] = age
+            if out.get("med_person_age") in (None, ""):
+                out["med_person_age"] = age
+            if mapped_form_id == "med_injury" and out.get("inj1_age") in (None, ""):
+                out["inj1_age"] = age
+    return out
+
+
 def _normalize_settlement_fields(src_form_id: str, fields: dict) -> dict:
     out = dict(fields)
     if src_form_id == "decl_settlement_wall_home":
@@ -542,11 +601,11 @@ def _build_review_html(rec: dict, fields: dict, unit_kind: str, logo_b64: str) -
     mode = review_case_mode(role, represented)
     hijri = _text(fields.get("review_date") or fields.get("التاريخ الهجري")) or _hijri_of(_parse_created(rec))
     data = {
-        "full_name": _text(fields.get("full_name") or fields.get("party_name") or rec.get("party_name")),
+        "full_name": _text(_first_kept(fields.get("full_name"), fields.get("party_name"), rec.get("party_name"))),
         "nationality": _text(fields.get("nationality"), "سعودي"),
         "id_type": _text(fields.get("id_type"), "هوية وطنية"),
-        "id_no": _text(fields.get("id_no") or fields.get("party_id") or rec.get("party_id")),
-        "phone": _text(fields.get("phone") or fields.get("party_phone")),
+        "id_no": _text(_first_kept(fields.get("id_no"), fields.get("party_id"), rec.get("party_id"))),
+        "phone": _text(_first_kept(fields.get("phone"), fields.get("party_phone"))),
         "role": role,
         "represented_nature": represented,
         "case_mode": mode,
@@ -556,7 +615,7 @@ def _build_review_html(rec: dict, fields: dict, unit_kind: str, logo_b64: str) -
         "veh_model": _text(fields.get("veh_model")),
         "veh_color": _text(fields.get("veh_color")),
         "plate_status": _text(fields.get("plate_status") or fields.get("vehicle_plate_status")),
-        "plate_no": _text(fields.get("plate_no") or rec.get("plate_no")),
+        "plate_no": _text(_first_kept(fields.get("plate_no"), rec.get("plate_no"))),
         "asset_desc": _text(fields.get("asset_desc")),
         "incident_no": _text(fields.get("incident_no")),
         "incident_date": _text(fields.get("incident_date")),
@@ -608,7 +667,7 @@ def _build_patrol_html(rec: dict, fields: dict, logo_b64: str) -> tuple[str, str
     data = {
         "patrol_no": _text(fields.get("patrol_no"), cfg["default_patrol"]),
         "veh_model": _text(fields.get("veh_model"), "دورية رسمية"),
-        "plate_no": _text(fields.get("plate_no") or rec.get("plate_no"), "—"),
+        "plate_no": _text(_first_kept(fields.get("plate_no"), rec.get("plate_no")), "—"),
         "odometer": _text(fields.get("odometer")),
         "hijri_dt": hijri,
         "tm": _text(fields.get("tm"), when.strftime("%H:%M")),
@@ -648,14 +707,16 @@ def _build_seizure_html(rec: dict, fields: dict, logo_b64: str) -> tuple[str, st
     rank, name, _full = _officer_line(fields, rec)
     hijri = _hijri_of(_parse_created(rec))
     when = _parse_created(rec)
-    driver_status = _text(fields.get("driver_status"), "تم ضبطه في الموقع")
-    absent = driver_is_absent({"driver_status": driver_status})
-    fill = absent_driver_fill(driver_status) if absent else ""
+    driver_status = _text(fields.get("driver_status"))
+    absent = driver_is_absent(fields if isinstance(fields, dict) else {"driver_status": driver_status})
+    fill = absent_driver_fill(fields if isinstance(fields, dict) else driver_status) if absent else ""
+    if absent and not driver_status:
+        driver_status = fill
     plate_status = _text(fields.get("plate_status") or fields.get("vehicle_plate_status"))
-    plate_no = _text(fields.get("plate_no") or rec.get("plate_no"))
+    plate_no = _text(_first_kept(fields.get("plate_no"), rec.get("plate_no")))
     if plates_are_absent(plate_status):
         plate_no = "بدون لوحات"
-    reasons = _text(fields.get("reasons") or fields.get("seize_reason"))
+    reasons = _text(_first_kept(fields.get("reasons"), fields.get("seize_reason")))
     payload = {
         "unit_name": "قسم مرور محافظة العارضة",
         "hijri_date": hijri,
@@ -668,11 +729,11 @@ def _build_seizure_html(rec: dict, fields: dict, logo_b64: str) -> tuple[str, st
         "plate_no": plate_no,
         "chassis": _text(fields.get("chassis")),
         "driver_status": driver_status,
-        "driver_name": fill or _text(fields.get("driver_name") or fields.get("party_name") or rec.get("party_name")),
-        "driver_id": fill or _text(fields.get("driver_id") or fields.get("party_id") or rec.get("party_id")),
+        "driver_name": fill or _text(_first_kept(fields.get("driver_name"), fields.get("party_name"), rec.get("party_name"))),
+        "driver_id": fill or _text(_first_kept(fields.get("driver_id"), fields.get("party_id"), rec.get("party_id"))),
         "license_status": fill or _text(fields.get("license_status"), "—"),
         "nationality": fill or _text(fields.get("nationality")),
-        "phone": fill or _text(fields.get("phone") or fields.get("party_phone")),
+        "phone": fill or _text(_first_kept(fields.get("phone"), fields.get("party_phone"))),
         "reasons": reasons,
         "details": _text(fields.get("details") or fields.get("facts_detail") or reasons),
         "condition": _text(fields.get("condition"), "بحالتها الراهنة وقت الضبط ولا توجد مقتنيات ثمينة"),
@@ -704,7 +765,7 @@ def _build_generic_sair_html(rec: dict, fields: dict, mapped_form_id: str, logo_
     when = _parse_created(rec)
     loc = _text(fields.get("incident_loc") or fields.get("location"))
     plate_status = _text(fields.get("vehicle_plate_status") or fields.get("plate_status"))
-    plate_no = _text(fields.get("plate_no") or rec.get("plate_no"))
+    plate_no = _text(_first_kept(fields.get("plate_no"), rec.get("plate_no")))
     if mapped_form_id == "sair_fleeing":
         title = "محضر هروب مركبة وعدم الانصياع لأمر الدورية"
         subtitle = "إثبات واقعة ميدانية وتعميم"
@@ -777,10 +838,23 @@ def _build_generic_sair_html(rec: dict, fields: dict, mapped_form_id: str, logo_
         action_title = "الإجراء النظامي المتخذ"
         action = "إثبات المخالفة المرورية في الموقع واستكمال الإجراءات النظامية وفق نظام المرور ولائحته التنفيذية."
         driver_status = _text(fields.get("driver_status"))
-        party = _text(fields.get("party_name") or rec.get("party_name"))
+        absent = False
+        fill = ""
+        try:
+            from khafar_choice_rules import absent_driver_fill, driver_is_absent
+
+            absent = driver_is_absent(fields)
+            fill = absent_driver_fill(fields) if absent else ""
+        except Exception:
+            absent = False
+            fill = ""
+        if absent and not driver_status:
+            driver_status = fill
+        party = fill or _text(_first_kept(fields.get("party_name"), rec.get("party_name")))
+        party_id = fill or _text(_first_kept(fields.get("party_id"), rec.get("party_id")))
         rows = [
             ("موقع الضبط", loc, "حالة القائد", driver_status),
-            ("اسم المخالف / الهوية", f"{party} — {_text(fields.get('party_id') or rec.get('party_id'))}", "حالة اللوحات", plate_status),
+            ("اسم المخالف / الهوية", f"{party} — {party_id}", "حالة اللوحات", plate_status),
             ("رقم اللوحة", plate_no, "راصد الحالة", full),
             ("المخالفات المرصودة", _text(fields.get("violations")), "وقت الضبط", when.strftime("%H:%M")),
         ]
@@ -832,6 +906,7 @@ def prepare_official_offline_record(rec: dict, logo_b64: str = "") -> dict:
         fields["offline_doc_no"] = current_doc
     if mapped == "decl_settlement":
         fields = _normalize_settlement_fields(src_form_id, fields)
+    fields = _preserve_official_fields(mapped, fields)
     if photos:
         fields["field_photos"] = [{"b64": item["b64"], "name": item["name"]} for item in photos]
         fields["show_field_photos"] = True
@@ -914,13 +989,13 @@ def prepare_official_offline_record(rec: dict, logo_b64: str = "") -> dict:
         out["form_title"] = titles[mapped]
     out["category"] = categories.get(mapped, out.get("category") or "محضر")
     if mapped == "decl_settlement":
-        out["party_name"] = _text(fields.get("p1_name") or out.get("party_name"), "غير محدد")
-        out["party_id"] = _text(fields.get("p1_id") or out.get("party_id"), "-")
-        out["plate_no"] = _text(fields.get("p1_vehicle") or fields.get("plate_no") or out.get("plate_no"), "-")
+        out["party_name"] = _text(_first_kept(fields.get("p1_name"), out.get("party_name")), "غير محدد")
+        out["party_id"] = _text(_first_kept(fields.get("p1_id"), out.get("party_id")), "-")
+        out["plate_no"] = _text(_first_kept(fields.get("p1_vehicle"), fields.get("plate_no"), out.get("plate_no")), "-")
     else:
-        out["party_name"] = _text(out.get("party_name") or fields.get("party_name") or fields.get("p1_name"), "غير محدد")
-        out["party_id"] = _text(out.get("party_id") or fields.get("party_id") or fields.get("p1_id"), "-")
-        out["plate_no"] = _text(out.get("plate_no") or fields.get("plate_no"), "-")
+        out["party_name"] = _text(_first_kept(out.get("party_name"), fields.get("party_name"), fields.get("p1_name")), "غير محدد")
+        out["party_id"] = _text(_first_kept(out.get("party_id"), fields.get("party_id"), fields.get("p1_id")), "-")
+        out["plate_no"] = _text(_first_kept(out.get("plate_no"), fields.get("plate_no")), "-")
 
     html = ""
     legal = ""
@@ -967,7 +1042,11 @@ def prepare_official_offline_record(rec: dict, logo_b64: str = "") -> dict:
     if out.get("officer_stamp_b64"):
         stamps["officer"] = _strip_b64(out.get("officer_stamp_b64"))
     out["signatures_json"] = json.dumps(stamps, ensure_ascii=False)
-    party_only = {k: v for k, v in stamps.items() if str(k).startswith("p") or str(k).startswith("party_")}
+    party_only = {
+        str(k): v
+        for k, v in stamps.items()
+        if str(k) not in {"officer", "duty", "manager"} and str(v or "").strip()
+    }
     if stamps.get("p1"):
         party_only.setdefault("p1", stamps["p1"])
         party_only.setdefault("party_1", stamps["p1"])

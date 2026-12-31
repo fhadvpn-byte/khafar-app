@@ -41,9 +41,12 @@ def render_queued_pdf(
     arm_key = f"_kh_pdf_arm_{prefix}"
     fp_key = f"_kh_pdf_arm_fp_{prefix}"
     prev_fp = str(st.session_state.get(fp_key) or "")
-    if prev_fp and prev_fp != digest and not prepare_now:
-        st.session_state[arm_key] = False
+    if prev_fp and prev_fp != digest:
+        if not prepare_now:
+            st.session_state[arm_key] = False
         st.session_state.pop(fp_key, None)
+        st.session_state.pop(f"_kh_pdf_bytes_{prefix}", None)
+        st.session_state.pop(f"_kh_pdf_bytes_fp_{prefix}", None)
 
     if prepare_now:
         st.session_state[arm_key] = True
