@@ -26,3 +26,5 @@ android-apk/.gradle/
 android-apk/app/build/
 android-apk/keystore/*.jks
 android-apk/keystore/*.keystore
+*.jks
+*.keystore

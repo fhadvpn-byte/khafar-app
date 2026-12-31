@@ -13,6 +13,7 @@ import random
 import hashlib
 import re
 import uuid
+import logging
 import khafar_box_fix
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
@@ -73,6 +74,9 @@ from khafar_choice_rules import (
     stringify_fields_map,
     with_placeholder,
 )
+_ARCHIVE_LOG = logging.getLogger("khafar.archive")
+
+
 def _khafar_ensure_fresh_module(mod_name: str) -> None:
     """يعيد تحميل وحدة بايثون إذا تغيّر ملفها على القرص بعد سحب GitHub."""
     try:
@@ -5915,11 +5919,12 @@ def _cached_boot_cloud_vault(db_path: str) -> dict:
     try:
         khafar_cloud_vault.merge_legacy_databases_into(db_path)
     except Exception:
-        pass
+        _ARCHIVE_LOG.warning("archive boot legacy merge failed", exc_info=True)
     try:
         out = khafar_cloud_vault.restore_vault_if_needed(db_path, force=True)
         return out if isinstance(out, dict) else {"restored": False, "reason": "bad_result", "configured": False}
     except Exception as exc:
+        _ARCHIVE_LOG.exception("archive boot vault restore failed: %s", exc)
         return {"restored": False, "reason": f"boot_error:{exc}", "configured": False}
 
 
@@ -5930,6 +5935,7 @@ def _cached_vault_full_resync_v2(db_path: str) -> dict:
         out = khafar_cloud_vault.restore_vault_if_needed(str(db_path or ""), force=True)
         return out if isinstance(out, dict) else {"restored": False, "reason": "bad_result", "configured": False}
     except Exception as exc:
+        _ARCHIVE_LOG.exception("archive vault full resync failed: %s", exc)
         return {"restored": False, "reason": f"resync_guard:{exc}", "configured": False}
 
 
@@ -5938,6 +5944,7 @@ def _boot_cloud_vault() -> dict:
     try:
         return _cached_boot_cloud_vault(str(DB_PATH or ""))
     except Exception as exc:
+        _ARCHIVE_LOG.exception("archive boot vault outer failed: %s", exc)
         return {"restored": False, "reason": f"boot_outer:{exc}", "configured": False}
 
 
@@ -6008,6 +6015,7 @@ def _run_kh_vault_full_resync_v2(*, force: bool = False) -> dict:
         if not isinstance(result, dict):
             result = {"restored": False, "reason": "bad_result", "configured": False}
     except Exception as exc:
+        _ARCHIVE_LOG.exception("archive vault resync runner failed: %s", exc)
         result = {"restored": False, "reason": f"resync_guard:{exc}", "configured": False}
     _store_vault_resync_diag(result)
     if _vault_restore_failed_by_exception(result):
@@ -9125,6 +9133,7 @@ def _save_archive_after_lock(fid: str, form_def: dict, current_values: dict, shi
         result = _save_closed_form_before_rerun(fid, form_def, current_values, shift)
         return result if isinstance(result, dict) else {}
     except Exception as save_exc:
+        _ARCHIVE_LOG.exception("archive save after lock failed: %s", save_exc)
         try:
             st.session_state["_archive_save_banner"] = {
                 "ok": False,
@@ -9134,7 +9143,7 @@ def _save_archive_after_lock(fid: str, form_def: dict, current_values: dict, shi
                 "total_count": 0,
             }
         except Exception:
-            pass
+            _ARCHIVE_LOG.warning("archive save banner store failed", exc_info=True)
         return {"ok": False, "local_ok": False, "error": str(save_exc)}
 
 
@@ -9340,6 +9349,7 @@ def _save_archive_record_local(rec: dict, device_hash: str) -> dict:
             archived_html = build_official_a4_html(rec, form_def, logo, interactive_sig=False)
             archived_html = embed_signatures_in_html(archived_html, signatures)
         except Exception:
+            _ARCHIVE_LOG.warning("archive save A4 rebuild failed; keeping existing html", exc_info=True)
             archived_html = str(rec.get("archived_html") or "")
     rec["archived_html"] = archived_html
 
@@ -9488,7 +9498,7 @@ def _save_archive_record_local(rec: dict, device_hash: str) -> dict:
     try:
         _load_stats_module().log_document_certified(rec)
     except Exception:
-        pass
+        _ARCHIVE_LOG.warning("archive save stats log failed", exc_info=True)
     return {
         "ok": True,
         "error": "",
@@ -9510,6 +9520,7 @@ def save_archive_record_now(rec: dict, device_hash: str) -> dict:
     try:
         before_count = len(search_records_db())
     except Exception:
+        _ARCHIVE_LOG.warning("archive save pre-count via search failed", exc_info=True)
         before_count = _archive_total_count_now()
     if not str(payload.get("form_id") or "").strip():
         result = _empty_archive_save_result(
@@ -9520,6 +9531,7 @@ def save_archive_record_now(rec: dict, device_hash: str) -> dict:
     try:
         local = _save_archive_record_local(payload, device_hash)
     except Exception as exc:
+        _ARCHIVE_LOG.exception("archive local save failed: %s", exc)
         result = _empty_archive_save_result(error=f"فشل الحفظ المحلي: {exc}", total_count=_archive_total_count_now())
         return _store_archive_save_banner(result)
     if not isinstance(local, dict) or not local.get("local_ok"):
@@ -9542,10 +9554,11 @@ def save_archive_record_now(rec: dict, device_hash: str) -> dict:
         if payload.get("is_new_record"):
             st.session_state["_kh_archive_edit_id"] = 0
     except Exception:
-        pass
+        _ARCHIVE_LOG.warning("archive save session identity update failed", exc_info=True)
     try:
         after_records = search_records_db()
     except Exception as search_exc:
+        _ARCHIVE_LOG.warning("archive save post-search failed: %s", search_exc, exc_info=True)
         after_records = []
         search_err = str(search_exc)
     else:
@@ -9972,6 +9985,7 @@ def _khafar_wrap_manual_archive(_orig_fn, _fn_name=""):
                     _st.session_state["_khafar_manual_save_flash"] = True
                 _st.session_state.pop("_khafar_manual_save_err", None)
             except Exception as _exc:
+                _ARCHIVE_LOG.exception("manual archive save failed: %s", _exc)
                 _st.session_state["_khafar_manual_save_err"] = str(_exc)
                 _res_saved = None
             finally:
@@ -10096,15 +10110,6 @@ if '_khafar_wrap_manual_archive' in globals():
             return _inner_w(*args, **kwargs)
         _takmeel_safe_wrapped._khafar_orig_fn = _raw
         return _takmeel_safe_wrapped
-
-if 'save_record_to_archive' in globals():
-    _KHAFAR_RAW_SAVE_RECORD_TO_ARCHIVE = _khafar_unwrap_raw_fn(save_record_to_archive)
-    _prev_wrapped_save_rec = save_record_to_archive
-    def save_record_to_archive(*args, **kwargs):
-        if _khafar_is_takmeel_archive_call(args, kwargs):
-            return _KHAFAR_RAW_SAVE_RECORD_TO_ARCHIVE(*args, **kwargs)
-        return _prev_wrapped_save_rec(*args, **kwargs)
-    save_record_to_archive._khafar_orig_fn = _KHAFAR_RAW_SAVE_RECORD_TO_ARCHIVE
 # --- END_KHAFAR_TAKMEEL_ARCHIVE_BYPASS ---
 
 
@@ -10210,6 +10215,7 @@ def _fallback_local_archive_list() -> list:
             out.append(item)
         return out
     except Exception:
+        _ARCHIVE_LOG.warning("fallback local archive list failed", exc_info=True)
         return []
     finally:
         if conn is not None:
@@ -10232,9 +10238,10 @@ def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool =
                 else khafar_cloud_vault._ensure_archive_media(conn)
             )
         except Exception:
-            pass
+            _ARCHIVE_LOG.warning("archive search media ensure failed", exc_info=True)
         conn.row_factory = sqlite3.Row
     except Exception:
+        _ARCHIVE_LOG.warning("archive search connect failed; using fallback list", exc_info=True)
         return _fallback_local_archive_list()
     q = (q or "").strip()
     cols = _RECORDS_LIST_COLS
@@ -10273,6 +10280,7 @@ def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool =
         try:
             deleted_index = khafar_cloud_vault._deleted_index_from_conn(conn)
         except Exception:
+            _ARCHIVE_LOG.warning("archive search deleted-index load failed", exc_info=True)
             deleted_index = {"docs": set(), "ids": set(), "vhs": set()}
         out = []
         for r in rows:
@@ -10293,6 +10301,7 @@ def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool =
             out.append(d)
         return out
     except Exception:
+        _ARCHIVE_LOG.warning("archive search query failed; using fallback list", exc_info=True)
         return _fallback_local_archive_list()
     finally:
         if conn is not None:
@@ -10453,16 +10462,17 @@ def get_record_by_id(rec_id: int) -> dict | None:
         try:
             khafar_cloud_vault.hydrate_record_media(conn, record)
         except Exception:
-            pass
+            _ARCHIVE_LOG.warning("archive recall media hydrate failed", exc_info=True)
         _drop_stale_archive_preview(int(record.get("id") or 0))
     except Exception:
+        _ARCHIVE_LOG.warning("archive recall get_record_by_id failed", exc_info=True)
         return None
     finally:
         conn.close()
     try:
         record = _heal_record_fields_in_memory(record)
     except Exception:
-        pass
+        _ARCHIVE_LOG.warning("archive recall field heal failed", exc_info=True)
     return record
 
 
@@ -10490,6 +10500,7 @@ def count_archive_sections_db() -> dict:
                 """
             ).fetchall()
         except Exception:
+            _ARCHIVE_LOG.warning("archive section counts with deleted_ids failed; using raw rows", exc_info=True)
             rows = conn.execute("SELECT form_id, form_title, category FROM records").fetchall()
         recs = [
             {"form_id": row[0], "form_title": row[1], "category": row[2]}
@@ -10497,6 +10508,7 @@ def count_archive_sections_db() -> dict:
         ]
         return _kh_arch_sec.tally_archive_sections(recs)
     except Exception:
+        _ARCHIVE_LOG.warning("archive section counts failed", exc_info=True)
         return counts
     finally:
         conn.close()
@@ -10525,6 +10537,7 @@ def count_records_db() -> int:
             ).fetchone()
             return int((row[0] if row else 0) or 0)
         except Exception:
+            _ARCHIVE_LOG.warning("archive live count with deleted_ids failed; using raw count", exc_info=True)
             row = conn.execute("SELECT COUNT(*) FROM records").fetchone()
             return int((row[0] if row else 0) or 0)
     finally:
@@ -10600,6 +10613,7 @@ def delete_record_db(rec_id: int | str, device_hash: str = "", *, force: bool = 
         conn.commit()
         ok = True
     except Exception:
+        _ARCHIVE_LOG.exception("archive delete failed")
         try:
             conn.rollback()
         except Exception:
@@ -16588,18 +16602,18 @@ init_db()
 try:
     _boot_cloud_vault()
 except Exception:
-    pass
+    _ARCHIVE_LOG.warning("archive boot vault call failed", exc_info=True)
 try:
     _run_kh_vault_full_resync_v2()
 except Exception:
-    pass
+    _ARCHIVE_LOG.warning("archive boot full resync call failed", exc_info=True)
 try:
     if int(count_records_db() or 0) <= 0:
         _empty_restore = khafar_cloud_vault.restore_archive_if_sqlite_empty(str(DB_PATH or ""))
         if isinstance(_empty_restore, dict) and _empty_restore.get("restored"):
             _clear_archive_count_caches(clear_all_data=True)
 except Exception:
-    pass
+    _ARCHIVE_LOG.warning("archive empty-sqlite restore failed", exc_info=True)
 @st.cache_resource(show_spinner=False)
 def _cached_init_takmeel_db() -> bool:
     _load_takmeel_module().init_takmeel_db()
@@ -17093,6 +17107,7 @@ def consume_pending_archive_recall() -> None:
     تطبيق استدعاء الأرشيف قبل رسم شريط التنقل والحقول
     لتفادي StreamlitAPIException وللانتقال الفوري إلى شاشة النموذج.
     """
+    global logo_b64_global
     if "_pending_archive_recall" not in st.session_state:
         return
     rec = st.session_state.pop("_pending_archive_recall", None)
@@ -17224,13 +17239,14 @@ def consume_pending_archive_recall() -> None:
         try:
             _hit_run_mod.restore_kroky_from_fields(st.session_state, fields_map if isinstance(fields_map, dict) else {})
         except Exception:
-            pass
+            _ARCHIVE_LOG.warning("archive recall hit-run kroky restore failed", exc_info=True)
 
     if fid == "letter_body_release":
         try:
             import khafar_body_release as _kbr
             _kbr.apply_recall_fields(fields_map if isinstance(fields_map, dict) else {})
         except Exception:
+            _ARCHIVE_LOG.warning("archive recall body-release fields failed", exc_info=True)
             st.session_state["_kbr_recall"] = fields_map if isinstance(fields_map, dict) else {}
 
     if fid == "decl_review_visit":
@@ -17238,6 +17254,7 @@ def consume_pending_archive_recall() -> None:
             import khafar_review_decl as _krd
             _krd.apply_recall_fields("accidents", fields_map if isinstance(fields_map, dict) else {})
         except Exception:
+            _ARCHIVE_LOG.warning("archive recall review-visit fields failed", exc_info=True)
             st.session_state["_krd_acc_recall"] = fields_map if isinstance(fields_map, dict) else {}
 
     if fid == "min_patrol_breakdown":
@@ -17258,8 +17275,9 @@ def consume_pending_archive_recall() -> None:
                     _fields_pb, "patrol_breakdown_acc", _pref
                 )
             except Exception:
-                pass
+                _ARCHIVE_LOG.warning("archive recall patrol photos restore failed", exc_info=True)
         except Exception:
+            _ARCHIVE_LOG.warning("archive recall patrol-breakdown fields failed", exc_info=True)
             st.session_state["_kpb_acc_recall"] = fields_map if isinstance(fields_map, dict) else {}
 
     # مفاتيح عمر إضافية تستخدمها khafar_med_age
@@ -17909,6 +17927,7 @@ def _import_pending_offline_records(records: list, device_hash: str) -> list[str
             if _off_save.get("local_ok") and rec_id:
                 imported.append(rec_id)
         except Exception:
+            _ARCHIVE_LOG.warning("offline archive import row failed", exc_info=True)
             continue
     return imported
 

@@ -6,6 +6,7 @@ import gc
 import gzip
 import hashlib
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -23,6 +24,7 @@ except Exception:
     st = None  # type: ignore
 
 KSA_TZ = timezone(timedelta(hours=3))
+_ARCHIVE_LOG = logging.getLogger("khafar.archive")
 _APP_DIR = os.path.dirname(os.path.abspath(__file__))
 _VAULT_FILE = "khafar_vault_state.json"
 _MANIFEST_FILE = "vault_manifest.json"
@@ -925,23 +927,6 @@ _HTML_IMG_RE = re.compile(
     r"data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+",
     re.IGNORECASE,
 )
-_DEMO_PURGE_PAIRS = (
-    ("KH-261118-001", "السبيعي"),
-    ("KH-261118-002", "الزهراني"),
-    ("KH-261118-003", "القحطاني"),
-    ("0000", "السبيعي"),
-    ("460986890", "ماجد بن سالم بن عوض القحطاني"),
-    ("460983104", "سلطان بن فهد بن ناصر الحربي"),
-    ("460982341", "السبيعي"),
-    ("460990101 - 1448/06/12 هـ", "السبيعي"),
-    ("KH-261130-123247", "السبيعي"),
-    ("KH-261206-154418", "السبيعي"),
-    ("KH-261201-135414", "الزهراني"),
-    ("KH-261204-234129", "السبيعي"),
-    ("KH-261215-171021", "السبيعي"),
-    ("KH-261215-171529", "السبيعي"),
-    ("KH-261215-174527", "السبيعي"),
-)
 _MAINT_META_KEY = "archive_maintenance_once_v1"
 
 
@@ -1331,56 +1316,6 @@ def _dedup_exact_clone_rows(conn: sqlite3.Connection) -> list[int]:
     return removed
 
 
-def _drop_confirmed_clone(conn: sqlite3.Connection, clone_id: int, source_id: int) -> bool:
-    conn.row_factory = sqlite3.Row
-    clone = conn.execute("SELECT * FROM records WHERE id=?", (int(clone_id),)).fetchone()
-    source = conn.execute("SELECT * FROM records WHERE id=?", (int(source_id),)).fetchone()
-    if not clone or not source:
-        return False
-    clone_row = dict(clone)
-    source_row = dict(source)
-    if _clone_key(clone_row) != _clone_key(source_row) or not _clone_key(clone_row):
-        return False
-    conn.execute("DELETE FROM archive_media WHERE record_id=?", (int(clone_id),))
-    conn.execute("DELETE FROM records WHERE id=?", (int(clone_id),))
-    return True
-
-
-def _party_matches_demo(party_name: str, token: str) -> bool:
-    name = " ".join(str(party_name or "").split())
-    needle = " ".join(str(token or "").split())
-    return bool(needle) and needle in name
-
-
-def _purge_confirmed_demo_rows(conn: sqlite3.Connection) -> list[str]:
-    """يحذف السجلات التجريبية المطابقة للرقم والطرف معاً، ويسجّل doc_no في deleted_ids."""
-    _ensure_deleted_ids(conn)
-    _ensure_archive_media(conn)
-    purged: list[str] = []
-    for doc_no, token in _DEMO_PURGE_PAIRS:
-        rows = conn.execute(
-            "SELECT id, party_name, verify_hash FROM records WHERE doc_no=?",
-            (doc_no,),
-        ).fetchall()
-        for row in rows:
-            rid = int(row[0] or 0)
-            if not _party_matches_demo(str(row[1] or ""), token):
-                continue
-            note_deleted_record(
-                conn,
-                doc_no=doc_no,
-                record_id=rid,
-                verify_hash=str(row[2] or ""),
-            )
-            if rid:
-                conn.execute("DELETE FROM archive_media WHERE record_id=?", (rid,))
-            conn.execute("DELETE FROM archive_media WHERE doc_no=?", (doc_no,))
-            conn.execute("DELETE FROM records WHERE id=?", (rid,))
-            if doc_no not in purged:
-                purged.append(doc_no)
-    return purged
-
-
 def _compress_archive_media(conn: sqlite3.Connection) -> int:
     _ensure_archive_media(conn)
     changed = 0
@@ -1465,8 +1400,19 @@ def _set_maint_flag(conn: sqlite3.Connection) -> None:
     )
 
 
+def _ensure_records_doc_no_index(conn: sqlite3.Connection) -> None:
+    try:
+        has_records = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='records'"
+        ).fetchone()
+        if has_records:
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_records_doc_no ON records(doc_no)")
+    except Exception:
+        _ARCHIVE_LOG.warning("archive maintenance index ensure failed", exc_info=True)
+
+
 def run_archive_maintenance_once(db_path: str | None = None, *, force: bool = False) -> dict:
-    """تنظيف المكرر والتجريبي وضغط الصور مرة واحدة، مع إبقاء شواهد الحذف السابقة."""
+    """تنظيف النسخ المتطابقة وضغط الصور. خيار force يعيد التشغيل حتى بعد اكتمال الصيانة السابقة."""
     path = str(db_path or get_unified_db_path())
     out = {
         "ok": False,
@@ -1484,16 +1430,11 @@ def run_archive_maintenance_once(db_path: str | None = None, *, force: bool = Fa
         _ensure_core_tables(conn)
         _ensure_archive_media(conn)
         _ensure_deleted_ids(conn)
+        _ensure_records_doc_no_index(conn)
         out["before"] = int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
         already = _maint_flag_done(conn)
-        dropped = []
-        if _drop_confirmed_clone(conn, 17, 13):
-            dropped.append(17)
-        if _drop_confirmed_clone(conn, 20, 18):
-            dropped.append(20)
-        dropped.extend(_dedup_exact_clone_rows(conn))
+        dropped = _dedup_exact_clone_rows(conn)
         out["deduped"] = sorted(set(dropped))
-        out["purged"] = _purge_confirmed_demo_rows(conn)
         if force or not already:
             out["compressed"] = _compress_archive_media(conn)
             ids = [int(r[0]) for r in conn.execute("SELECT id FROM records").fetchall()]
@@ -1516,17 +1457,19 @@ def run_archive_maintenance_once(db_path: str | None = None, *, force: bool = Fa
                 vacuum_conn.close()
             flag_conn = db_connect(path)
             try:
+                _ensure_records_doc_no_index(flag_conn)
                 _set_maint_flag(flag_conn)
                 flag_conn.commit()
             finally:
                 flag_conn.close()
         else:
             out["skipped"] = True
-            if out["deduped"] or out["purged"]:
+            if out["deduped"]:
                 checkpoint_wal(path)
         out["ok"] = True
         return out
     except Exception as exc:
+        _ARCHIVE_LOG.exception("archive maintenance failed: %s", exc)
         out["error"] = str(exc)
         return out
     finally:
@@ -1534,34 +1477,8 @@ def run_archive_maintenance_once(db_path: str | None = None, *, force: bool = Fa
             try:
                 conn.close()
             except Exception:
-                pass
+                _ARCHIVE_LOG.warning("archive maintenance connection close failed", exc_info=True)
         _gc_now()
-
-_MAINT_MEM_GUARD = set()
-_orig_run_archive_maintenance_once = run_archive_maintenance_once
-def run_archive_maintenance_once(db_path, *args, **kwargs):
-    _k = str(db_path)
-    if _k in _MAINT_MEM_GUARD:
-        return {'ok': True, 'cached_skip': True}
-    def _ensure_idx():
-        try:
-            import sqlite3 as _sq
-            with _sq.connect(_k) as _c:
-                _tr = _c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='records'").fetchone()
-                if _tr:
-                    _c.execute('CREATE INDEX IF NOT EXISTS idx_records_doc_no ON records(doc_no)')
-                _demos = (globals().get('_CONFIRMED_DEMO_DOC_NOS') or globals().get('CONFIRMED_DEMO_DOC_NOS') or ())
-                _te = _c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='khafar_doc_events'").fetchone()
-                if _demos and _te:
-                    _c.executemany('DELETE FROM khafar_doc_events WHERE doc_no=?', [(str(_d),) for _d in _demos])
-                _c.commit()
-        except Exception:
-            pass
-    _ensure_idx()
-    _res = _orig_run_archive_maintenance_once(db_path, *args, **kwargs)
-    _ensure_idx()
-    _MAINT_MEM_GUARD.add(_k)
-    return _res
 
 
 def _local_media_slots(conn: sqlite3.Connection, record_id: int) -> set[str]:
@@ -2035,13 +1952,14 @@ def merge_legacy_databases_into(unified_path: str) -> None:
                     conn.commit()
                     conn.execute("DETACH DATABASE legacy")
                 except Exception:
+                    _ARCHIVE_LOG.warning("archive legacy db merge attach failed", exc_info=True)
                     try:
                         conn.execute("DETACH DATABASE legacy")
                     except Exception:
                         pass
         _MERGED_PATHS.add(abs_u)
     except Exception:
-        pass
+        _ARCHIVE_LOG.warning("archive legacy db merge failed", exc_info=True)
     finally:
         if conn is not None:
             conn.close()
@@ -2471,6 +2389,7 @@ def import_vault_state(payload: dict, db_path: str | None = None, *, replace_if_
         _import_takmeel_sidecar(tak_payload)
         return True
     except Exception:
+        _ARCHIVE_LOG.exception("archive vault import failed")
         return False
     finally:
         if conn is not None:
@@ -3291,6 +3210,7 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
                 local_before = int(c0.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
                 c0.close()
             except Exception:
+                _ARCHIVE_LOG.warning("archive restore local count failed", exc_info=True)
                 local_before = 0
             result["local_before"] = local_before
 
@@ -3299,6 +3219,7 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
             try:
                 data, covers_legacy = _fetch_remote_archive_for_sync(cfg)
             except Exception as exc:
+                _ARCHIVE_LOG.warning("archive restore remote fetch failed: %s", exc, exc_info=True)
                 data, covers_legacy = None, False
                 _FETCH_ERR = f"fetch_exc:{exc}"
             if data:
@@ -3376,6 +3297,7 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
             try:
                 result["maintenance"] = run_archive_maintenance_once(path)
             except Exception as exc:
+                _ARCHIVE_LOG.warning("archive restore maintenance failed: %s", exc, exc_info=True)
                 result["maintenance_error"] = str(exc)
             if not covers_legacy:
                 try:
@@ -3399,6 +3321,7 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
             _gc_now()
             return result
     except Exception as exc:
+        _ARCHIVE_LOG.exception("archive vault restore failed: %s", exc)
         result["reason"] = f"restore_guard:{exc}"
         try:
             _last_backup_status = {"ok": False, "at": _now_label(), "msg": result["reason"]}
@@ -4213,6 +4136,7 @@ def _run_backup(cfg: dict | None = None, *, force_upload: bool = False) -> dict:
                 try:
                     restore_out = restore_vault_if_needed(dbp, force=True)
                 except Exception as restore_exc:
+                    _ARCHIVE_LOG.warning("archive backup restore failed: %s", restore_exc, exc_info=True)
                     restore_out = {"restored": False, "reason": f"restore_guard:{restore_exc}"}
                 # لا تُعلَّم الاستعادة مكتملة إذا فشلت بسبب استثناء حتى تُعاد المحاولة.
                 if not restore_failed_by_exception(restore_out if isinstance(restore_out, dict) else None):
@@ -4257,6 +4181,7 @@ def _run_backup(cfg: dict | None = None, *, force_upload: bool = False) -> dict:
             _last_backup_status = status
             return status
         except Exception as exc:
+            _ARCHIVE_LOG.exception("archive vault backup failed: %s", exc)
             status = {"ok": False, "at": _now_label(), "msg": str(exc)}
             _last_backup_status = status
             return status
@@ -4822,6 +4747,7 @@ def push_record_now(record_id: int, doc_no: str, created_at: str, db_path: str |
         _LAST_RECORD_PUSH = dict(result)
         return result
     except Exception as exc:
+        _ARCHIVE_LOG.exception("archive record cloud push failed: %s", exc)
         result = {
             "ok": False,
             "error": str(exc),
@@ -4914,6 +4840,7 @@ def push_record_in_background(record_id: int, doc_no: str, created_at: str, db_p
         try:
             push_record_now(record_id, doc_no, created_at, db_path)
         except Exception as exc:
+            _ARCHIVE_LOG.exception("archive background record push failed: %s", exc)
             global _LAST_RECORD_PUSH
             _LAST_RECORD_PUSH = {
                 "ok": False,
@@ -5239,6 +5166,7 @@ if "restore_vault_if_needed" in globals():
         try:
             _res = _orig_restore_vault(_k if target_db_path is None else target_db_path, *args, **kwargs)
         except Exception as exc:
+            _ARCHIVE_LOG.exception("archive restore wrapper failed: %s", exc)
             _res = {"restored": False, "reason": f"wrapper_guard:{exc}", "configured": False}
         if not isinstance(_res, dict):
             _res = {"restored": False, "reason": "bad_result", "configured": False}
@@ -5531,6 +5459,7 @@ def restore_archive_if_sqlite_empty(db_path: str | None = None) -> dict:
             _ensure_core_tables(conn)
             local_n = int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
         except Exception:
+            _ARCHIVE_LOG.warning("archive empty-sqlite local count failed", exc_info=True)
             local_n = 0
         finally:
             if conn is not None:

@@ -115,7 +115,20 @@ def _count_live() -> tuple[int, dict[str, int]]:
         conn.close()
 
 
+def _ensure_records_table() -> None:
+    """يهيّئ جدول records حتى يعمل الاختبار مستقلاً من أول تشغيل."""
+    conn = kcv.db_connect()
+    try:
+        kcv._ensure_core_tables(conn)
+        if hasattr(kcv, "_ensure_deleted_ids"):
+            kcv._ensure_deleted_ids(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def main() -> int:
+    _ensure_records_table()
     mismatches = []
     for fid, cat, title in CATALOG:
         got = sec.classify_archive_section({"form_id": fid, "category": cat, "form_title": title})
