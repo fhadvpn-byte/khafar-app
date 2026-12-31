@@ -4896,9 +4896,69 @@ def probe_vault_write_access() -> dict:
     }
 
 
+_BACKGROUND_PUSH_LOCK = threading.Lock()
+_BACKGROUND_PUSH_THREADS: list[threading.Thread] = []
+
+
+def push_record_in_background(record_id: int, doc_no: str, created_at: str, db_path: str | None = None) -> dict:
+    """ارفع المحضر إلى GitHub في خيط خلفي. الحفظ المحلي لا ينتظر رد الشبكة."""
+    cfg = dict(get_vault_config() or {})
+    if _test_vault_root():
+        return push_record_now(record_id, doc_no, created_at, db_path)
+    if not cfg.get("configured"):
+        result = push_record_now(record_id, doc_no, created_at, db_path)
+        result["pending"] = False
+        return result
+
+    def _job() -> None:
+        try:
+            push_record_now(record_id, doc_no, created_at, db_path)
+        except Exception as exc:
+            global _LAST_RECORD_PUSH
+            _LAST_RECORD_PUSH = {
+                "ok": False,
+                "error": str(exc),
+                "total_count": 0,
+                "http_code": 0,
+                "pending": False,
+            }
+
+    worker = threading.Thread(
+        target=_job,
+        name=f"khafar-record-push-{int(record_id or 0)}",
+        daemon=True,
+    )
+    with _BACKGROUND_PUSH_LOCK:
+        _BACKGROUND_PUSH_THREADS.append(worker)
+        if len(_BACKGROUND_PUSH_THREADS) > 24:
+            _BACKGROUND_PUSH_THREADS[:] = [item for item in _BACKGROUND_PUSH_THREADS if item.is_alive()][-12:]
+    worker.start()
+    return {
+        "ok": False,
+        "pending": True,
+        "error": "",
+        "total_count": _local_records_count(str(db_path or get_unified_db_path())),
+        "http_code": 0,
+        "record_id": int(record_id or 0),
+    }
+
+
+def wait_background_record_pushes(timeout: float = 30.0) -> int:
+    """انتظر خيوط الرفع القائمة. للاختبار فقط حتى لا يضيع الحفظ السحابي."""
+    with _BACKGROUND_PUSH_LOCK:
+        workers = list(_BACKGROUND_PUSH_THREADS)
+    alive = 0
+    for worker in workers:
+        if worker.is_alive():
+            worker.join(timeout)
+        if worker.is_alive():
+            alive += 1
+    return alive
+
+
 def schedule_record_cloud_push(record_id: int, doc_no: str, created_at: str, db_path: str | None = None) -> dict:
-    """ارفع المحضر فوراً. أُبقي الاسم القديم حتى لا ينكسر أي مستدعٍ سابق."""
-    return push_record_now(record_id, doc_no, created_at, db_path)
+    """ارفع المحضر في الخلفية. الاختبارات ذات الخزنة المحلية تبقى متزامنة."""
+    return push_record_in_background(record_id, doc_no, created_at, db_path)
 
 
 def trigger_vault_backup(*, immediate: bool = False, from_visit: bool = False, wait_seconds: float = 45.0) -> dict:

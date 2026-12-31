@@ -6975,6 +6975,62 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
     st.session_state.party_stamps = party
 
 
+@st.fragment
+def _render_live_party_signature_pads(
+    fid: str,
+    signers: list,
+    fingerprint_selected: bool,
+    party_nonce: str,
+) -> None:
+    """ارسم لوحات الطرف داخل جزء مستقل حتى لا يعيد رفع الإصبع تحميل الصفحة كاملة."""
+    for signer in list(signers or []):
+        pad_id = str((signer or {}).get("pad") or "party_1")
+        label = str((signer or {}).get("label") or (signer or {}).get("name") or pad_id)
+        state_key = khafar_secugen.party_capture_state_key(fid, pad_id)
+        frozen_key = f"_sig_pad_frozen_img_{fid}_{pad_id}"
+        if frozen_key not in st.session_state:
+            st.session_state[frozen_key] = _sig_pad_image_arg(_session_party_mark(fid, pad_id))
+        frozen_image = str(st.session_state.get(frozen_key) or "")
+        pad_value = sig_pad(
+            key=f"party_auth_pad_{fid}_{pad_id}",
+            title=str((signer or {}).get("pad_title") or f"توثيق {label}"),
+            subtitle=str((signer or {}).get("sub") or label),
+            saved=frozen_image,
+            initial_image=frozen_image,
+            ls_key=f"khafar_doc_sig::{party_nonce}::{fid}::{pad_id}",
+            pad_id=pad_id,
+            form_id=fid,
+            accent="#0038A8",
+            allow_fingerprint=bool(fingerprint_selected),
+            show_fingerprint=bool(fingerprint_selected),
+            state_key=state_key,
+            auth_kind=str(st.session_state.get(f"_khafar_auth_kind_{fid}_{pad_id}") or ""),
+            zoom=st.session_state.get(f"_khafar_sig_zoom_{fid}_{pad_id}"),
+        )
+        pad_event = consume_sig_pad_result(
+            pad_value,
+            kind=f"party_auth_{fid}_{pad_id}_{party_nonce}",
+        )
+        if not pad_event:
+            continue
+        pad_event = dict(pad_event)
+        pad_event["pad_id"] = pad_id
+        pad_event["form_id"] = fid
+        pad_event["state_key"] = state_key
+        _apply_sig_pad_event_to_session(pad_id, pad_event)
+        if str(pad_event.get("action") or "") == "clear":
+            st.session_state[state_key] = ""
+            st.session_state[frozen_key] = ""
+            continue
+        stored = str(
+            (st.session_state.get("party_stamps") or {}).get(pad_id)
+            or (st.session_state.get("live_sig_pads") or {}).get(pad_id)
+            or ""
+        ).strip()
+        if stored:
+            st.session_state[state_key] = stored
+
+
 def consume_batch_approve(*needles: str) -> bool:
     return khafar_secugen.consume_batch_approve(*needles)
 
@@ -9042,10 +9098,17 @@ def _render_archive_save_banner() -> str:
     data = st.session_state.get("_archive_save_banner")
     if not isinstance(data, dict) or not data:
         return ""
+    total_now = int(data.get("total_count") or 0)
     if data.get("ok"):
-        st.success(
-            f"✅ تم حفظ المحضر في الأرشيف والسحابة — الإجمالي الآن: {int(data.get('total_count') or 0)}"
-        )
+        if data.get("cloud_pending"):
+            st.success(f"✅ تم الحفظ في الأرشيف المحلي — الإجمالي الآن: {total_now}. الرفع السحابي يجري في الخلفية.")
+        elif data.get("cloud_ok"):
+            st.success(f"✅ تم حفظ المحضر في الأرشيف والسحابة — الإجمالي الآن: {total_now}")
+        else:
+            st.success(f"✅ تم الحفظ في الأرشيف المحلي — الإجمالي الآن: {total_now}")
+            note = str(data.get("cloud_note") or "").strip()
+            if note:
+                st.caption(note)
         return ""
     err = str(data.get("error") or "").strip() or "سبب غير محدد"
     st.error(f"❌ تعذر الحفظ في الأرشيف: {err}")
@@ -9445,10 +9508,6 @@ def save_archive_record_now(rec: dict, device_hash: str) -> dict:
         payload["doc_no"] = _session_doc_no_for_archive(str(payload.get("form_id") or ""))
     payload = _bind_archive_save_identity(payload)
     try:
-        st.cache_data.clear()
-    except Exception:
-        pass
-    try:
         before_count = len(search_records_db())
     except Exception:
         before_count = _archive_total_count_now()
@@ -9470,18 +9529,13 @@ def save_archive_record_now(rec: dict, device_hash: str) -> dict:
         )
         return _store_archive_save_banner(result)
 
-    cloud = khafar_cloud_vault.push_record_now(
+    _clear_archive_count_caches(clear_all_data=False)
+    cloud = khafar_cloud_vault.push_record_in_background(
         int(local.get("record_id") or 0),
         str(local.get("doc_no") or ""),
         str(local.get("created_at") or ""),
     )
-    try:
-        st.cache_data.clear()
-    except Exception as cache_exc:
-        cache_err = str(cache_exc)
-    else:
-        cache_err = ""
-    _clear_archive_count_caches(clear_all_data=True)
+    cache_err = ""
     new_record_id = int(local.get("record_id") or 0)
     try:
         st.session_state["_kh_close_record_id"] = new_record_id
@@ -9499,8 +9553,10 @@ def save_archive_record_now(rec: dict, device_hash: str) -> dict:
     after_count = len(after_records)
     found = any(int((row or {}).get("id") or 0) == new_record_id for row in after_records if isinstance(row, dict))
     total = after_count
-    cloud_ok = bool(isinstance(cloud, dict) and cloud.get("ok"))
+    cloud_pending = bool(isinstance(cloud, dict) and cloud.get("pending"))
+    cloud_ok = bool(isinstance(cloud, dict) and cloud.get("ok")) and not cloud_pending
     error = ""
+    cloud_note = ""
     verified = True
     if search_err:
         verified = False
@@ -9517,13 +9573,15 @@ def save_archive_record_now(rec: dict, device_hash: str) -> dict:
             f"العدد لم يزد بعد حفظ سجل جديد: قبل={before_count} بعد={after_count} "
             f"record_id={new_record_id}"
         )
+    elif cloud_pending:
+        cloud_note = "الرفع إلى الخزنة السحابية يجري في الخلفية."
     elif not cloud_ok:
-        error = str((cloud or {}).get("error") if isinstance(cloud, dict) else "") or "فشل الرفع إلى الخزنة السحابية"
-    elif cache_err:
-        error = f"تم الحفظ السحابي، لكن تعذّر مسح الكاش: {cache_err}"
+        cloud_note = str((cloud or {}).get("error") if isinstance(cloud, dict) else "") or "فشل الرفع إلى الخزنة السحابية"
     result = {
-        "ok": bool(verified and cloud_ok and not cache_err),
+        "ok": bool(verified),
         "error": error,
+        "cloud_note": cloud_note,
+        "cloud_pending": cloud_pending,
         "total_count": int(total or 0),
         "local_ok": bool(verified),
         "cloud_ok": cloud_ok,
@@ -10971,6 +11029,8 @@ def rotate_doc_sig_nonce(*, clear_party_sigs: bool = True) -> str:
             if sk.startswith("doc_sig_pad_"):
                 del st.session_state[state_key]
             elif sk.startswith("_sigpad_ts_doc_"):
+                del st.session_state[state_key]
+            elif sk.startswith("_sig_pad_frozen_img_"):
                 del st.session_state[state_key]
     st.session_state["_doc_sig_storage_purge"] = True
     return nonce
@@ -19542,58 +19602,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             "label": "الطرف المعني",
                             "sub": str(current_values.get("party_name") or current_values.get("p1_name") or ""),
                         }]
-                    _live_now = dict(st.session_state.get("live_sig_pads") or {})
-                    _party_now = dict(st.session_state.get("party_stamps") or {})
-                    for _sg_signer in _party_signers_live:
-                        _sg_pad = str(_sg_signer.get("pad") or "party_1")
-                        _sg_label = str(_sg_signer.get("label") or _sg_signer.get("name") or _sg_pad)
-                        _sg_key = khafar_secugen.party_capture_state_key(fid, _sg_pad)
-                        _saved_party = _session_party_mark(fid, _sg_pad)
-                        _saved_party_url = _sig_pad_image_arg(_saved_party)
-                        _party_pad_val = sig_pad(
-                            key=f"party_auth_pad_{fid}_{_sg_pad}",
-                            title=str(_sg_signer.get("pad_title") or f"توثيق {_sg_label}"),
-                            subtitle=str(_sg_signer.get("sub") or _sg_label),
-                            saved=_saved_party_url,
-                            initial_image=_saved_party_url,
-                            ls_key=f"khafar_doc_sig::{_party_nonce}::{fid}::{_sg_pad}",
-                            pad_id=_sg_pad,
-                            form_id=fid,
-                            accent="#0038A8",
-                            allow_fingerprint=_fingerprint_auth_selected,
-                            show_fingerprint=_fingerprint_auth_selected,
-                            state_key=_sg_key,
-                            auth_kind=str(st.session_state.get(f"_khafar_auth_kind_{fid}_{_sg_pad}") or ""),
-                            zoom=st.session_state.get(f"_khafar_sig_zoom_{fid}_{_sg_pad}"),
-                        )
-                        _party_pad_ev = consume_sig_pad_result(
-                            _party_pad_val,
-                            kind=f"party_auth_{fid}_{_sg_pad}_{_party_nonce}",
-                        )
-                        if _party_pad_ev:
-                            _party_pad_ev = dict(_party_pad_ev)
-                            _party_pad_ev["pad_id"] = _sg_pad
-                            _party_pad_ev["form_id"] = fid
-                            _party_pad_ev["state_key"] = _sg_key
-                            _apply_sig_pad_event_to_session(_sg_pad, _party_pad_ev)
-                            if str(_party_pad_ev.get("action") or "") == "clear":
-                                st.session_state[_sg_key] = ""
-                            else:
-                                _stored_party = str(
-                                    (st.session_state.get("party_stamps") or {}).get(_sg_pad)
-                                    or (st.session_state.get("live_sig_pads") or {}).get(_sg_pad)
-                                    or ""
-                                ).strip()
-                                if _stored_party:
-                                    st.session_state[_sg_key] = _stored_party
-                                    _live_alias = dict(st.session_state.get("live_sig_pads") or {})
-                                    _party_alias = dict(st.session_state.get("party_stamps") or {})
-                                    _live_alias[_sg_pad] = _stored_party
-                                    _party_alias[_sg_pad] = _stored_party
-                                    st.session_state.live_sig_pads = _live_alias
-                                    st.session_state.party_stamps = _party_alias
-                            _live_now = dict(st.session_state.get("live_sig_pads") or {})
-                            _party_now = dict(st.session_state.get("party_stamps") or {})
+                    _render_live_party_signature_pads(
+                        fid,
+                        _party_signers_live,
+                        _fingerprint_auth_selected,
+                        _party_nonce,
+                    )
 
                 if med_ref_missing:
                     st.warning("⚠️ أدخل الرقم المرجعي من (تنسيق) أولاً قبل اعتماد التوثيق أو قفل الحقول.")
@@ -19632,16 +19646,11 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             and not is_officer_led
                             and not _party_auth_marks_ready(fid, current_values)
                         ):
-                            if (approve_clicked or batch_approve_triggered) and not _pending_approve:
-                                st.session_state[_pending_approve_key] = True
-                                st.info("⏳ جاري تثبيت التوقيع...")
-                                safe_rerun()
+                            _missing_parties = _party_auth_missing_labels(fid, current_values)
+                            if _missing_parties:
+                                st.error("بانتظار استكمال توقيع أو بصمة: " + "، ".join(_missing_parties))
                             else:
-                                _missing_parties = _party_auth_missing_labels(fid, current_values)
-                                if _missing_parties:
-                                    st.error("بانتظار استكمال توقيع أو بصمة: " + "، ".join(_missing_parties))
-                                else:
-                                    st.error("بانتظار استكمال توقيع أو بصمة الأطراف قبل الاعتماد.")
+                                st.error("بانتظار استكمال توقيع أو بصمة الأطراف قبل الاعتماد.")
                         else:
                             if is_med_form or is_letter_form:
                                 rk_name, rk_role = _receiver_widget_keys(fid)
@@ -20106,7 +20115,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             st.session_state.officer_approved = True
                             st.session_state["_kh_qr_ready"] = True
                             _save_archive_after_lock(fid, form_def, current_values, shift)
-                            safe_rerun()
+                            st.success("تم اعتماد الوثيقة. معاينة A4 ورمز التحقق يظهران في هذه الدورة.")
                 else:
                     if is_toxicology_form:
                         st.success(
