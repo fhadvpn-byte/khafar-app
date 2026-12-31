@@ -488,9 +488,33 @@ def _archive_record(doc_pack: dict, a4_html: str, sig_blocks: list, seal_info: d
     if not verify_hash:
         verify_hash = "KH-BR-" + hashlib.sha256(f"{doc_no}|{form_title}".encode("utf-8")).hexdigest().upper()[:8]
 
+    now_str = sff._ksa_now().strftime(sff._CREATED_AT_FMT)
+    unified_rec = {
+        "doc_no": doc_no,
+        "form_id": FORM_ID,
+        "form_title": form_title,
+        "category": "إحالة طبية",
+        "party_name": str(doc_pack.get("party_name") or ""),
+        "party_id": str(doc_pack.get("party_id") or ""),
+        "plate_no": "",
+        "gps_coords": "",
+        "created_at": now_str,
+        "fields": fields_payload,
+        "fields_json": json.dumps(fields_payload, ensure_ascii=False),
+        "legal_text": str(doc_pack.get("wa_text") or ""),
+        "officer_full": officer_full,
+        "duty_full": str(doc_pack.get("manager_name") or ""),
+        "dept_name": "قسم مرور محافظة العارضة - وحدة الحوادث",
+        "verify_hash": verify_hash,
+        "archived_html": a4_html,
+        "receiver_name": str(fields_payload.get("receiver_name") or ""),
+        "receiver_role": str(fields_payload.get("receiver_relation") or ""),
+    }
+    if sff.save_unified_archive_record(unified_rec):
+        return True, doc_no, "saved:unified"
+
     con = kcv.db_connect() if hasattr(kcv, "db_connect") else sqlite3.connect(str(kcv.get_unified_db_path()))
     saved_id = 0
-    now_str = sff._ksa_now().strftime(sff._CREATED_AT_FMT)
     try:
         table_cols = [r[1] for r in con.execute("PRAGMA table_info(records)").fetchall()]
         if not table_cols:
@@ -846,28 +870,25 @@ def render_body_release_ui(def_off_name: str = "", def_off_rank: str = "", def_h
         "manager_name": data["mgr_name"],
         "wa_text": legal_text,
     }
-    from khafar_pdf_slot import render_queued_pdf
+    from khafar_pdf_slot import consume_pdf_prepare_save, render_queued_pdf
     render_queued_pdf(a4_html, file_name=f"{ref_no}.pdf", key_prefix="kbr_acc", prepare_now=bool(is_locked))
 
     fp_key = "_kbr_saved_fp"
     cur_fp = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
-    if st.session_state.get(fp_key) != cur_fp:
-        try:
-            ok, _saved, _note = _archive_record(doc_pack, a4_html, sig_blocks, seal_info, fields_payload)
-            if ok:
-                st.session_state[fp_key] = cur_fp
-        except Exception:
-            pass
+    pdf_save = consume_pdf_prepare_save("kbr_acc")
 
     b1, b2 = st.columns(2)
     with b1:
-        if st.button("حفظ / تحديث في الأرشيف الرسمي", type="primary", width="stretch", key="_kbr_force_save"):
+        force_save = st.button("حفظ / تحديث في الأرشيف الرسمي", type="primary", width="stretch", key="_kbr_force_save")
+        if force_save or pdf_save:
             st.session_state.pop(fp_key, None)
             try:
                 ok, saved_no, _note = _archive_record(doc_pack, a4_html, sig_blocks, seal_info, fields_payload)
                 if ok:
                     st.session_state[fp_key] = cur_fp
                     st.success(f"تم الحفظ في الأرشيف الرسمي برقم ({saved_no}).")
+                else:
+                    st.error("تعذر الحفظ في الأرشيف.")
             except Exception as exc:
                 st.error(f"تعذر الحفظ في الأرشيف: {exc}")
     with b2:

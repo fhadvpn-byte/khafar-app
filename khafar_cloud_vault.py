@@ -436,6 +436,7 @@ def _parse_fields_obj(raw: Any) -> dict:
 
 
 def _fields_json_blank(raw: Any) -> bool:
+    """هل حقول السجل فارغة فعلياً؟ تُستخدم عند الحفظ والدمج حتى لا تُطمس بيانات قائمة."""
     fields = _parse_fields_obj(raw)
     if not fields:
         return True
@@ -447,6 +448,11 @@ def _fields_json_blank(raw: Any) -> bool:
         if not _blank_text(value):
             return False
     return True
+
+
+def fields_json_blank(raw: Any) -> bool:
+    """واجهة عامة لنفس فحص فراغ الحقول."""
+    return _fields_json_blank(raw)
 
 
 def merge_fields_json_nondestructive(local_raw: Any, remote_raw: Any) -> str:
@@ -743,6 +749,11 @@ def _ensure_archive_media(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_archive_media_doc ON archive_media(doc_no, slot)"
     )
+
+
+def ensure_archive_media(conn: sqlite3.Connection) -> None:
+    """اسم عام لإنشاء جدول وسائط الأرشيف."""
+    _ensure_archive_media(conn)
 
 
 def _looks_like_b64(value: str) -> bool:

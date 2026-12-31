@@ -43,6 +43,45 @@ from khafar_choice_rules import (
 
 _APP_DIR = Path(__file__).resolve().parent
 _SHEET_CLASSES = "page a4-page print-page doc-page sheet a4-sheet"
+
+
+def save_unified_archive_record(rec: dict) -> bool:
+    """احفظ السجل عبر مسار app.save_record_to_db الموحّد إن كان التطبيق محمّلاً."""
+    payload = dict(rec or {})
+    doc_no = str(payload.get("doc_no") or "").strip()
+    if not doc_no:
+        return False
+    fields = payload.get("fields")
+    if not isinstance(fields, dict):
+        raw = payload.get("fields_json")
+        try:
+            fields = json.loads(raw) if isinstance(raw, str) and raw.strip() else {}
+        except Exception:
+            fields = {}
+    if not isinstance(fields, dict):
+        fields = {}
+    payload["fields"] = stringify_fields_map(fields)
+    payload["fields_json"] = json.dumps(payload["fields"], ensure_ascii=False)
+    payload["archived_html"] = str(payload.get("archived_html") or "")
+    if (
+        not payload["fields"]
+        and not payload["archived_html"].strip()
+        and not str(payload.get("legal_text") or "").strip()
+    ):
+        return False
+    for mod_name in ("__main__", "app"):
+        mod = sys.modules.get(mod_name)
+        saver = getattr(mod, "save_record_to_db", None) if mod is not None else None
+        if not callable(saver):
+            continue
+        device_hash = (
+            str(st.session_state.get("device_hash") or "").strip()
+            or str(getattr(mod, "DEVICE_HASH", "") or "").strip()
+            or str(payload.get("device_hash") or "").strip()
+            or "KHAFAR-LOCAL"
+        )
+        return bool(saver(payload, device_hash))
+    return False
 _OFFICER_NAME_KEYS = ['sair_officer_name', 'duty_officer_name', 'officer_name']
 _OFFICER_RANK_KEYS = ['sair_officer_rank', 'duty_officer_rank', 'officer_rank']
 
@@ -1903,6 +1942,30 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
         pass
 
     import khafar_cloud_vault as kcv
+    unified_rec = {
+        "doc_no": doc_no,
+        "form_id": f"sair_{form_type}",
+        "form_title": form_title,
+        "category": "السير",
+        "party_name": party_name,
+        "party_id": party_id,
+        "plate_no": plate_no,
+        "gps_coords": gps_coords,
+        "created_at": _ksa_now().strftime(_CREATED_AT_FMT),
+        "fields": fields_payload,
+        "fields_json": json.dumps(fields_payload, ensure_ascii=False),
+        "legal_text": wa_text,
+        "officer_full": officer_full,
+        "duty_full": officer_full,
+        "dept_name": "قسم مرور محافظة العارضة  قسم السير",
+        "verify_hash": verify_hash,
+        "officer_stamp_b64": sig_uri,
+        "archived_html": a4_html,
+        "signatures_json": json.dumps({"officer": sig_uri} if sig_uri else {}, ensure_ascii=False),
+    }
+    if save_unified_archive_record(unified_rec):
+        _save_sair_log(form_type, form_title, doc_no, hijri_dt, wa_text, fields_payload)
+        return True, doc_no, "حفظ في الأرشيف الرسمي عبر المسار الموحّد"
     con = kcv.db_connect() if hasattr(kcv, "db_connect") else sqlite3.connect(str(kcv.get_unified_db_path()))
     action_kind = "حفظ"
     saved_id = 0
@@ -2474,6 +2537,12 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
     prefix = ref_no.split("-")[0] if "-" in ref_no else "SAIR"
     pending_save = bool(st.session_state.pop(f"_sff_pending_autosave_{form_id}", False))
     is_locked = bool(st.session_state.get(f"_sff_locked_{form_id}", False))
+    try:
+        from khafar_pdf_slot import consume_pdf_prepare_save
+        if consume_pdf_prepare_save(f"sff_{form_id}"):
+            pending_save = True
+    except Exception:
+        pass
 
     render_gated_pdf_action_bar(
         a4_html,

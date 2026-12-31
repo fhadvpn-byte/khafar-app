@@ -402,9 +402,33 @@ def _archive_record(
             f"{doc_no}|{form_title}|{sff._ksa_now().isoformat()}".encode("utf-8")
         ).hexdigest().upper()[:8]
 
+    now_str = sff._ksa_now().strftime(sff._CREATED_AT_FMT)
+    unified_rec = {
+        "doc_no": doc_no,
+        "form_id": cfg["form_id"],
+        "form_title": form_title,
+        "category": cfg["category"],
+        "party_name": party_name,
+        "party_id": party_id,
+        "plate_no": plate_no,
+        "gps_coords": "",
+        "created_at": now_str,
+        "fields": fields_payload,
+        "fields_json": json.dumps(fields_payload, ensure_ascii=False),
+        "legal_text": wa_text,
+        "officer_full": officer_full,
+        "duty_full": officer_full,
+        "dept_name": cfg["unit_full"],
+        "verify_hash": verify_hash,
+        "archived_html": a4_html,
+        "citizen_stamp_b64": citizen_uri,
+        "officer_stamp_b64": officer_uri,
+    }
+    if sff.save_unified_archive_record(unified_rec):
+        return True, doc_no, "saved:unified"
+
     con = kcv.db_connect() if hasattr(kcv, "db_connect") else sqlite3.connect(str(kcv.get_unified_db_path()))
     saved_id = 0
-    now_str = sff._ksa_now().strftime(sff._CREATED_AT_FMT)
     action_kind = "حفظ"
     try:
         cols_meta = con.execute("PRAGMA table_info(records)").fetchall()
@@ -861,38 +885,27 @@ def render_review_decl_ui(
         key_prefix=f"krd_{cfg['unit_kind']}",
         locked=pdf_locked,
     )
+    from khafar_pdf_slot import consume_pdf_prepare_save
+    pdf_save = consume_pdf_prepare_save(f"krd_{cfg['unit_kind']}")
     st.markdown(
         '<div style="color:#065F46;font-size:14.5px;font-weight:700;margin:8px 2px 10px 2px;">'
-        "يُحفظ في الأرشيف الرسمي بعد اكتمال البيانات"
+        "يُحفظ في الأرشيف الرسمي عند الضغط على زر الحفظ أو تجهيز PDF"
         "</div>",
         unsafe_allow_html=True,
     )
 
     fp_key = f"_sff_saved_fp_{cfg['form_type']}_{cfg['unit_kind']}"
     cur_fp = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
-    if st.session_state.get(fp_key) != cur_fp and str(a4_html or "").strip():
-        try:
-            ok, saved_no, _note = _archive_record(
-                cfg=cfg,
-                doc_pack=doc_pack,
-                a4_html=a4_html,
-                sig_blocks=sig_blocks,
-                seal_info=seal_info,
-                fields_payload=fields_payload,
-            )
-            if ok:
-                st.session_state[fp_key] = cur_fp
-        except Exception:
-            pass
 
     a1, a2 = st.columns(2)
     with a1:
-        if st.button(
+        force_save = st.button(
             "حفظ / تحديث في الأرشيف الرسمي",
             width="stretch",
             type="primary",
             key=f"{pfx}force_save",
-        ):
+        )
+        if force_save or pdf_save:
             st.session_state.pop(fp_key, None)
             try:
                 ok, saved_no, _note = _archive_record(
@@ -906,6 +919,8 @@ def render_review_decl_ui(
                 if ok:
                     st.session_state[fp_key] = cur_fp
                     st.success(f"تم الحفظ في الأرشيف الرسمي برقم ({saved_no}).")
+                else:
+                    st.error("تعذر الحفظ في الأرشيف.")
             except Exception as exc:
                 st.error(f"تعذر الحفظ في الأرشيف: {exc}")
     with a2:

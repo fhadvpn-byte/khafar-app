@@ -15,6 +15,15 @@ def pdf_build_slot() -> threading.Semaphore:
     return threading.Semaphore(1)
 
 
+def consume_pdf_prepare_save(prefix: str) -> bool:
+    """هل طُلب تجهيز PDF لهذا المفتاح في هذه الجولة؟ يُستهلك مرة واحدة."""
+    wanted = str(st.session_state.get("_khafar_pdf_prepare_save") or "")
+    if wanted and wanted == str(prefix or ""):
+        st.session_state.pop("_khafar_pdf_prepare_save", None)
+        return True
+    return False
+
+
 def render_queued_pdf(
     html_content: str,
     *,
@@ -48,6 +57,8 @@ def render_queued_pdf(
         ):
             st.session_state[arm_key] = True
             st.session_state[fp_key] = digest
+            st.session_state["_khafar_pdf_prepare_save"] = prefix
+            st.session_state["_khafar_save_requested"] = True
             st.rerun()
         st.caption("لن يُولَّد ملف PDF أثناء الكتابة. يُجهَّز عند الاعتماد أو عند طلب الطباعة.")
         return
