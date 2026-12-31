@@ -1427,6 +1427,7 @@ def run_archive_maintenance_once(db_path: str | None = None, *, force: bool = Fa
         "vacuum": False,
     }
     conn = None
+    already = False
     try:
         conn = db_connect(path)
         _ensure_core_tables(conn)
@@ -1444,8 +1445,14 @@ def run_archive_maintenance_once(db_path: str | None = None, *, force: bool = Fa
                 spill_record_heavy(conn, rid)
         conn.commit()
         out["after"] = int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
-        conn.close()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
         conn = None
+    try:
         if force or not already:
             checkpoint_wal(path)
             vacuum_conn = sqlite3.connect(path, timeout=60.0, check_same_thread=False)
@@ -2062,18 +2069,27 @@ def apply_history_recovery_seed(db_path: str | None = None, *, force: bool = Fal
         _HISTORY_RECOVERY_APPLIED = True
         return out
     before = 0
+    local_deleted: list[dict[str, str]] = []
     conn = None
     try:
         conn = db_connect(path)
         _ensure_core_tables(conn)
+        _ensure_deleted_ids(conn)
         before = int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
+        local_deleted = _deleted_items_from_conn(conn)
     finally:
         if conn is not None:
             try:
                 conn.close()
             except Exception:
                 pass
-    ok = import_vault_state({"archive": arch}, path, replace_if_remote_ahead=False)
+    seed_deleted = payload.get("deleted_ids") if isinstance(payload.get("deleted_ids"), list) else []
+    deleted_ids = list(local_deleted) + [item for item in seed_deleted if isinstance(item, dict)]
+    ok = import_vault_state(
+        {"archive": arch, "deleted_ids": deleted_ids},
+        path,
+        replace_if_remote_ahead=False,
+    )
     after = before
     conn2 = None
     try:
