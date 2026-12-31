@@ -917,7 +917,7 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
   var AUTH = DATA.auth_modes || [];
   var ORDS = DATA.party_ordinals || ["", "الأول", "الثاني", "الثالث", "الرابع", "الخامس"];
   var ABSENT = DATA.absent_tokens || [];
-  var state = { gate:"", cat:"", formId:"", photos:[], gps:"", sigs:{}, auth:{}, pendingPad:"" };
+  var state = { gate:"", cat:"", formId:"", photos:[], gps:"", sigs:{}, auth:{}, pendingPad:"", partyCount:"", editingId:"" };
   var captureBusy = false;
   var capturePollTimer = null;
   var captureInitTimer = null;
@@ -982,8 +982,9 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
   function needsPartyScaffold(form){
     if (!form || form.officer_only || form.review) return false;
     if (form.gate === "sair") return false;
+    if (form.id === "decl_settlement") return true;
     var keys = (form.fields || []).map(function(f){ return f.key; });
-    return keys.indexOf("party_count") >= 0 || keys.indexOf("p1_name") >= 0 || keys.indexOf("party_name") >= 0 || form.category === "إقرار" || form.category === "محضر";
+    return keys.indexOf("party_count") >= 0 || keys.indexOf("p2_name") >= 0;
   }
   function partyFieldDefs(index){
     var ord = ORDS[index] || String(index);
@@ -1107,6 +1108,7 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
 
   window.openForm = function(id){
     state.formId = id; state.photos = []; state.sigs = {}; state.auth = {};
+    state.partyCount = ""; state.editingId = "";
     var form = ensurePartyScaffold(FORMS[id]);
     FORMS[id] = form;
     hideAll(); $("formPanel").classList.remove("hidden");
@@ -1233,6 +1235,49 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
     Object.keys(out).forEach(function(k){ if (Array.isArray(out[k])) out[k] = joinOfficial(out[k]); });
     return out;
   }
+  function escapeHtml(s){
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+  function firstFilled(fields, keys){
+    fields = fields || {};
+    for (var i = 0; i < keys.length; i++) {
+      var val = fields[keys[i]];
+      if (Array.isArray(val)) val = joinOfficial(val);
+      val = String(val == null ? "" : val).trim();
+      if (val) return val;
+    }
+    return "";
+  }
+  function fillFormFields(fields){
+    fields = fields || {};
+    Object.keys(fields).forEach(function(key){
+      var el = $("f_" + key);
+      var val = fields[key];
+      if (!el) return;
+      if (el.classList && el.classList.contains("multi")) {
+        var wanted = Array.isArray(val) ? val : String(val || "").split(JOINER);
+        Array.prototype.forEach.call(el.querySelectorAll("input[type=checkbox]"), function(box){
+          box.checked = wanted.indexOf(box.value) >= 0;
+        });
+        return;
+      }
+      if (Array.isArray(val)) val = joinOfficial(val);
+      el.value = val == null ? "" : String(val);
+    });
+    if ($("f_off_rank") && (fields.off_rank || fields.officer_rank || fields.sair_officer_rank)) {
+      $("f_off_rank").value = fields.off_rank || fields.officer_rank || fields.sair_officer_rank;
+    }
+    if ($("f_off_name") && (fields.off_name || fields.officer_name || fields.sair_officer_name)) {
+      $("f_off_name").value = fields.off_name || fields.officer_name || fields.sair_officer_name;
+    }
+    if (fields.party_count) state.partyCount = String(fields.party_count);
+    refreshConditional();
+  }
 
   function signerList(form){
     var list = [];
@@ -1298,6 +1343,14 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
     }
     wrap.innerHTML = '<canvas class="sig" id="cv_' + pad + '"></canvas><div class="mode-row"><button class="btn-ghost" type="button" onclick="clearPad(\'' + pad + '\')">مسح التوقيع</button></div>';
     setupPad("cv_" + pad, pad);
+    if (state.sigs[pad]) {
+      var restored = new Image();
+      restored.onload = function(){
+        var canvas = $("cv_" + pad); if (!canvas) return;
+        canvas.getContext("2d").drawImage(restored, 0, 0, canvas.width, canvas.height);
+      };
+      restored.src = state.sigs[pad];
+    }
   }
   function setupPad(id, pad){
     var canvas = $(id); if (!canvas) return;
@@ -1622,8 +1675,8 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
     var logo = logoSrc ? ('<img class="hdr-logo" src="data:' + logoMime + ';base64,' + logoSrc + '" alt="شعار الأمن العام" />') : "";
     return '<table class="hdr-tbl"><tr>'
       + '<td class="hdr-right"><div>المملكة العربية السعودية</div><div>وزارة الداخلية</div><div>الأمن العام</div><div>الإدارة العامة للمرور</div><div>مرور منطقة جازان</div><div>قسم مرور العارضة</div></td>'
-      + '<td class="hdr-center">' + logo + '<div class="doc-badge">' + title + '</div></td>'
-      + '<td class="hdr-left"><div>الرقم المرجعي: ' + ref + '</div><div>التاريخ الهجري: ' + hijri + ' هـ</div><div>الموافق: ' + when + '</div></td>'
+      + '<td class="hdr-center">' + logo + '<div class="doc-badge">' + escapeHtml(title) + '</div></td>'
+      + '<td class="hdr-left"><div>الرقم المرجعي: ' + escapeHtml(ref) + '</div><div>التاريخ الهجري: ' + escapeHtml(hijri) + ' هـ</div><div>الموافق: ' + escapeHtml(when) + '</div></td>'
       + "</tr></table>";
   }
   function fieldLabel(key){
@@ -1667,7 +1720,7 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
       if (!label) return;
       var text = Array.isArray(value) ? joinOfficial(value) : String(value == null ? "" : value).trim();
       if (!text || text === PLACEHOLDER || text === DATA.multi_placeholder) return;
-      rows += "<tr><th>" + label + "</th><td>" + text + "</td></tr>";
+      rows += "<tr><th>" + escapeHtml(label) + "</th><td>" + escapeHtml(text) + "</td></tr>";
     }
     (form.fields || []).forEach(function(f){
       if (!f || !f.key || seen[f.key]) return;
@@ -1689,10 +1742,10 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
     var form = FORMS[rec.form_id] || FORMS[state.formId] || {};
     signerList(form).forEach(function(sig){
       var stamp = sigs[sig.pad] || "";
-      boxes += '<div class="sig-box"><div>' + sig.title + "</div>" + (stamp ? '<img src="' + stamp + '" />' : "<div>توقيع ورقي بعد الطباعة</div>") + "</div>";
+      boxes += '<div class="sig-box"><div>' + escapeHtml(sig.title) + "</div>" + (stamp ? '<img src="' + stamp + '" />' : "<div>توقيع ورقي بعد الطباعة</div>") + "</div>";
     });
     return klishaHtml(rec.form_title, rec.doc_no, rec.created_at, rec.hijri)
-      + "<table class='kv'>" + rows + "<tr><th>الإحداثيات</th><td>" + (rec.gps_coords || "") + "</td></tr></table>"
+      + "<table class='kv'>" + rows + "<tr><th>الإحداثيات</th><td>" + escapeHtml(rec.gps_coords || "") + "</td></tr></table>"
       + (photos ? "<div class='photo-grid'>" + photos + "</div>" : "")
       + "<div class='sig-row'>" + boxes + "</div>";
   }
@@ -1704,16 +1757,16 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
     var stamps = {};
     signerList(form).forEach(function(sig){ stamps[sig.pad] = state.sigs[sig.pad] || ""; });
     var rec = {
-      id: "off-" + Date.now(),
+      id: state.editingId || ("off-" + Date.now()),
       synced: false,
       draft: !!isDraft,
       doc_no: officialDocNo(),
       form_id: state.formId,
       form_title: form.title,
       category: form.category,
-      party_name: fields.party_name || fields.p1_name || fields.off_name || "غير محدد",
-      party_id: fields.party_id || fields.p1_id || "-",
-      plate_no: fields.plate_no || "-",
+      party_name: firstFilled(fields, ["party_name", "p1_name", "driver_name", "guarantor_name", "bailed_name", "inj1_name", "deceased_name", "receiver_name"]) || fields.off_name || "غير محدد",
+      party_id: firstFilled(fields, ["party_id", "p1_id", "driver_id", "guarantor_id", "bailed_id", "inj1_id", "deceased_id", "receiver_id"]) || "-",
+      plate_no: firstFilled(fields, ["plate_no", "p1_vehicle", "bailed_vehicle", "vehicle_plate"]) || "-",
       gps_coords: state.gps || "بانتظار رصد الموقع",
       created_at: nowStamp(),
       hijri: hijriApprox(new Date()),
@@ -1750,6 +1803,9 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
   function persist(rec){
     var b = bridge();
     if (b && b.saveOfflineRecord) {
+      if (state.editingId && b.deleteOfflineRecord) {
+        try { b.deleteOfflineRecord(state.editingId); } catch (eDel) {}
+      }
       var res = {};
       try { res = JSON.parse(b.saveOfflineRecord(JSON.stringify(rec)) || "{}"); } catch(e){}
       if (res.ok) { toast(rec.draft ? "تم حفظ المسودة أوفلاين." : "تم حفظ المحضر أوفلاين وبانتظار المزامنة."); showSaved(); return; }
@@ -1757,7 +1813,15 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
     }
     try {
       var all = JSON.parse(localStorage.getItem("khafar_offline_records") || "[]");
-      all.push(rec); localStorage.setItem("khafar_offline_records", JSON.stringify(all));
+      var replaced = false;
+      if (state.editingId) {
+        all = all.map(function(row){
+          if (row && row.id === rec.id) { replaced = true; return rec; }
+          return row;
+        });
+      }
+      if (!replaced) all.push(rec);
+      localStorage.setItem("khafar_offline_records", JSON.stringify(all));
       toast(rec.draft ? "تم حفظ المسودة أوفلاين." : "تم حفظ المحضر أوفلاين."); showSaved();
     } catch(e2) { toast("تعذر الحفظ المحلي.", true); }
   }
@@ -1773,10 +1837,29 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
     var rows = pendingRecords();
     if (!rows.length) { $("savedList").innerHTML = "<p class='hint'>لا توجد محاضر بانتظار المزامنة.</p>"; return; }
     $("savedList").innerHTML = rows.map(function(r){
-      return '<div class="saved-item"><div><strong>' + (r.form_title || "") + (r.draft ? " — مسودة" : "") + '</strong><div class="hint">' + (r.doc_no || "") + " — " + (r.created_at || "") + '</div></div>'
-        + '<button class="btn-danger" type="button" onclick="deleteSaved(\'' + r.id + '\')">حذف</button></div>';
+      var rid = String(r.id || "").replace(/'/g, "");
+      return '<div class="saved-item"><div><strong>' + escapeHtml(r.form_title || "") + (r.draft ? " — مسودة" : "") + '</strong><div class="hint">' + escapeHtml(r.doc_no || "") + " — " + escapeHtml(r.created_at || "") + '</div></div>'
+        + '<button class="btn-gold" type="button" onclick="resumeSaved(\'' + rid + '\')">استكمال / تعديل</button>'
+        + '<button class="btn-danger" type="button" onclick="deleteSaved(\'' + rid + '\')">حذف</button></div>';
     }).join("");
   }
+  window.resumeSaved = function(id){
+    var rec = null;
+    pendingRecords().forEach(function(row){ if (row && row.id === id) rec = row; });
+    if (!rec || !rec.form_id || !FORMS[rec.form_id]) { toast("تعذر فتح المحضر المحفوظ.", true); return; }
+    openForm(rec.form_id);
+    state.editingId = rec.id;
+    state.photos = (rec.photos || []).slice();
+    state.sigs = rec.party_stamps || {};
+    state.auth = {};
+    if (rec.citizen_auth_mode) state.auth.p1 = rec.citizen_auth_mode;
+    if (rec.officer_auth_mode) state.auth.officer = rec.officer_auth_mode;
+    state.gps = rec.gps_coords || state.gps;
+    fillFormFields(rec.fields || {});
+    renderPhotos();
+    renderSignatures(FORMS[rec.form_id] || {});
+    if (state.gps && $("gpsChip")) $("gpsChip").textContent = "الموقع: " + state.gps;
+  };
   window.deleteSaved = function(id){
     var b = bridge();
     if (b && b.deleteOfflineRecord) b.deleteOfflineRecord(id);
