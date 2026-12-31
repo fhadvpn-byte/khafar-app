@@ -5863,10 +5863,42 @@ def _vault_restore_failed_by_exception(result: dict | None) -> bool:
     )
 
 
-def _run_kh_vault_full_resync_v2() -> dict:
-    """مرة واحدة: اسحب كل شهور الخزنة وادمجها ثم امسح كاش بحث الأرشيف."""
+def _clear_archive_count_caches(*, clear_all_data: bool = False) -> None:
+    """امسح كاش زر الأرشيف وقائمة البحث. العدّاد يعتمد على count_records_db لا على search_records_db."""
+    if clear_all_data:
+        try:
+            st.cache_data.clear()
+        except Exception:
+            pass
+    for fn_name in ("search_records_db", "count_records_db"):
+        fn = globals().get(fn_name)
+        clearer = getattr(fn, "clear", None) if fn is not None else None
+        if callable(clearer):
+            try:
+                clearer()
+            except Exception:
+                pass
+
+
+def _store_vault_resync_diag(result: dict | None) -> dict:
+    diag = dict(result or {})
     try:
-        if st.session_state.get("_kh_vault_full_resync_v2"):
+        extra = khafar_cloud_vault.get_last_shard_diag()
+        if isinstance(extra, dict) and extra:
+            diag["shard_diag"] = extra
+    except Exception:
+        pass
+    try:
+        st.session_state["_kh_vault_resync_diag"] = diag
+    except Exception:
+        pass
+    return diag
+
+
+def _run_kh_vault_full_resync_v2(*, force: bool = False) -> dict:
+    """مرة واحدة: اسحب كل شهور الخزنة وادمجها ثم امسح كاش العدّاد والقائمة."""
+    try:
+        if (not force) and st.session_state.get("_kh_vault_full_resync_v2"):
             return {"restored": False, "reason": "already_resynced", "configured": True}
     except Exception:
         pass
@@ -5875,18 +5907,63 @@ def _run_kh_vault_full_resync_v2() -> dict:
         if not isinstance(result, dict):
             result = {"restored": False, "reason": "bad_result", "configured": False}
     except Exception as exc:
-        return {"restored": False, "reason": f"resync_guard:{exc}", "configured": False}
+        result = {"restored": False, "reason": f"resync_guard:{exc}", "configured": False}
+    _store_vault_resync_diag(result)
     if _vault_restore_failed_by_exception(result):
         return result
-    try:
-        search_records_db.clear()
-    except Exception:
-        pass
+    _clear_archive_count_caches(clear_all_data=bool(force))
     try:
         st.session_state["_kh_vault_full_resync_v2"] = True
     except Exception:
         pass
     return result
+
+
+def _render_vault_resync_diag(diag: dict | None) -> None:
+    data = dict(diag or {})
+    shard = data.get("shard_diag") if isinstance(data.get("shard_diag"), dict) else {}
+    months = shard.get("months") if isinstance(shard.get("months"), list) else []
+    errors = list(shard.get("errors") or data.get("errors") or [])
+    reason = str(data.get("reason") or "")
+    configured = bool(data.get("configured") if "configured" in data else shard.get("configured"))
+    unique_n = shard.get("unique_docs")
+    raw_n = shard.get("raw_total")
+    index_n = shard.get("index_records_count")
+    local_after = data.get("local_after")
+    remote_n = data.get("remote_count")
+    st.caption(
+        "تشخيص المزامنة: "
+        + f"سبب الاسترجاع ({reason or '—'})"
+        + (f" · فريد من الشهور ({unique_n})" if unique_n is not None else "")
+        + (f" · خام ({raw_n})" if raw_n is not None else "")
+        + (f" · فهرس السحابة ({index_n})" if index_n is not None else "")
+        + (f" · بعد الدمج محلياً ({local_after})" if local_after is not None else "")
+        + (f" · المسترجع للدمج ({remote_n})" if remote_n is not None else "")
+        + ("" if configured else " · الخزنة غير مُعدّة")
+    )
+    if months:
+        rows = []
+        for item in months:
+            if not isinstance(item, dict):
+                continue
+            rows.append(
+                {
+                    "ملف الشهر": item.get("file") or "—",
+                    "سجلات الملف": item.get("raw") if item.get("raw") is not None else "—",
+                    "أرقام فريدة": item.get("unique_docs") if item.get("unique_docs") is not None else "—",
+                    "سبب الفشل": item.get("error") or "لا يوجد",
+                }
+            )
+        if rows:
+            st.table(rows)
+    if errors:
+        st.error("فشل جلب بعض ملفات الخزنة: " + " | ".join(str(err) for err in errors[:12]))
+    elif _vault_restore_failed_by_exception(data):
+        st.error(f"فشل الاسترجاع بسبب استثناء: {reason}")
+    elif reason in {"unconfigured", "empty_remote", "import_failed"}:
+        st.warning(f"لم تكتمل المزامنة: {reason}")
+    elif reason in {"merged", "history_seed_only"} or data.get("restored"):
+        st.success("اكتملت مزامنة الخزنة. يُحدَّث عدّاد زر الأرشيف من count_records_db بعد مسح الكاش.")
 
 
 @st.cache_resource
@@ -19600,6 +19677,30 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
         <span style="font-size:20px; font-weight:800; color:#064E3B;">🗂️ الأرشيف المحلي للوثائق الميدانية المقفلة</span>
     </div>
     """, unsafe_allow_html=True)
+
+    if st.button(
+        "مزامنة شاملة الآن",
+        type="primary",
+        width="stretch",
+        key="kh_full_resync_now",
+        help="يسحب كل ملفات الشهور من الخزنة السحابية، يدمجها، ثم يمسح كاش العدّاد والقائمة ويعيد رسم الصفحة.",
+    ):
+        try:
+            st.session_state.pop("_kh_vault_full_resync_v2", None)
+            st.session_state.pop("_kh_vault_pull_once", None)
+        except Exception:
+            pass
+        try:
+            khafar_cloud_vault.invalidate_remote_shard_caches()
+        except Exception:
+            pass
+        with st.spinner("جاري سحب ودمج سجلات الخزنة السحابية..."):
+            _run_kh_vault_full_resync_v2(force=True)
+        _clear_archive_count_caches(clear_all_data=True)
+        safe_rerun()
+    _resync_diag = st.session_state.get("_kh_vault_resync_diag")
+    if isinstance(_resync_diag, dict) and _resync_diag:
+        _render_vault_resync_diag(_resync_diag)
 
     search_q = st.text_input(
         "بحث في الأرشيف",

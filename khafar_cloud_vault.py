@@ -554,6 +554,66 @@ _LAST_SYNC_CHECK_TS = 0.0
 _SYNC_STATE_FILE = os.path.join(tempfile.gettempdir(), "khafar_vault_sync_state.json")
 _MEDIA_DIR_CACHE: dict[str, dict[str, str]] = {}
 _TEXT_TREE_CACHE: dict[str, str] | None = None
+_LAST_SHARD_DIAG: dict[str, Any] = {}
+
+
+def invalidate_remote_shard_caches() -> None:
+    """امسح كاش الشجرة والفهرس حتى لا يبقى جلب فاشل فارغاً في الذاكرة."""
+    global _SHARD_INDEX_CACHE, _SHARD_TREE_CACHE, _TEXT_TREE_CACHE, _MEDIA_DIR_CACHE, _LAST_SHARD_DIAG
+    _SHARD_INDEX_CACHE = None
+    _SHARD_TREE_CACHE = None
+    _TEXT_TREE_CACHE = None
+    _MEDIA_DIR_CACHE = {}
+    _LAST_SHARD_DIAG = {}
+    try:
+        cached = globals().get("_KH_PROCESS_RESTORED_DBS")
+        if isinstance(cached, dict):
+            cached.clear()
+    except Exception:
+        pass
+
+
+def get_last_shard_diag() -> dict:
+    return dict(_LAST_SHARD_DIAG or {})
+
+
+def inspect_remote_monthly_shards(*, force_refresh: bool = False) -> dict:
+    """تشخيص جلب ملفات الشهور من الخزنة دون افتراض نجاح صامت."""
+    global _LAST_SHARD_DIAG
+    cfg = get_vault_config()
+    diag: dict[str, Any] = {
+        "configured": bool(cfg.get("configured")),
+        "repo": str(cfg.get("repo") or ""),
+        "months": [],
+        "errors": [],
+        "raw_total": 0,
+        "unique_docs": 0,
+        "tree_error": "",
+        "covers_legacy": False,
+        "index_records_count": None,
+        "index_months": [],
+    }
+    if not cfg.get("configured"):
+        diag["errors"].append("unconfigured")
+        _LAST_SHARD_DIAG = diag
+        return dict(diag)
+    if force_refresh:
+        try:
+            invalidate_remote_shard_caches()
+        except Exception:
+            pass
+    try:
+        _fetch_monthly_text_shards(cfg)
+        out = dict(_LAST_SHARD_DIAG or diag)
+        out["configured"] = True
+        out["repo"] = str(cfg.get("repo") or "")
+        return out
+    except Exception as exc:
+        diag["errors"].append(f"inspect_exc:{exc}")
+        _LAST_SHARD_DIAG = diag
+        return dict(diag)
+
+
 _PROTECTED_RECORD_COLS = (
     "citizen_stamp_b64",
     "officer_stamp_b64",
@@ -3091,6 +3151,11 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
             path = str(db_path or get_unified_db_path())
             if not force and _BOOT_RESTORED and os.path.exists(path):
                 return {"restored": False, "reason": "already_synced", "configured": True}
+            if force:
+                try:
+                    invalidate_remote_shard_caches()
+                except Exception:
+                    pass
             _LAST_RESTORE_TRY_TS = time.time()
             try:
                 merge_legacy_databases_into(path)
@@ -3156,6 +3221,7 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
                         }
                 except Exception:
                     pass
+            result["shard_diag"] = dict(_LAST_SHARD_DIAG or {})
             if _FETCH_ERR and data is None:
                 _last_backup_status = {"ok": False, "at": _now_label(), "msg": _FETCH_ERR}
                 result["reason"] = _FETCH_ERR
@@ -3165,7 +3231,9 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
                 return result
             if not data:
                 result["reason"] = "empty_remote"
-                _BOOT_RESTORED = True
+                shard_errors = list((result.get("shard_diag") or {}).get("errors") or [])
+                if not shard_errors:
+                    _BOOT_RESTORED = True
                 _gc_now()
                 return result
 
@@ -3187,6 +3255,7 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
                 _gc_now()
 
             result["restored"] = bool(ok)
+            result["shard_diag"] = dict(_LAST_SHARD_DIAG or {})
             if not ok:
                 result["reason"] = "import_failed"
                 _BOOT_RESTORED = True
@@ -3418,17 +3487,21 @@ def _cached_shard_tree(cfg: dict) -> dict[str, str]:
     return out
 
 
-def _text_shard_tree(cfg: dict) -> dict[str, str]:
+def _text_shard_tree(cfg: dict, *, force_refresh: bool = False) -> dict[str, str]:
     """شجرة ملفات النصوص الشهرية فقط، بلا مرفقات archive_media."""
-    global _TEXT_TREE_CACHE
-    if isinstance(_TEXT_TREE_CACHE, dict):
+    global _TEXT_TREE_CACHE, _LAST_SHARD_DIAG
+    if (not force_refresh) and isinstance(_TEXT_TREE_CACHE, dict) and _TEXT_TREE_CACHE:
         return dict(_TEXT_TREE_CACHE)
     out: dict[str, str] = {}
+    tree_error = ""
     try:
         repo = cfg["repo"]
         token = cfg["token"]
         _commit, base_tree, err = _get_branch_head(cfg, "main")
         if err or not base_tree:
+            tree_error = str(err or "no_tree")
+            if isinstance(_LAST_SHARD_DIAG, dict):
+                _LAST_SHARD_DIAG["tree_error"] = tree_error
             return out
         code, root = _github_api(
             "GET",
@@ -3441,7 +3514,13 @@ def _text_shard_tree(cfg: dict) -> dict[str, str]:
                 if isinstance(node, dict) and str(node.get("path") or "") == "vault_shards":
                     shards_sha = str(node.get("sha") or "")
                     break
+        elif code != 200:
+            tree_error = f"root_tree HTTP {code}"
         if not shards_sha:
+            if not tree_error:
+                tree_error = "vault_shards_missing"
+            if isinstance(_LAST_SHARD_DIAG, dict):
+                _LAST_SHARD_DIAG["tree_error"] = tree_error
             return out
         code, listing = _github_api(
             "GET",
@@ -3460,9 +3539,16 @@ def _text_shard_tree(cfg: dict) -> dict[str, str]:
                     name.startswith("records_") and name.endswith(".json")
                 ):
                     out[f"vault_shards/{name}"] = sha
-    except Exception:
+        elif code != 200:
+            tree_error = f"shards_tree HTTP {code}"
+    except Exception as exc:
+        tree_error = f"tree_exc:{exc}"
         out = {}
-    _TEXT_TREE_CACHE = dict(out)
+    if tree_error and isinstance(_LAST_SHARD_DIAG, dict):
+        _LAST_SHARD_DIAG["tree_error"] = tree_error
+        _LAST_SHARD_DIAG.setdefault("errors", []).append(tree_error)
+    if out:
+        _TEXT_TREE_CACHE = dict(out)
     return out
 
 
@@ -3489,8 +3575,26 @@ def _load_shard_index(cfg: dict) -> dict | None:
 
 def _fetch_monthly_text_shards(cfg: dict) -> tuple[dict | None, dict]:
     """يسحب كل ملفات النص الشهرية الموجودة في الشجرة، دون ملفات الصور."""
+    global _LAST_SHARD_DIAG
+    diag: dict[str, Any] = {
+        "configured": True,
+        "repo": str((cfg or {}).get("repo") or ""),
+        "months": [],
+        "errors": [],
+        "raw_total": 0,
+        "unique_docs": 0,
+        "tree_error": "",
+        "covers_legacy": False,
+        "index_records_count": None,
+        "index_months": [],
+    }
+    _LAST_SHARD_DIAG = diag
     index = _load_shard_index(cfg) or {}
     tree = _text_shard_tree(cfg)
+    diag["covers_legacy"] = bool(isinstance(index, dict) and index.get("covers_legacy"))
+    if isinstance(index, dict):
+        diag["index_records_count"] = index.get("records_count")
+        diag["index_months"] = list(index.get("months") or [])
     paths = sorted(
         path for path in tree
         if path.startswith("vault_shards/records_") and path.endswith(".json")
@@ -3498,23 +3602,60 @@ def _fetch_monthly_text_shards(cfg: dict) -> tuple[dict | None, dict]:
     if not paths and index:
         paths = [f"vault_shards/records_{month}.json" for month in (index.get("months") or [])]
     if not paths and not index:
+        diag["errors"].append("no_month_files")
         return None, {}
     archive: list[dict] = []
+    unique_docs: set[str] = set()
     for rel in paths:
+        month_name = str(rel or "").split("/")[-1]
         sha = tree.get(rel) or ""
+        month_row: dict[str, Any] = {
+            "file": month_name,
+            "raw": 0,
+            "unique_docs": 0,
+            "error": "",
+        }
         if not sha:
+            month_row["error"] = "missing_sha"
+            diag["errors"].append(f"{month_name}:missing_sha")
+            diag["months"].append(month_row)
             continue
         raw, err = _fetch_blob_bytes(cfg, sha)
         if err or not raw:
+            month_row["error"] = str(err or "empty_blob")
+            diag["errors"].append(f"{month_name}:{month_row['error']}")
+            diag["months"].append(month_row)
             continue
         try:
             rows = json.loads(raw.decode("utf-8"))
-        except Exception:
-            rows = []
+        except Exception as parse_exc:
+            month_row["error"] = f"json:{parse_exc}"
+            diag["errors"].append(f"{month_name}:{month_row['error']}")
+            diag["months"].append(month_row)
+            continue
         if isinstance(rows, list):
-            archive.extend(row for row in rows if isinstance(row, dict))
-        del raw
+            recs = [row for row in rows if isinstance(row, dict)]
+            month_row["raw"] = len(recs)
+            docs = {
+                str(row.get("doc_no") or "").strip()
+                for row in recs
+                if str(row.get("doc_no") or "").strip()
+            }
+            month_row["unique_docs"] = len(docs)
+            unique_docs.update(docs)
+            archive.extend(recs)
+        else:
+            month_row["error"] = f"not_list:{type(rows).__name__}"
+            diag["errors"].append(f"{month_name}:{month_row['error']}")
+        diag["months"].append(month_row)
+        try:
+            del raw
+        except Exception:
+            pass
         _gc_now()
+    diag["raw_total"] = len(archive)
+    diag["unique_docs"] = len(unique_docs)
+    _LAST_SHARD_DIAG = diag
     meta: dict[str, Any] = {}
     meta_sha = tree.get("vault_shards/meta.json") or ""
     if meta_sha:
@@ -3552,6 +3693,15 @@ def _fetch_monthly_text_shards(cfg: dict) -> tuple[dict | None, dict]:
                 str(item.get("verify_hash") or ""),
             )
         archive = _filter_live_rows(archive, deleted_index)
+        live_docs = {
+            str(row.get("doc_no") or "").strip()
+            for row in archive
+            if isinstance(row, dict) and str(row.get("doc_no") or "").strip()
+        }
+        diag["raw_total"] = len(archive)
+        diag["unique_docs"] = len(live_docs)
+        diag["unique_live"] = len(live_docs)
+        _LAST_SHARD_DIAG = diag
     state = dict(meta)
     state["deleted_ids"] = deleted_items
     state["archive"] = archive
@@ -4748,4 +4898,11 @@ cached_boot_vault = _failsafe_wrap(cached_boot_vault, fallback=_fb_restore, name
 export_vault_state = _failsafe_wrap(export_vault_state, fallback=lambda *a, **k: {"version": 2, "archive": []}, name="export_vault_state")
 import_vault_state = _failsafe_wrap(import_vault_state, fallback=False, name="import_vault_state")
 checkpoint_wal = _failsafe_wrap(checkpoint_wal, fallback=False, name="checkpoint_wal")
+invalidate_remote_shard_caches = _failsafe_wrap(invalidate_remote_shard_caches, fallback=None, name="invalidate_remote_shard_caches")
+get_last_shard_diag = _failsafe_wrap(get_last_shard_diag, fallback=lambda *a, **k: {}, name="get_last_shard_diag")
+inspect_remote_monthly_shards = _failsafe_wrap(
+    inspect_remote_monthly_shards,
+    fallback=lambda *a, **k: {"configured": False, "errors": ["failsafe"], "months": [], "raw_total": 0, "unique_docs": 0},
+    name="inspect_remote_monthly_shards",
+)
 # === END FAIL-SAFE PUBLIC API SHIELDS ===
