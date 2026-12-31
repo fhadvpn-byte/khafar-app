@@ -42,28 +42,34 @@ def compress_photo_bytes(raw: bytes, *, max_px: int = PHOTO_MAX_PX, quality: int
         return b""
     if raw[:5] == b"%PDF-" or raw[:4] == b"%PDF":
         return b""
-    img = _open_image(raw)
-    rgb = to_rgb_on_white(img)
-    if max(rgb.size) > max_px:
-        rgb.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
-    buf = io.BytesIO()
-    rgb.save(buf, format="JPEG", quality=int(quality), optimize=True)
-    return buf.getvalue()
+    try:
+        img = _open_image(raw)
+        rgb = to_rgb_on_white(img)
+        if max(rgb.size) > max_px:
+            rgb.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        rgb.save(buf, format="JPEG", quality=int(quality), optimize=True)
+        return buf.getvalue()
+    except Exception:
+        return b""
 
 
 def compress_signature_bytes(raw: bytes, *, max_px: int = SIGNATURE_MAX_PX) -> bytes:
     """توقيع: PNG مضغوط. الشفافية تُحفظ، وإلا فالخلفية بيضاء #FFFFFF وليست سوداء."""
     if not raw:
         return b""
-    img = _open_image(raw)
-    if max(img.size) > max_px:
-        img.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
-    buf = io.BytesIO()
-    if _has_alpha(img):
-        img.convert("RGBA").save(buf, format="PNG", optimize=True)
-    else:
-        to_rgb_on_white(img).save(buf, format="PNG", optimize=True)
-    return buf.getvalue()
+    try:
+        img = _open_image(raw)
+        if max(img.size) > max_px:
+            img.thumbnail((max_px, max_px), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        if _has_alpha(img):
+            img.convert("RGBA").save(buf, format="PNG", optimize=True)
+        else:
+            to_rgb_on_white(img).save(buf, format="PNG", optimize=True)
+        return buf.getvalue()
+    except Exception:
+        return b""
 
 
 def _b64_to_raw(payload: str) -> bytes:
@@ -72,7 +78,10 @@ def _b64_to_raw(payload: str) -> bytes:
         text = text.split(",", 1)[-1]
     if not text:
         return b""
-    return base64.b64decode(text)
+    try:
+        return base64.b64decode(text)
+    except Exception:
+        return b""
 
 
 def compress_photo_b64(payload: str, *, max_px: int = PHOTO_MAX_PX, quality: int = PHOTO_JPEG_QUALITY) -> str:

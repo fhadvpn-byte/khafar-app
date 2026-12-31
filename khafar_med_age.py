@@ -2,7 +2,7 @@ import copy, inspect, json, re
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator as DG
 
-_KHAFAR_MED_AGE_VER = "v5"
+_KHAFAR_MED_AGE_VER = "v6"
 
 _AR_DIGITS = "".join(chr(0x0660 + i) for i in range(10))
 _FA_DIGITS = "".join(chr(0x06F0 + i) for i in range(10))
@@ -59,8 +59,103 @@ def reset_run_state():
     _STATE["age_rendered"] = False
     _STATE["last_age_val"] = ""
 
+
+def current_age_value(fid: str = "") -> str:
+    last = str(_STATE.get("last_age_val") or "").strip()
+    if last:
+        return last
+    fid_s = str(fid or "").strip()
+    keys = []
+    if fid_s:
+        keys.extend((f"inp_{fid_s}_{fid_s}_person_age", f"inp_{fid_s}_person_age", f"inp_{fid_s}_age"))
+    keys.extend(("inp_med_person_age", "med_person_age", "person_age"))
+    try:
+        items = list(st.session_state.items())
+    except Exception:
+        items = []
+    for key in keys:
+        try:
+            val = st.session_state.get(key)
+        except Exception:
+            val = None
+        if val not in (None, "") and str(val).strip():
+            return str(val).strip()
+    for sk, sv in items:
+        name = str(sk)
+        if name.startswith("_kh_imp_med_age_") or name.startswith("_kh_med_age_fb_"):
+            if sv not in (None, "") and str(sv).strip():
+                return str(sv).strip()
+        if name.endswith("_person_age") or name.endswith("_age"):
+            if sv not in (None, "") and str(sv).strip():
+                return str(sv).strip()
+    return ""
+
+
+def pin_age_into_fields(fields: dict | None, fid: str = "") -> dict:
+    out = dict(fields or {})
+    fid_s = str(fid or "").strip()
+    if fid_s not in {"med_injury", "med_morgue", "med_toxicology"} and not fid_s.startswith("med_"):
+        return out
+    age = current_age_value(fid_s)
+    for key in (f"{fid_s}_person_age", "med_person_age", "person_age", "age"):
+        existing = out.get(key)
+        if existing not in (None, "") and str(existing).strip():
+            age = str(existing).strip()
+            break
+    if fid_s == "med_injury":
+        inj_age = out.get("inj1_age")
+        if inj_age not in (None, "") and str(inj_age).strip():
+            age = str(inj_age).strip()
+        elif age:
+            out["inj1_age"] = age
+    if age:
+        out[f"{fid_s}_person_age"] = age
+        out["med_person_age"] = age
+        out["person_age"] = age
+        _STATE["last_age_val"] = age
+    return out
+
+
+def restore_age_session(age_val, fid: str = "") -> None:
+    text = str(age_val if age_val not in (None, "") else "").strip()
+    if not text:
+        return
+    _STATE["last_age_val"] = text
+    fid_s = str(fid or "").strip()
+    targets = ["med_person_age", "person_age", "age"]
+    if fid_s:
+        targets.extend((f"{fid_s}_person_age", f"inp_{fid_s}_{fid_s}_person_age", f"inp_{fid_s}_person_age", f"inp_{fid_s}_age"))
+    try:
+        for key in targets:
+            st.session_state[key] = text
+        for sk in list(st.session_state.keys()):
+            name = str(sk)
+            if name.startswith("_kh_imp_med_age_") or name.startswith("_kh_med_age_fb_"):
+                st.session_state[name] = text
+            if fid_s and name.startswith(f"inp_{fid_s}_") and (name.endswith("_person_age") or name.endswith("_age")):
+                if st.session_state.get(name) in (None, ""):
+                    st.session_state[name] = text
+    except Exception:
+        pass
+
+
+def clear_age_session() -> None:
+    reset_run_state()
+    try:
+        for sk in list(st.session_state.keys()):
+            name = str(sk)
+            if (
+                name.startswith("_kh_imp_med_age_")
+                or name.startswith("_kh_med_age_fb_")
+                or name.endswith("_person_age")
+                or name in {"med_person_age", "person_age", "age"}
+            ):
+                del st.session_state[sk]
+    except Exception:
+        pass
+
 def format_arabic_age(raw_val) -> str:
-    v = str(raw_val or "").translate(_TR).strip()
+    v = str(raw_val if raw_val not in (None, "") else "").translate(_TR).strip()
     if not v or v in ("None", "-", "\u2014", "........"):
         return ""
     if re.fullmatch(r"\d{1,3}", v):

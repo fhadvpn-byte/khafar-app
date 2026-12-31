@@ -1847,7 +1847,8 @@ def push_sair_to_archive(data: dict, html_doc: str, shift: dict | None = None) -
 def clear_vehicle_fields_keep_officer(*, bump_case: bool = True) -> None:
     """يُستدعى فقط من on_click أو من بداية render قبل أي Widget."""
     if bump_case:
-        raw = to_western_digits(st.session_state.get("sair_case_no") or "0").strip()
+        case_raw = st.session_state.get("sair_case_no")
+        raw = to_western_digits(case_raw if case_raw not in (None, "") else "0").strip()
         digits = re.sub(r"\D", "", raw)
         if digits:
             st.session_state["sair_case_no"] = str(int(digits) + 1)
@@ -1876,8 +1877,11 @@ def clear_vehicle_fields_keep_officer(*, bump_case: bool = True) -> None:
 
 
 def _bump_sair_case_no() -> None:
-    raw = to_western_digits(st.session_state.get("sair_case_no") or "0")
-    digits = re.sub(r"\D", "", raw) or "0"
+    case_raw = st.session_state.get("sair_case_no")
+    raw = to_western_digits(case_raw if case_raw not in (None, "") else "0")
+    digits = re.sub(r"\D", "", raw)
+    if digits in (None, ""):
+        digits = "0"
     st.session_state["sair_case_no"] = str(int(digits) + 1)
 
 
