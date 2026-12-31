@@ -8876,6 +8876,53 @@ def restore_all_archive_table_fields() -> int:
     return _heal_local_archive_fields_once()
 
 
+def _forced_archive_category(fid: str, current: str = "") -> str:
+    """ثبّت تصنيف الأرشيف من معرّف النموذج حتى يظهر السجل تحت فلتر قسمه فوراً."""
+    fid_s = str(fid or "").strip()
+    form_def_cat = ""
+    try:
+        form_def_cat = str((_lookup_traffic_form(fid_s) or {}).get("category") or "")
+    except Exception:
+        form_def_cat = str(((TRAFFIC_FORMS.get(fid_s) if "TRAFFIC_FORMS" in globals() else {}) or {}).get("category") or "")
+    if form_def_cat:
+        return form_def_cat
+    mapped = _CUSTOM_LOCK_FORM_MAP.get(fid_s) if "_CUSTOM_LOCK_FORM_MAP" in globals() else None
+    if isinstance(mapped, dict) and mapped.get("category"):
+        return str(mapped.get("category") or "")
+    if fid_s == SAIR_FORM_ID or fid_s.startswith("sair_"):
+        return "السير"
+    if fid_s.startswith("tak_"):
+        return "تكميل"
+    if fid_s.startswith("med_") or fid_s == "letter_body_release":
+        return "إحالة طبية"
+    if fid_s.startswith("min_"):
+        return "محضر"
+    return _archive_safe_text(current, "إقرار")
+
+
+def _session_doc_no_for_archive(fid: str = "") -> str:
+    """اجمع الرقم المرجعي من الجلسة دون رفض صيغة التاريخ المرافقة."""
+    keys = []
+    fid_s = str(fid or "").strip()
+    if fid_s:
+        keys.extend((f"manual_ref_inp_{fid_s}", f"_sff_stable_ref_{fid_s}"))
+    keys.extend(("manual_ref_no", "doc_no", "auto_doc_no"))
+    try:
+        opened = str(st.session_state.get("opened_form_id") or "").strip()
+    except Exception:
+        opened = ""
+    if opened and opened != fid_s:
+        keys.insert(0, f"manual_ref_inp_{opened}")
+    for key in keys:
+        try:
+            val = str(st.session_state.get(key) or "").strip()
+        except Exception:
+            val = ""
+        if val:
+            return val
+    return ""
+
+
 def _prepare_archive_record(rec: dict) -> dict:
     """توحيد حقول السجل قبل الحفظ (بحث الأرشيف + منع KeyError)."""
     out = dict(rec or {})
@@ -8899,6 +8946,7 @@ def _prepare_archive_record(rec: dict) -> dict:
         out["plate_no"] = _archive_safe_text(
             out.get("plate_no") or fields.get("bailed_vehicle") or fields.get("plate_no"),
         )
+    out["category"] = _forced_archive_category(fid, out.get("category"))
     # نماذج التكميل الإحصائية
     if str(out.get("category") or "") == "تكميل":
         out["party_name"] = _archive_safe_text(out.get("party_name") or fields.get("prepared_by"), "تكميل إحصائي")
@@ -8907,7 +8955,8 @@ def _prepare_archive_record(rec: dict) -> dict:
     out["doc_no"] = _archive_safe_text(out.get("doc_no"), "")
     out["form_id"] = fid
     out["form_title"] = _archive_safe_text(out.get("form_title"), fid or "وثيقة")
-    out["category"] = _archive_safe_text(out.get("category"), "إقرار")
+    if not str(out.get("doc_no") or "").strip():
+        out["doc_no"] = _session_doc_no_for_archive(fid)
     out["party_name"] = _archive_safe_text(out.get("party_name"), "غير محدد")
     out["party_id"] = _archive_safe_text(out.get("party_id"))
     out["plate_no"] = _archive_safe_text(out.get("plate_no"))
@@ -8956,16 +9005,31 @@ def _remember_archive_save_result(result: dict | None) -> dict:
     return data
 
 
-def _render_archive_save_notice() -> None:
-    data = st.session_state.get("_kh_last_archive_save")
+def _store_archive_save_banner(result: dict | None) -> dict:
+    data = dict(result or _empty_archive_save_result(error="نتيجة الحفظ غير متاحة"))
+    try:
+        st.session_state["_archive_save_banner"] = data
+        st.session_state["_kh_last_archive_save"] = data
+    except Exception:
+        pass
+    return data
+
+
+def _render_archive_save_banner() -> None:
+    data = st.session_state.get("_archive_save_banner")
     if not isinstance(data, dict) or not data:
         return
-    total = int(data.get("total_count") or 0)
     if data.get("ok"):
-        st.success(f"تم الحفظ السحابي بنجاح. عدد سجلات الأرشيف الآن: {total}")
+        st.success(
+            f"✅ تم حفظ المحضر في الأرشيف والسحابة — الإجمالي الآن: {int(data.get('total_count') or 0)}"
+        )
         return
-    err = str(data.get("error") or "").strip() or "فشل الحفظ السحابي دون رسالة مفصّلة."
-    st.error(err)
+    err = str(data.get("error") or "").strip() or "سبب غير محدد"
+    st.error(f"❌ تعذر الحفظ في الأرشيف: {err}")
+
+
+def _render_archive_save_notice() -> None:
+    _render_archive_save_banner()
 
 
 def _archive_total_count_now() -> int:
@@ -9230,17 +9294,26 @@ def _save_archive_record_local(rec: dict, device_hash: str) -> dict:
 
 def save_archive_record_now(rec: dict, device_hash: str) -> dict:
     """احفظ السجل محلياً، ارفعه فوراً للخزنة، امسح الكاش، وأعد {ok, error, total_count}."""
+    payload = dict(rec or {})
+    if not str(payload.get("doc_no") or "").strip():
+        payload["doc_no"] = _session_doc_no_for_archive(str(payload.get("form_id") or ""))
+    if not str(payload.get("form_id") or "").strip():
+        result = _empty_archive_save_result(
+            error="تعذر الحفظ: form_id غير موجود في سجل الإقفال.",
+            total_count=_archive_total_count_now(),
+        )
+        return _store_archive_save_banner(result)
     try:
-        local = _save_archive_record_local(rec, device_hash)
+        local = _save_archive_record_local(payload, device_hash)
     except Exception as exc:
         result = _empty_archive_save_result(error=f"فشل الحفظ المحلي: {exc}", total_count=_archive_total_count_now())
-        return _remember_archive_save_result(result)
+        return _store_archive_save_banner(result)
     if not isinstance(local, dict) or not local.get("local_ok"):
         result = _empty_archive_save_result(
             error=str((local or {}).get("error") or "فشل الحفظ المحلي"),
             total_count=_archive_total_count_now(),
         )
-        return _remember_archive_save_result(result)
+        return _store_archive_save_banner(result)
 
     cloud = khafar_cloud_vault.push_record_now(
         int(local.get("record_id") or 0),
@@ -9274,8 +9347,10 @@ def save_archive_record_now(rec: dict, device_hash: str) -> dict:
         "cloud_ok": cloud_ok,
         "record_id": int(local.get("record_id") or 0),
         "doc_no": str(local.get("doc_no") or ""),
+        "form_id": str(payload.get("form_id") or ""),
+        "category": str(payload.get("category") or ""),
     }
-    return _remember_archive_save_result(result)
+    return _store_archive_save_banner(result)
 
 
 def save_record_to_db(rec: dict, device_hash: str) -> bool:
@@ -9283,6 +9358,261 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
     result = save_archive_record_now(rec, device_hash)
     # True إذا ثُبّت السجل محلياً حتى لا تسلك النماذج مساراً احتياطياً بلا رفع سحابي.
     return bool(result.get("local_ok"))
+
+
+def _party_fields_for_archive(fid: str, form_def: dict, current_values: dict) -> tuple[str, str, str]:
+    values = dict(current_values or {})
+    if fid == "decl_handover" and _is_agent_role(values.get("receiver_role")):
+        party_name = values.get("agent_name") or "غير محدد"
+        party_id = values.get("agent_id") or "-"
+        plate = values.get("plate_no") or "-"
+    elif fid == "decl_settlement":
+        party_name = values.get("p1_name") or "غير محدد"
+        party_id = values.get("p1_id") or "-"
+        plate = values.get("p1_vehicle") or "-"
+    elif fid == "med_injury":
+        values = _sync_med_injury_aliases(values)
+        party_name = values.get("inj1_name") or values.get("party_name") or "غير محدد"
+        party_id = values.get("inj1_id") or values.get("party_id") or "-"
+        plate = values.get("inj1_role") or values.get("plate_no") or "-"
+    elif fid in ("decl_accident_bail", "decl_bail") or "كفالة" in str((form_def or {}).get("title") or ""):
+        party_name = values.get("guarantor_name") or values.get("bailed_name") or values.get("party_name") or "غير محدد"
+        party_id = values.get("guarantor_id") or values.get("bailed_id_nat") or values.get("party_id") or "-"
+        plate = values.get("bailed_vehicle") or values.get("plate_no") or "-"
+    else:
+        party_name = values.get("party_name") or values.get("driver_name") or "غير محدد"
+        party_id = values.get("party_id") or values.get("driver_id_nat") or "-"
+        plate = values.get("plate_no") or values.get("vehicle_plate_type") or "-"
+    return (
+        _archive_safe_text(party_name, "غير محدد"),
+        _archive_safe_text(party_id),
+        _archive_safe_text(plate),
+    )
+
+
+def _build_close_archive_record(
+    fid: str,
+    form_def: dict,
+    current_values: dict,
+    shift: dict | None,
+) -> dict:
+    """ابنِ سجل الإقفال من حالة النموذج الحالية قبل إعادة الرسم."""
+    form_def = form_def or {}
+    values = dict(current_values or {})
+    if fid == "med_injury":
+        values = _sync_med_injury_aliases(values)
+    values = apply_conditional_form_values(fid, values, form_def)
+    if fid == "decl_hit_run":
+        values = _hit_run_mod.inject_kroky_into_fields(values, st.session_state)
+    party_name, party_id, plate = _party_fields_for_archive(fid, form_def, values)
+    doc_no = str(
+        st.session_state.get("manual_ref_no")
+        or st.session_state.get("doc_no")
+        or values.get("incident_no")
+        or values.get("manual_ref_no")
+        or ""
+    ).strip()
+    created_at = str(st.session_state.get("doc_time") or datetime.now(KSA_TZ).strftime("%Y/%m/%d - %H:%M"))
+    raw_seal = f"{doc_no}|{fid}|{party_id}|{created_at}"
+    verify_hash = "KHF-" + hashlib.sha256(raw_seal.encode("utf-8")).hexdigest()[:16].upper()
+    sync_attachments_to_session()
+    atts = list(st.session_state.get("attachments") or [])
+    if not atts and st.session_state.get("attachment_b64"):
+        atts = parse_attachments(st.session_state.attachment_b64)
+    _consume_live_sig_bridge()
+    collected = collect_signatures_map()
+    live_pads = dict(st.session_state.get("live_sig_pads") or {})
+    party_stamps = dict(st.session_state.get("party_stamps") or {})
+    for pad_key, pad_b64 in (collected or {}).items():
+        if not pad_b64:
+            continue
+        live_pads[pad_key] = pad_b64
+        if pad_key not in ("officer", "duty"):
+            party_stamps[pad_key] = pad_b64
+    fields_for_save = stringify_fields_map(values)
+    if party_stamps:
+        fields_for_save["__party_stamps"] = party_stamps
+    if live_pads:
+        fields_for_save["__live_sig_pads"] = live_pads
+        for pad_key, pad_b64 in live_pads.items():
+            if pad_b64:
+                fields_for_save[f"__sig_{pad_key}"] = pad_b64
+    legal_fn = form_def.get("legal_fn")
+    try:
+        legal_text = normalize_official_legal_text(legal_fn(values)) if callable(legal_fn) else ""
+    except Exception as legal_exc:
+        legal_text = str(legal_exc)
+    officer_full = str(st.session_state.get("officer_full_override") or "").strip() or str(
+        (shift or {}).get("officer_name") or ""
+    )
+    rec = {
+        "doc_no": doc_no,
+        "auto_doc_no": st.session_state.get("auto_doc_no") or doc_no,
+        "form_id": fid,
+        "form_title": form_def.get("official_title") or form_def.get("title") or fid,
+        "category": form_def.get("category") or "",
+        "party_name": party_name,
+        "party_id": party_id,
+        "plate_no": plate,
+        "gps_coords": (shift or {}).get("default_gps") or "",
+        "created_at": created_at,
+        "fields": fields_for_save,
+        "legal_text": legal_text,
+        "citizen_stamp_b64": st.session_state.get("citizen_stamp_b64") or "",
+        "citizen_auth_mode": st.session_state.get("citizen_auth_mode") or "",
+        "officer_stamp_b64": st.session_state.get("officer_stamp_b64") or live_pads.get("officer") or "",
+        "attachment_b64": st.session_state.get("attachment_b64") or serialize_attachments(atts),
+        "attachments": atts,
+        "show_attachments_in_print": bool(st.session_state.get("show_attachments_in_print", True)),
+        "officer_full": officer_full,
+        "duty_full": str((shift or {}).get("duty_name") or ""),
+        "dept_name": (shift or {}).get("dept_name") or "قسم مرور العارضة",
+        "verify_hash": verify_hash,
+        "officer_auth_mode": st.session_state.get("officer_auth_mode") or "",
+        "duty_auth_mode": st.session_state.get("duty_auth_mode") or "",
+        "duty_stamp_b64": st.session_state.get("duty_stamp_b64") or live_pads.get("duty") or "",
+        "receiver_name": st.session_state.get("receiver_name") or "",
+        "receiver_role": st.session_state.get("receiver_role") or "",
+        "party_stamps": party_stamps,
+        "live_sig_pads": live_pads,
+        "signatures_json": json.dumps(collected or {}, ensure_ascii=False),
+        "archived_html": "",
+    }
+    return rec
+
+
+def _save_closed_form_before_rerun(
+    fid: str,
+    form_def: dict,
+    current_values: dict,
+    shift: dict | None,
+) -> dict:
+    """احفظ سجل زر الإقفال فوراً قبل st.rerun، وثبّت الشريط في الجلسة."""
+    values = dict(current_values or {})
+    for fld in (form_def or {}).get("fields") or []:
+        key = str(fld.get("key") or "")
+        widget_key = f"inp_{fid}_{key}"
+        if key and widget_key in st.session_state:
+            values[key] = st.session_state.get(widget_key)
+    rec = _build_close_archive_record(fid, form_def, values, shift)
+    if not str(rec.get("doc_no") or "").strip():
+        rec["doc_no"] = _session_doc_no_for_archive(fid)
+    rec["category"] = _forced_archive_category(fid, rec.get("category") or (form_def or {}).get("category") or "")
+    _, ens_hash = ensure_device_identity(allow_new=True)
+    hash_now = DEVICE_HASH or ens_hash or str(st.session_state.get("device_hash") or "") or "KHAFAR-LOCAL"
+    result = save_archive_record_now(rec, hash_now)
+    return _store_archive_save_banner(result)
+
+
+_CUSTOM_LOCK_FORM_MAP = {
+    "br_acc": {"form_id": "letter_body_release", "form_title": "خطاب تسليم جثمان", "category": "إحالة طبية"},
+    "rd_accidents": {"form_id": "decl_review_visit", "form_title": "إقرار وتعهد مراجعة قسم مرور محافظة العارضة", "category": "إقرار"},
+    "rd_sair": {"form_id": "sair_review_decl", "form_title": "إقرار مراجعة وحدة السير", "category": "السير"},
+    "pb_accidents": {"form_id": "min_patrol_breakdown", "form_title": "محضر وخطاب تعطل دورية رسمية", "category": "محضر"},
+    "pb_sair": {"form_id": "sair_patrol_breakdown", "form_title": "محضر تعطل دورية السير", "category": "السير"},
+    "orig_sair": {"form_id": "sair_case_report", "form_title": "محضر إثبات مخالفة رصد آلي متنقل (ساهر)", "category": "السير"},
+    "wrong_v": {"form_id": "sair_wrong_v", "form_title": "محضر مخالفة مرورية مسجلة بالخطأ", "category": "السير"},
+    "seizure": {"form_id": "sair_seizure", "form_title": "محضر قبض وحجز مركبة", "category": "السير"},
+    "checkpoint": {"form_id": "sair_checkpoint", "form_title": "تقرير نقطة تفتيش وحملة ضبط مروري", "category": "السير"},
+    "fleeing": {"form_id": "sair_fleeing", "form_title": "محضر هروب مركبة", "category": "السير"},
+    "refusal": {"form_id": "sair_refusal", "form_title": "محضر إثبات حالة امتناع سائق", "category": "السير"},
+    "hazard": {"form_id": "sair_hazard", "form_title": "محضر رصد عائق وخطر على الطريق", "category": "السير"},
+    "takmeel_v": {"form_id": "sair_takmeel_v", "form_title": "تكميل مخالفات السير", "category": "السير"},
+    "daily52": {"form_id": "sair_daily52", "form_title": "التكميل اليومي للمخالفات", "category": "السير"},
+    "sair_case_report": {"form_id": "sair_case_report", "form_title": "محضر إثبات مخالفة رصد آلي متنقل (ساهر)", "category": "السير"},
+}
+
+
+def save_locked_custom_form_now(lock_form_id: str, ref_no: str = "") -> dict:
+    """احفظ نموذج الإقفال المخصص (سير/خطاب/مراجعة/دورية) قبل st.rerun."""
+    lock_id = str(lock_form_id or "").strip()
+    mapped = dict(_CUSTOM_LOCK_FORM_MAP.get(lock_id) or {})
+    if not mapped:
+        if lock_id.startswith("sair_") or lock_id == SAIR_FORM_ID:
+            mapped = {
+                "form_id": lock_id if lock_id != "orig_sair" else SAIR_FORM_ID,
+                "form_title": lock_id,
+                "category": "السير",
+            }
+        else:
+            mapped = {
+                "form_id": lock_id or "custom_locked_form",
+                "form_title": lock_id or "وثيقة مقفلة",
+                "category": _forced_archive_category(lock_id, ""),
+            }
+    last_ready = st.session_state.get("_sff_last_ready_doc")
+    last_ready = dict(last_ready) if isinstance(last_ready, dict) else {}
+    doc_no = str(
+        ref_no
+        or last_ready.get("ref_no")
+        or _session_doc_no_for_archive(mapped.get("form_id") or lock_id)
+        or ""
+    ).strip()
+    last_ref = str(last_ready.get("ref_no") or "").strip()
+    if doc_no and last_ref and last_ref != doc_no:
+        last_ready = {}
+    fields = {}
+    extra_vals = last_ready.get("values")
+    if isinstance(extra_vals, dict):
+        fields.update(stringify_fields_map(extra_vals))
+    prefixes = (
+        f"_sff_{lock_id}_",
+        "_kbr_",
+        "_krd_acc_",
+        "_krd_sair_",
+        "_kpb_acc_",
+        "_kpb_sair_",
+        "sair_",
+    )
+    try:
+        session_items = list(st.session_state.items())
+    except Exception:
+        session_items = []
+    stamps = {}
+    for key, value in session_items:
+        key_s = str(key or "")
+        if key_s.startswith(f"_sff_uri_{lock_id}_") and str(value or "").startswith("data:image/"):
+            stamps[key_s] = value
+            continue
+        if any(key_s.startswith(pfx) for pfx in prefixes) and not key_s.startswith("_sff_uri_"):
+            if isinstance(value, (str, int, float, bool)) or value is None:
+                fields[key_s] = "" if value is None else str(value)
+    fields["الرقم المرجعي"] = doc_no
+    fields["ref_no"] = doc_no
+    officer_full = " / ".join(
+        part for part in (
+            str(last_ready.get("officer_rank") or "").strip(),
+            str(last_ready.get("officer_name") or "").strip(),
+        ) if part
+    )
+    created_at = str(
+        st.session_state.get("doc_time")
+        or datetime.now(KSA_TZ).strftime("%Y/%m/%d - %H:%M")
+    )
+    rec = {
+        "doc_no": doc_no,
+        "form_id": mapped.get("form_id") or lock_id,
+        "form_title": last_ready.get("title") or mapped.get("form_title") or lock_id,
+        "category": mapped.get("category") or _forced_archive_category(mapped.get("form_id") or lock_id, ""),
+        "party_name": last_ready.get("party_name") or fields.get("party_name") or officer_full or "غير محدد",
+        "party_id": last_ready.get("party_id") or fields.get("party_id") or "-",
+        "plate_no": last_ready.get("plate_no") or fields.get("plate_no") or "-",
+        "gps_coords": str(st.session_state.get("sair_coords") or st.session_state.get("gps_coords") or ""),
+        "created_at": created_at,
+        "fields": stringify_fields_map(fields),
+        "legal_text": str(last_ready.get("wa_text") or last_ready.get("legal_text") or ""),
+        "officer_full": officer_full,
+        "duty_full": officer_full,
+        "dept_name": "قسم مرور العارضة",
+        "verify_hash": "KHF-" + hashlib.sha256(f"{doc_no}|{mapped.get('form_id')}|{created_at}".encode("utf-8")).hexdigest()[:16].upper(),
+        "officer_stamp_b64": next(iter(stamps.values()), ""),
+        "archived_html": str(st.session_state.get("_sff_last_ready_html") or ""),
+        "signatures_json": json.dumps(stamps, ensure_ascii=False),
+        "live_sig_pads": stamps,
+    }
+    _, ens_hash = ensure_device_identity(allow_new=True)
+    hash_now = DEVICE_HASH or ens_hash or str(st.session_state.get("device_hash") or "") or "KHAFAR-LOCAL"
+    return save_archive_record_now(rec, hash_now)
 
 
 
@@ -17870,6 +18200,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 if not logo_b64_global:
                     logo_b64_global = get_traffic_logo_b64()
                 _load_sair_module().render_sair_section(logo_b64_global, shift, DEVICE_HASH)
+                _render_archive_save_banner()
             else:
                 _ensure_takmeel_forms_registered()
                 forms_quick_q = st.text_input(
@@ -17922,6 +18253,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
             if not logo_b64_global:
                 logo_b64_global = get_traffic_logo_b64()
             _load_sair_module().render_sair_section(logo_b64_global, shift, DEVICE_HASH)
+            _render_archive_save_banner()
             st.stop()
 
         form_def = _lookup_traffic_form(fid)
@@ -17953,6 +18285,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
             if not logo_b64_global:
                 logo_b64_global = get_traffic_logo_b64()
             _load_takmeel_module().render_takmeel_form(fid, logo_b64_global, shift)
+            _render_archive_save_banner()
         elif not form_def:
             _redirect_unknown_form_to_catalog(gate="الحوادث")
         elif fid == "min_patrol_breakdown":
@@ -17984,6 +18317,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 def_off_id="",
                 def_hijri="",
             )
+            _render_archive_save_banner()
         elif fid == "letter_body_release":
             top_bar1, top_bar2 = st.columns([1.2, 2.8])
             with top_bar1:
@@ -18003,6 +18337,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 def_off_rank=_def_rk,
                 def_hijri="",
             )
+            _render_archive_save_banner()
         elif fid == "decl_review_visit":
             top_bar1, top_bar2 = st.columns([1.2, 2.8])
             with top_bar1:
@@ -18024,6 +18359,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 def_off_id="",
                 def_hijri="",
             )
+            _render_archive_save_banner()
         else:
             ensure_doc_sig_nonce()
             inject_party_sig_storage_cleanup()
@@ -19217,8 +19553,15 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                 st.session_state.citizen_stamp_b64 = ""
                                 st.session_state.party_stamps = {}
                                 st.session_state.citizen_auth_mode = "غياب الطرف / امتناع مثبت بالمحضر"
-                            st.session_state.citizen_locked = True
-                            safe_rerun()
+                            _close_save = _save_closed_form_before_rerun(fid, form_def, current_values, shift)
+                            if not _close_save.get("local_ok"):
+                                st.error(
+                                    "❌ تعذر الحفظ في الأرشيف: "
+                                    + str(_close_save.get("error") or "فشل الحفظ المحلي")
+                                )
+                            else:
+                                st.session_state.citizen_locked = True
+                                safe_rerun()
                 else:
                     st.success(f"تم القفل والتوثيق: {st.session_state.citizen_auth_mode}")
                     if is_med_form or is_letter_form:
@@ -19612,8 +19955,15 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                 st.session_state.citizen_locked = True
                                 if not str(st.session_state.get("citizen_auth_mode") or "").strip():
                                     st.session_state.citizen_auth_mode = "توثيق رجل المرور / المناوب"
-                            st.session_state.officer_approved = True
-                            safe_rerun()
+                            _close_save = _save_closed_form_before_rerun(fid, form_def, current_values, shift)
+                            if not _close_save.get("local_ok"):
+                                st.error(
+                                    "❌ تعذر الحفظ في الأرشيف: "
+                                    + str(_close_save.get("error") or "فشل الحفظ المحلي")
+                                )
+                            else:
+                                st.session_state.officer_approved = True
+                                safe_rerun()
                 else:
                     if is_toxicology_form:
                         st.success(
@@ -19630,6 +19980,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 st.markdown("</div>", unsafe_allow_html=True)
 
             if st.session_state.officer_approved and not med_ref_missing:
+                _render_archive_save_banner()
                 if fid == "decl_handover" and _is_agent_role(current_values.get("receiver_role")):
                     party_name_final = current_values.get("agent_name") or "غير محدد"
                     party_id_final = current_values.get("agent_id") or "-"
@@ -19876,13 +20227,12 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 _approved_fp = hashlib.sha256(_rec_fp_payload.encode("utf-8")).hexdigest()[:24]
                 _fp_sess_key = f"_kh_approved_saved_fp_{fid}_{ref_number}"
                 _needs_db_save = bool(
-                    ref_number
-                    and (
-                        _sig_dirty
-                        or _manual_req
-                        or st.session_state.get(_fp_sess_key) != _approved_fp
-                        or not doc_exists_in_archive(ref_number, hash_now, fid)
-                    )
+                    (not ref_number)
+                    or _sig_dirty
+                    or _manual_req
+                    or st.session_state.get(_fp_sess_key) != _approved_fp
+                    or not doc_exists_in_archive(ref_number, hash_now, fid)
+                    or not bool((st.session_state.get("_archive_save_banner") or {}).get("local_ok"))
                 )
                 _just_saved_ok = False
                 _save_failed = False
