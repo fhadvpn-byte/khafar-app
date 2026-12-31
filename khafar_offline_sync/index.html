@@ -52,15 +52,68 @@
     return [];
   }
 
+  function storageHosts() {
+    var hosts = [];
+    try { if (window.parent) hosts.push(window.parent); } catch (e0) {}
+    try { if (window.top && hosts.indexOf(window.top) < 0) hosts.push(window.top); } catch (e1) {}
+    hosts.push(window);
+    return hosts;
+  }
+
+  function pendingFromLocalStorage() {
+    var hosts = storageHosts();
+    for (var i = 0; i < hosts.length; i++) {
+      try {
+        var raw = hosts[i].localStorage.getItem("khafar_offline_records");
+        var rows = parseRecords(raw || "[]").filter(function (row) { return row && !row.synced; });
+        if (rows.length) return rows;
+      } catch (e) {}
+    }
+    return [];
+  }
+
+  function pendingRecords() {
+    var fromBridge = pendingFromBridge();
+    if (fromBridge.length) return fromBridge;
+    return pendingFromLocalStorage();
+  }
+
+  function markLocalStorageSynced(ids) {
+    var wanted = {};
+    (ids || []).forEach(function (id) { wanted[String(id)] = true; });
+    var hosts = storageHosts();
+    var marked = false;
+    for (var i = 0; i < hosts.length; i++) {
+      try {
+        var store = hosts[i].localStorage;
+        var rows = parseRecords(store.getItem("khafar_offline_records") || "[]");
+        var changed = false;
+        rows = rows.map(function (row) {
+          if (row && wanted[String(row.id)]) {
+            changed = true;
+            row.synced = true;
+          }
+          return row;
+        });
+        if (changed) {
+          store.setItem("khafar_offline_records", JSON.stringify(rows));
+          marked = true;
+        }
+      } catch (e) {}
+    }
+    return marked;
+  }
+
   function markSynced(ids) {
     var host = bridge();
-    if (!host || !host.markOfflineRecordsSynced) return false;
-    try {
-      host.markOfflineRecordsSynced(JSON.stringify(ids || []));
-      return true;
-    } catch (e) {
-      return false;
+    var marked = false;
+    if (host && host.markOfflineRecordsSynced) {
+      try {
+        host.markOfflineRecordsSynced(JSON.stringify(ids || []));
+        marked = true;
+      } catch (e) {}
     }
+    return markLocalStorageSynced(ids) || marked;
   }
 
   function emit(args) {
@@ -71,7 +124,7 @@
       marked = markSynced(ids);
       lastNonce = nonce;
     }
-    var records = pendingFromBridge();
+    var records = pendingRecords();
     var payload = {
       ready: true,
       apk: !!bridge(),
