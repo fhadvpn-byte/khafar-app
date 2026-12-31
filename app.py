@@ -8788,19 +8788,28 @@ def _persist_restored_archive_fields(rec: dict | None) -> bool:
                 return False
         elif before_val and before_val != after_val and len(after_val) < len(before_val):
             return False
+    cloud = khafar_cloud_vault.push_record_now(
+        int(rid or 0),
+        str(protected_before.get("doc_no") or rec.get("doc_no") or ""),
+        str(protected_before.get("created_at") or rec.get("created_at") or ""),
+    )
     try:
-        khafar_cloud_vault.schedule_record_cloud_push(
-            rid,
-            str(protected_before.get("doc_no") or rec.get("doc_no") or ""),
-            str(protected_before.get("created_at") or rec.get("created_at") or ""),
-        )
+        st.cache_data.clear()
     except Exception:
         pass
-    try:
-        search_records_db.clear()
-    except Exception:
-        pass
-    return True
+    _clear_archive_count_caches(clear_all_data=True)
+    _remember_archive_save_result(
+        {
+            "ok": bool(isinstance(cloud, dict) and cloud.get("ok")),
+            "error": "" if (isinstance(cloud, dict) and cloud.get("ok")) else str((cloud or {}).get("error") or "فشل الرفع إلى الخزنة السحابية"),
+            "total_count": _archive_total_count_now(),
+            "local_ok": True,
+            "cloud_ok": bool(isinstance(cloud, dict) and cloud.get("ok")),
+            "record_id": int(rid or 0),
+            "doc_no": str(protected_before.get("doc_no") or rec.get("doc_no") or ""),
+        }
+    )
+    return bool(isinstance(cloud, dict) and cloud.get("ok"))
 
 
 def _rebuild_archive_preview_html(rec: dict) -> str:
@@ -8926,7 +8935,55 @@ def _prepare_archive_record(rec: dict) -> dict:
     return out
 
 
-def save_record_to_db(rec: dict, device_hash: str) -> bool:
+def _empty_archive_save_result(*, error: str = "", total_count: int = 0) -> dict:
+    return {
+        "ok": False,
+        "error": str(error or ""),
+        "total_count": int(total_count or 0),
+        "local_ok": False,
+        "cloud_ok": False,
+        "record_id": 0,
+        "doc_no": "",
+    }
+
+
+def _remember_archive_save_result(result: dict | None) -> dict:
+    data = dict(result or _empty_archive_save_result(error="نتيجة الحفظ غير متاحة"))
+    try:
+        st.session_state["_kh_last_archive_save"] = data
+    except Exception:
+        pass
+    return data
+
+
+def _render_archive_save_notice() -> None:
+    data = st.session_state.get("_kh_last_archive_save")
+    if not isinstance(data, dict) or not data:
+        return
+    total = int(data.get("total_count") or 0)
+    if data.get("ok"):
+        st.success(f"تم الحفظ السحابي بنجاح. عدد سجلات الأرشيف الآن: {total}")
+        return
+    err = str(data.get("error") or "").strip() or "فشل الحفظ السحابي دون رسالة مفصّلة."
+    st.error(err)
+
+
+def _archive_total_count_now() -> int:
+    try:
+        return int(count_records_db() or 0)
+    except Exception:
+        try:
+            conn = db_connect()
+            try:
+                row = conn.execute("SELECT COUNT(*) FROM records").fetchone()
+                return int((row[0] if row else 0) or 0)
+            finally:
+                conn.close()
+        except Exception:
+            return 0
+
+
+def _save_archive_record_local(rec: dict, device_hash: str) -> dict:
     _khafar_ensure_fresh_module("khafar_cloud_vault")
     if not device_hash:
         device_hash = (
@@ -8975,10 +9032,7 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
         rec["fields"] = fields_map
     rec["fields"] = stringify_fields_map(rec.get("fields") or fields_map)
     rec["signatures_json"] = json.dumps(signatures, ensure_ascii=False)
-    try:
-        rec = khafar_cloud_vault.compress_record_photos(rec)
-    except Exception:
-        pass
+    rec = khafar_cloud_vault.compress_record_photos(rec)
 
     # دمج <img> داخل HTML المحفوظ قبل التخزين
     form_def = TRAFFIC_FORMS.get(rec.get("form_id")) if "TRAFFIC_FORMS" in globals() else None
@@ -9017,15 +9071,12 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
     doc_no = str(rec.get("doc_no") or "").strip()
     fid_for_lookup = str(rec.get("form_id") or "").strip()
     conn = db_connect()
-    try:
-        if hasattr(khafar_cloud_vault, "revive_deleted_record"):
-            khafar_cloud_vault.revive_deleted_record(
-                conn,
-                doc_no=doc_no,
-                verify_hash=str(rec.get("verify_hash") or ""),
-            )
-    except Exception:
-        pass
+    if hasattr(khafar_cloud_vault, "revive_deleted_record"):
+        khafar_cloud_vault.revive_deleted_record(
+            conn,
+            doc_no=doc_no,
+            verify_hash=str(rec.get("verify_hash") or ""),
+        )
     existing_id = None
     lookup_doc = doc_no not in ("", "يحدد لاحقا")
     if lookup_doc:
@@ -9156,35 +9207,82 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
         )
     conn.commit()
     rid = int(existing_id or 0)
-    try:
-        rid = existing_id or int((conn.execute("SELECT last_insert_rowid()").fetchone() or [0])[0] or 0)
-        if rid:
-            khafar_cloud_vault.spill_record_heavy(conn, rid)
-            conn.commit()
-    except Exception:
-        pass
+    rid = existing_id or int((conn.execute("SELECT last_insert_rowid()").fetchone() or [0])[0] or 0)
+    if rid:
+        khafar_cloud_vault.spill_record_heavy(conn, rid)
+        conn.commit()
     conn.close()
-    try:
-        _clear_archive_count_caches()
-    except Exception:
-        pass
     try:
         _load_stats_module().log_document_certified(rec)
     except Exception:
         pass
+    return {
+        "ok": True,
+        "error": "",
+        "total_count": 0,
+        "local_ok": True,
+        "cloud_ok": False,
+        "record_id": int(rid or 0),
+        "doc_no": str(rec.get("doc_no") or doc_no or ""),
+        "created_at": str(rec.get("created_at") or ""),
+    }
+
+
+def save_archive_record_now(rec: dict, device_hash: str) -> dict:
+    """احفظ السجل محلياً، ارفعه فوراً للخزنة، امسح الكاش، وأعد {ok, error, total_count}."""
     try:
-        khafar_cloud_vault.schedule_record_cloud_push(
-            int(rid or 0),
-            doc_no,
-            str(rec.get("created_at") or ""),
+        local = _save_archive_record_local(rec, device_hash)
+    except Exception as exc:
+        result = _empty_archive_save_result(error=f"فشل الحفظ المحلي: {exc}", total_count=_archive_total_count_now())
+        return _remember_archive_save_result(result)
+    if not isinstance(local, dict) or not local.get("local_ok"):
+        result = _empty_archive_save_result(
+            error=str((local or {}).get("error") or "فشل الحفظ المحلي"),
+            total_count=_archive_total_count_now(),
         )
-    except Exception:
-        pass
+        return _remember_archive_save_result(result)
+
+    cloud = khafar_cloud_vault.push_record_now(
+        int(local.get("record_id") or 0),
+        str(local.get("doc_no") or ""),
+        str(local.get("created_at") or ""),
+    )
     try:
-        khafar_cloud_vault.trigger_vault_backup(immediate=True)
-    except Exception:
-        pass
-    return True
+        st.cache_data.clear()
+    except Exception as cache_exc:
+        cache_err = str(cache_exc)
+    else:
+        cache_err = ""
+    _clear_archive_count_caches(clear_all_data=True)
+    total = _archive_total_count_now()
+    cloud_ok = bool(isinstance(cloud, dict) and cloud.get("ok"))
+    if isinstance(cloud, dict) and cloud.get("total_count") is not None:
+        try:
+            total = max(total, int(cloud.get("total_count") or 0))
+        except Exception:
+            pass
+    error = ""
+    if not cloud_ok:
+        error = str((cloud or {}).get("error") if isinstance(cloud, dict) else "") or "فشل الرفع إلى الخزنة السحابية"
+    elif cache_err:
+        error = f"تم الحفظ السحابي، لكن تعذّر مسح الكاش: {cache_err}"
+    result = {
+        "ok": bool(cloud_ok and not cache_err),
+        "error": error,
+        "total_count": int(total or 0),
+        "local_ok": True,
+        "cloud_ok": cloud_ok,
+        "record_id": int(local.get("record_id") or 0),
+        "doc_no": str(local.get("doc_no") or ""),
+    }
+    return _remember_archive_save_result(result)
+
+
+def save_record_to_db(rec: dict, device_hash: str) -> bool:
+    """غلاف توافقي يستدعي مسار الحفظ المركزي لكل الأزرار القديمة."""
+    result = save_archive_record_now(rec, device_hash)
+    # True إذا ثُبّت السجل محلياً حتى لا تسلك النماذج مساراً احتياطياً بلا رفع سحابي.
+    return bool(result.get("local_ok"))
 
 
 
@@ -9332,11 +9430,17 @@ def _khafar_wrap_manual_archive(_orig_fn, _fn_name=""):
                 on_click=_khafar_arm_manual_save,
             )
             if _st.session_state.pop("_khafar_manual_save_flash", False):
-                _st.success(" تم حفظ واعتماد الوثيقة في الأرشيف الرسمي بنجاح!")
-                try:
-                    _st.toast(" تم الحفظ في الأرشيف الرسمي بنجاح!", icon="")
-                except Exception:
-                    pass
+                _save_now = _st.session_state.get("_kh_last_archive_save") or {}
+                if isinstance(_save_now, dict) and _save_now.get("ok"):
+                    _st.success(
+                        f"تم الحفظ السحابي بنجاح. عدد سجلات الأرشيف الآن: {int(_save_now.get('total_count') or 0)}"
+                    )
+                    try:
+                        _st.toast("تم الحفظ السحابي بنجاح", icon="")
+                    except Exception:
+                        pass
+                else:
+                    _st.error(str((_save_now or {}).get("error") or "تعذر الحفظ في الأرشيف السحابي."))
             _err = _st.session_state.pop("_khafar_manual_save_err", None)
             if _err:
                 _st.error(f" تعذر الحفظ في الأرشيف: {_err}")
@@ -9475,7 +9579,8 @@ def auto_save_to_archive(rec: dict, device_hash: str) -> bool:
     if already and st.session_state.get(last_fp_key) == sig_fp:
         archived.add(ref)
         return False
-    ok = save_record_to_db(rec, device_hash)
+    _auto_save = save_archive_record_now(rec, device_hash)
+    ok = bool(_auto_save.get("ok") or _auto_save.get("local_ok"))
     if ok:
         archived.add(ref)
         st.session_state.auto_archived_refs = archived
@@ -15987,7 +16092,8 @@ def _takmeel_archive_bridge(rec: dict) -> bool:
         or ensure_device_identity(allow_new=True)[1]
         or "KHAFAR-LOCAL"
     )
-    return bool(save_record_to_db(rec, _dh))
+    result = save_archive_record_now(rec, _dh)
+    return bool(result.get("ok") or result.get("local_ok"))
 
 
 def _ensure_archive_savers_registered() -> None:
@@ -17153,19 +17259,28 @@ def _persist_official_offline_record(rec_id: int, rec: dict) -> bool:
         return False
     finally:
         conn.close()
+    cloud = khafar_cloud_vault.push_record_now(
+        int(rec_id),
+        str(rec.get("doc_no") or ""),
+        str(rec.get("created_at") or ""),
+    )
     try:
-        khafar_cloud_vault.schedule_record_cloud_push(
-            int(rec_id),
-            str(rec.get("doc_no") or ""),
-            str(rec.get("created_at") or ""),
-        )
+        st.cache_data.clear()
     except Exception:
         pass
-    try:
-        search_records_db.clear()
-    except Exception:
-        pass
-    return True
+    _clear_archive_count_caches(clear_all_data=True)
+    _remember_archive_save_result(
+        {
+            "ok": bool(isinstance(cloud, dict) and cloud.get("ok")),
+            "error": "" if (isinstance(cloud, dict) and cloud.get("ok")) else str((cloud or {}).get("error") or "فشل الرفع إلى الخزنة السحابية"),
+            "total_count": _archive_total_count_now(),
+            "local_ok": True,
+            "cloud_ok": bool(isinstance(cloud, dict) and cloud.get("ok")),
+            "record_id": int(rec_id or 0),
+            "doc_no": str(rec.get("doc_no") or ""),
+        }
+    )
+    return bool(isinstance(cloud, dict) and cloud.get("ok"))
 
 
 def _upgrade_offline_archive_record(record: dict | None) -> dict | None:
@@ -17247,7 +17362,8 @@ def _import_pending_offline_records(records: list, device_hash: str) -> list[str
                 if rec_id and upgraded:
                     imported.append(rec_id)
                 continue
-            if save_record_to_db(rec, device_hash) and rec_id:
+            _off_save = save_archive_record_now(rec, device_hash)
+            if _off_save.get("local_ok") and rec_id:
                 imported.append(rec_id)
         except Exception:
             continue
@@ -17706,6 +17822,7 @@ def _compress_retro_paper(uploaded) -> tuple[str, str]:
 # القسم الأول: النماذج الميدانية (18 نموذجاً)
 # =====================================================================
 if st.session_state.nav_tab == "النماذج الميدانية":
+    _render_archive_save_notice()
 
     if st.session_state.opened_form_id is None:
         if st.session_state.pop("_unknown_form_redirect", None):
@@ -19769,31 +19886,43 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 )
                 _just_saved_ok = False
                 _save_failed = False
+                _save_result = None
                 if _needs_db_save:
                     try:
-                        _just_saved_ok = bool(save_record_to_db(ready_record, hash_now))
-                        if _just_saved_ok:
+                        _save_result = save_archive_record_now(ready_record, hash_now)
+                        _just_saved_ok = bool(_save_result.get("ok"))
+                        if _save_result.get("local_ok"):
                             st.session_state[_fp_sess_key] = _approved_fp
                             st.session_state["_khafar_pending_archive_rec"] = ready_record
-                        else:
+                        if not _just_saved_ok:
                             _save_failed = True
-                            st.error("تعذّر حفظ الوثيقة في الأرشيف.")
+                            st.error(str(_save_result.get("error") or "تعذّر حفظ الوثيقة في الأرشيف."))
                     except Exception as _sig_save_exc:
                         _save_failed = True
                         _just_saved_ok = False
                         st.error(f"تعذّر حفظ الوثيقة في الأرشيف: {_sig_save_exc}")
 
-                if (not _save_failed) and (
-                    _just_saved_ok or (ref_number and doc_exists_in_archive(ref_number, hash_now, fid))
-                ):
-                    st.success(f"✅ الوثيقة معتمدة ومحفوظة في الأرشيف المحلي ({ref_number}).")
+                if (not _save_failed) and _just_saved_ok:
+                    st.success(
+                        f"تم الحفظ السحابي بنجاح للوثيقة ({ref_number}). عدد سجلات الأرشيف الآن: {int((_save_result or {}).get('total_count') or 0)}"
+                    )
+                elif (not _save_failed) and (
+                    ref_number and doc_exists_in_archive(ref_number, hash_now, fid)
+                ) and not _needs_db_save:
+                    st.success(f"✅ الوثيقة معتمدة ومحفوظة في الأرشيف ({ref_number}).")
                 if _just_saved_ok:
                     purge_closed_form_runtime(clear_form_media=False, clear_pdf_keys=False)
                 from khafar_pdf_slot import consume_pdf_prepare_save, render_queued_pdf
                 if consume_pdf_prepare_save("acc_live") and ref_number and not _save_failed:
                     try:
-                        if save_record_to_db(ready_record, hash_now):
+                        _pdf_save = save_archive_record_now(ready_record, hash_now)
+                        if _pdf_save.get("ok"):
                             st.session_state[_fp_sess_key] = _approved_fp
+                            st.success(
+                                f"تم الحفظ السحابي بنجاح. عدد سجلات الأرشيف الآن: {int(_pdf_save.get('total_count') or 0)}"
+                            )
+                        else:
+                            st.error(str(_pdf_save.get("error") or "تعذّر حفظ الوثيقة عند تجهيز PDF."))
                     except Exception as _pdf_save_exc:
                         st.error(f"تعذّر حفظ الوثيقة عند تجهيز PDF: {_pdf_save_exc}")
                 render_queued_pdf(
@@ -19802,6 +19931,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     key_prefix="acc_live",
                     prepare_now=bool((not _save_failed) and (_just_saved_ok or (ref_number and doc_exists_in_archive(ref_number, hash_now, fid)))),
                 )
+
+    _render_archive_save_notice()
 
 
 # =====================================================================
@@ -19821,6 +19952,20 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
         <span style="font-size:20px; font-weight:800; color:#064E3B;">🗂️ الأرشيف المحلي للوثائق الميدانية المقفلة</span>
     </div>
     """, unsafe_allow_html=True)
+
+    if st.button("فحص اتصال الخزنة السحابية", key="kh_vault_write_probe", width="content"):
+        with st.spinner("جاري اختبار الكتابة الفعلية في مستودع الخزنة..."):
+            st.session_state["_kh_vault_write_probe"] = khafar_cloud_vault.probe_vault_write_access()
+    _probe = st.session_state.get("_kh_vault_write_probe")
+    if isinstance(_probe, dict) and _probe:
+        _probe_code = int(_probe.get("http_code") or 0)
+        if _probe.get("ok"):
+            st.success(
+                f"اتصال الخزنة ناجح. المستودع: {_probe.get('repo') or '—'} — HTTP {_probe_code or 200}."
+            )
+        else:
+            _probe_err = str(_probe.get("error") or "رُفض اختبار الكتابة دون رسالة.")
+            st.error(f"رُفض اتصال الخزنة (HTTP {_probe_code or '؟'}): {_probe_err}")
 
     _arch_section_counts = count_archive_sections_db()
     _arch_filter_items = (
@@ -20940,11 +21085,13 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                             )
                         except Exception:
                             rec["archived_html"] = ""
-                    saved = save_record_to_db(rec, DEVICE_HASH)
+                    saved = save_archive_record_now(rec, DEVICE_HASH)
                     photo_b64 = ""
                     gc.collect()
-                    if saved:
-                        st.success(f"تم قيد {ref} بتاريخه الأصلي {when} ورفعه إلى الخزنة.")
+                    if saved.get("ok"):
+                        st.success(
+                            f"تم قيد {ref} بتاريخه الأصلي {when} ورفعه إلى الخزنة. عدد سجلات الأرشيف الآن: {int(saved.get('total_count') or 0)}"
+                        )
                     else:
-                        st.error("تعذر حفظ القيد على هذا الجهاز.")
+                        st.error(str(saved.get("error") or "تعذر حفظ القيد على هذا الجهاز."))
 _khafar_flush_fallback_save()
