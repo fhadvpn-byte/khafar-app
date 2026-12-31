@@ -323,9 +323,32 @@ def _archive_record(
     except Exception:
         pass
 
+    now_str = sff._ksa_now().strftime(sff._CREATED_AT_FMT)
+    unified_rec = {
+        "doc_no": doc_no,
+        "form_id": cfg["form_id"],
+        "form_title": form_title,
+        "category": cfg["category"],
+        "party_name": officer_full,
+        "party_id": str(fields_payload.get("off_contact") or ""),
+        "plate_no": plate_no,
+        "gps_coords": "",
+        "created_at": now_str,
+        "fields": fields_payload,
+        "fields_json": json.dumps(fields_payload, ensure_ascii=False),
+        "legal_text": wa_text,
+        "officer_full": officer_full,
+        "duty_full": officer_full,
+        "dept_name": f"قسم مرور محافظة العارضة — {cfg['unit_sub']}",
+        "verify_hash": verify_hash,
+        "archived_html": a4_html,
+        "officer_stamp_b64": sig_uri,
+    }
+    if sff.save_unified_archive_record(unified_rec):
+        return True, doc_no, "saved:unified"
+
     con = kcv.db_connect() if hasattr(kcv, "db_connect") else sqlite3.connect(str(kcv.get_unified_db_path()))
     saved_id = 0
-    now_str = sff._ksa_now().strftime(sff._CREATED_AT_FMT)
     try:
         cols_meta = con.execute("PRAGMA table_info(records)").fetchall()
         table_cols = [r[1] for r in cols_meta]
@@ -653,13 +676,14 @@ def render_patrol_breakdown_ui(
         is_locked
         or st.session_state.get(f"_sff_locked_pb_{cfg['unit_kind']}", False)
     )
-    from khafar_pdf_slot import render_queued_pdf
+    from khafar_pdf_slot import consume_pdf_prepare_save, render_queued_pdf
     render_queued_pdf(
         a4_html,
         file_name=f"{ref_no}.pdf",
         key_prefix=f"kpb_{cfg['unit_kind']}",
         prepare_now=bool(pdf_locked),
     )
+    pdf_save = consume_pdf_prepare_save(f"kpb_{cfg['unit_kind']}")
     st.markdown(
         '<div style="color:#065F46;font-size:14.5px;font-weight:700;margin:8px 2px 10px 2px;">'
         "✅ يُحفظ في الأرشيف الرسمي عند الضغط على زر الحفظ"
@@ -672,12 +696,13 @@ def render_patrol_breakdown_ui(
 
     a1, a2 = st.columns(2)
     with a1:
-        if st.button(
+        force_save = st.button(
             "💾 حفظ / تحديث في الأرشيف الرسمي",
-            use_container_width=True,
+            width="stretch",
             type="primary",
             key=f"{pfx}force_save",
-        ):
+        )
+        if force_save or pdf_save:
             st.session_state.pop(fp_key, None)
             try:
                 ok, saved_no, _note = _archive_record(
@@ -691,6 +716,8 @@ def render_patrol_breakdown_ui(
                 if ok:
                     st.session_state[fp_key] = cur_fp
                     st.success(f"✅ تم الحفظ في الأرشيف الرسمي برقم ({saved_no}).")
+                else:
+                    st.error("تعذر الحفظ في الأرشيف.")
             except Exception as exc:
                 st.error(f"تعذر الحفظ في الأرشيف: {exc}")
     with a2:

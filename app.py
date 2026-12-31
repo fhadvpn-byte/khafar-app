@@ -254,8 +254,69 @@ from khafar_hit_run_kroky import hit_run_kroky
 import khafar_hit_run as _hit_run_mod
 _hit_run_mod = _khafar_importlib_boot.reload(_hit_run_mod)
 import khafar_cloud_vault
+_khafar_ensure_fresh_module("khafar_cloud_vault")
+import khafar_cloud_vault
 import khafar_secugen
 khafar_secugen = importlib.reload(khafar_secugen)
+
+
+def _fallback_blank_text(val) -> bool:
+    text = str(val or "").strip()
+    return text in ("", "-", "—", "–", "None", "none", "null", "{}", "[]", "undefined")
+
+
+def _fallback_parse_fields_obj(raw) -> dict:
+    if isinstance(raw, dict):
+        return dict(raw)
+    text = str(raw or "").strip()
+    if not text.startswith("{"):
+        return {}
+    try:
+        parsed = json.loads(text)
+    except Exception:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _fallback_fields_json_blank(raw) -> bool:
+    fields = _fallback_parse_fields_obj(raw)
+    if not fields:
+        return True
+    for _key, value in fields.items():
+        if not _fallback_blank_text(value):
+            return False
+    return True
+
+
+def _vault_fields_json_blank(raw) -> bool:
+    fn = getattr(khafar_cloud_vault, "_fields_json_blank", _fallback_fields_json_blank)
+    if not callable(fn):
+        fn = _fallback_fields_json_blank
+    try:
+        return bool(fn(raw))
+    except Exception:
+        return _fallback_fields_json_blank(raw)
+
+
+def _vault_parse_fields_obj(raw) -> dict:
+    fn = getattr(khafar_cloud_vault, "_parse_fields_obj", _fallback_parse_fields_obj)
+    if not callable(fn):
+        fn = _fallback_parse_fields_obj
+    try:
+        parsed = fn(raw)
+        return parsed if isinstance(parsed, dict) else _fallback_parse_fields_obj(raw)
+    except Exception:
+        return _fallback_parse_fields_obj(raw)
+
+
+def _vault_blank_text(val) -> bool:
+    fn = getattr(khafar_cloud_vault, "_blank_text", _fallback_blank_text)
+    if not callable(fn):
+        fn = _fallback_blank_text
+    try:
+        return bool(fn(val))
+    except Exception:
+        return _fallback_blank_text(val)
 
 
 def _load_stats_module():
@@ -8338,8 +8399,8 @@ def _heal_local_archive_fields_once() -> int:
                     lost = True
                     break
             if gained and not lost and after and not (
-                khafar_cloud_vault._fields_json_blank(after)
-                and not khafar_cloud_vault._fields_json_blank(rec.get("fields_json"))
+                _vault_fields_json_blank(after)
+                and not _vault_fields_json_blank(rec.get("fields_json"))
             ):
                 conn.execute(
                     "UPDATE records SET fields_json=? WHERE id=?",
@@ -8650,6 +8711,7 @@ def _prepare_archive_record(rec: dict) -> dict:
 
 
 def save_record_to_db(rec: dict, device_hash: str) -> bool:
+    _khafar_ensure_fresh_module("khafar_cloud_vault")
     if not device_hash:
         device_hash = (
             str(st.session_state.get("device_hash") or "").strip()
@@ -8807,33 +8869,33 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
         if prev is not None:
             prev_fields = prev[0]
             incoming_fields = rec.get("fields") if isinstance(rec.get("fields"), dict) else {}
-            if khafar_cloud_vault._fields_json_blank(incoming_fields) and not khafar_cloud_vault._fields_json_blank(prev_fields):
-                rec["fields"] = khafar_cloud_vault._parse_fields_obj(prev_fields)
+            if _vault_fields_json_blank(incoming_fields) and not _vault_fields_json_blank(prev_fields):
+                rec["fields"] = _vault_parse_fields_obj(prev_fields)
             else:
-                merged_fields = dict(khafar_cloud_vault._parse_fields_obj(prev_fields))
+                merged_fields = dict(_vault_parse_fields_obj(prev_fields))
                 for field_key, field_val in dict(incoming_fields).items():
-                    if not khafar_cloud_vault._blank_text(field_val) or field_key not in merged_fields:
+                    if not _vault_blank_text(field_val) or field_key not in merged_fields:
                         merged_fields[field_key] = field_val
                 rec["fields"] = merged_fields
-            if khafar_cloud_vault._blank_text(rec.get("citizen_stamp_b64")) and not khafar_cloud_vault._blank_text(prev[1]):
+            if _vault_blank_text(rec.get("citizen_stamp_b64")) and not _vault_blank_text(prev[1]):
                 rec["citizen_stamp_b64"] = prev[1]
-            if khafar_cloud_vault._blank_text(rec.get("officer_stamp_b64")) and not khafar_cloud_vault._blank_text(prev[2]):
+            if _vault_blank_text(rec.get("officer_stamp_b64")) and not _vault_blank_text(prev[2]):
                 rec["officer_stamp_b64"] = prev[2]
-            if khafar_cloud_vault._blank_text(rec.get("duty_stamp_b64")) and not khafar_cloud_vault._blank_text(prev[3]):
+            if _vault_blank_text(rec.get("duty_stamp_b64")) and not _vault_blank_text(prev[3]):
                 rec["duty_stamp_b64"] = prev[3]
-            if khafar_cloud_vault._blank_text(rec.get("signatures_json")) and not khafar_cloud_vault._blank_text(prev[4]):
+            if _vault_blank_text(rec.get("signatures_json")) and not _vault_blank_text(prev[4]):
                 rec["signatures_json"] = prev[4]
-            if not khafar_cloud_vault._blank_text(prev[5]):
+            if not _vault_blank_text(prev[5]):
                 rec["created_at"] = prev[5]
-            if not khafar_cloud_vault._blank_text(prev[6]):
+            if not _vault_blank_text(prev[6]):
                 rec["gps_coords"] = prev[6]
-            if not khafar_cloud_vault._blank_text(prev[7]):
+            if not _vault_blank_text(prev[7]):
                 rec["doc_no"] = prev[7]
-            if not khafar_cloud_vault._blank_text(prev[8]):
+            if not _vault_blank_text(prev[8]):
                 rec["verify_hash"] = prev[8]
-            if khafar_cloud_vault._blank_text(rec.get("archived_html")) and not khafar_cloud_vault._blank_text(prev[9]):
+            if _vault_blank_text(rec.get("archived_html")) and not _vault_blank_text(prev[9]):
                 rec["archived_html"] = prev[9]
-            if khafar_cloud_vault._blank_text(rec.get("attachment_b64")) and not khafar_cloud_vault._blank_text(prev[10]):
+            if _vault_blank_text(rec.get("attachment_b64")) and not _vault_blank_text(prev[10]):
                 rec["attachment_b64"] = prev[10]
         conn.execute(
             """
@@ -9268,7 +9330,11 @@ def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool =
     try:
         conn = db_connect()
         try:
-            khafar_cloud_vault.ensure_archive_media(conn) if hasattr(khafar_cloud_vault, "ensure_archive_media") else khafar_cloud_vault._ensure_archive_media(conn)
+            (
+                khafar_cloud_vault.ensure_archive_media(conn)
+                if hasattr(khafar_cloud_vault, "ensure_archive_media")
+                else khafar_cloud_vault._ensure_archive_media(conn)
+            )
         except Exception:
             pass
         conn.row_factory = sqlite3.Row
@@ -19431,25 +19497,39 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     )
                 )
                 _just_saved_ok = False
+                _save_failed = False
                 if _needs_db_save:
                     try:
                         _just_saved_ok = bool(save_record_to_db(ready_record, hash_now))
                         if _just_saved_ok:
                             st.session_state[_fp_sess_key] = _approved_fp
                             st.session_state["_khafar_pending_archive_rec"] = ready_record
+                        else:
+                            _save_failed = True
+                            st.error("تعذّر حفظ الوثيقة في الأرشيف.")
                     except Exception as _sig_save_exc:
+                        _save_failed = True
+                        _just_saved_ok = False
                         st.error(f"تعذّر حفظ الوثيقة في الأرشيف: {_sig_save_exc}")
 
-                if _just_saved_ok or (ref_number and doc_exists_in_archive(ref_number, hash_now, fid)):
+                if (not _save_failed) and (
+                    _just_saved_ok or (ref_number and doc_exists_in_archive(ref_number, hash_now, fid))
+                ):
                     st.success(f"✅ الوثيقة معتمدة ومحفوظة في الأرشيف المحلي ({ref_number}).")
                 if _just_saved_ok:
                     purge_closed_form_runtime(clear_form_media=False, clear_pdf_keys=False)
-                from khafar_pdf_slot import render_queued_pdf
+                from khafar_pdf_slot import consume_pdf_prepare_save, render_queued_pdf
+                if consume_pdf_prepare_save("acc_live") and ref_number and not _save_failed:
+                    try:
+                        if save_record_to_db(ready_record, hash_now):
+                            st.session_state[_fp_sess_key] = _approved_fp
+                    except Exception as _pdf_save_exc:
+                        st.error(f"تعذّر حفظ الوثيقة عند تجهيز PDF: {_pdf_save_exc}")
                 render_queued_pdf(
                     a4_html,
                     file_name=f"{ref_number or 'محضر_رسمي'}.pdf",
                     key_prefix="acc_live",
-                    prepare_now=bool(_just_saved_ok or (ref_number and doc_exists_in_archive(ref_number, hash_now, fid))),
+                    prepare_now=bool((not _save_failed) and (_just_saved_ok or (ref_number and doc_exists_in_archive(ref_number, hash_now, fid)))),
                 )
 
 

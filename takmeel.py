@@ -3690,6 +3690,19 @@ def render_archive_to_main_button(*args, **kwargs):
         _fp_k = f"_kh_tak_autosync_fp_{_fid_b}_{_prd_b}"
         _cur_fp = hashlib.sha256(_htm_b.encode("utf-8")).hexdigest()[:24] if _htm_b else ""
         _explicit_pending = bool(_st.session_state.pop("_khafar_tk_auto_push_pending", False))
+        try:
+            from khafar_pdf_slot import consume_pdf_prepare_save
+            _pdf_prefix = {
+                "tak_daily_incidents": "tak_daily",
+                "tak_accidents_daily": "tak_acc",
+                "tak_violations_daily": "tak_viol",
+                "tak_injured_monthly": "tak_mon",
+                "tak_positive_tox_monthly": "tak_tox",
+            }.get(_fid_b, "")
+            if _pdf_prefix and consume_pdf_prepare_save(_pdf_prefix):
+                _explicit_pending = True
+        except Exception:
+            pass
         if _explicit_pending and "push_takmeel_to_main_archive" in globals():
             _psig = _insp.signature(_orig_kh_push_takmeel_to_main_archive)
             _p_kwargs = {}

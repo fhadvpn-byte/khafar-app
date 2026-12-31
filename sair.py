@@ -2419,6 +2419,16 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
         key_prefix="sair_orig",
         prepare_now=False,
     )
+    try:
+        from khafar_pdf_slot import consume_pdf_prepare_save
+        if consume_pdf_prepare_save("sair_orig"):
+            if push_sair_to_archive(data, a4_html, shift=shift):
+                st.session_state["_sair_print_saved_fp"] = fp
+                st.success(f"✅ تم حفظ المحضر (SAIR-{case_no}) في الأرشيف الرسمي.")
+            else:
+                st.error("تعذر الحفظ في الأرشيف.")
+    except Exception as exc:
+        st.error(f"تعذر الحفظ في الأرشيف: {exc}")
 
 # === KHAFAR_SAIR_SUITE_HOOK ===
 try:
