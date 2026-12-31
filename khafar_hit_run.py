@@ -26,14 +26,24 @@ PNG_MAX_BYTES = 80 * 1024
 
 
 def _plain(value: Any) -> str:
-    text = display_choice(value)
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        text = str(value).strip()
+    elif isinstance(value, (int, float)):
+        text = str(value).strip()
+    else:
+        text = display_choice(value)
     if not text or text == SELECT_PLACEHOLDER:
         return ""
     return text.strip()
 
 
 def _shown(values: dict | None, key: str, fallback: str = "....................") -> str:
-    text = _plain((values or {}).get(key))
+    raw = (values or {}).get(key)
+    if raw == 0 or raw == 0.0:
+        return "0"
+    text = _plain(raw)
     return text or fallback
 
 
@@ -69,14 +79,24 @@ def persist_kroky_to_session(st_state: Any, scene: Any, png: str) -> None:
     st_state[SESSION_PNG] = normalize_png_data_url(png)
 
 
+def clear_kroky_session(st_state: Any) -> None:
+    st_state[SESSION_SCENE] = ""
+    st_state[SESSION_PNG] = ""
+    st_state[SESSION_TS] = ""
+
+
 def restore_kroky_from_fields(st_state: Any, fields: dict | None) -> None:
     fields = fields or {}
     scene = fields.get(FIELD_SCENE) or fields.get("kroky_scene_json") or ""
     png = fields.get(FIELD_PNG) or fields.get("kroky_png") or ""
     if scene:
-        persist_kroky_to_session(st_state, scene, str(png or st_state.get(SESSION_PNG) or ""))
+        persist_kroky_to_session(st_state, scene, str(png if png not in (None, "") else ""))
     elif png:
+        st_state[SESSION_SCENE] = ""
         st_state[SESSION_PNG] = normalize_png_data_url(str(png))
+        st_state[SESSION_TS] = ""
+    else:
+        clear_kroky_session(st_state)
 
 
 def inject_kroky_into_fields(fields: dict | None, st_state: Any) -> dict:
@@ -153,7 +173,9 @@ def build_hit_run_narrative(values: dict | None) -> str:
 
 def _cell(label: str, value: str, *, span: int = 1, isolate: bool = False) -> str:
     safe_label = html.escape(label)
-    raw = str(value or "").strip() or "...................."
+    raw = str(value if value not in (None, "") else "").strip()
+    if not raw:
+        raw = "...................."
     if isolate:
         safe_val = (
             '<span dir="ltr" style="direction:ltr;unicode-bidi:isolate;display:inline;">'
@@ -216,8 +238,8 @@ def build_hit_run_a4_tables_html(fields: dict | None) -> str:
         _pair_row("رقم الجوال", _shown(fields, "party_phone"), "صفة البلاغ", "صدم وهروب", iso1=True),
     ]
     if no_vehicle:
-        extra_label = "موضع الإصابة" if ("مشاة" in role) else "وصف العين المتضررة"
-        extra_key = "impact_spot" if ("مشاة" in role) else "property_desc"
+        extra_label = "موضع الإصابة" if party_is_pedestrian(role) or ("مشاة" in role) else "وصف العين المتضررة"
+        extra_key = "impact_spot" if party_is_pedestrian(role) or ("مشاة" in role) else "property_desc"
         reporter_rows.append(_wide_row(extra_label, _shown(fields, extra_key)))
     else:
         reporter_rows.extend(

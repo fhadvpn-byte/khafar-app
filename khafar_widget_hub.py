@@ -41,7 +41,10 @@ def _unified_dg_selectbox(self, label, options=(), index=0, *a, **kw):
     for h_name in sorted(hooks.keys()):
         pre_fn = hooks[h_name][0]
         if callable(pre_fn):
-            options, index, kw, ctx = pre_fn(options, index, kw)
+            try:
+                options, index, kw, ctx = pre_fn(options, index, kw)
+            except Exception:
+                ctx = None
             ctxs[h_name] = ctx
 
     ret = DG._kh_native_dg_selectbox(self, label, options, index, *a, **kw)
@@ -49,7 +52,10 @@ def _unified_dg_selectbox(self, label, options=(), index=0, *a, **kw):
     for h_name in sorted(hooks.keys()):
         post_fn = hooks[h_name][1]
         if callable(post_fn):
-            ret = post_fn(ret, options, kw, ctxs.get(h_name))
+            try:
+                ret = post_fn(ret, options, kw, ctxs.get(h_name))
+            except Exception:
+                pass
     return ret
 
 
@@ -58,7 +64,10 @@ def _unified_dg_button(self, label, *a, **kw):
         for h_name in sorted(getattr(DG, "_kh_btn_lbl_hooks", {}).keys()):
             fn = DG._kh_btn_lbl_hooks[h_name]
             if callable(fn):
-                label = fn(label)
+                try:
+                    label = fn(label)
+                except Exception:
+                    pass
     return DG._kh_native_dg_button(self, label, *a, **kw)
 
 

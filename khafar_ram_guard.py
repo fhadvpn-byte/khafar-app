@@ -26,6 +26,7 @@ _PREVIEW_KEY_EXACT = {
     "_a4_preview_html",
     "_last_pdf_bytes",
     "_kh_vault_shard_index",
+    "_arch_preview_html_cache",
 }
 
 _CGROUP_LIMIT_PATHS = (
@@ -289,15 +290,24 @@ def release_server_ram(*, clear_cache: bool = True) -> dict[str, Any]:
 
 def enforce_ram_guard() -> dict[str, Any]:
     """نظّف تلقائياً فقط إذا تجاوزت نسبة Working Set الفعلية 75%."""
-    snapshot = read_server_ram_mb()
-    snapshot["guard_ran"] = False
-    if float(snapshot.get("percent") or 0) <= RAM_GUARD_PERCENT:
-        return snapshot
-    cleaned = release_server_ram(clear_cache=True)
-    cleaned["guard_ran"] = True
-    cleaned["before_mb"] = snapshot.get("used_mb")
-    cleaned["before_percent"] = snapshot.get("percent")
-    return cleaned
+    try:
+        snapshot = read_server_ram_mb()
+        snapshot["guard_ran"] = False
+        if float(snapshot.get("percent") or 0) <= RAM_GUARD_PERCENT:
+            return snapshot
+        cleaned = release_server_ram(clear_cache=True)
+        cleaned["guard_ran"] = True
+        cleaned["before_mb"] = snapshot.get("used_mb")
+        cleaned["before_percent"] = snapshot.get("percent")
+        return cleaned
+    except Exception:
+        return {
+            "used_mb": 0,
+            "limit_mb": SERVER_RAM_LIMIT_MB,
+            "percent": 0.0,
+            "guard_ran": False,
+            "source": "unavailable",
+        }
 
 
 def render_ram_guard_card() -> None:
