@@ -1129,30 +1129,13 @@ def render_accidents_style_signatures_section(
                     st.error("أكمل التوثيق قبل القفل: " + "، ".join(_missing_marks))
                 else:
                     raw_hash = hashlib.sha256(f"{form_id}|{ref_no}|{_ksa_now().isoformat()}".encode("utf-8")).hexdigest().upper()[:10]
-                    _close_save = {}
-                    try:
-                        import sys as _sys
-                        _mod = _sys.modules.get("__main__") or _sys.modules.get("app")
-                        _fn = getattr(_mod, "save_locked_custom_form_now", None) if _mod is not None else None
-                        if callable(_fn):
-                            _close_save = dict(_fn(form_id, ref_no) or {})
-                        else:
-                            _close_save = {"local_ok": False, "error": "مسار save_locked_custom_form_now غير محمّل"}
-                    except Exception as _lock_save_exc:
-                        _close_save = {"local_ok": False, "error": str(_lock_save_exc)}
-                    if not _close_save.get("local_ok"):
-                        st.error(
-                            "❌ تعذر الحفظ في الأرشيف: "
-                            + str(_close_save.get("error") or "فشل الحفظ المحلي")
-                        )
-                    else:
-                        st.session_state[lock_key] = True
-                        st.session_state[seal_key] = {
-                            "code": f"KH-SAIR-{raw_hash}",
-                            "ts": _ksa_now().strftime("%Y/%m/%d - %H:%M"),
-                        }
-                        st.session_state[f"_sff_pending_autosave_{form_id}"] = True
-                        st.rerun()
+                    st.session_state[lock_key] = True
+                    st.session_state[seal_key] = {
+                        "code": f"KH-SAIR-{raw_hash}",
+                        "ts": _ksa_now().strftime("%Y/%m/%d - %H:%M"),
+                    }
+                    st.session_state[f"_sff_pending_autosave_{form_id}"] = True
+                    st.rerun()
         else:
             if st.button(" فك القفل لتعديل البيانات أو التوقيع", use_container_width=True, key=f"_sff_unlockbtn_{form_id}"):
                 st.session_state[lock_key] = False
@@ -2652,7 +2635,8 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
         return
     ref_no = str(doc_pack.get("ref_no") or "SAIR")
     prefix = ref_no.split("-")[0] if "-" in ref_no else "SAIR"
-    pending_save = bool(st.session_state.pop(f"_sff_pending_autosave_{form_id}", False))
+    pending_key = f"_sff_pending_autosave_{form_id}"
+    pending_save = bool(st.session_state.get(pending_key, False))
     is_locked = bool(st.session_state.get(f"_sff_locked_{form_id}", False))
     try:
         from khafar_pdf_slot import consume_pdf_prepare_save
@@ -2674,7 +2658,20 @@ def _render_archive_and_print_tail(a4_html: str, sig_blocks: list, seal_info: di
         unsafe_allow_html=True,
     )
     if pending_save and str(a4_html or "").strip():
-        _maybe_autosave_sair_doc(doc_pack, a4_html, sig_blocks, seal_info, form_id)
+        try:
+            _maybe_autosave_sair_doc(doc_pack, a4_html, sig_blocks, seal_info, form_id)
+        except Exception as save_exc:
+            try:
+                st.session_state["_archive_save_banner"] = {
+                    "ok": False,
+                    "local_ok": False,
+                    "cloud_ok": False,
+                    "error": str(save_exc),
+                    "total_count": 0,
+                }
+            except Exception:
+                pass
+        st.session_state.pop(pending_key, None)
 
     _act_c1, _act_c2 = st.columns(2)
     with _act_c1:
