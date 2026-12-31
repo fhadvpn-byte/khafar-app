@@ -5911,19 +5911,26 @@ def _init_db_at(path: str) -> str:
 
 @st.cache_resource
 def _cached_boot_cloud_vault(db_path: str) -> dict:
-    """دمج قواعد الخزنة واسترجاعها مرة واحدة عند إقلاع حاوية السيرفر.
-
-    لا تستدعِ ودجات Streamlit هنا — فقط دوال الخزنة المغلفة بـ fail-safe.
-    """
+    """دمج ملفات الشهور السحابية مرة واحدة عند إقلاع حاوية السيرفر حتى لو كانت القاعدة المحلية ممتلئة."""
     try:
         khafar_cloud_vault.merge_legacy_databases_into(db_path)
     except Exception:
         pass
     try:
-        out = khafar_cloud_vault.restore_vault_if_needed(db_path)
+        out = khafar_cloud_vault.restore_vault_if_needed(db_path, force=True)
         return out if isinstance(out, dict) else {"restored": False, "reason": "bad_result", "configured": False}
     except Exception as exc:
         return {"restored": False, "reason": f"boot_error:{exc}", "configured": False}
+
+
+@st.cache_resource
+def _cached_vault_full_resync_v2(db_path: str) -> dict:
+    """أول إقلاع للسيرفر: ادمج كل شهور الخزنة مرة واحدة بغض النظر عن عدد السجلات المحلية."""
+    try:
+        out = khafar_cloud_vault.restore_vault_if_needed(str(db_path or ""), force=True)
+        return out if isinstance(out, dict) else {"restored": False, "reason": "bad_result", "configured": False}
+    except Exception as exc:
+        return {"restored": False, "reason": f"resync_guard:{exc}", "configured": False}
 
 
 def _boot_cloud_vault() -> dict:
@@ -5994,7 +6001,10 @@ def _run_kh_vault_full_resync_v2(*, force: bool = False) -> dict:
     except Exception:
         pass
     try:
-        result = khafar_cloud_vault.restore_vault_if_needed(str(DB_PATH or ""), force=True)
+        if force:
+            result = khafar_cloud_vault.restore_vault_if_needed(str(DB_PATH or ""), force=True)
+        else:
+            result = _cached_vault_full_resync_v2(str(DB_PATH or ""))
         if not isinstance(result, dict):
             result = {"restored": False, "reason": "bad_result", "configured": False}
     except Exception as exc:
@@ -8981,6 +8991,19 @@ def _prepare_archive_record(rec: dict) -> dict:
     if not isinstance(out.get("fields"), dict):
         out["fields"] = fields if isinstance(fields, dict) else {}
     out["fields"] = stringify_fields_map(out.get("fields") or {})
+    fields_out = dict(out.get("fields") or {})
+    uid = str(out.get("record_uid") or fields_out.get("__record_uid") or fields_out.get("record_uid") or "").strip()
+    if uid:
+        out["record_uid"] = uid
+        fields_out["__record_uid"] = uid
+        fields_out["record_uid"] = uid
+    fields_out["form_title"] = str(out.get("form_title") or fields_out.get("form_title") or "")
+    fields_out["unit"] = str(out.get("dept_name") or fields_out.get("unit") or "قسم مرور العارضة")
+    fields_out["category"] = str(out.get("category") or fields_out.get("category") or "")
+    fields_out["ref_no"] = str(out.get("doc_no") or fields_out.get("ref_no") or "")
+    fields_out["officer_name"] = str(out.get("officer_full") or fields_out.get("officer_name") or "")
+    fields_out["closed_at"] = str(out.get("created_at") or fields_out.get("closed_at") or "")
+    out["fields"] = stringify_fields_map(fields_out)
     return out
 
 
@@ -9045,6 +9068,80 @@ def _archive_total_count_now() -> int:
                 conn.close()
         except Exception:
             return 0
+
+
+def _remember_archive_edit_identity(rec: dict | None) -> None:
+    rec = rec if isinstance(rec, dict) else {}
+    try:
+        recalled_id = int(rec.get("id") or 0)
+    except Exception:
+        recalled_id = 0
+    if recalled_id <= 0:
+        return
+    st.session_state["_kh_archive_edit_id"] = recalled_id
+    recalled_uid = ""
+    try:
+        recalled_uid = khafar_cloud_vault.record_uid_of(rec)
+    except Exception:
+        recalled_uid = ""
+    if recalled_uid:
+        st.session_state["_kh_close_record_uid"] = recalled_uid
+        st.session_state["_kh_close_record_id"] = recalled_id
+
+
+def _clear_archive_edit_identity() -> None:
+    for key in ("_kh_archive_edit_id", "_kh_close_record_id", "_kh_close_record_uid"):
+        try:
+            st.session_state.pop(key, None)
+        except Exception:
+            pass
+
+
+def _bind_archive_save_identity(payload: dict) -> dict:
+    """كل إقفال جديد يأخذ record_uid فريداً. التعديل فقط يعيد استخدام سجل الأرشيف المفتوح."""
+    out = dict(payload or {})
+    edit_id = 0
+    close_id = 0
+    try:
+        edit_id = int(st.session_state.get("_kh_archive_edit_id") or 0)
+    except Exception:
+        edit_id = 0
+    try:
+        close_id = int(st.session_state.get("_kh_close_record_id") or 0)
+    except Exception:
+        close_id = 0
+    uid = ""
+    try:
+        uid = str(st.session_state.get("_kh_close_record_uid") or "").strip()
+    except Exception:
+        uid = ""
+    if edit_id > 0:
+        out["archive_edit_id"] = edit_id
+        out["is_new_record"] = False
+        if not uid:
+            uid = uuid.uuid4().hex
+    elif close_id > 0:
+        out["archive_edit_id"] = close_id
+        out["is_new_record"] = False
+        if not uid:
+            uid = uuid.uuid4().hex
+    else:
+        out["archive_edit_id"] = 0
+        out["is_new_record"] = True
+        uid = uuid.uuid4().hex
+    out["record_uid"] = uid
+    fields = out.get("fields") if isinstance(out.get("fields"), dict) else {}
+    fields = dict(fields)
+    fields["__record_uid"] = uid
+    fields["record_uid"] = uid
+    out["fields"] = fields
+    seal_src = f"{uid}|{out.get('form_id') or ''}|{out.get('doc_no') or ''}|{out.get('created_at') or ''}"
+    out["verify_hash"] = "KHF-" + hashlib.sha256(seal_src.encode("utf-8")).hexdigest()[:16].upper()
+    try:
+        st.session_state["_kh_close_record_uid"] = uid
+    except Exception:
+        pass
+    return out
 
 
 def _save_archive_record_local(rec: dict, device_hash: str) -> dict:
@@ -9138,36 +9235,29 @@ def _save_archive_record_local(rec: dict, device_hash: str) -> dict:
     if hasattr(khafar_cloud_vault, "revive_deleted_record"):
         khafar_cloud_vault.revive_deleted_record(
             conn,
-            doc_no=doc_no,
+            doc_no="",
             verify_hash=str(rec.get("verify_hash") or ""),
         )
     existing_id = None
-    lookup_doc = doc_no not in ("", "يحدد لاحقا")
-    if lookup_doc:
-        if fid_for_lookup:
-            row = conn.execute(
-                "SELECT id FROM records WHERE doc_no=? AND COALESCE(form_id,'')=? ORDER BY id DESC LIMIT 1",
-                (doc_no, fid_for_lookup),
-            ).fetchone()
-            if not row:
-                row = conn.execute(
-                    "SELECT id FROM records WHERE doc_no=? AND COALESCE(form_id,'')='' ORDER BY id DESC LIMIT 1",
-                    (doc_no,),
-                ).fetchone()
-        else:
-            row = conn.execute(
-                "SELECT id FROM records WHERE doc_no=? ORDER BY id DESC LIMIT 1",
-                (doc_no,),
-            ).fetchone()
+    edit_id = 0
+    try:
+        edit_id = int(rec.get("archive_edit_id") or 0)
+    except Exception:
+        edit_id = 0
+    if edit_id > 0:
+        row = conn.execute("SELECT id FROM records WHERE id=? LIMIT 1", (edit_id,)).fetchone()
         if row:
-            existing_id = row[0]
-    elif doc_no:
-        row = conn.execute(
-            "SELECT id FROM records WHERE device_hash=? AND doc_no=? AND COALESCE(form_id,'')=? ORDER BY id DESC LIMIT 1",
-            (device_hash, doc_no, fid_for_lookup),
-        ).fetchone()
-        if row:
-            existing_id = row[0]
+            existing_id = int(row[0])
+    if existing_id is None:
+        uid = str(rec.get("record_uid") or "").strip()
+        if uid:
+            conn.row_factory = sqlite3.Row
+            for cand in conn.execute("SELECT id, fields_json FROM records"):
+                fields_now = _vault_parse_fields_obj(cand["fields_json"] if isinstance(cand, sqlite3.Row) else cand[1])
+                if str((fields_now or {}).get("__record_uid") or (fields_now or {}).get("record_uid") or "").strip() == uid:
+                    existing_id = int((cand["id"] if isinstance(cand, sqlite3.Row) else cand[0]) or 0)
+                    break
+            conn.row_factory = None
 
     values = (
         rec["doc_no"], rec["form_id"], rec["form_title"], rec["category"],
@@ -9200,7 +9290,12 @@ def _save_archive_record_local(rec: dict, device_hash: str) -> dict:
         if prev is not None:
             prev_fields = prev[0]
             incoming_fields = rec.get("fields") if isinstance(rec.get("fields"), dict) else {}
-            if _vault_fields_json_blank(incoming_fields) and not _vault_fields_json_blank(prev_fields):
+            if (
+                _vault_fields_json_blank(incoming_fields)
+                and not _vault_fields_json_blank(prev_fields)
+                and not str(rec.get("form_title") or "").strip()
+                and not str(rec.get("legal_text") or "").strip()
+            ):
                 rec["fields"] = _vault_parse_fields_obj(prev_fields)
             else:
                 merged_fields = dict(_vault_parse_fields_obj(prev_fields))
@@ -9297,6 +9392,15 @@ def save_archive_record_now(rec: dict, device_hash: str) -> dict:
     payload = dict(rec or {})
     if not str(payload.get("doc_no") or "").strip():
         payload["doc_no"] = _session_doc_no_for_archive(str(payload.get("form_id") or ""))
+    payload = _bind_archive_save_identity(payload)
+    try:
+        st.cache_data.clear()
+    except Exception:
+        pass
+    try:
+        before_count = len(search_records_db())
+    except Exception:
+        before_count = _archive_total_count_now()
     if not str(payload.get("form_id") or "").strip():
         result = _empty_archive_save_result(
             error="تعذر الحفظ: form_id غير موجود في سجل الإقفال.",
@@ -9327,28 +9431,57 @@ def save_archive_record_now(rec: dict, device_hash: str) -> dict:
     else:
         cache_err = ""
     _clear_archive_count_caches(clear_all_data=True)
-    total = _archive_total_count_now()
+    new_record_id = int(local.get("record_id") or 0)
+    try:
+        st.session_state["_kh_close_record_id"] = new_record_id
+        if payload.get("is_new_record"):
+            st.session_state["_kh_archive_edit_id"] = 0
+    except Exception:
+        pass
+    try:
+        after_records = search_records_db()
+    except Exception as search_exc:
+        after_records = []
+        search_err = str(search_exc)
+    else:
+        search_err = ""
+    after_count = len(after_records)
+    found = any(int((row or {}).get("id") or 0) == new_record_id for row in after_records if isinstance(row, dict))
+    total = after_count
     cloud_ok = bool(isinstance(cloud, dict) and cloud.get("ok"))
-    if isinstance(cloud, dict) and cloud.get("total_count") is not None:
-        try:
-            total = max(total, int(cloud.get("total_count") or 0))
-        except Exception:
-            pass
     error = ""
-    if not cloud_ok:
+    verified = True
+    if search_err:
+        verified = False
+        error = f"تعذر التحقق بعد الحفظ عبر search_records_db: {search_err}"
+    elif not new_record_id or not found:
+        verified = False
+        error = (
+            f"السجل {new_record_id or 0} غير موجود في search_records_db بعد الحفظ "
+            f"(قبل={before_count} بعد={after_count})"
+        )
+    elif bool(payload.get("is_new_record")) and after_count <= before_count:
+        verified = False
+        error = (
+            f"العدد لم يزد بعد حفظ سجل جديد: قبل={before_count} بعد={after_count} "
+            f"record_id={new_record_id}"
+        )
+    elif not cloud_ok:
         error = str((cloud or {}).get("error") if isinstance(cloud, dict) else "") or "فشل الرفع إلى الخزنة السحابية"
     elif cache_err:
         error = f"تم الحفظ السحابي، لكن تعذّر مسح الكاش: {cache_err}"
     result = {
-        "ok": bool(cloud_ok and not cache_err),
+        "ok": bool(verified and cloud_ok and not cache_err),
         "error": error,
         "total_count": int(total or 0),
-        "local_ok": True,
+        "local_ok": bool(verified),
         "cloud_ok": cloud_ok,
-        "record_id": int(local.get("record_id") or 0),
+        "record_id": new_record_id,
         "doc_no": str(local.get("doc_no") or ""),
         "form_id": str(payload.get("form_id") or ""),
         "category": str(payload.get("category") or ""),
+        "before_count": int(before_count or 0),
+        "after_count": int(after_count or 0),
     }
     return _store_archive_save_banner(result)
 
@@ -9904,15 +10037,18 @@ def auto_save_to_archive(rec: dict, device_hash: str) -> bool:
     if not isinstance(archived, set):
         archived = set(archived or [])
         st.session_state.auto_archived_refs = archived
-    last_fp_key = f"_arch_sig_fp_{ref}"
-    already = ref in archived or doc_exists_in_archive(ref, device_hash)
+    close_uid = str(st.session_state.get("_kh_close_record_uid") or "").strip()
+    last_fp_key = f"_arch_sig_fp_{close_uid or ref}"
+    already = bool(close_uid) and close_uid in archived
     if already and st.session_state.get(last_fp_key) == sig_fp:
-        archived.add(ref)
+        archived.add(close_uid)
         return False
     _auto_save = save_archive_record_now(rec, device_hash)
     ok = bool(_auto_save.get("ok") or _auto_save.get("local_ok"))
     if ok:
-        archived.add(ref)
+        saved_uid = str(st.session_state.get("_kh_close_record_uid") or close_uid or "").strip()
+        if saved_uid:
+            archived.add(saved_uid)
         st.session_state.auto_archived_refs = archived
         st.session_state.last_auto_archive_ref = ref
         st.session_state[last_fp_key] = sig_fp
@@ -9995,8 +10131,6 @@ def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool =
     cols = _RECORDS_LIST_COLS
     try:
         if all_devices or not device_hash:
-            if not all_devices and not device_hash:
-                return []
             if not q:
                 rows = conn.execute(f"SELECT {cols} FROM records ORDER BY id DESC").fetchall()
             else:
@@ -10036,6 +10170,7 @@ def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool =
             d = dict(r)
             if khafar_cloud_vault._row_is_deleted(d, deleted_index):
                 continue
+            # المحضر المقفل يبقى ظاهراً حتى لو تُركت حقول اختيارية فارغة.
             # مؤشرات خفيفة للإحصائيات بدل سحب Base64 الكامل.
             if int(d.pop("_len_citizen_stamp", 0) or 0) > 40:
                 d["citizen_stamp_b64"] = _MEDIA_LIST_MARK
@@ -10236,8 +10371,12 @@ def count_archive_sections_db() -> dict:
                 FROM records r
                 WHERE NOT EXISTS (
                     SELECT 1 FROM deleted_ids d
-                    WHERE (COALESCE(d.doc_no, '') != '' AND d.doc_no = r.doc_no)
-                       OR (COALESCE(d.verify_hash, '') != '' AND d.verify_hash = r.verify_hash)
+                    WHERE (COALESCE(d.record_id, '') != '' AND d.record_id = CAST(r.id AS TEXT))
+                       OR (
+                            COALESCE(d.record_id, '') = ''
+                            AND COALESCE(d.verify_hash, '') != ''
+                            AND d.verify_hash = r.verify_hash
+                       )
                 )
                 """
             ).fetchall()
@@ -10266,8 +10405,12 @@ def count_records_db() -> int:
                 SELECT COUNT(*) FROM records r
                 WHERE NOT EXISTS (
                     SELECT 1 FROM deleted_ids d
-                    WHERE (COALESCE(d.doc_no, '') != '' AND d.doc_no = r.doc_no)
-                       OR (COALESCE(d.verify_hash, '') != '' AND d.verify_hash = r.verify_hash)
+                    WHERE (COALESCE(d.record_id, '') != '' AND d.record_id = CAST(r.id AS TEXT))
+                       OR (
+                            COALESCE(d.record_id, '') = ''
+                            AND COALESCE(d.verify_hash, '') != ''
+                            AND d.verify_hash = r.verify_hash
+                       )
                 )
                 """
             ).fetchone()
@@ -10335,42 +10478,12 @@ def delete_record_db(rec_id: int | str, device_hash: str = "", *, force: bool = 
         owner = str(row[4] or "")
         if not force and device_hash and owner and owner != device_hash:
             return False
-        sibling_other_forms = 0
-        if doc_no and rid:
-            sibling_other_forms = int(
-                (conn.execute(
-                    "SELECT COUNT(*) FROM records WHERE doc_no=? AND id!=?",
-                    (doc_no, rid),
-                ).fetchone() or [0])[0] or 0
-            )
-        if sibling_other_forms > 0:
-            # توجد نماذج أخرى لنفس رقم الحادث — احذف هذا النموذج فقط دون إسقاط بقية نماذج الحادث
-            khafar_cloud_vault.note_deleted_record(
-                conn, doc_no="", record_id=rid, verify_hash=verify_hash
-            )
-            if rid:
-                conn.execute("DELETE FROM archive_media WHERE record_id=?", (rid,))
-            cur = conn.execute("DELETE FROM records WHERE id=?", (rid,))
-        else:
-            khafar_cloud_vault.note_deleted_record(
-                conn, doc_no=doc_no, record_id=rid, verify_hash=verify_hash
-            )
-            ids = {rid}
-            if doc_no:
-                for extra in conn.execute("SELECT id FROM records WHERE doc_no=?", (doc_no,)):
-                    try:
-                        ids.add(int(extra[0]))
-                    except (TypeError, ValueError):
-                        continue
-            for one_id in ids:
-                if one_id:
-                    conn.execute("DELETE FROM archive_media WHERE record_id=?", (one_id,))
-            if doc_no:
-                conn.execute("DELETE FROM archive_media WHERE doc_no=?", (doc_no,))
-            if doc_no:
-                cur = conn.execute("DELETE FROM records WHERE doc_no=? OR id=?", (doc_no, rid))
-            else:
-                cur = conn.execute("DELETE FROM records WHERE id=?", (rid,))
+        khafar_cloud_vault.note_deleted_record(
+            conn, doc_no="", record_id=rid, verify_hash=verify_hash
+        )
+        if rid:
+            conn.execute("DELETE FROM archive_media WHERE record_id=?", (rid,))
+        cur = conn.execute("DELETE FROM records WHERE id=?", (rid,))
         removed = int(cur.rowcount or 0)
         if removed < 1:
             conn.rollback()
@@ -16647,6 +16760,7 @@ def reset_doc_state():
     st.session_state.hit_run_kroky_scene = ""
     st.session_state.hit_run_kroky_png = ""
     st.session_state.hit_run_kroky_ts = ""
+    _clear_archive_edit_identity()
     if "live_sig_bridge" in st.session_state:
         st.session_state.live_sig_bridge = ""
     # معرّف جلسة توقيع جديد — يعزل تواقيع المواطنين عن السجل السابق
@@ -16878,6 +16992,7 @@ def consume_pending_archive_recall() -> None:
         if not logo_b64_global:
             logo_b64_global = get_traffic_logo_b64()
         _load_sair_module().apply_sair_archive_recall(rec)
+        _remember_archive_edit_identity(rec)
         return
 
     if _is_takmeel_form_id(_rec_fid) or _is_takmeel_form_id(fid) or _rec_cat == "تكميل":
@@ -16911,6 +17026,7 @@ def consume_pending_archive_recall() -> None:
         st.session_state.opened_form_id = tak_fid
         st.session_state["_kh_home_runtime_clean"] = False
         reset_doc_state()
+        _remember_archive_edit_identity(rec)
         st.session_state["_recall_flash_ok"] = True
         return
 
@@ -17068,6 +17184,7 @@ def consume_pending_archive_recall() -> None:
     st.session_state.duty_stamp_b64 = ""
 
     st.session_state["_recall_flash_ok"] = True
+    _remember_archive_edit_identity(rec)
 
 
 def _form_matches_query(form_def: dict, query: str) -> bool:
@@ -17508,28 +17625,6 @@ def _find_offline_archive_row(offline_id: str = "", old_doc_no: str = "", new_do
             row = conn.execute(
                 "SELECT id FROM records WHERE fields_json LIKE ? ORDER BY id DESC LIMIT 1",
                 (f"%{offline_id}%",),
-            ).fetchone()
-            if row:
-                return int(row[0])
-        for doc in (old_doc_no, new_doc_no):
-            ref = str(doc or "").strip()
-            if not ref:
-                continue
-            if form_id:
-                row = conn.execute(
-                    "SELECT id FROM records WHERE doc_no=? AND COALESCE(form_id,'')=? ORDER BY id DESC LIMIT 1",
-                    (ref, form_id),
-                ).fetchone()
-            else:
-                row = conn.execute(
-                    "SELECT id FROM records WHERE doc_no=? ORDER BY id DESC LIMIT 1",
-                    (ref,),
-                ).fetchone()
-            if row:
-                return int(row[0])
-            row = conn.execute(
-                "SELECT id FROM records WHERE doc_no=? ORDER BY id DESC LIMIT 1",
-                (ref,),
             ).fetchone()
             if row:
                 return int(row[0])
