@@ -45,6 +45,46 @@ _APP_DIR = Path(__file__).resolve().parent
 _SHEET_CLASSES = "page a4-page print-page doc-page sheet a4-sheet"
 
 
+def _sair_device_hash() -> str:
+    try:
+        sess_hash = str(st.session_state.get("device_hash") or "").strip()
+    except Exception:
+        sess_hash = ""
+    return (
+        sess_hash
+        or str(getattr(sys.modules.get("__main__"), "DEVICE_HASH", "") or "").strip()
+        or str(getattr(sys.modules.get("app"), "DEVICE_HASH", "") or "").strip()
+        or "SAIR-UNIT"
+    )
+
+
+def clear_unified_archive_count_caches() -> None:
+    """امسح كاش عدّاد الأرشيف وقائمة البحث بعد أي حفظ موحّد."""
+    for mod_name in ("__main__", "app"):
+        mod = sys.modules.get(mod_name)
+        if mod is None:
+            continue
+        clearer = getattr(mod, "_clear_archive_count_caches", None)
+        if callable(clearer):
+            try:
+                clearer()
+                return
+            except Exception:
+                pass
+        for fn_name in ("search_records_db", "count_records_db"):
+            fn = getattr(mod, fn_name, None)
+            flush = getattr(fn, "clear", None) if fn is not None else None
+            if callable(flush):
+                try:
+                    flush()
+                except Exception:
+                    pass
+    try:
+        st.cache_data.clear()
+    except Exception:
+        pass
+
+
 def save_unified_archive_record(rec: dict) -> bool:
     """احفظ السجل عبر مسار app.save_record_to_db الموحّد إن كان التطبيق محمّلاً."""
     payload = dict(rec or {})
@@ -69,18 +109,35 @@ def save_unified_archive_record(rec: dict) -> bool:
         and not str(payload.get("legal_text") or "").strip()
     ):
         return False
+    last_err = None
     for mod_name in ("__main__", "app"):
         mod = sys.modules.get(mod_name)
         saver = getattr(mod, "save_record_to_db", None) if mod is not None else None
         if not callable(saver):
             continue
+        try:
+            sess_hash = str(st.session_state.get("device_hash") or "").strip()
+        except Exception:
+            sess_hash = ""
         device_hash = (
-            str(st.session_state.get("device_hash") or "").strip()
+            sess_hash
             or str(getattr(mod, "DEVICE_HASH", "") or "").strip()
             or str(payload.get("device_hash") or "").strip()
             or "KHAFAR-LOCAL"
         )
-        return bool(saver(payload, device_hash))
+        try:
+            ok = bool(saver(payload, device_hash))
+        except Exception as exc:
+            last_err = exc
+            continue
+        if ok:
+            clear_unified_archive_count_caches()
+            return True
+    if last_err is not None:
+        try:
+            st.session_state["_khafar_unified_archive_err"] = str(last_err)
+        except Exception:
+            pass
     return False
 _OFFICER_NAME_KEYS = ['sair_officer_name', 'duty_officer_name', 'officer_name']
 _OFFICER_RANK_KEYS = ['sair_officer_rank', 'duty_officer_rank', 'officer_rank']
@@ -1898,11 +1955,14 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
         verify_hash = "KH-SAIR-" + hashlib.sha256(f"{doc_no}|{form_title}|{_ksa_now().isoformat()}".encode("utf-8")).hexdigest().upper()[:8]
 
     gps_coords = ""
-    for gk in ("sair_coords", "gps_coords", "current_gps", "officer_coords"):
-        gv = str(st.session_state.get(gk) or "").strip()
-        if gv:
-            gps_coords = gv
-            break
+    try:
+        for gk in ("sair_coords", "gps_coords", "current_gps", "officer_coords"):
+            gv = str(st.session_state.get(gk) or "").strip()
+            if gv:
+                gps_coords = gv
+                break
+    except Exception:
+        gps_coords = ""
 
     fields_payload = {
         "القسم": "قسم مرور محافظة العارضة  وحدة السير",
@@ -1963,9 +2023,12 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
         "archived_html": a4_html,
         "signatures_json": json.dumps({"officer": sig_uri} if sig_uri else {}, ensure_ascii=False),
     }
-    if save_unified_archive_record(unified_rec):
-        _save_sair_log(form_type, form_title, doc_no, hijri_dt, wa_text, fields_payload)
-        return True, doc_no, "حفظ في الأرشيف الرسمي عبر المسار الموحّد"
+    try:
+        if save_unified_archive_record(unified_rec):
+            _save_sair_log(form_type, form_title, doc_no, hijri_dt, wa_text, fields_payload)
+            return True, doc_no, "حفظ في الأرشيف الرسمي عبر المسار الموحّد"
+    except Exception:
+        pass
     con = kcv.db_connect() if hasattr(kcv, "db_connect") else sqlite3.connect(str(kcv.get_unified_db_path()))
     action_kind = "حفظ"
     saved_id = 0
@@ -2023,11 +2086,7 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
             "duty_stamp_b64": formatted_stamp,
             "receiver_name": officer_full,
             "receiver_role": "رجل المرور راصد الحالة",
-            "device_hash": (
-                str(st.session_state.get("device_hash") or "").strip()
-                or str(getattr(sys.modules.get("__main__"), "DEVICE_HASH", "") or "").strip()
-                or "SAIR-UNIT"
-            ),
+            "device_hash": _sair_device_hash(),
             "signatures_json": json.dumps(sigs_obj, ensure_ascii=False),
             "archived_html": a4_html,
         }
@@ -2084,10 +2143,7 @@ def _archive_sair_to_official_vault(doc_pack: dict, a4_html: str, sig_blocks: li
     _save_sair_log(form_type, form_title, doc_no, hijri_dt, wa_text, fields_payload)
 
     try:
-        _main_mod = sys.modules.get("__main__")
-        if _main_mod is not None and hasattr(_main_mod, "search_records_db"):
-            _main_mod.search_records_db.clear()
-        st.cache_data.clear()
+        clear_unified_archive_count_caches()
     except Exception:
         pass
     try:
@@ -2433,6 +2489,7 @@ def _sair_doc_has_real_data(doc_pack: dict, a4_html: str = "") -> bool:
     pack = doc_pack if isinstance(doc_pack, dict) else {}
     if str(a4_html or "").strip() and ("kh-fp-img" in a4_html or "field_photos" in a4_html):
         return True
+    empty_places = ("محافظة العارضة", "العارضة", "طريق العارضة العام")
     keys = (
         "location",
         "party_name",
@@ -2451,8 +2508,17 @@ def _sair_doc_has_real_data(doc_pack: dict, a4_html: str = "") -> bool:
         val = str(pack.get(key) or "").strip()
         if not val:
             continue
-        if key == "location" and val in ("محافظة العارضة", "العارضة"):
+        if key in ("location",) and val in empty_places:
             continue
+        return True
+    extra = pack.get("values")
+    if isinstance(extra, dict):
+        for val in extra.values():
+            text = str(val or "").strip()
+            if text and text not in empty_places:
+                return True
+    wa = str(pack.get("wa_text") or "").strip()
+    if len(wa) >= 12:
         return True
     return False
 
