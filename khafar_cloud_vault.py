@@ -736,17 +736,19 @@ def record_identity_key(row: dict | None) -> str:
 
 
 def _row_is_deleted(row: dict, index: dict[str, set[str]]) -> bool:
-    """شاهد الحذف يُسقط صفاً بمعرّفه أو ببصمته، لا بمجرد تطابق الرقم المرجعي."""
+    """شاهد الحذف يُسقط صفاً ببصمته متى وُجدت، لا بمجرد تشابه المعرّف التسلسلي بعد إعادة البناء."""
     if not isinstance(row, dict) or not index:
         return False
-    rid = str(row.get("id") or row.get("record_id") or "").strip()
-    if rid and rid not in ("0", "None") and rid in index.get("ids", ()):
-        return True
     uid = record_uid_of(row)
     if uid and uid in index.get("ids", ()):
         return True
     vh = str(row.get("verify_hash") or "").strip()
-    if vh and vh in index.get("vhs_loose", ()):
+    deleted_hashes = set(index.get("vhs") or ()) | set(index.get("vhs_loose") or ())
+    if vh:
+        # متى وُجدت البصمة يعتمد الاستبعاد عليها حتى لو كان شاهد الحذف يحمل record_id.
+        return vh in deleted_hashes
+    rid = str(row.get("id") or row.get("record_id") or "").strip()
+    if rid and rid not in ("0", "None") and rid in index.get("ids", ()):
         return True
     return False
 

@@ -3366,6 +3366,205 @@ def render_positive_tox_monthly(logo_b64: str, shift: dict) -> None:
     )
 
 
+def _tak_coerce_jsonish(value):
+    if isinstance(value, str):
+        text = value.strip()
+        if text[:1] in "{[":
+            try:
+                return json.loads(text)
+            except Exception:
+                return value
+    return value
+
+
+def _tak_parse_day(value) -> date | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    digits = re.sub(r"[^0-9]", "", text)
+    for fmt, sample in (("%Y-%m-%d", text[:10]), ("%Y/%m/%d", text[:10]), ("%Y%m%d", digits[:8])):
+        try:
+            return datetime.strptime(sample, fmt).date()
+        except Exception:
+            continue
+    return None
+
+
+def _tak_parse_month(value) -> tuple[int, int] | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    m = re.match(r"^(\d{4})[-/](\d{1,2})$", text)
+    if m:
+        year, month = int(m.group(1)), int(m.group(2))
+        if 1 <= month <= 12:
+            return year, month
+    day = _tak_parse_day(text)
+    if day:
+        return day.year, day.month
+    return None
+
+
+def _tak_session_set(key: str, value) -> None:
+    if value is None:
+        return
+    try:
+        st.session_state[key] = value
+    except Exception:
+        pass
+
+
+def apply_takmeel_archive_recall(fid: str, fields: dict | None) -> None:
+    """عبّئ حقول نموذج التكميل المستدعى من الأرشيف في مفاتيح جلسة takmeel.py."""
+    init_takmeel_db()
+    raw = dict(fields or {})
+    data = {str(k): _tak_coerce_jsonish(v) for k, v in raw.items()}
+    period = str(data.get("period_key") or data.get("g_date") or data.get("month_key") or "").strip()
+    dates = data.get("dates") if isinstance(data.get("dates"), dict) else {}
+    if not period:
+        period = str(dates.get("g_iso") or dates.get("month_key") or "").strip()
+    prepared_by = str(data.get("prepared_by") or "").strip()
+    phone = str(data.get("phone") or "").strip()
+    form_id = str(fid or "").strip()
+
+    if form_id == "tak_daily_incidents":
+        day = _tak_parse_day(period) or _tak_parse_day(dates.get("g_iso")) or _today_ksa()
+        g_date = day.isoformat()
+        _tak_session_set("tak_day_inc", day)
+        seed = dict(data)
+        seed.pop("dates", None)
+        try:
+            save_daily_summary(g_date, {**load_daily_summary(g_date), **seed, "prepared_by": prepared_by, "phone": phone})
+        except Exception:
+            _ARCHIVE_LOG.warning("takmeel daily recall persist failed", exc_info=True)
+        _tak_session_set("_tak_daily_seed", seed)
+        int_keys = (
+            "acc_in", "acc_out", "inj_in", "inj_out", "dead_in", "dead_out",
+            "viol_m", "viol_f", "detain_sa", "detain_ns",
+            "sev_dmg_in", "sev_dmg_out", "sev_inj_in", "sev_inj_out", "sev_dead_in", "sev_dead_out",
+            "drv_m", "drv_f", "drv_sa", "drv_ns",
+            "p_inj_m", "p_inj_f", "p_inj_sa", "p_inj_ns",
+            "p_dead_m", "p_dead_f", "p_dead_sa", "p_dead_ns",
+        )
+        for key in int_keys:
+            if key in seed:
+                try:
+                    _tak_session_set(f"{key}_{g_date}", int(seed.get(key) or 0))
+                except Exception:
+                    pass
+        for nest in ("age_drv", "age_inj", "age_dead"):
+            block = seed.get(nest) if isinstance(seed.get(nest), dict) else {}
+            for sub_key, sub_val in block.items():
+                try:
+                    _tak_session_set(f"{nest}_{sub_key}_{g_date}", int(sub_val or 0))
+                except Exception:
+                    pass
+        causes = seed.get("causes") if isinstance(seed.get("causes"), dict) else {}
+        for sub_key, sub_val in causes.items():
+            try:
+                _tak_session_set(f"cause_{sub_key}_{g_date}", int(sub_val or 0))
+            except Exception:
+                pass
+        injured = seed.get("injured") if isinstance(seed.get("injured"), list) else []
+        dead = seed.get("dead") if isinstance(seed.get("dead"), list) else []
+        _tak_session_set(f"inj_rows_n_{g_date}", len(injured))
+        _tak_session_set(f"dead_rows_n_{g_date}", len(dead))
+        if prepared_by:
+            _tak_session_set(f"prep_daily_{g_date}", prepared_by)
+        if phone:
+            _tak_session_set(f"phone_daily_{g_date}", phone)
+        return
+
+    if form_id == "tak_accidents_daily":
+        day = _tak_parse_day(period) or _tak_parse_day(dates.get("g_iso")) or _today_ksa()
+        g_date = day.isoformat()
+        _tak_session_set("tak_day_acc", day)
+        rows = data.get("rows") if isinstance(data.get("rows"), list) else []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            clean = dict(row)
+            clean.pop("_id", None)
+            try:
+                add_accident(g_date, clean)
+            except Exception:
+                _ARCHIVE_LOG.warning("takmeel accident recall row failed", exc_info=True)
+        if prepared_by:
+            _tak_session_set(f"prep_acc_{g_date}", prepared_by)
+        if phone:
+            _tak_session_set(f"phone_acc_{g_date}", phone)
+        return
+
+    if form_id == "tak_violations_daily":
+        day = _tak_parse_day(period) or _tak_parse_day(dates.get("g_iso")) or _today_ksa()
+        g_date = day.isoformat()
+        _tak_session_set("tak_day_viol", day)
+        rows = data.get("rows") if isinstance(data.get("rows"), list) else []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            clean = dict(row)
+            clean.pop("_id", None)
+            try:
+                add_violation(g_date, clean)
+            except Exception:
+                _ARCHIVE_LOG.warning("takmeel violation recall row failed", exc_info=True)
+        if prepared_by:
+            _tak_session_set(f"prep_viol_{g_date}", prepared_by)
+        if phone:
+            _tak_session_set(f"phone_viol_{g_date}", phone)
+        return
+
+    if form_id == "tak_injured_monthly":
+        parsed = _tak_parse_month(period) or _tak_parse_month(data.get("month_key"))
+        today = _today_ksa()
+        year, month = parsed if parsed else (today.year, today.month)
+        month_key = f"{int(year)}-{int(month):02d}"
+        _tak_session_set("tak_year", int(year))
+        _tak_session_set("tak_month", int(month))
+        cases = data.get("cases") if isinstance(data.get("cases"), list) else []
+        for item in cases:
+            if isinstance(item, dict):
+                try:
+                    add_injured_manual(month_key, item)
+                except Exception:
+                    _ARCHIVE_LOG.warning("takmeel injured recall row failed", exc_info=True)
+        try:
+            save_monthly_meta(month_key, {**data, "prepared_by": prepared_by, "phone": phone})
+        except Exception:
+            _ARCHIVE_LOG.warning("takmeel monthly meta recall failed", exc_info=True)
+        return
+
+    if form_id == "tak_positive_tox_monthly":
+        parsed = _tak_parse_month(period) or _tak_parse_month(data.get("month_key"))
+        today = _today_ksa()
+        year, month = parsed if parsed else (today.year, today.month)
+        month_key = f"{int(year)}-{int(month):02d}"
+        _tak_session_set("tak_tox_year", int(year))
+        _tak_session_set("tak_tox_month", int(month))
+        cases = data.get("cases") if isinstance(data.get("cases"), list) else []
+        for item in cases:
+            if isinstance(item, dict):
+                try:
+                    add_positive_tox_case(month_key, item)
+                except Exception:
+                    _ARCHIVE_LOG.warning("takmeel tox recall row failed", exc_info=True)
+        summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
+        if summary or prepared_by or phone:
+            try:
+                save_positive_tox_summary(
+                    month_key,
+                    {
+                        **summary,
+                        "prepared_by": prepared_by or summary.get("prepared_by") or "",
+                        "phone": phone or summary.get("phone") or "",
+                    },
+                )
+            except Exception:
+                _ARCHIVE_LOG.warning("takmeel tox summary recall failed", exc_info=True)
+        return
+
+
 def render_takmeel_form(fid: str, logo_b64: str, shift: dict | None = None) -> None:
     init_takmeel_db()
     shift = shift or {}
