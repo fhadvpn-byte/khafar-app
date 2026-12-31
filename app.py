@@ -9217,6 +9217,28 @@ def _archive_close_identity_matches(record_id: int, payload: dict) -> bool:
     return True
 
 
+def _ensure_close_record_uid() -> str:
+    """ثبّت record_uid مبكراً حتى يدخل في ختم التحقق قبل بناء ورقة A4."""
+    uid = ""
+    try:
+        uid = str(st.session_state.get("_kh_close_record_uid") or "").strip()
+    except Exception:
+        uid = ""
+    if uid:
+        return uid
+    uid = uuid.uuid4().hex
+    try:
+        st.session_state["_kh_close_record_uid"] = uid
+    except Exception:
+        pass
+    return uid
+
+
+def _close_verify_hash(uid: str, form_id: str, doc_no: str, created_at: str) -> str:
+    seal_src = f"{uid}|{form_id or ''}|{doc_no or ''}|{created_at or ''}"
+    return "KHF-" + hashlib.sha256(seal_src.encode("utf-8")).hexdigest()[:16].upper()
+
+
 def _bind_archive_save_identity(payload: dict) -> dict:
     """كل إقفال جديد يأخذ record_uid فريداً. التعديل فقط يعيد استخدام سجل الأرشيف المفتوح."""
     out = dict(payload or {})
@@ -9235,6 +9257,14 @@ def _bind_archive_save_identity(payload: dict) -> dict:
         uid = str(st.session_state.get("_kh_close_record_uid") or "").strip()
     except Exception:
         uid = ""
+    if not uid:
+        uid = str(out.get("record_uid") or "").strip()
+    prior_hash = str(out.get("verify_hash") or "").strip()
+    prior_uid = str(
+        out.get("record_uid")
+        or ((out.get("fields") or {}) if isinstance(out.get("fields"), dict) else {}).get("__record_uid")
+        or ""
+    ).strip()
     if edit_id > 0:
         out["archive_edit_id"] = edit_id
         out["is_new_record"] = False
@@ -9248,18 +9278,26 @@ def _bind_archive_save_identity(payload: dict) -> dict:
     else:
         if close_id > 0:
             _clear_archive_edit_identity()
-            uid = ""
+            uid = str(out.get("record_uid") or "").strip()
         out["archive_edit_id"] = 0
         out["is_new_record"] = True
-        uid = uuid.uuid4().hex
+        if not uid:
+            uid = uuid.uuid4().hex
     out["record_uid"] = uid
     fields = out.get("fields") if isinstance(out.get("fields"), dict) else {}
     fields = dict(fields)
     fields["__record_uid"] = uid
     fields["record_uid"] = uid
     out["fields"] = fields
-    seal_src = f"{uid}|{out.get('form_id') or ''}|{out.get('doc_no') or ''}|{out.get('created_at') or ''}"
-    out["verify_hash"] = "KHF-" + hashlib.sha256(seal_src.encode("utf-8")).hexdigest()[:16].upper()
+    if prior_hash.startswith("KHF-") and (not prior_uid or prior_uid == uid):
+        out["verify_hash"] = prior_hash
+    else:
+        out["verify_hash"] = _close_verify_hash(
+            uid,
+            str(out.get("form_id") or ""),
+            str(out.get("doc_no") or ""),
+            str(out.get("created_at") or ""),
+        )
     try:
         st.session_state["_kh_close_record_uid"] = uid
     except Exception:
@@ -9668,8 +9706,8 @@ def _build_close_archive_record(
         or ""
     ).strip()
     created_at = str(st.session_state.get("doc_time") or datetime.now(KSA_TZ).strftime("%Y/%m/%d - %H:%M"))
-    raw_seal = f"{doc_no}|{fid}|{party_id}|{created_at}"
-    verify_hash = "KHF-" + hashlib.sha256(raw_seal.encode("utf-8")).hexdigest()[:16].upper()
+    close_uid = _ensure_close_record_uid()
+    verify_hash = _close_verify_hash(close_uid, fid, doc_no, created_at)
     sync_attachments_to_session()
     atts = list(st.session_state.get("attachments") or [])
     if not atts and st.session_state.get("attachment_b64"):
@@ -9723,6 +9761,7 @@ def _build_close_archive_record(
         "duty_full": str((shift or {}).get("duty_name") or ""),
         "dept_name": (shift or {}).get("dept_name") or "قسم مرور العارضة",
         "verify_hash": verify_hash,
+        "record_uid": close_uid,
         "officer_auth_mode": st.session_state.get("officer_auth_mode") or "",
         "duty_auth_mode": st.session_state.get("duty_auth_mode") or "",
         "duty_stamp_b64": st.session_state.get("duty_stamp_b64") or live_pads.get("duty") or "",
@@ -10488,14 +10527,24 @@ def count_archive_sections_db() -> dict:
                 """
                 SELECT r.form_id, r.form_title, r.category
                 FROM records r
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM deleted_ids d
-                    WHERE (COALESCE(d.record_id, '') != '' AND d.record_id = CAST(r.id AS TEXT))
-                       OR (
-                            COALESCE(d.record_id, '') = ''
-                            AND COALESCE(d.verify_hash, '') != ''
-                            AND d.verify_hash = r.verify_hash
-                       )
+                WHERE NOT (
+                    (
+                        COALESCE(r.verify_hash, '') != ''
+                        AND EXISTS (
+                            SELECT 1 FROM deleted_ids d
+                            WHERE COALESCE(d.verify_hash, '') != ''
+                              AND d.verify_hash = r.verify_hash
+                        )
+                    )
+                    OR (
+                        COALESCE(r.verify_hash, '') = ''
+                        AND EXISTS (
+                            SELECT 1 FROM deleted_ids d
+                            WHERE COALESCE(d.record_id, '') != ''
+                              AND d.record_id NOT IN ('0', 'None')
+                              AND d.record_id = CAST(r.id AS TEXT)
+                        )
+                    )
                 )
                 """
             ).fetchall()
@@ -10524,14 +10573,24 @@ def count_records_db() -> int:
             row = conn.execute(
                 """
                 SELECT COUNT(*) FROM records r
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM deleted_ids d
-                    WHERE (COALESCE(d.record_id, '') != '' AND d.record_id = CAST(r.id AS TEXT))
-                       OR (
-                            COALESCE(d.record_id, '') = ''
-                            AND COALESCE(d.verify_hash, '') != ''
-                            AND d.verify_hash = r.verify_hash
-                       )
+                WHERE NOT (
+                    (
+                        COALESCE(r.verify_hash, '') != ''
+                        AND EXISTS (
+                            SELECT 1 FROM deleted_ids d
+                            WHERE COALESCE(d.verify_hash, '') != ''
+                              AND d.verify_hash = r.verify_hash
+                        )
+                    )
+                    OR (
+                        COALESCE(r.verify_hash, '') = ''
+                        AND EXISTS (
+                            SELECT 1 FROM deleted_ids d
+                            WHERE COALESCE(d.record_id, '') != ''
+                              AND d.record_id NOT IN ('0', 'None')
+                              AND d.record_id = CAST(r.id AS TEXT)
+                        )
+                    )
                 )
                 """
             ).fetchone()
@@ -11023,6 +11082,90 @@ def ensure_doc_sig_nonce() -> str:
     return rotate_doc_sig_nonce(clear_party_sigs=False)
 
 
+_PARTY_CAPTURE_PADS = (
+    "party_1",
+    "citizen",
+    "p1",
+    "p2",
+    "p3",
+    "p4",
+    "p5",
+    "guarantor",
+    "bailed",
+)
+_PARTY_SIG_LEAK_PREFIXES = (
+    "party_auth_pad_",
+    "_sigpad_ts_party_auth_",
+    "_sig_pad_frozen_img_",
+    "_khafar_auth_kind_",
+    "_khafar_form_auth_kind_",
+    "_khafar_sig_zoom_",
+    "_sg_party_fp_",
+)
+_PARTY_SIG_KEEP_KEYS = frozenset({
+    DUTY_SIG_KEY,
+    "_khafar_shift_officer_sig",
+    "manager_sig_b64",
+    "duty_sig_b64",
+})
+
+
+def _known_form_ids_for_party_clear() -> list[str]:
+    ids: list[str] = []
+    seen: set[str] = set()
+    opened = str(st.session_state.get("opened_form_id") or "").strip()
+    for cand in (opened,):
+        if cand and cand not in seen:
+            seen.add(cand)
+            ids.append(cand)
+    try:
+        for fid in (TRAFFIC_FORMS or {}):
+            text = str(fid or "").strip()
+            if text and text not in seen:
+                seen.add(text)
+                ids.append(text)
+    except Exception:
+        pass
+    return ids
+
+
+def clear_party_signature_leaks() -> None:
+    """امسح بصمة/توقيع الأطراف ومفاتيح لوحاتهم دون المساس بتوقيع المناوب أو المدير."""
+    try:
+        st.session_state.citizen_sig_b64 = ""
+    except Exception:
+        pass
+    try:
+        st.session_state.citizen_stamp_b64 = ""
+    except Exception:
+        pass
+    for state_key in list(st.session_state.keys()):
+        sk = str(state_key)
+        if sk in _PARTY_SIG_KEEP_KEYS:
+            continue
+        if any(sk.startswith(prefix) for prefix in _PARTY_SIG_LEAK_PREFIXES):
+            try:
+                del st.session_state[state_key]
+            except Exception:
+                pass
+    pads = list(_PARTY_CAPTURE_PADS)
+    for fid in _known_form_ids_for_party_clear():
+        for pad in pads:
+            try:
+                st.session_state[khafar_secugen.party_capture_state_key(fid, pad)] = ""
+            except Exception:
+                pass
+            try:
+                legacy = khafar_secugen.party_capture_legacy_state_key(fid, pad)
+            except Exception:
+                legacy = ""
+            if legacy:
+                try:
+                    st.session_state[legacy] = ""
+                except Exception:
+                    pass
+
+
 def rotate_doc_sig_nonce(*, clear_party_sigs: bool = True) -> str:
     """
     يولّد `_doc_sig_nonce` جديداً لعزل تواقيع المواطنين بين المعاملات.
@@ -11046,6 +11189,7 @@ def rotate_doc_sig_nonce(*, clear_party_sigs: bool = True) -> str:
                 del st.session_state[state_key]
             elif sk.startswith("_sig_pad_frozen_img_"):
                 del st.session_state[state_key]
+        clear_party_signature_leaks()
     st.session_state["_doc_sig_storage_purge"] = True
     return nonce
 
@@ -17125,7 +17269,7 @@ def consume_pending_archive_recall() -> None:
         if not logo_b64_global:
             logo_b64_global = get_traffic_logo_b64()
         _load_sair_module().apply_sair_archive_recall(rec)
-        _remember_archive_edit_identity(rec)
+        _clear_archive_edit_identity()
         return
 
     if _is_takmeel_form_id(_rec_fid) or _is_takmeel_form_id(fid) or _rec_cat == "تكميل":
@@ -17159,7 +17303,16 @@ def consume_pending_archive_recall() -> None:
         st.session_state.opened_form_id = tak_fid
         st.session_state["_kh_home_runtime_clean"] = False
         reset_doc_state()
-        _remember_archive_edit_identity(rec)
+        fields_map = _extract_archive_field_map(rec)
+        try:
+            _load_takmeel_module().apply_takmeel_archive_recall(tak_fid, fields_map)
+        except Exception:
+            _ARCHIVE_LOG.warning("archive recall takmeel fields failed", exc_info=True)
+            st.session_state["_tak_archive_recall"] = {
+                "form_id": tak_fid,
+                "fields": fields_map if isinstance(fields_map, dict) else {},
+            }
+        _clear_archive_edit_identity()
         st.session_state["_recall_flash_ok"] = True
         return
 
@@ -17234,6 +17387,18 @@ def consume_pending_archive_recall() -> None:
         _assign_input(field_key, value)
         if field_key != k and k not in _ARCHIVE_RECALL_SKIP_KEYS:
             _assign_input(k, value)
+
+    if fid == "decl_accident_bail":
+        for key, value in (fields_map or {}).items():
+            field_key = str(key or "")
+            if not field_key or field_key.startswith("__") or field_key in _ARCHIVE_RECALL_SKIP_KEYS:
+                continue
+            if value is None or (isinstance(value, str) and not str(value).strip()):
+                continue
+            st.session_state[f"_bi_{field_key}"] = value
+            inp_key = f"{prefix}{field_key}"
+            if inp_key in st.session_state and st.session_state.get(inp_key) not in (None, ""):
+                st.session_state[f"_bi_{field_key}"] = st.session_state.get(inp_key)
 
     if fid == "decl_hit_run":
         try:
@@ -17320,7 +17485,7 @@ def consume_pending_archive_recall() -> None:
     st.session_state.duty_stamp_b64 = ""
 
     st.session_state["_recall_flash_ok"] = True
-    _remember_archive_edit_identity(rec)
+    _clear_archive_edit_identity()
 
 
 def _form_matches_query(form_def: dict, query: str) -> bool:
@@ -18800,6 +18965,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     if st.button("🔓 فك القفل (يمسح البصمة)", use_container_width=True):
                         st.session_state.citizen_locked = False
                         st.session_state.citizen_stamp_b64 = ""
+                        st.session_state.citizen_sig_b64 = ""
                         st.session_state.party_stamps = {}
                         st.session_state.live_sig_pads = {}
                         st.session_state.officer_approved = False
@@ -18807,6 +18973,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         st.session_state.officer_auth_mode = "توقيع حي على الشاشة بالإصبع (لمستلم الخفر المناوب)"
                         st.session_state.duty_auth_mode = "ختم المصادقة النظامي لوحدة الحوادث"
                         st.session_state.duty_stamp_b64 = ""
+                        clear_party_signature_leaks()
                         safe_rerun()
 
             current_values = {}
@@ -20032,7 +20199,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         _apply_sig_pad_event_to_session("duty", duty_ev)
                         if str(duty_ev.get("action") or "") != "clear":
                             st.session_state["_manager_sig_draft"] = strip_signature_data_url(duty_ev.get("data_url") or "")
-                    if st.button(
+                    if st.session_state.get("manager_pin_ok") and st.button(
                         "💾 حفظ وتثبيت توقيع رئيس وحدة الحوادث",
                         type="primary",
                         use_container_width=True,
@@ -20076,7 +20243,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             or (st.session_state.get("live_sig_pads") or {}).get("duty")
                             or ""
                         ).strip()
-                        if _drawn_manager and not str(manager_cfg_now.get("manager_sig_b64") or "").strip():
+                        _mgr_pin_ok = bool(st.session_state.get("manager_pin_ok"))
+                        if _mgr_pin_ok and _drawn_manager and not str(manager_cfg_now.get("manager_sig_b64") or "").strip():
                             save_manager_signature_settings(
                                 str(manager_cfg_now.get("manager_name") or ""),
                                 str(manager_cfg_now.get("manager_title") or DEFAULT_MANAGER_TITLE),
@@ -20084,7 +20252,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                                 auto_insert=True,
                             )
                             manager_auto_now, manager_cfg_now = manager_auto_signature_active()
-                        elif _drawn_manager and bool(st.session_state.get("_manager_sig_editing")):
+                        elif _mgr_pin_ok and _drawn_manager and bool(st.session_state.get("_manager_sig_editing")):
                             save_manager_signature_settings(
                                 str(manager_cfg_now.get("manager_name") or ""),
                                 str(manager_cfg_now.get("manager_title") or DEFAULT_MANAGER_TITLE),
@@ -20094,6 +20262,8 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             manager_auto_now, manager_cfg_now = manager_auto_signature_active()
                         if manager_auto_now:
                             st.session_state.duty_stamp_b64 = str(manager_cfg_now.get("manager_sig_b64") or "")
+                        elif _drawn_manager:
+                            st.session_state.duty_stamp_b64 = _drawn_manager
                         else:
                             st.session_state.duty_stamp_b64 = ""
                         _officer_ok = True
@@ -20190,8 +20360,13 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                 party_name_final = _archive_safe_text(party_name_final, "غير محدد")
                 party_id_final = _archive_safe_text(party_id_final)
                 plate_final = _archive_safe_text(plate_final)
-                raw_seal = f"{st.session_state.doc_no}|{fid}|{party_id_final}|{st.session_state.doc_time}"
-                verify_hash = "KHF-" + hashlib.sha256(raw_seal.encode("utf-8")).hexdigest()[:16].upper()
+                close_uid = _ensure_close_record_uid()
+                verify_hash = _close_verify_hash(
+                    close_uid,
+                    fid,
+                    str(st.session_state.doc_no or ""),
+                    str(st.session_state.doc_time or ""),
+                )
                 officer_full_final = (st.session_state.officer_full_override or "").strip() or unit_display
 
                 sync_attachments_to_session()
@@ -20327,6 +20502,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                     "duty_full": (mgr_cfg.get("display_name") if mgr_active else duty_display),
                     "dept_name": shift["dept_name"],
                     "verify_hash": verify_hash,
+                    "record_uid": close_uid,
                     "officer_auth_mode": st.session_state.officer_auth_mode,
                     "duty_auth_mode": MANAGER_AUTH_MODE if mgr_active else st.session_state.duty_auth_mode,
                     "duty_stamp_b64": duty_b64,
@@ -20842,6 +21018,22 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                         )
                 with c_del:
                     if pending_delete:
+                        rec_device = str(r.get("device_hash") or "").strip()
+                        current_device = str(DEVICE_HASH or st.session_state.get("device_hash") or "").strip()
+                        needs_manager_pin = bool(
+                            rec_device
+                            and current_device
+                            and rec_device != current_device
+                            and not st.session_state.get("manager_pin_ok")
+                        )
+                        del_pin_in = ""
+                        if needs_manager_pin:
+                            del_pin_in = st.text_input(
+                                "الرمز السري للمدير لحذف سجل جهاز آخر",
+                                type="password",
+                                key=f"confirm_del_pin_{rec_key}",
+                                placeholder="أدخل الرمز السري للمدير",
+                            )
                         yes_del = st.button(
                             "نعم، احذف نهائياً",
                             key=f"confirm_del_yes_{rec_key}",
@@ -20853,14 +21045,23 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                             use_container_width=True,
                         )
                         if yes_del:
-                            removed = delete_record_db(rec_raw if rec_raw is not None else rec_key, DEVICE_HASH, force=True)
-                            st.session_state.pop(confirm_key, None)
-                            if removed:
-                                _forget_archive_session(rec_key, str(r.get("doc_no") or ""))
-                                st.toast("✅ تم حذف السجل نهائياً")
-                                safe_rerun()
-                            else:
-                                st.error("تعذر حذف السجل من قاعدة البيانات.")
+                            pin_ok_now = bool(st.session_state.get("manager_pin_ok"))
+                            if needs_manager_pin:
+                                if str(del_pin_in or "").strip() == _manager_pin():
+                                    st.session_state.manager_pin_ok = True
+                                    pin_ok_now = True
+                                else:
+                                    st.error("الرمز السري للمدير غير صحيح.")
+                                    pin_ok_now = False
+                            if pin_ok_now or not needs_manager_pin:
+                                removed = delete_record_db(rec_raw if rec_raw is not None else rec_key, DEVICE_HASH, force=True)
+                                st.session_state.pop(confirm_key, None)
+                                if removed:
+                                    _forget_archive_session(rec_key, str(r.get("doc_no") or ""))
+                                    st.toast("✅ تم حذف السجل نهائياً")
+                                    safe_rerun()
+                                else:
+                                    st.error("تعذر حذف السجل من قاعدة البيانات.")
                         elif no_del:
                             st.session_state[confirm_key] = False
                             safe_rerun()

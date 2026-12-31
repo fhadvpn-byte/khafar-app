@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import sqlite3
 import sys
+import tempfile
 import types
 from datetime import datetime, timedelta, timezone
 
@@ -195,8 +198,12 @@ def _cleanup(conn: sqlite3.Connection) -> int:
 
 
 def main() -> int:
+    vault_root = tempfile.mkdtemp(prefix="khafar_test_vault_")
+    db_dir = tempfile.mkdtemp(prefix="khafar_test_db_")
+    db_path = os.path.join(db_dir, "khafar_unified.db")
+    kcv.set_test_vault_root(vault_root)
+    os.environ["KHAFAR_TEST_DB_PATH"] = db_path
     _inject_saver()
-    db_path = kcv.get_unified_db_path()
     conn = kcv.db_connect(db_path)
     kcv._ensure_core_tables(conn)
     try:
@@ -319,6 +326,13 @@ def main() -> int:
             conn.close()
         except Exception:
             pass
+        try:
+            kcv.set_test_vault_root("")
+        except Exception:
+            pass
+        os.environ.pop("KHAFAR_TEST_DB_PATH", None)
+        shutil.rmtree(vault_root, ignore_errors=True)
+        shutil.rmtree(db_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":
