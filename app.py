@@ -8221,6 +8221,104 @@ def _archive_media_payloads(rec: dict | None) -> dict[str, str]:
     return payloads
 
 
+def _heal_record_fields_in_memory(rec: dict | None) -> dict:
+    """رمّم خلايا الجدول من الحقول الخام والنص والأعمدة، بلا شبكة وبلا بناء HTML."""
+    out = dict(rec or {})
+    form_id = str(out.get("form_id") or "").strip()
+    form_def = _form_def_for_record(out)
+    fields = _canonicalize_fields_to_form_keys(form_id, _record_fields_map(out), form_def)
+    legal_text = str(out.get("legal_text") or "")
+    extracted = {}
+    if form_id == "decl_statement" or "أقوال سريعة" in str(out.get("form_title") or ""):
+        extracted.update(_extract_decl_statement_from_legal(legal_text))
+    extracted_generic = _extract_generic_legal_fields(legal_text, form_def)
+    for key, value in extracted_generic.items():
+        extracted.setdefault(key, value)
+    for key, value in extracted.items():
+        _fill_blank_field(fields, key, value)
+    _fill_blank_field(fields, "party_name", out.get("party_name") if str(out.get("party_name") or "") != "غير محدد" else "")
+    _fill_blank_field(fields, "party_id", out.get("party_id"))
+    _fill_blank_field(fields, "plate_no", out.get("plate_no"))
+    fields = _canonicalize_fields_to_form_keys(form_id, fields, form_def)
+    out["fields"] = fields
+    out["fields_json"] = json.dumps(fields, ensure_ascii=False)
+    return out
+
+
+_LOCAL_ARCHIVE_HEAL_DONE = False
+
+
+def _heal_local_archive_fields_once() -> int:
+    """ترميم صامت لنصوص SQLite المحلي مرة واحدة، ثم دفعة شهرية واحدة إن لزم."""
+    global _LOCAL_ARCHIVE_HEAL_DONE
+    if _LOCAL_ARCHIVE_HEAL_DONE:
+        return 0
+    _LOCAL_ARCHIVE_HEAL_DONE = True
+    changed_months: set[str] = set()
+    changed = 0
+    conn = None
+    try:
+        conn = db_connect()
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT id, form_id, form_title, party_name, party_id, plate_no,
+                   fields_json, legal_text, created_at
+            FROM records
+            """
+        ).fetchall()
+        for row in rows:
+            rec = dict(row)
+            before_fields = _parse_fields_blob(rec.get("fields_json"))
+            healed = _heal_record_fields_in_memory(rec)
+            after_fields = healed.get("fields") if isinstance(healed.get("fields"), dict) else {}
+            after = str(healed.get("fields_json") or "")
+            gained = False
+            for field_key, field_val in after_fields.items():
+                if str(field_key).startswith("__"):
+                    continue
+                if _is_blank_archive_value(before_fields.get(field_key)) and not _is_blank_archive_value(field_val):
+                    gained = True
+                    break
+            lost = False
+            for field_key, field_val in before_fields.items():
+                if str(field_key).startswith("__"):
+                    continue
+                if not _is_blank_archive_value(field_val) and _is_blank_archive_value(after_fields.get(field_key)):
+                    lost = True
+                    break
+            if gained and not lost and after and not (
+                khafar_cloud_vault._fields_json_blank(after)
+                and not khafar_cloud_vault._fields_json_blank(rec.get("fields_json"))
+            ):
+                conn.execute(
+                    "UPDATE records SET fields_json=? WHERE id=?",
+                    (after, int(rec.get("id") or 0)),
+                )
+                changed += 1
+                changed_months.add(khafar_cloud_vault._month_key(str(rec.get("created_at") or "")))
+        if changed:
+            conn.commit()
+    except Exception:
+        return 0
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    if changed_months:
+        try:
+            khafar_cloud_vault.schedule_month_text_shards_push(sorted(changed_months), DB_PATH)
+        except Exception:
+            pass
+        try:
+            search_records_db.clear()
+        except Exception:
+            pass
+    return changed
+
+
 def restore_archive_table_fields(rec: dict | None, *, fetch_media: bool = True) -> dict:
     """استعد خلايا الجدول الناقصة دون الكتابة فوق أي قيمة موجودة."""
     out = dict(rec or {})
@@ -8438,46 +8536,8 @@ def restore_and_persist_archive_record(rec: dict | None, *, rebuild_html: bool =
 
 
 def restore_all_archive_table_fields() -> int:
-    """ترميم شامل لكل صفوف records عند تحميل الأرشيف."""
-    ids: list[int] = []
-    conn = db_connect()
-    try:
-        ids = [int(row[0]) for row in conn.execute("SELECT id FROM records ORDER BY id").fetchall()]
-    except Exception:
-        ids = []
-    finally:
-        conn.close()
-    changed = 0
-    for rid in ids:
-        light = None
-        conn = db_connect()
-        try:
-            conn.row_factory = sqlite3.Row
-            row = conn.execute("SELECT * FROM records WHERE id=? LIMIT 1", (rid,)).fetchone()
-            light = dict(row) if row is not None else None
-        except Exception:
-            light = None
-        finally:
-            conn.close()
-        if not isinstance(light, dict):
-            continue
-        probe = restore_archive_table_fields(light, fetch_media=False)
-        before = json.dumps(_record_fields_map(light), ensure_ascii=False, sort_keys=True)
-        probed = json.dumps(_record_fields_map(probe), ensure_ascii=False, sort_keys=True)
-        needs_media = (not _public_fields_have_data(_record_fields_map(light))) or before != probed
-        full = light
-        if needs_media:
-            try:
-                full = get_record_by_id(rid) or light
-            except Exception:
-                full = light
-        else:
-            full = probe
-        restored = restore_and_persist_archive_record(full, rebuild_html=True)
-        after = json.dumps(_record_fields_map(restored), ensure_ascii=False, sort_keys=True)
-        if before != after:
-            changed += 1
-    return changed
+    """ترميم محلي صامت بلا شبكة وبلا بناء HTML."""
+    return _heal_local_archive_fields_once()
 
 
 def _prepare_archive_record(rec: dict) -> dict:
@@ -8676,6 +8736,49 @@ def save_record_to_db(rec: dict, device_hash: str) -> bool:
     )
 
     if existing_id is not None:
+        try:
+            prev = conn.execute(
+                """
+                SELECT fields_json, citizen_stamp_b64, officer_stamp_b64, duty_stamp_b64,
+                       signatures_json, created_at, gps_coords, doc_no, verify_hash,
+                       archived_html, attachment_b64
+                FROM records WHERE id=? LIMIT 1
+                """,
+                (existing_id,),
+            ).fetchone()
+        except Exception:
+            prev = None
+        if prev is not None:
+            prev_fields = prev[0]
+            incoming_fields = rec.get("fields") if isinstance(rec.get("fields"), dict) else {}
+            if khafar_cloud_vault._fields_json_blank(incoming_fields) and not khafar_cloud_vault._fields_json_blank(prev_fields):
+                rec["fields"] = khafar_cloud_vault._parse_fields_obj(prev_fields)
+            else:
+                merged_fields = dict(khafar_cloud_vault._parse_fields_obj(prev_fields))
+                for field_key, field_val in dict(incoming_fields).items():
+                    if not khafar_cloud_vault._blank_text(field_val) or field_key not in merged_fields:
+                        merged_fields[field_key] = field_val
+                rec["fields"] = merged_fields
+            if khafar_cloud_vault._blank_text(rec.get("citizen_stamp_b64")) and not khafar_cloud_vault._blank_text(prev[1]):
+                rec["citizen_stamp_b64"] = prev[1]
+            if khafar_cloud_vault._blank_text(rec.get("officer_stamp_b64")) and not khafar_cloud_vault._blank_text(prev[2]):
+                rec["officer_stamp_b64"] = prev[2]
+            if khafar_cloud_vault._blank_text(rec.get("duty_stamp_b64")) and not khafar_cloud_vault._blank_text(prev[3]):
+                rec["duty_stamp_b64"] = prev[3]
+            if khafar_cloud_vault._blank_text(rec.get("signatures_json")) and not khafar_cloud_vault._blank_text(prev[4]):
+                rec["signatures_json"] = prev[4]
+            if not khafar_cloud_vault._blank_text(prev[5]):
+                rec["created_at"] = prev[5]
+            if not khafar_cloud_vault._blank_text(prev[6]):
+                rec["gps_coords"] = prev[6]
+            if not khafar_cloud_vault._blank_text(prev[7]):
+                rec["doc_no"] = prev[7]
+            if not khafar_cloud_vault._blank_text(prev[8]):
+                rec["verify_hash"] = prev[8]
+            if khafar_cloud_vault._blank_text(rec.get("archived_html")) and not khafar_cloud_vault._blank_text(prev[9]):
+                rec["archived_html"] = prev[9]
+            if khafar_cloud_vault._blank_text(rec.get("attachment_b64")) and not khafar_cloud_vault._blank_text(prev[10]):
+                rec["attachment_b64"] = prev[10]
         conn.execute(
             """
             UPDATE records SET
@@ -9070,15 +9173,51 @@ _RECORDS_LIST_COLS = (
 )
 
 
+def _fallback_local_archive_list() -> list:
+    """قراءة محلية احتياطية حتى لا تختفي قائمة الأرشيف عند أي خطأ."""
+    conn = None
+    try:
+        conn = db_connect()
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            """
+            SELECT id, doc_no, form_id, form_title, category, party_name, party_id, plate_no,
+                   gps_coords, created_at, fields_json, legal_text, citizen_auth_mode,
+                   officer_auth_mode, duty_auth_mode, verify_hash, device_hash,
+                   officer_full, duty_full, dept_name, receiver_name, receiver_role
+            FROM records
+            ORDER BY id DESC
+            """
+        ).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            item["archived_html"] = ""
+            out.append(item)
+        return out
+    except Exception:
+        return []
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
 @st.cache_data(ttl=300, max_entries=8, show_spinner=False)
 def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool = False) -> list:
     """كل المحاضر النصية لكل الشهور والسنوات. بلا LIMIT وبلا حصر بالشهر. الصور تُحمَّل لاحقاً."""
-    conn = db_connect()
+    conn = None
     try:
-        khafar_cloud_vault.ensure_archive_media(conn) if hasattr(khafar_cloud_vault, "ensure_archive_media") else khafar_cloud_vault._ensure_archive_media(conn)
+        conn = db_connect()
+        try:
+            khafar_cloud_vault.ensure_archive_media(conn) if hasattr(khafar_cloud_vault, "ensure_archive_media") else khafar_cloud_vault._ensure_archive_media(conn)
+        except Exception:
+            pass
+        conn.row_factory = sqlite3.Row
     except Exception:
-        pass
-    conn.row_factory = sqlite3.Row
+        return _fallback_local_archive_list()
     q = (q or "").strip()
     cols = _RECORDS_LIST_COLS
     try:
@@ -9136,8 +9275,14 @@ def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool =
             d["archived_html"] = ""
             out.append(d)
         return out
+    except Exception:
+        return _fallback_local_archive_list()
     finally:
-        conn.close()
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def _drop_stale_archive_preview(keep_id: int) -> None:
@@ -9187,14 +9332,6 @@ def get_record_by_id(rec_id: int) -> dict | None:
             return None
         record = dict(row)
         try:
-            khafar_cloud_vault.fetch_record_media_if_missing(
-                int(record.get("id") or 0),
-                str(record.get("doc_no") or ""),
-                DB_PATH,
-            )
-        except Exception:
-            pass
-        try:
             khafar_cloud_vault.hydrate_record_media(conn, record)
         except Exception:
             pass
@@ -9204,11 +9341,7 @@ def get_record_by_id(rec_id: int) -> dict | None:
     finally:
         conn.close()
     try:
-        record = _upgrade_offline_archive_record(record) or record
-    except Exception:
-        pass
-    try:
-        record = restore_archive_table_fields(record, fetch_media=True)
+        record = _heal_record_fields_in_memory(record)
     except Exception:
         pass
     return record
@@ -19099,13 +19232,9 @@ if st.session_state.nav_tab == "النماذج الميدانية":
 elif st.session_state.nav_tab == "الأرشيف المحلي":
     _ensure_takmeel_forms_registered()
     try:
-        khafar_cloud_vault.run_archive_maintenance_once(DB_PATH)
-    except Exception:
-        pass
-    try:
-        if not st.session_state.get("_kh_media_migrated_once"):
-            khafar_cloud_vault.migrate_archive_media_once(DB_PATH)
-            st.session_state["_kh_media_migrated_once"] = True
+        if not st.session_state.get("_kh_archive_fields_healed_once"):
+            _heal_local_archive_fields_once()
+            st.session_state["_kh_archive_fields_healed_once"] = True
     except Exception:
         pass
     st.markdown("""
@@ -19125,28 +19254,24 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
             help="مفيد على الآيفون عند اختفاء كوكي الجهاز: يعرض كل وثائق القسم دون الاعتماد على device_hash فقط.",
         )
     )
-    _offline_upgrade_done = False
+    records = []
     try:
-        _offline_upgrade_done = bool(_upgrade_offline_archive_list())
+        records = search_records_db(search_q, DEVICE_HASH, all_devices=show_all_dept)
+        if search_q and not records:
+            pool = search_records_db("", DEVICE_HASH, all_devices=show_all_dept)
+            needle = re.sub(r"\D+", "", str(search_q or ""))
+            if needle:
+                records = [
+                    item
+                    for item in (pool or [])
+                    if needle in re.sub(r"\D+", "", str((item or {}).get("doc_no") or ""))
+                ]
+        records = [_normalize_archive_list_record(item) for item in (records or [])]
     except Exception:
-        _offline_upgrade_done = False
-    try:
-        if not st.session_state.get("_kh_archive_fields_restored_once"):
-            restore_all_archive_table_fields()
-            st.session_state["_kh_archive_fields_restored_once"] = True
-    except Exception:
-        pass
-    records = search_records_db(search_q, DEVICE_HASH, all_devices=show_all_dept)
-    if search_q and not records:
-        pool = search_records_db("", DEVICE_HASH, all_devices=show_all_dept)
-        needle = re.sub(r"\D+", "", str(search_q or ""))
-        if needle:
-            records = [
-                item
-                for item in (pool or [])
-                if needle in re.sub(r"\D+", "", str((item or {}).get("doc_no") or ""))
-            ]
-    records = [_normalize_archive_list_record(item) for item in (records or [])]
+        try:
+            records = [_normalize_archive_list_record(item) for item in _fallback_local_archive_list()]
+        except Exception:
+            records = _fallback_local_archive_list()
     _page_size = 20
     _page_sig = f"{search_q}|{int(bool(show_all_dept))}"
     if st.session_state.get("_arch_page_sig") != _page_sig:
@@ -19165,15 +19290,21 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
 
     def _prepare_archive_a4(rec_light: dict) -> tuple[dict, str]:
         """حمّل السجل الكامل وابنِ HTML فقط عند الطلب (معاينة/تنزيل/تعديل)."""
-        full = get_record_by_id(int(rec_light.get("id") or 0)) or dict(rec_light)
+        rec_id = int(rec_light.get("id") or 0)
+        try:
+            khafar_cloud_vault.fetch_record_media_if_missing(
+                rec_id,
+                str(rec_light.get("doc_no_raw") or rec_light.get("doc_no") or ""),
+                DB_PATH,
+            )
+        except Exception:
+            pass
+        full = get_record_by_id(rec_id) or dict(rec_light)
         raw_doc_no = str(full.get("doc_no") or rec_light.get("doc_no_raw") or rec_light.get("doc_no") or "")
         try:
-            full = restore_and_persist_archive_record(full, rebuild_html=True)
+            full = _heal_record_fields_in_memory(full)
         except Exception:
-            try:
-                full = restore_archive_table_fields(full, fetch_media=True)
-            except Exception:
-                pass
+            pass
         full = _bind_offline_officer_identity(full)
         pure_doc_no = _pure_archive_ref(raw_doc_no) or raw_doc_no
         if pure_doc_no:
@@ -19182,7 +19313,7 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
         arch_fields = _record_fields_map(full)
         if not _public_fields_have_data(arch_fields):
             try:
-                restored_full = restore_archive_table_fields(full, fetch_media=True)
+                restored_full = _heal_record_fields_in_memory(full)
                 arch_fields = restored_full.get("fields") if isinstance(restored_full.get("fields"), dict) else arch_fields
                 full = {**full, **{k: restored_full.get(k) for k in ("party_name", "party_id", "plate_no", "fields", "fields_json") if k in restored_full}}
             except Exception:
