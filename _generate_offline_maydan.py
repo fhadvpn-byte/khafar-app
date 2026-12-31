@@ -375,7 +375,7 @@ def _sair_form_defs(choices: dict[str, list[str]], patrol: dict[str, list[str]])
     forms = {
         "sair_seizure": {
             "id": "sair_seizure",
-            "title": "محضر قبض مركبة / دراجة",
+            "title": "محضر قبض مركبة ودراجة آلية",
             "icon": "🚓",
             "subtitle": "قبض وحجز ميداني لوحدة السير",
             "category": "السير",
@@ -422,7 +422,7 @@ def _sair_form_defs(choices: dict[str, list[str]], patrol: dict[str, list[str]])
         },
         "sair_checkpoint": {
             "id": "sair_checkpoint",
-            "title": "تقرير نقطة تفتيش / حملة",
+            "title": "تقرير نقطة تفتيش وحملة ضبط مروري",
             "icon": "🛂",
             "subtitle": "تقرير نقطة تفتيش أو حملة ضبط مروري",
             "category": "السير",
@@ -441,7 +441,7 @@ def _sair_form_defs(choices: dict[str, list[str]], patrol: dict[str, list[str]])
         },
         "sair_fleeing": {
             "id": "sair_fleeing",
-            "title": "محضر هروب / عدم انصياع",
+            "title": "محضر هروب مركبة وعدم الانصياع",
             "icon": "🚨",
             "subtitle": "إثبات واقعة هروب وعدم انصياع",
             "category": "السير",
@@ -461,7 +461,7 @@ def _sair_form_defs(choices: dict[str, list[str]], patrol: dict[str, list[str]])
         },
         "sair_refusal": {
             "id": "sair_refusal",
-            "title": "محضر امتناع / عرقلة ضبط",
+            "title": "محضر امتناع سائق وعرقلة الضبط",
             "icon": "⛔",
             "subtitle": "امتناع سائق أو عرقلة إجراء ضبط مروري",
             "category": "السير",
@@ -480,7 +480,7 @@ def _sair_form_defs(choices: dict[str, list[str]], patrol: dict[str, list[str]])
         },
         "sair_hazard": {
             "id": "sair_hazard",
-            "title": "محضر عائق / خطر طريق",
+            "title": "محضر عائق وخطر على الطريق",
             "icon": "⚠️",
             "subtitle": "رصد عائق أو خطر على سلامة الطريق",
             "category": "السير",
@@ -779,8 +779,10 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
     label { display:block; font-weight:800; color:var(--navy); margin:8px 0 4px; font-size:13.5px; }
     input, select, textarea { width:100%; border:1.5px solid #CBD5E1; border-radius:10px; padding:10px; font-family:inherit; font-size:15px; background:#fff; color:#111827; direction:rtl; text-align:right; }
     textarea { min-height:84px; }
-    .multi { display:grid; gap:6px; background:#fff; border:1.5px solid #CBD5E1; border-radius:10px; padding:8px; }
-    .multi label { font-weight:700; margin:0; display:flex; gap:8px; align-items:flex-start; }
+    .multi { display:grid; gap:6px; background:#fff; border:1.5px solid #CBD5E1; border-radius:10px; padding:8px; direction:rtl; text-align:right; }
+    .multi label { font-weight:700; margin:0; display:flex; flex-direction:row; gap:8px; align-items:flex-start; direction:rtl; text-align:right; justify-content:flex-start; }
+    .multi label input { width:auto; flex:0 0 auto; margin-top:3px; }
+    .multi label span { flex:1 1 auto; text-align:right; }
     .photos { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; }
     .photos .ph { background:#F8FAFC; border:1px dashed #94A3B8; min-height:78px; border-radius:8px; overflow:hidden; position:relative; }
     .photos img { width:100%; height:78px; object-fit:cover; display:block; }
@@ -815,6 +817,8 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
     .photo-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:8px; }
     .photo-grid img { width:100%; height:92px; object-fit:cover; border:1px solid #9CA3AF; }
     @media screen and (max-width:720px) {
+      .multi, .multi label { direction:rtl; text-align:right; }
+      .multi label { flex-direction:row; justify-content:flex-start; }
       .gates { grid-template-columns:1fr; }
       .a4-sheet { transform:scale(0.46); transform-origin:top right; margin-bottom:-560px; }
     }
@@ -900,7 +904,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
       </div>
     </div>
     <div id="statsPanel" class="hidden"><div class="card"><strong>📊 الإحصائيات</strong><p class="hint" id="statsText"></p></div></div>
-    <div id="settingsPanel" class="hidden"><div class="card"><strong>⚙️ الإعدادات والبصمة</strong><p class="hint">البصمة عبر منفذ الشحن USB Type-C متاحة داخل تطبيق الأندرويد. يمكن حفظ المسودة في أي وقت دون إيقاف العمل الميداني.</p></div></div>
+    <div id="settingsPanel" class="hidden"><div class="card"><strong>⚙️ الإعدادات والبصمة</strong><p class="hint">البصمة عبر منفذ الشحن USB Type-C متاحة داخل تطبيق الأندرويد. يمكن حفظ المسودة في أي وقت دون إيقاف العمل الميداني.</p><label>رتبة مستلم الخفر المناوب</label><input id="set_off_rank" type="text" /><label>اسم مستلم الخفر المناوب</label><input id="set_off_name" type="text" /><button class="btn-green" type="button" onclick="saveOfficerSettings()">حفظ اسم ورتبة المناوب</button><p class="hint" id="setOfficerHint"></p></div></div>
   </div>
 
 <script>
@@ -1043,13 +1047,36 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
     $("gateTitle").textContent = gate === "acc" ? "🚗 وحدة الحوادث" : "🚦 وحدة السير";
     renderGateForms();
   };
-  window.backToGate = function(){ openGate(state.gate || "acc"); };
+  window.backToGate = function(){
+    var keepCat = state.cat;
+    openGate(state.gate || "acc");
+    if (keepCat) { state.cat = keepCat; renderGateForms(); }
+  };
   window.showSaved = function(){ hideAll(); $("savedPanel").classList.remove("hidden"); setNav("tabArch"); renderSaved(); };
   window.showStats = function(){
     hideAll(); $("statsPanel").classList.remove("hidden"); setNav("tabStats");
     $("statsText").textContent = "المحاضر المحفوظة محلياً: " + pendingRecords().length;
   };
-  window.showSettings = function(){ hideAll(); $("settingsPanel").classList.remove("hidden"); setNav("tabSet"); };
+  function readOfficerSettings(){
+    try { return JSON.parse(localStorage.getItem("khafar_offline_officer") || "{}") || {}; } catch(e){ return {}; }
+  }
+  function applyOfficerSettingsToForm(){
+    var saved = readOfficerSettings();
+    if ($("f_off_rank") && saved.rank) $("f_off_rank").value = saved.rank;
+    if ($("f_off_name") && saved.name) $("f_off_name").value = saved.name;
+  }
+  window.saveOfficerSettings = function(){
+    var rank = ($("set_off_rank") && $("set_off_rank").value) || "";
+    var name = ($("set_off_name") && $("set_off_name").value) || "";
+    try { localStorage.setItem("khafar_offline_officer", JSON.stringify({rank: rank, name: name})); } catch(e){}
+    if ($("setOfficerHint")) $("setOfficerHint").textContent = "حُفظ اسم ورتبة المناوب على هذا الجهاز.";
+  };
+  window.showSettings = function(){
+    hideAll(); $("settingsPanel").classList.remove("hidden"); setNav("tabSet");
+    var saved = readOfficerSettings();
+    if ($("set_off_rank")) $("set_off_rank").value = saved.rank || "";
+    if ($("set_off_name")) $("set_off_name").value = saved.name || "";
+  };
   window.closePreview = function(){ $("previewPanel").classList.add("hidden"); if (state.formId) $("formPanel").classList.remove("hidden"); };
 
   function renderGateForms(){
@@ -1149,6 +1176,7 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
     off.className = "card";
     off.innerHTML = '<label>رتبة رجل المرور</label><input id="f_off_rank" type="text" value="رقيب" /><label>اسم رجل المرور</label><input id="f_off_name" type="text" />';
     box.appendChild(off);
+    applyOfficerSettingsToForm();
     refreshConditional();
   }
   function fieldValue(key){
@@ -1601,19 +1629,60 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
   function fieldLabel(key){
     var form = FORMS[state.formId] || {};
     var found = (form.fields || []).filter(function(f){ return f.key === key; })[0];
-    if (found) return found.label;
-    if (key === "off_rank") return "رتبة رجل المرور";
-    if (key === "off_name") return "اسم رجل المرور";
-    return key;
+    if (found && found.label) return found.label;
+    var extras = {
+      off_rank: "رتبة رجل المرور",
+      off_name: "اسم رجل المرور",
+      officer_rank: "رتبة رجل المرور",
+      officer_name: "اسم رجل المرور",
+      sair_officer_rank: "رتبة رجل المرور",
+      sair_officer_name: "اسم رجل المرور",
+      vehicle_plate_status: "حالة لوحات المركبة",
+      plate_no: "رقم اللوحة"
+    };
+    return extras[key] || "";
+  }
+  function previewFieldHidden(f, values, form){
+    if (!f) return true;
+    var hide = false;
+    var partyMatch = String(f.key || "").match(/^p([1-5])_/);
+    if (partyMatch) hide = partyCountOf(form) < parseInt(partyMatch[1], 10);
+    if (f.visible_if && !condMatch(f.visible_if, values)) hide = true;
+    if (f.show_if && !condMatch(f.show_if, values)) hide = true;
+    if (f.hide_if && condMatch(f.hide_if, values)) hide = true;
+    if (f.ui_hide_if && condMatch(f.ui_hide_if, values)) hide = true;
+    if ((f.key === "party_name" || f.key === "party_id" || f.key === "party_phone" || f.key === "driver_license_status") && absentDriver(values.driver_status)) hide = true;
+    if ((f.key === "vehicle_plate_status" || f.key === "plate_no" || f.key === "driver_license_status") && noVehicleRole(values.role, values.represented_nature)) hide = true;
+    if (f.key === "asset_desc" && !noVehicleRole(values.role, values.represented_nature) && form.review) hide = true;
+    var role = String(values.receiver_role || values.role || "");
+    if ((f.key === "kin_relation" || f.key === "kin_relation_other" || f.key === "handover_reason" || f.key === "owner_absent_name") && role.indexOf("قريب المالك") < 0) hide = true;
+    return hide;
   }
   function buildA4(rec){
     var rows = "";
-    Object.keys(rec.fields || {}).forEach(function(k){
-      if (String(k).indexOf("offline_") === 0) return;
-      var v = rec.fields[k];
-      if (!v || v === PLACEHOLDER || v === DATA.multi_placeholder) return;
-      rows += "<tr><th>" + fieldLabel(k) + "</th><td>" + String(v) + "</td></tr>";
+    var form = FORMS[rec.form_id] || FORMS[state.formId] || {};
+    var values = rec.fields || {};
+    var seen = {};
+    function addPreviewRow(label, value){
+      if (!label) return;
+      var text = Array.isArray(value) ? joinOfficial(value) : String(value == null ? "" : value).trim();
+      if (!text || text === PLACEHOLDER || text === DATA.multi_placeholder) return;
+      rows += "<tr><th>" + label + "</th><td>" + text + "</td></tr>";
+    }
+    (form.fields || []).forEach(function(f){
+      if (!f || !f.key || seen[f.key]) return;
+      if (previewFieldHidden(f, values, form)) return;
+      seen[f.key] = true;
+      addPreviewRow(f.label || fieldLabel(f.key), values[f.key]);
     });
+    if (!seen.vehicle_plate_status && values.vehicle_plate_status && !noVehicleRole(values.role, values.represented_nature)) {
+      addPreviewRow("حالة لوحات المركبة", values.vehicle_plate_status);
+    }
+    if (!seen.plate_no && values.plate_no && !noVehicleRole(values.role, values.represented_nature)) {
+      addPreviewRow("رقم اللوحة", values.plate_no);
+    }
+    addPreviewRow("رتبة رجل المرور", values.off_rank || values.officer_rank || values.sair_officer_rank);
+    addPreviewRow("اسم رجل المرور", values.off_name || values.officer_name || values.sair_officer_name);
     var photos = (rec.photos || []).map(function(p){ return '<img src="' + p + '" alt="مرفق" />'; }).join("");
     var sigs = rec.party_stamps || {};
     var boxes = "";
@@ -1722,7 +1791,13 @@ window.KHAFAR_OFFLINE = __PAYLOAD__;
   window.switchConnected = function(){
     var b = bridge();
     if (b && b.openConnectedMode) { b.openConnectedMode(); return; }
-    toast("التبديل إلى الوضع المتصل يتم من داخل تطبيق الأندرويد عند توفر الشبكة.", true);
+    try {
+      if (window.location && window.location.protocol !== "file:") {
+        window.location.href = "/";
+        return;
+      }
+    } catch (eConn) {}
+    toast("افتح المنظومة المتصلة من المتصفح بعد عودة الشبكة، أو من تطبيق الأندرويد.", true);
   };
 
   if (DATA.logo_b64) $("hdrLogo").src = "data:" + (DATA.logo_mime || "image/jpeg") + ";base64," + DATA.logo_b64;
@@ -1744,6 +1819,9 @@ def main() -> int:
         raise RuntimeError("generated HTML still contains footer-bar")
     OUT_HTML.parent.mkdir(parents=True, exist_ok=True)
     OUT_HTML.write_text(html, encoding="utf-8")
+    static_html = ROOT / "static" / "offline_maydan.html"
+    static_html.parent.mkdir(parents=True, exist_ok=True)
+    static_html.write_text(html, encoding="utf-8")
     print(f"wrote {OUT_HTML} ({OUT_HTML.stat().st_size} bytes, forms={len(payload['forms'])})")
     return 0
 

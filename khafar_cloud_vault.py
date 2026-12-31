@@ -4462,14 +4462,17 @@ def _render_vault_status_badge_impl(*, key_prefix: str = "vault") -> None:
     status = get_last_backup_status()
     if cfg.get("configured"):
         bad = status.get("ok") is False
-        bg = "#3B1219" if bad else "#0E2920"
-        bd = "#F87171" if bad else "#34d399"
+        bg = "#FEF2F2" if bad else "#0E2920"
+        bd = "#B91C1C" if bad else "#34d399"
+        fg = "#7F1D1D" if bad else "#ecfdf5"
         msg_txt = str(status.get("msg") or "")
         at_txt = str(status.get("at") or "")
         ok_at = str(status.get("last_success_at") or "")
         rec_n = status.get("records")
-        hdr = ("\u26a0\ufe0f " + msg_txt) if bad else "\u2601\ufe0f \u0627\u0644\u062d\u0641\u0638 \u0627\u0644\u0633\u062d\u0627\u0628\u064a \u0627\u0644\u062f\u0627\u0626\u0645 \u0645\u0641\u0639\u0651\u0644 (\u0648\u0636\u0639 \u0627\u0644\u0623\u062f\u0627\u0621 \u0627\u0644\u0633\u0631\u064a\u0639 \u26a1)"
-        st.markdown(f"<div style=\"background:{bg};border:1.5px solid {bd};border-radius:12px;padding:10px 12px;margin:8px 0;color:#ecfdf5;font-weight:800;direction:rtl;text-align:right;\">{hdr}</div>", unsafe_allow_html=True)
+        hdr = ("تعذر الدفع السحابي: " + (msg_txt or "سبب غير محدد")) if bad else "الحفظ السحابي الدائم مفعّل (وضع الأداء السريع)"
+        st.markdown(f"<div style=\"background:{bg};border:1.5px solid {bd};border-radius:12px;padding:10px 12px;margin:8px 0;color:{fg};font-weight:800;direction:rtl;text-align:right;\">{hdr}</div>", unsafe_allow_html=True)
+        if bad:
+            st.error("فشل آخر دفع سحابي. راجع الرسالة أعلاه ثم أعد المحاولة بزر الحفظ الآن.")
         c1, c2, c3 = st.columns([1.2, 1.2, 2.2])
         with c1:
             if st.button("\U0001f504 \u062d\u0641\u0638 \u0627\u0644\u0622\u0646", use_container_width=True, key=f"{key_prefix}_s"):

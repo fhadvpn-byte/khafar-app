@@ -1626,12 +1626,12 @@ def ensure_sair_session(shift: dict | None = None) -> None:
         "sair_classification": "مخالفة مرورية",
         "sair_coords": "",
         "sair_desc_mode": DESC_MODES[0],
-        "sair_vehicle_type": "كامري",
+        "sair_vehicle_type": "",
         "sair_plate": "",
         "sair_plate_class": "خاص",
         "sair_owner_name": "",
         "sair_speed": "",
-        "sair_road_speed": "100",
+        "sair_road_speed": "",
         "sair_description": "",
         "sair_photo_b64": "",
         "sair_photo_right_b64": "",
@@ -1833,11 +1833,12 @@ def clear_vehicle_fields_keep_officer(*, bump_case: bool = True) -> None:
         digits = re.sub(r"\D", "", raw)
         if digits:
             st.session_state["sair_case_no"] = str(int(digits) + 1)
-    st.session_state["sair_vehicle_type"] = "كامري"
+    st.session_state["sair_vehicle_type"] = ""
     st.session_state["sair_plate"] = ""
     st.session_state["sair_plate_class"] = "خاص"
     st.session_state["sair_owner_name"] = ""
     st.session_state["sair_speed"] = ""
+    st.session_state["sair_road_speed"] = ""
     st.session_state["sair_photo_b64"] = ""
     st.session_state["sair_photo_right_b64"] = ""
     st.session_state["sair_photo_left_b64"] = ""
@@ -2379,28 +2380,13 @@ def render_sair_section(logo_b64: str, shift: dict | None = None, device_hash: s
 
     st.markdown(
         '<div style="color:#065F46;font-size:14.5px;font-weight:700;margin:4px 2px 8px 2px;">'
-        "✅ يُحفظ تلقائياً في الأرشيف الرسمي والسحابة"
+        "✅ يُحفظ في الأرشيف الرسمي عند الضغط على زر الحفظ"
         "</div>",
         unsafe_allow_html=True,
     )
     from khafar_pdf_slot import render_queued_pdf
     case_no = str(data.get("case_no") or "").strip()
-    _has_real_sair_data = bool(
-        str(data.get("location") or "").strip()
-        or str(data.get("plate") or "").strip()
-        or str(data.get("speed") or "").strip()
-        or str(data.get("owner_name") or "").strip()
-        or str(data.get("photo") or "").strip()
-        or (data.get("field_photos") or [])
-        or bool(st.session_state.get("sair_desc_manual_lock"))
-    )
     fp = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
-    if case_no and a4_html.strip() and _has_real_sair_data and st.session_state.get("_sair_print_saved_fp") != fp:
-        ok = push_sair_to_archive(data, a4_html, shift=shift)
-        if ok:
-            st.session_state["_sair_print_saved_fp"] = fp
-        else:
-            st.error("تعذر الحفظ في الأرشيف — تأكد من ربط الجهاز.")
     a0, a, b = st.columns(3)
     with a0:
         if st.button("💾 حفظ / تحديث في الأرشيف الآن", key="sair_force_save_now", type="primary", use_container_width=True):

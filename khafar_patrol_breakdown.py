@@ -456,9 +456,9 @@ def render_patrol_breakdown_ui(
 
     defaults = {
         f"{pfx}patrol_no": cfg["default_patrol"],
-        f"{pfx}veh_model": "فورد تورس — دورية رسمية",
-        f"{pfx}plate_no": "أ ب ج 1234",
-        f"{pfx}odometer": "142500",
+        f"{pfx}veh_model": "",
+        f"{pfx}plate_no": "",
+        f"{pfx}odometer": "",
         f"{pfx}location": "محافظة العارضة — الطريق العام",
         f"{pfx}off_name": def_off_name or "",
         f"{pfx}off_contact": def_off_id or "",
@@ -640,11 +640,14 @@ def render_patrol_breakdown_ui(
         "officer_rank": off_rank,
         "wa_text": wa,
         "plate_no": data["plate_no"],
-        "party_name": f"دورية {data['patrol_no']}",
+        "party_name": (
+            str(data["patrol_no"] or "").strip()
+            if str(data["patrol_no"] or "").strip().startswith("دورية")
+            else f"دورية {data['patrol_no']}"
+        ),
         "values": fields_payload,
     }
     st.session_state["_sff_last_ready_doc"] = doc_pack
-    st.session_state[f"_sff_pending_autosave_{cfg['form_type']}"] = True
 
     pdf_locked = bool(
         is_locked
@@ -659,27 +662,13 @@ def render_patrol_breakdown_ui(
     )
     st.markdown(
         '<div style="color:#065F46;font-size:14.5px;font-weight:700;margin:8px 2px 10px 2px;">'
-        "✅ يُحفظ تلقائياً في الأرشيف الرسمي والسحابة"
+        "✅ يُحفظ في الأرشيف الرسمي عند الضغط على زر الحفظ"
         "</div>",
         unsafe_allow_html=True,
     )
 
     fp_key = f"_sff_saved_fp_{cfg['form_type']}_{cfg['unit_kind']}"
     cur_fp = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
-    if st.session_state.get(fp_key) != cur_fp and str(a4_html or "").strip():
-        try:
-            ok, saved_no, _note = _archive_record(
-                cfg=cfg,
-                doc_pack=doc_pack,
-                a4_html=a4_html,
-                sig_blocks=sig_blocks,
-                seal_info=seal_info,
-                fields_payload=fields_payload,
-            )
-            if ok:
-                st.session_state[fp_key] = cur_fp
-        except Exception:
-            pass
 
     a1, a2 = st.columns(2)
     with a1:
