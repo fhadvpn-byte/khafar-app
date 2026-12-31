@@ -876,18 +876,24 @@ def render_body_release_ui(def_off_name: str = "", def_off_rank: str = "", def_h
         "officer_full": f"{data['off_rank']} {data['off_name']}".strip(),
         "manager_name": data["mgr_name"],
         "wa_text": legal_text,
+        "form_type": "br_acc",
+        "title": DOC_TITLE,
+        "values": fields_payload,
     }
+    st.session_state["_sff_last_ready_doc"] = dict(doc_pack)
+    st.session_state["_sff_last_ready_html"] = a4_html
     from khafar_pdf_slot import consume_pdf_prepare_save, render_queued_pdf
     render_queued_pdf(a4_html, file_name=f"{ref_no}.pdf", key_prefix="kbr_acc", prepare_now=bool(is_locked))
 
     fp_key = "_kbr_saved_fp"
     cur_fp = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
     pdf_save = consume_pdf_prepare_save("kbr_acc")
+    pending_lock_save = bool(is_locked and st.session_state.get(fp_key) != cur_fp)
 
     b1, b2 = st.columns(2)
     with b1:
         force_save = st.button("حفظ / تحديث في الأرشيف الرسمي", type="primary", width="stretch", key="_kbr_force_save")
-        if force_save or pdf_save:
+        if force_save or pdf_save or pending_lock_save:
             st.session_state.pop(fp_key, None)
             try:
                 ok, saved_no, _note = _archive_record(doc_pack, a4_html, sig_blocks, seal_info, fields_payload)

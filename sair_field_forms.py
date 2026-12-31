@@ -90,6 +90,16 @@ def save_unified_archive_record(rec: dict) -> bool:
     payload = dict(rec or {})
     doc_no = str(payload.get("doc_no") or "").strip()
     if not doc_no:
+        try:
+            st.session_state["_archive_save_banner"] = {
+                "ok": False,
+                "local_ok": False,
+                "cloud_ok": False,
+                "error": "تعذر الحفظ: الرقم المرجعي غير موجود في سجل الإقفال.",
+                "total_count": 0,
+            }
+        except Exception:
+            pass
         return False
     fields = payload.get("fields")
     if not isinstance(fields, dict):
@@ -108,6 +118,16 @@ def save_unified_archive_record(rec: dict) -> bool:
         and not payload["archived_html"].strip()
         and not str(payload.get("legal_text") or "").strip()
     ):
+        try:
+            st.session_state["_archive_save_banner"] = {
+                "ok": False,
+                "local_ok": False,
+                "cloud_ok": False,
+                "error": "تعذر الحفظ: السجل بلا حقول وبلا نص وبلا معاينة.",
+                "total_count": 0,
+            }
+        except Exception:
+            pass
         return False
     last_err = None
     for mod_name in ("__main__", "app"):
@@ -1109,13 +1129,30 @@ def render_accidents_style_signatures_section(
                     st.error("أكمل التوثيق قبل القفل: " + "، ".join(_missing_marks))
                 else:
                     raw_hash = hashlib.sha256(f"{form_id}|{ref_no}|{_ksa_now().isoformat()}".encode("utf-8")).hexdigest().upper()[:10]
-                    st.session_state[lock_key] = True
-                    st.session_state[seal_key] = {
-                        "code": f"KH-SAIR-{raw_hash}",
-                        "ts": _ksa_now().strftime("%Y/%m/%d - %H:%M"),
-                    }
-                    st.session_state[f"_sff_pending_autosave_{form_id}"] = True
-                    st.rerun()
+                    _close_save = {}
+                    try:
+                        import sys as _sys
+                        _mod = _sys.modules.get("__main__") or _sys.modules.get("app")
+                        _fn = getattr(_mod, "save_locked_custom_form_now", None) if _mod is not None else None
+                        if callable(_fn):
+                            _close_save = dict(_fn(form_id, ref_no) or {})
+                        else:
+                            _close_save = {"local_ok": False, "error": "مسار save_locked_custom_form_now غير محمّل"}
+                    except Exception as _lock_save_exc:
+                        _close_save = {"local_ok": False, "error": str(_lock_save_exc)}
+                    if not _close_save.get("local_ok"):
+                        st.error(
+                            "❌ تعذر الحفظ في الأرشيف: "
+                            + str(_close_save.get("error") or "فشل الحفظ المحلي")
+                        )
+                    else:
+                        st.session_state[lock_key] = True
+                        st.session_state[seal_key] = {
+                            "code": f"KH-SAIR-{raw_hash}",
+                            "ts": _ksa_now().strftime("%Y/%m/%d - %H:%M"),
+                        }
+                        st.session_state[f"_sff_pending_autosave_{form_id}"] = True
+                        st.rerun()
         else:
             if st.button(" فك القفل لتعديل البيانات أو التوقيع", use_container_width=True, key=f"_sff_unlockbtn_{form_id}"):
                 st.session_state[lock_key] = False
@@ -2532,8 +2569,22 @@ def _maybe_autosave_sair_doc(
 ) -> None:
     ref_no = str(doc_pack.get("ref_no") or "").strip()
     if not ref_no or ref_no == "SAIR" or not str(a4_html or "").strip():
+        st.session_state["_archive_save_banner"] = {
+            "ok": False,
+            "local_ok": False,
+            "cloud_ok": False,
+            "error": "تعذر الحفظ التلقائي: الرقم المرجعي أو معاينة A4 غير مكتملين.",
+            "total_count": 0,
+        }
         return
     if not _sair_doc_has_real_data(doc_pack, a4_html):
+        st.session_state["_archive_save_banner"] = {
+            "ok": False,
+            "local_ok": False,
+            "cloud_ok": False,
+            "error": "تعذر الحفظ التلقائي: المحضر لا يحتوي بيانات كافية للأرشفة.",
+            "total_count": 0,
+        }
         return
     fp = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
     fp_key = f"_sff_saved_fp_{form_id}"

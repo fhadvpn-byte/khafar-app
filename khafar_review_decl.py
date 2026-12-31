@@ -884,6 +884,8 @@ def render_review_decl_ui(
         "party_id": data["id_no"],
         "values": fields_payload,
     }
+    st.session_state["_sff_last_ready_doc"] = dict(doc_pack)
+    st.session_state["_sff_last_ready_html"] = a4_html
 
     pdf_locked = bool(is_locked or st.session_state.get(f"_sff_locked_rd_{cfg['unit_kind']}", False))
     sff.render_gated_pdf_action_bar(
@@ -903,6 +905,7 @@ def render_review_decl_ui(
 
     fp_key = f"_sff_saved_fp_{cfg['form_type']}_{cfg['unit_kind']}"
     cur_fp = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
+    pending_lock_save = bool(pdf_locked and st.session_state.get(fp_key) != cur_fp)
 
     a1, a2 = st.columns(2)
     with a1:
@@ -912,7 +915,7 @@ def render_review_decl_ui(
             type="primary",
             key=f"{pfx}force_save",
         )
-        if force_save or pdf_save:
+        if force_save or pdf_save or pending_lock_save:
             st.session_state.pop(fp_key, None)
             try:
                 ok, saved_no, _note = _archive_record(

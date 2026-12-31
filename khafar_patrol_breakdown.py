@@ -130,6 +130,7 @@ def _reset_draft(cfg: dict[str, str], sff) -> None:
         f"{cfg['ref_prefix']}-{sff._ksa_now().strftime('%m%d-%H%M%S')}"
     )
     st.session_state[f"{pfx}locked"] = False
+    st.session_state[f"_sff_locked_pb_{cfg['unit_kind']}"] = False
     st.session_state.pop(f"_sff_saved_fp_{cfg['form_type']}_{cfg['unit_kind']}", None)
     try:
         sff._clear_gated_pdf_bar_state(f"kpb_{cfg['unit_kind']}")
@@ -460,7 +461,10 @@ def render_patrol_breakdown_ui(
     cfg = _cfg(unit_kind)
     pfx = cfg["pfx"]
     lock_key = f"{pfx}locked"
-    is_locked = bool(st.session_state.get(lock_key, False))
+    is_locked = bool(
+        st.session_state.get(lock_key, False)
+        or st.session_state.get(f"_sff_locked_pb_{cfg['unit_kind']}", False)
+    )
 
     # استدعاء أرشيف معلّق
     recall = st.session_state.pop(f"{pfx}recall", None)
@@ -678,6 +682,7 @@ def render_patrol_breakdown_ui(
         "values": fields_payload,
     }
     st.session_state["_sff_last_ready_doc"] = doc_pack
+    st.session_state["_sff_last_ready_html"] = a4_html
 
     pdf_locked = bool(
         is_locked
@@ -700,6 +705,7 @@ def render_patrol_breakdown_ui(
 
     fp_key = f"_sff_saved_fp_{cfg['form_type']}_{cfg['unit_kind']}"
     cur_fp = hashlib.sha256(a4_html.encode("utf-8")).hexdigest()[:24]
+    pending_lock_save = bool(pdf_locked and st.session_state.get(fp_key) != cur_fp)
 
     a1, a2 = st.columns(2)
     with a1:
@@ -709,7 +715,7 @@ def render_patrol_breakdown_ui(
             type="primary",
             key=f"{pfx}force_save",
         )
-        if force_save or pdf_save:
+        if force_save or pdf_save or pending_lock_save:
             st.session_state.pop(fp_key, None)
             try:
                 ok, saved_no, _note = _archive_record(
