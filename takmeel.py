@@ -443,8 +443,15 @@ def _save_day_meta_fields(g_date: str, **fields) -> None:
 
 
 def _i(v, default=0) -> int:
+    if v is None or v == "":
+        raw = default
+    else:
+        raw = v
     try:
-        return int(str(v).strip() or default)
+        text = str(raw).strip()
+        if text in ("", "None"):
+            return int(default)
+        return int(text)
     except Exception:
         return default
 
@@ -1110,9 +1117,13 @@ def _clean_positive_tox_row(row: dict | None) -> dict:
     combined = str(src.get("combined_class") or "").strip()
     if combined not in TOX_COMBINED_OPTIONS:
         combined = "0"
-    count = max(1, _i(src.get("cases_count"), 1))
-    drugs = str(src.get("drugs_detail") or "").strip() or "0"
-    alcohol = str(src.get("alcohol_detail") or "").strip() or "0"
+    count = _i(src.get("cases_count"), 0)
+    if count < 0:
+        count = 0
+    drugs_raw = src.get("drugs_detail")
+    drugs = str(drugs_raw).strip() if drugs_raw not in (None, "") else "0"
+    alcohol_raw = src.get("alcohol_detail")
+    alcohol = str(alcohol_raw).strip() if alcohol_raw not in (None, "") else "0"
     return {
         "incident_no": normalize_tak_number(src.get("incident_no")),
         "case_date": str(src.get("case_date") or "").strip(),
@@ -1269,7 +1280,9 @@ def compute_positive_tox_auto(cases: list[dict] | None) -> dict:
     drugs_pos = 0
     alcohol_pos = 0
     for row in cases or []:
-        count = max(1, _i((row or {}).get("cases_count"), 1))
+        count = _i((row or {}).get("cases_count"), 0)
+        if count < 0:
+            count = 0
         if _tox_case_is_drug(row):
             drugs_pos += count
         if _tox_case_is_alcohol(row):
@@ -3367,21 +3380,21 @@ def _positive_tox_form_fields(prefix: str, seed: dict | None = None) -> dict:
         cases_count = int(
             st.number_input(
                 "العدد",
-                min_value=1,
+                min_value=0,
                 step=1,
-                value=max(1, _i(seed.get("cases_count"), 1)),
+                value=_i(seed.get("cases_count"), 0),
                 key=f"{prefix}_cnt",
             )
         )
     with b:
         drugs_detail = st.text_input(
             "مخدرات (المادة والتركيز ng/ml أو 0)",
-            value=str(seed.get("drugs_detail") or "0"),
+            value=str(seed.get("drugs_detail") if seed.get("drugs_detail") not in (None, "") else "0"),
             key=f"{prefix}_drg",
         )
         alcohol_detail = st.text_input(
             "مسكرات (أو 0)",
-            value=str(seed.get("alcohol_detail") or "0"),
+            value=str(seed.get("alcohol_detail") if seed.get("alcohol_detail") not in (None, "") else "0"),
             key=f"{prefix}_alc",
         )
         combined_opts = [TOX_CHOICE_PLACEHOLDER] + TOX_COMBINED_OPTIONS
@@ -3403,8 +3416,8 @@ def _positive_tox_form_fields(prefix: str, seed: dict | None = None) -> dict:
         "case_date": case_date,
         "result_status": result_status or "إيجابية",
         "cases_count": cases_count,
-        "drugs_detail": drugs_detail or "0",
-        "alcohol_detail": alcohol_detail or "0",
+        "drugs_detail": drugs_detail if drugs_detail not in (None, "") else "0",
+        "alcohol_detail": alcohol_detail if alcohol_detail not in (None, "") else "0",
         "combined_class": combined_class,
         "analysis_code": analysis_code,
     }
@@ -3646,20 +3659,20 @@ def apply_takmeel_archive_recall(fid: str, fields: dict | None) -> None:
         for key in int_keys:
             if key in seed:
                 try:
-                    _tak_session_set(f"{key}_{g_date}", int(seed.get(key) or 0))
+                    _tak_session_set(f"{key}_{g_date}", _i(seed.get(key), 0))
                 except Exception:
                     pass
         for nest in ("age_drv", "age_inj", "age_dead"):
             block = seed.get(nest) if isinstance(seed.get(nest), dict) else {}
             for sub_key, sub_val in block.items():
                 try:
-                    _tak_session_set(f"{nest}_{sub_key}_{g_date}", int(sub_val or 0))
+                    _tak_session_set(f"{nest}_{sub_key}_{g_date}", _i(sub_val, 0))
                 except Exception:
                     pass
         causes = seed.get("causes") if isinstance(seed.get("causes"), dict) else {}
         for sub_key, sub_val in causes.items():
             try:
-                _tak_session_set(f"cause_{sub_key}_{g_date}", int(sub_val or 0))
+                _tak_session_set(f"cause_{sub_key}_{g_date}", _i(sub_val, 0))
             except Exception:
                 pass
         injured = seed.get("injured") if isinstance(seed.get("injured"), list) else []

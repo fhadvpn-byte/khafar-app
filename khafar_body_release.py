@@ -560,10 +560,10 @@ def _archive_record(doc_pack: dict, a4_html: str, sig_blocks: list, seal_info: d
                 ensure_ascii=False,
             ),
         }
-        existing = con.execute(
-            "SELECT id FROM records WHERE doc_no=? AND form_id=? ORDER BY id DESC LIMIT 1",
-            (doc_no, FORM_ID),
-        ).fetchone()
+        existing_id = sff.find_archive_record_id_for_update(
+            con, form_id=FORM_ID, fields=fields_payload, verify_hash=verify_hash
+        )
+        existing = (existing_id,) if existing_id else None
         if existing:
             rid = int(existing[0])
             sets, vals = [], []
@@ -911,5 +911,14 @@ def render_body_release_ui(def_off_name: str = "", def_off_rank: str = "", def_h
             st.session_state.pop(fp_key, None)
             for key in _FIELD_KEYS:
                 st.session_state.pop(f"{PFX}{key}", None)
+            for state_key in list(st.session_state.keys()):
+                sk = str(state_key)
+                if sk.startswith("_kbr_") or (
+                    sk.startswith("_sff_uri_")
+                    and not any(tok in sk.lower() for tok in ("officer", "duty", "manager"))
+                ):
+                    st.session_state.pop(state_key, None)
+            for ident in ("_kh_archive_edit_id", "_kh_close_record_id", "_kh_close_record_uid"):
+                st.session_state.pop(ident, None)
             st.rerun()
 

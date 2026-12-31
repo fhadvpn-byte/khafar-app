@@ -1082,10 +1082,15 @@ def apply_conditional_form_values(
                 "party_name",
                 "party_id",
                 "driver_license_status",
+                "driver_id_nat",
                 "driver_name",
                 "driver_id",
             }:
                 out[key] = fill
+        if form_id == "abu_arish_impound" or _form_has_key(form_def, "driver_id_nat"):
+            out["driver_id_nat"] = fill
+        if form_id == "abu_arish_impound" or _form_has_key(form_def, "driver_license_status"):
+            out["driver_license_status"] = fill
         out["driver_signature_note"] = ABSENT_DRIVER_SIGNATURE
         if not _plain_choice(out.get("driver_status")):
             out["driver_status"] = fill

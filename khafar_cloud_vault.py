@@ -4353,6 +4353,18 @@ def _push_one_record_shard(cfg: dict, snap: dict) -> tuple[bool, str]:
     month = str(snap.get("month") or "unknown")
     remote_rows = _fetch_remote_month_rows(cfg, month)
     merged_rows = _merge_record_lists(remote_rows, list(snap.get("month_rows") or []))
+    if snap.get("allow_delete"):
+        merged_rows = [
+            row
+            for row in merged_rows
+            if not _row_matches_delete_identity(
+                row,
+                record_uid=str(snap.get("record_uid") or ""),
+                verify_hash=str(snap.get("verify_hash") or ""),
+                record_id=int(snap.get("record_id") or 0),
+                doc_no=str(snap.get("doc_no") or ""),
+            )
+        ]
     files: dict[str, bytes] = {
         f"vault_shards/records_{month}.json": json.dumps(
             merged_rows,
@@ -4383,13 +4395,18 @@ def _push_one_record_shard(cfg: dict, snap: dict) -> tuple[bool, str]:
         kept = []
         doc = str(snap.get("doc_no") or "")
         rid = int(snap.get("record_id") or 0)
+        drop_uid = str(snap.get("record_uid") or "").strip()
+        drop_hash = _real_verify_hash(snap.get("verify_hash"))
         dropping = bool(snap.get("allow_delete"))
         for old in index.get("media") or []:
             if not isinstance(old, dict):
                 continue
             same_doc = str(old.get("doc_no") or "") == doc
-            same = same_doc and int(old.get("record_id") or 0) == rid
-            if dropping and same_doc:
+            same_id = rid > 0 and int(old.get("record_id") or 0) == rid
+            same_uid = bool(drop_uid) and str(old.get("record_uid") or "").strip() == drop_uid
+            same_hash = bool(drop_hash) and _real_verify_hash(old.get("verify_hash")) == drop_hash
+            same = same_id or same_uid or same_hash or (same_doc and same_id)
+            if dropping and (same_id or same_uid or same_hash or (not drop_uid and not drop_hash and rid <= 0 and same_doc)):
                 continue
             if not same:
                 kept.append(old)
@@ -4503,11 +4520,46 @@ def _union_deleted_items(*groups: list) -> list[dict]:
     return list(merged.values())
 
 
+def _real_verify_hash(value: Any) -> str:
+    text = str(value or "").strip()
+    if text in {"", "-", "None", "none"}:
+        return ""
+    return text
+
+
+def _row_matches_delete_identity(
+    row: dict | None,
+    *,
+    record_uid: str = "",
+    verify_hash: str = "",
+    record_id: int = 0,
+    doc_no: str = "",
+) -> bool:
+    data = row if isinstance(row, dict) else {}
+    uid = str(record_uid or "").strip()
+    vh = _real_verify_hash(verify_hash)
+    rid = int(record_id or 0)
+    if uid and record_uid_of(data) == uid:
+        return True
+    row_vh = _real_verify_hash(data.get("verify_hash"))
+    if vh and row_vh and row_vh == vh:
+        return True
+    row_id = int(data.get("id") or data.get("record_id") or 0)
+    if rid > 0 and row_id == rid:
+        return True
+    if uid or vh or rid > 0:
+        return False
+    doc = str(doc_no or "").strip()
+    return bool(doc) and str(data.get("doc_no") or "").strip() == doc
+
+
 def schedule_record_cloud_delete(
     record_id: int,
     doc_no: str,
     created_at: str,
     db_path: str | None = None,
+    verify_hash: str = "",
+    record_uid: str = "",
 ) -> dict:
     """يرفع شاهد الحذف وشهر المحضر في خيط خلفي مع allow_delete حتى لا يعيد السحاب السجل."""
     cfg = dict(get_vault_config() or {})
@@ -4550,6 +4602,8 @@ def schedule_record_cloud_delete(
         }
     snap["allow_delete"] = True
     snap["deleted_items"] = local_items
+    snap["verify_hash"] = _real_verify_hash(verify_hash)
+    snap["record_uid"] = str(record_uid or "").strip()
 
     def _job(box_cfg: dict = cfg_plain, box_snap: dict = snap, box_db: str = dbp) -> None:
         global _SHARD_TREE_CACHE
@@ -4582,7 +4636,12 @@ def schedule_record_cloud_delete(
                     _push_one_record_shard(box_cfg, box_snap)
                 dropped = str(box_snap.get("doc_no") or "").strip()
                 bucket = _MEM_MONTH_DOCS.get(str(box_snap.get("month") or ""))
-                if isinstance(bucket, set) and dropped:
+                still_present = False
+                for item in box_snap.get("month_rows") or []:
+                    if isinstance(item, dict) and str(item.get("doc_no") or "").strip() == dropped:
+                        still_present = True
+                        break
+                if isinstance(bucket, set) and dropped and not still_present:
                     bucket.discard(dropped)
                 _SHARD_TREE_CACHE = None
             except Exception:
