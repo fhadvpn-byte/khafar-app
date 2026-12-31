@@ -29,24 +29,44 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check signing secrets
+        id: signing_gate
+        env:
+          SECRET_KEYSTORE_BASE64: ${{ secrets.KHAFAR_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.KHAFAR_STORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KHAFAR_KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KHAFAR_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SECRET_KEYSTORE_BASE64}" ] || [ -z "${SECRET_STORE_PASSWORD}" ] || [ -z "${SECRET_KEY_ALIAS}" ] || [ -z "${SECRET_KEY_PASSWORD}" ]; then
+            echo "signing_ready=false" >> "$GITHUB_OUTPUT"
+            echo "GitHub Secrets for APK signing are not configured. Skipping signed build and release publish. Existing android-apk-latest is left unchanged."
+            exit 0
+          fi
+          echo "signing_ready=true" >> "$GITHUB_OUTPUT"
+
       - name: Setup Python
+        if: steps.signing_gate.outputs.signing_ready == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
       - name: Install Pillow and generate icons
+        if: steps.signing_gate.outputs.signing_ready == 'true'
         run: |
           python -m pip install --upgrade pip
           pip install Pillow
           python android-apk/generate_icons.py
 
       - name: Setup Java 17
+        if: steps.signing_gate.outputs.signing_ready == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Setup Android SDK packages
+        if: steps.signing_gate.outputs.signing_ready == 'true'
         run: |
           set -e
           export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
@@ -65,11 +85,13 @@ jobs:
           echo "sdk.dir=$ANDROID_HOME" > android-apk/local.properties
 
       - name: Setup Gradle 8.7
+        if: steps.signing_gate.outputs.signing_ready == 'true'
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
 
       - name: Prepare stable release signing
+        if: steps.signing_gate.outputs.signing_ready == 'true'
         env:
           SECRET_KEYSTORE_BASE64: ${{ secrets.KHAFAR_KEYSTORE_BASE64 }}
           SECRET_STORE_PASSWORD: ${{ secrets.KHAFAR_STORE_PASSWORD }}
@@ -78,26 +100,15 @@ jobs:
         run: |
           set -euo pipefail
           KEYSTORE_PATH="${RUNNER_TEMP}/khafar-release.jks"
-          if [ -n "${SECRET_KEYSTORE_BASE64}" ]; then
-            echo "$SECRET_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
-            STORE_PASS="$SECRET_STORE_PASSWORD"
-            KEY_ALIAS="${SECRET_KEY_ALIAS:-khafar}"
-            KEY_PASS="$SECRET_KEY_PASSWORD"
-            if [ -z "$STORE_PASS" ] || [ -z "$KEY_PASS" ]; then
-              echo "KHAFAR_KEYSTORE_BASE64 موجود لكن كلمات مرور التوقيع غير مكتملة في Secrets."
-              exit 1
-            fi
-            echo "Using GitHub Secrets keystore from RUNNER_TEMP."
-          elif [ -f android-apk/keystore/khafar-release.jks ]; then
-            cp android-apk/keystore/khafar-release.jks "$KEYSTORE_PATH"
-            STORE_PASS="${KHAFAR_STORE_PASSWORD:-khafarMaydan2026}"
-            KEY_ALIAS="${KHAFAR_KEY_ALIAS:-khafar}"
-            KEY_PASS="${KHAFAR_KEY_PASSWORD:-khafarMaydan2026}"
-            echo "Using repository release keystore with the original signing identity."
-          else
-            echo "لا يوجد مفتاح توقيع ثابت. يُمنع توليد مفتاح مؤقت لأنه يكسر تحديث التطبيق على الأجهزة."
+          echo "$SECRET_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          STORE_PASS="$SECRET_STORE_PASSWORD"
+          KEY_ALIAS="$SECRET_KEY_ALIAS"
+          KEY_PASS="$SECRET_KEY_PASSWORD"
+          if [ -z "$STORE_PASS" ] || [ -z "$KEY_PASS" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "أسرار توقيع الأندرويد غير مكتملة في GitHub Secrets."
             exit 1
           fi
+          echo "Using GitHub Secrets keystore from RUNNER_TEMP."
           echo "::add-mask::${STORE_PASS}"
           echo "::add-mask::${KEY_PASS}"
           CERT_SHA256="$(keytool -list -v -keystore "$KEYSTORE_PATH" -alias "$KEY_ALIAS" -storepass "$STORE_PASS" | awk -F'SHA256: ' '/SHA256:/{gsub(/:/,"",$2); print tolower($2); exit}')"
@@ -114,10 +125,12 @@ jobs:
           echo "KHAFAR_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
 
       - name: Assemble release APK
+        if: steps.signing_gate.outputs.signing_ready == 'true'
         working-directory: android-apk
         run: gradle assembleRelease --no-daemon
 
       - name: Copy and verify signed APK
+        if: steps.signing_gate.outputs.signing_ready == 'true'
         run: |
           set -euo pipefail
           mkdir -p downloads
@@ -146,6 +159,7 @@ jobs:
           sha256sum downloads/Maydan-Khafar-AlAridah.apk
 
       - name: Upload APK artifact
+        if: steps.signing_gate.outputs.signing_ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Maydan-Khafar-AlAridah-apk
@@ -153,6 +167,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish GitHub Release android-apk-latest
+        if: steps.signing_gate.outputs.signing_ready == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-apk-latest
@@ -169,6 +184,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Commit APK to main [skip ci]
+        if: steps.signing_gate.outputs.signing_ready == 'true'
         run: |
           mkdir -p /tmp/khafar-apk-out
           cp downloads/Maydan-Khafar-AlAridah.apk /tmp/khafar-apk-out/
