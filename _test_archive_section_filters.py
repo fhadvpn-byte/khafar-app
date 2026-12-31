@@ -2,8 +2,59 @@
 """تحقق من تطابق عدّادات فلاتر الأرشيف مع إجمالي السجلات."""
 from __future__ import annotations
 
+import os
+import shutil
+import tempfile
+
 import khafar_archive_sections as sec
 import khafar_cloud_vault as kcv
+
+_LIVE_COUNT_SQL = """
+                SELECT r.form_id, r.form_title, r.category
+                FROM records r
+                WHERE NOT (
+                    (
+                        COALESCE(r.verify_hash, '') != ''
+                        AND EXISTS (
+                            SELECT 1 FROM deleted_ids d
+                            WHERE COALESCE(d.verify_hash, '') != ''
+                              AND d.verify_hash = r.verify_hash
+                        )
+                    )
+                    OR (
+                        COALESCE(r.verify_hash, '') = ''
+                        AND EXISTS (
+                            SELECT 1 FROM deleted_ids d
+                            WHERE COALESCE(d.record_id, '') != ''
+                              AND d.record_id NOT IN ('0', 'None')
+                              AND d.record_id = CAST(r.id AS TEXT)
+                        )
+                    )
+                )
+"""
+
+_LIVE_TOTAL_SQL = """
+                SELECT COUNT(*) FROM records r
+                WHERE NOT (
+                    (
+                        COALESCE(r.verify_hash, '') != ''
+                        AND EXISTS (
+                            SELECT 1 FROM deleted_ids d
+                            WHERE COALESCE(d.verify_hash, '') != ''
+                              AND d.verify_hash = r.verify_hash
+                        )
+                    )
+                    OR (
+                        COALESCE(r.verify_hash, '') = ''
+                        AND EXISTS (
+                            SELECT 1 FROM deleted_ids d
+                            WHERE COALESCE(d.record_id, '') != ''
+                              AND d.record_id NOT IN ('0', 'None')
+                              AND d.record_id = CAST(r.id AS TEXT)
+                        )
+                    )
+                )
+"""
 
 CATALOG = [
     ("decl_handover", "إقرار", "إقرار تسليم مركبة"),
@@ -85,27 +136,8 @@ def _count_live() -> tuple[int, dict[str, int]]:
     try:
         try:
             kcv._ensure_deleted_ids(conn)
-            rows = conn.execute(
-                """
-                SELECT r.form_id, r.form_title, r.category
-                FROM records r
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM deleted_ids d
-                    WHERE (COALESCE(d.doc_no, '') != '' AND d.doc_no = r.doc_no)
-                       OR (COALESCE(d.verify_hash, '') != '' AND d.verify_hash = r.verify_hash)
-                )
-                """
-            ).fetchall()
-            total = conn.execute(
-                """
-                SELECT COUNT(*) FROM records r
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM deleted_ids d
-                    WHERE (COALESCE(d.doc_no, '') != '' AND d.doc_no = r.doc_no)
-                       OR (COALESCE(d.verify_hash, '') != '' AND d.verify_hash = r.verify_hash)
-                )
-                """
-            ).fetchone()[0]
+            rows = conn.execute(_LIVE_COUNT_SQL).fetchall()
+            total = conn.execute(_LIVE_TOTAL_SQL).fetchone()[0]
         except Exception:
             rows = conn.execute("SELECT form_id, form_title, category FROM records").fetchall()
             total = conn.execute("SELECT COUNT(*) FROM records").fetchone()[0]
@@ -128,6 +160,23 @@ def _ensure_records_table() -> None:
 
 
 def main() -> int:
+    owned_tmp = ""
+    prev_db = os.environ.get("KHAFAR_TEST_DB_PATH")
+    if not str(prev_db or "").strip():
+        owned_tmp = tempfile.mkdtemp(prefix="khafar_section_filters_")
+        os.environ["KHAFAR_TEST_DB_PATH"] = os.path.join(owned_tmp, "khafar_unified.db")
+    try:
+        return _run_checks()
+    finally:
+        if owned_tmp:
+            if prev_db is None:
+                os.environ.pop("KHAFAR_TEST_DB_PATH", None)
+            else:
+                os.environ["KHAFAR_TEST_DB_PATH"] = prev_db
+            shutil.rmtree(owned_tmp, ignore_errors=True)
+
+
+def _run_checks() -> int:
     _ensure_records_table()
     mismatches = []
     for fid, cat, title in CATALOG:

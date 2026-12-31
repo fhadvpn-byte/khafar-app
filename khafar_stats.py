@@ -449,19 +449,26 @@ def log_session_visit() -> None:
         if not token:
             token = f"v-{_now_ksa().strftime('%Y%m%d%H%M%S')}-{os.getpid()}"
             st.session_state["_khafar_visit_token"] = token
-        c = _conn()
-        c.execute(
-            "INSERT INTO khafar_visits (visited_at, device_type, user_agent, session_token) VALUES (?, ?, ?, ?)",
-            (_fmt_dt(), device, ua, token),
-        )
-        c.commit()
-        c.close()
-        st.session_state["_khafar_visit_counted"] = True
+        c = None
         try:
-            import khafar_cloud_vault as _vault
-            _vault.trigger_vault_backup(from_visit=True)
-        except Exception:
-            pass
+            c = _conn()
+            c.execute(
+                "INSERT INTO khafar_visits (visited_at, device_type, user_agent, session_token) VALUES (?, ?, ?, ?)",
+                (_fmt_dt(), device, ua, token),
+            )
+            c.commit()
+            st.session_state["_khafar_visit_counted"] = True
+            try:
+                import khafar_cloud_vault as _vault
+                _vault.trigger_vault_backup(from_visit=True)
+            except Exception:
+                pass
+        finally:
+            if c is not None:
+                try:
+                    c.close()
+                except Exception:
+                    pass
     except Exception:
         try:
             st.session_state["_khafar_visit_counted"] = True
@@ -485,42 +492,49 @@ def log_document_certified(rec: dict | None) -> bool:
             or rec.get("officer_name")
             or ""
         ).strip() or "—"
-        c = _conn()
-        c.execute(
-            """
-            INSERT INTO khafar_doc_events (
-                doc_no, form_id, form_title, category, officer_name, created_at,
-                has_signature, has_stamp, has_gps, has_attachment, is_complete
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(doc_no) DO UPDATE SET
-                form_id=excluded.form_id,
-                form_title=excluded.form_title,
-                category=excluded.category,
-                officer_name=excluded.officer_name,
-                created_at=excluded.created_at,
-                has_signature=excluded.has_signature,
-                has_stamp=excluded.has_stamp,
-                has_gps=excluded.has_gps,
-                has_attachment=excluded.has_attachment,
-                is_complete=excluded.is_complete
-            """,
-            (
-                doc_no,
-                str(rec.get("form_id") or ""),
-                str(rec.get("form_title") or ""),
-                str(rec.get("category") or ""),
-                officer,
-                created,
-                flags["has_signature"],
-                flags["has_stamp"],
-                flags["has_gps"],
-                flags["has_attachment"],
-                flags["is_complete"],
-            ),
-        )
-        c.commit()
-        c.close()
-        return True
+        c = None
+        try:
+            c = _conn()
+            c.execute(
+                """
+                INSERT INTO khafar_doc_events (
+                    doc_no, form_id, form_title, category, officer_name, created_at,
+                    has_signature, has_stamp, has_gps, has_attachment, is_complete
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(doc_no) DO UPDATE SET
+                    form_id=excluded.form_id,
+                    form_title=excluded.form_title,
+                    category=excluded.category,
+                    officer_name=excluded.officer_name,
+                    created_at=excluded.created_at,
+                    has_signature=excluded.has_signature,
+                    has_stamp=excluded.has_stamp,
+                    has_gps=excluded.has_gps,
+                    has_attachment=excluded.has_attachment,
+                    is_complete=excluded.is_complete
+                """,
+                (
+                    doc_no,
+                    str(rec.get("form_id") or ""),
+                    str(rec.get("form_title") or ""),
+                    str(rec.get("category") or ""),
+                    officer,
+                    created,
+                    flags["has_signature"],
+                    flags["has_stamp"],
+                    flags["has_gps"],
+                    flags["has_attachment"],
+                    flags["is_complete"],
+                ),
+            )
+            c.commit()
+            return True
+        finally:
+            if c is not None:
+                try:
+                    c.close()
+                except Exception:
+                    pass
     except Exception:
         return False
 
@@ -568,30 +582,44 @@ def _in_period(dt: datetime | None, start: datetime | None, end: datetime | None
 
 def _load_visits() -> list[dict]:
     try:
-        c = _conn()
-        c.row_factory = sqlite3.Row
-        rows = c.execute(
-            "SELECT id, visited_at, device_type, user_agent, session_token FROM khafar_visits ORDER BY id DESC"
-        ).fetchall()
-        c.close()
-        return _clean_visits_list([dict(r) for r in rows])[0]
+        c = None
+        try:
+            c = _conn()
+            c.row_factory = sqlite3.Row
+            rows = c.execute(
+                "SELECT id, visited_at, device_type, user_agent, session_token FROM khafar_visits ORDER BY id DESC"
+            ).fetchall()
+            return _clean_visits_list([dict(r) for r in rows])[0]
+        finally:
+            if c is not None:
+                try:
+                    c.close()
+                except Exception:
+                    pass
     except Exception:
         return []
 
 
 def _load_doc_events() -> list[dict]:
     try:
-        c = _conn()
-        c.row_factory = sqlite3.Row
-        rows = c.execute(
-            """
-            SELECT doc_no, form_id, form_title, category, officer_name, created_at,
-                   has_signature, has_stamp, has_gps, has_attachment, is_complete
-            FROM khafar_doc_events ORDER BY id DESC
-            """
-        ).fetchall()
-        c.close()
-        return [dict(r) for r in rows]
+        c = None
+        try:
+            c = _conn()
+            c.row_factory = sqlite3.Row
+            rows = c.execute(
+                """
+                SELECT doc_no, form_id, form_title, category, officer_name, created_at,
+                       has_signature, has_stamp, has_gps, has_attachment, is_complete
+                FROM khafar_doc_events ORDER BY id DESC
+                """
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            if c is not None:
+                try:
+                    c.close()
+                except Exception:
+                    pass
     except Exception:
         return []
 
@@ -617,32 +645,38 @@ def _load_records_direct() -> list[dict]:
     )
     for dbp in _candidate_db_paths(_STATS_DB):
         try:
-            c = _stats_connect(dbp)
-            if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='records' LIMIT 1").fetchone():
-                try:
-                    import khafar_cloud_vault as _media_vault
-                    _media_vault._ensure_archive_media(c)
-                except Exception:
-                    pass
-                c.row_factory = sqlite3.Row
-                rows = []
-                for r in c.execute(f"SELECT {cols} FROM records ORDER BY rowid DESC").fetchall():
-                    d = dict(r)
-                    _mark = "1" * 48
-                    if int(d.pop("_lc", 0) or 0) > 40:
-                        d["citizen_stamp_b64"] = _mark
-                    if int(d.pop("_lo", 0) or 0) > 40:
-                        d["officer_stamp_b64"] = _mark
-                    if int(d.pop("_ld", 0) or 0) > 40:
-                        d["duty_stamp_b64"] = _mark
-                    if int(d.pop("_la", 0) or 0) > 40:
-                        d["attachment_b64"] = _mark
-                    d["archived_html"] = ""
-                    rows.append(d)
-                c.close()
-                if rows:
-                    return rows
-            c.close()
+            c = None
+            try:
+                c = _stats_connect(dbp)
+                if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='records' LIMIT 1").fetchone():
+                    try:
+                        import khafar_cloud_vault as _media_vault
+                        _media_vault._ensure_archive_media(c)
+                    except Exception:
+                        pass
+                    c.row_factory = sqlite3.Row
+                    rows = []
+                    for r in c.execute(f"SELECT {cols} FROM records ORDER BY rowid DESC").fetchall():
+                        d = dict(r)
+                        _mark = "1" * 48
+                        if int(d.pop("_lc", 0) or 0) > 40:
+                            d["citizen_stamp_b64"] = _mark
+                        if int(d.pop("_lo", 0) or 0) > 40:
+                            d["officer_stamp_b64"] = _mark
+                        if int(d.pop("_ld", 0) or 0) > 40:
+                            d["duty_stamp_b64"] = _mark
+                        if int(d.pop("_la", 0) or 0) > 40:
+                            d["attachment_b64"] = _mark
+                        d["archived_html"] = ""
+                        rows.append(d)
+                    if rows:
+                        return rows
+            finally:
+                if c is not None:
+                    try:
+                        c.close()
+                    except Exception:
+                        pass
         except Exception:
             pass
     return []
@@ -767,10 +801,17 @@ def _backup_json(visits: list[dict], docs: list[dict]) -> bytes:
 
 def _load_meta() -> dict:
     try:
-        c = _conn()
-        rows = c.execute("SELECT key, value FROM khafar_stats_meta").fetchall()
-        c.close()
-        return {str(k): str(v) for k, v in rows}
+        c = None
+        try:
+            c = _conn()
+            rows = c.execute("SELECT key, value FROM khafar_stats_meta").fetchall()
+            return {str(k): str(v) for k, v in rows}
+        finally:
+            if c is not None:
+                try:
+                    c.close()
+                except Exception:
+                    pass
     except Exception:
         return {}
 
@@ -784,79 +825,86 @@ def restore_stats_backup(raw: bytes | str) -> tuple[bool, str]:
         return False, "صيغة النسخة الاحتياطية غير معروفة."
     try:
         init_stats_db()
-        c = _conn()
-        visits = data.get("visits") or []
-        docs = data.get("doc_events") or data.get("docs") or []
-        if isinstance(visits, list):
-            for v in visits:
-                if not isinstance(v, dict):
-                    continue
-                c.execute(
-                    """
-                    INSERT INTO khafar_visits (visited_at, device_type, user_agent, session_token)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    (
-                        str(v.get("visited_at") or _fmt_dt()),
-                        str(v.get("device_type") or "حاسب مكتبي (PC)"),
-                        str(v.get("user_agent") or ""),
-                        str(v.get("session_token") or ""),
-                    ),
-                )
-        if isinstance(docs, list):
-            for d in docs:
-                if not isinstance(d, dict):
-                    continue
-                doc_no = str(d.get("doc_no") or "").strip()
-                if not doc_no:
-                    continue
-                c.execute(
-                    """
-                    INSERT INTO khafar_doc_events (
-                        doc_no, form_id, form_title, category, officer_name, created_at,
-                        has_signature, has_stamp, has_gps, has_attachment, is_complete
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(doc_no) DO UPDATE SET
-                        form_id=excluded.form_id,
-                        form_title=excluded.form_title,
-                        category=excluded.category,
-                        officer_name=excluded.officer_name,
-                        created_at=excluded.created_at,
-                        has_signature=excluded.has_signature,
-                        has_stamp=excluded.has_stamp,
-                        has_gps=excluded.has_gps,
-                        has_attachment=excluded.has_attachment,
-                        is_complete=excluded.is_complete
-                    """,
-                    (
-                        doc_no,
-                        str(d.get("form_id") or ""),
-                        str(d.get("form_title") or ""),
-                        str(d.get("category") or ""),
-                        str(d.get("officer_name") or "—"),
-                        str(d.get("created_at") or _fmt_dt()),
-                        int(d.get("has_signature") or 0),
-                        int(d.get("has_stamp") or 0),
-                        int(d.get("has_gps") or 0),
-                        int(d.get("has_attachment") or 0),
-                        int(d.get("is_complete") or 0),
-                    ),
-                )
-        meta = data.get("meta") or {}
-        if isinstance(meta, dict):
-            for k, v in meta.items():
-                c.execute(
-                    "INSERT INTO khafar_stats_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                    (str(k), str(v)),
-                )
-        c.commit()
-        c.close()
+        c = None
         try:
-            import khafar_cloud_vault as _vault
-            _vault.trigger_vault_backup(immediate=True)
-        except Exception:
-            pass
-        return True, "تمت استعادة النسخة الاحتياطية بنجاح."
+            c = _conn()
+            visits = data.get("visits") or []
+            docs = data.get("doc_events") or data.get("docs") or []
+            if isinstance(visits, list):
+                for v in visits:
+                    if not isinstance(v, dict):
+                        continue
+                    c.execute(
+                        """
+                        INSERT INTO khafar_visits (visited_at, device_type, user_agent, session_token)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (
+                            str(v.get("visited_at") or _fmt_dt()),
+                            str(v.get("device_type") or "حاسب مكتبي (PC)"),
+                            str(v.get("user_agent") or ""),
+                            str(v.get("session_token") or ""),
+                        ),
+                    )
+            if isinstance(docs, list):
+                for d in docs:
+                    if not isinstance(d, dict):
+                        continue
+                    doc_no = str(d.get("doc_no") or "").strip()
+                    if not doc_no:
+                        continue
+                    c.execute(
+                        """
+                        INSERT INTO khafar_doc_events (
+                            doc_no, form_id, form_title, category, officer_name, created_at,
+                            has_signature, has_stamp, has_gps, has_attachment, is_complete
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(doc_no) DO UPDATE SET
+                            form_id=excluded.form_id,
+                            form_title=excluded.form_title,
+                            category=excluded.category,
+                            officer_name=excluded.officer_name,
+                            created_at=excluded.created_at,
+                            has_signature=excluded.has_signature,
+                            has_stamp=excluded.has_stamp,
+                            has_gps=excluded.has_gps,
+                            has_attachment=excluded.has_attachment,
+                            is_complete=excluded.is_complete
+                        """,
+                        (
+                            doc_no,
+                            str(d.get("form_id") or ""),
+                            str(d.get("form_title") or ""),
+                            str(d.get("category") or ""),
+                            str(d.get("officer_name") or "—"),
+                            str(d.get("created_at") or _fmt_dt()),
+                            int(d.get("has_signature") or 0),
+                            int(d.get("has_stamp") or 0),
+                            int(d.get("has_gps") or 0),
+                            int(d.get("has_attachment") or 0),
+                            int(d.get("is_complete") or 0),
+                        ),
+                    )
+            meta = data.get("meta") or {}
+            if isinstance(meta, dict):
+                for k, v in meta.items():
+                    c.execute(
+                        "INSERT INTO khafar_stats_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        (str(k), str(v)),
+                    )
+            c.commit()
+            try:
+                import khafar_cloud_vault as _vault
+                _vault.trigger_vault_backup(immediate=True)
+            except Exception:
+                pass
+            return True, "تمت استعادة النسخة الاحتياطية بنجاح."
+        finally:
+            if c is not None:
+                try:
+                    c.close()
+                except Exception:
+                    pass
     except Exception as exc:
         return False, f"تعذرت الاستعادة: {exc}"
 
@@ -865,20 +913,27 @@ def reset_visits_counter(pin: str) -> tuple[bool, str]:
     if str(pin or "").strip() != _ADMIN_PIN:
         return False, "الرمز السري غير صحيح."
     try:
-        c = _conn()
-        c.execute("DELETE FROM khafar_visits")
-        c.execute(
-            "INSERT INTO khafar_stats_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            ("visits_reset_at", _fmt_dt()),
-        )
-        c.commit()
-        c.close()
+        c = None
         try:
-            import khafar_cloud_vault as _vault
-            _vault.trigger_vault_backup(immediate=True)
-        except Exception:
-            pass
-        return True, "تم تصفير عداد الزيارات."
+            c = _conn()
+            c.execute("DELETE FROM khafar_visits")
+            c.execute(
+                "INSERT INTO khafar_stats_meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                ("visits_reset_at", _fmt_dt()),
+            )
+            c.commit()
+            try:
+                import khafar_cloud_vault as _vault
+                _vault.trigger_vault_backup(immediate=True)
+            except Exception:
+                pass
+            return True, "تم تصفير عداد الزيارات."
+        finally:
+            if c is not None:
+                try:
+                    c.close()
+                except Exception:
+                    pass
     except Exception as exc:
         return False, f"تعذر التصفير: {exc}"
 

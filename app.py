@@ -8980,20 +8980,17 @@ def _persist_restored_archive_fields(rec: dict | None) -> bool:
                 return False
         elif before_val and before_val != after_val and len(after_val) < len(before_val):
             return False
-    cloud = khafar_cloud_vault.push_record_now(
+    cloud = khafar_cloud_vault.push_record_in_background(
         int(rid or 0),
         str(protected_before.get("doc_no") or rec.get("doc_no") or ""),
         str(protected_before.get("created_at") or rec.get("created_at") or ""),
     )
-    try:
-        st.cache_data.clear()
-    except Exception:
-        pass
-    _clear_archive_count_caches(clear_all_data=True)
+    _clear_archive_count_caches(clear_all_data=False)
+    cloud_ok = bool(isinstance(cloud, dict) and (cloud.get("ok") or cloud.get("pending")))
     _remember_archive_save_result(
         {
-            "ok": bool(isinstance(cloud, dict) and cloud.get("ok")),
-            "error": "" if (isinstance(cloud, dict) and cloud.get("ok")) else str((cloud or {}).get("error") or "فشل الرفع إلى الخزنة السحابية"),
+            "ok": True,
+            "error": "" if cloud_ok else str((cloud or {}).get("error") or "فشل الرفع إلى الخزنة السحابية"),
             "total_count": _archive_total_count_now(),
             "local_ok": True,
             "cloud_ok": bool(isinstance(cloud, dict) and cloud.get("ok")),
@@ -9001,7 +8998,7 @@ def _persist_restored_archive_fields(rec: dict | None) -> bool:
             "doc_no": str(protected_before.get("doc_no") or rec.get("doc_no") or ""),
         }
     )
-    return bool(isinstance(cloud, dict) and cloud.get("ok"))
+    return True
 
 
 def _rebuild_archive_preview_html(rec: dict) -> str:
@@ -9307,15 +9304,25 @@ def _clear_archive_edit_identity() -> None:
             pass
 
 
+def _stored_record_uid(fields_json) -> str:
+    fields_now = _vault_parse_fields_obj(fields_json)
+    return str((fields_now or {}).get("__record_uid") or (fields_now or {}).get("record_uid") or "").strip()
+
+
+def _citizen_auth_clears_stamp(mode: str) -> bool:
+    text = str(mode or "")
+    return ("غياب الطرف" in text) or ("ختم وتوقيع" in text) or ("ورقي" in text)
+
+
 def _archive_close_identity_matches(record_id: int, payload: dict) -> bool:
-    """أعد استخدام سجل الإقفال السابق فقط إذا كان لنفس النموذج ونفس الرقم."""
+    """أعد استخدام سجل الإقفال السابق لنفس النموذج، حتى لو صُحّح الرقم بعد فك القفل."""
     if int(record_id or 0) <= 0:
         return False
     try:
         conn = db_connect()
         try:
             row = conn.execute(
-                "SELECT form_id, doc_no FROM records WHERE id=? LIMIT 1",
+                "SELECT form_id, doc_no, fields_json FROM records WHERE id=? LIMIT 1",
                 (int(record_id),),
             ).fetchone()
         finally:
@@ -9326,10 +9333,25 @@ def _archive_close_identity_matches(record_id: int, payload: dict) -> bool:
         return False
     existing_fid = str(row[0] or "").strip()
     existing_doc = str(row[1] or "").strip()
+    stored_uid = _stored_record_uid(row[2] if len(row) > 2 else "")
     new_fid = str((payload or {}).get("form_id") or "").strip()
     new_doc = str((payload or {}).get("doc_no") or "").strip()
+    session_uid = ""
+    try:
+        session_uid = str(st.session_state.get("_kh_close_record_uid") or "").strip()
+    except Exception:
+        session_uid = ""
+    payload_uid = str(
+        (payload or {}).get("record_uid")
+        or (((payload or {}).get("fields") or {}) if isinstance((payload or {}).get("fields"), dict) else {}).get("__record_uid")
+        or ""
+    ).strip()
     if existing_fid and new_fid and existing_fid != new_fid:
         return False
+    if session_uid and stored_uid and session_uid == stored_uid:
+        return True
+    if payload_uid and stored_uid and payload_uid == stored_uid:
+        return True
     if existing_doc and new_doc and existing_doc != new_doc:
         return False
     return True
@@ -9407,7 +9429,22 @@ def _bind_archive_save_identity(payload: dict) -> dict:
     fields["__record_uid"] = uid
     fields["record_uid"] = uid
     out["fields"] = fields
-    if prior_hash.startswith("KHF-") and (not prior_uid or prior_uid == uid):
+    stored_doc = ""
+    if int(out.get("archive_edit_id") or 0) > 0:
+        try:
+            conn = db_connect()
+            try:
+                row = conn.execute(
+                    "SELECT doc_no FROM records WHERE id=? LIMIT 1",
+                    (int(out.get("archive_edit_id") or 0),),
+                ).fetchone()
+                stored_doc = str((row[0] if row else "") or "").strip()
+            finally:
+                conn.close()
+        except Exception:
+            stored_doc = ""
+    doc_changed = bool(stored_doc and str(out.get("doc_no") or "").strip() and stored_doc != str(out.get("doc_no") or "").strip())
+    if prior_hash.startswith("KHF-") and (not prior_uid or prior_uid == uid) and not doc_changed:
         out["verify_hash"] = prior_hash
     else:
         out["verify_hash"] = _close_verify_hash(
@@ -9574,9 +9611,19 @@ def _save_archive_record_local(rec: dict, device_hash: str) -> dict:
                 ).fetchone()
             except Exception:
                 prev = None
+            clear_citizen_stamp = False
             if prev is not None:
                 prev_fields = prev[0]
                 incoming_fields = rec.get("fields") if isinstance(rec.get("fields"), dict) else {}
+                full_form_save = bool(
+                    int(rec.get("archive_edit_id") or 0) > 0
+                    and (
+                        str(rec.get("legal_text") or "").strip()
+                        or str(rec.get("form_title") or "").strip()
+                    )
+                    and isinstance(incoming_fields, dict)
+                    and not rec.get("_kh_partial_merge")
+                )
                 if (
                     _vault_fields_json_blank(incoming_fields)
                     and not _vault_fields_json_blank(prev_fields)
@@ -9584,28 +9631,81 @@ def _save_archive_record_local(rec: dict, device_hash: str) -> dict:
                     and not str(rec.get("legal_text") or "").strip()
                 ):
                     rec["fields"] = _vault_parse_fields_obj(prev_fields)
+                elif full_form_save:
+                    kept_internal = {
+                        key: val
+                        for key, val in dict(_vault_parse_fields_obj(prev_fields)).items()
+                        if str(key).startswith("__") and key not in incoming_fields
+                    }
+                    rec["fields"] = {**kept_internal, **dict(incoming_fields)}
                 else:
                     merged_fields = dict(_vault_parse_fields_obj(prev_fields))
                     for field_key, field_val in dict(incoming_fields).items():
                         if not _vault_blank_text(field_val) or field_key not in merged_fields:
                             merged_fields[field_key] = field_val
                     rec["fields"] = merged_fields
-                if _vault_blank_text(rec.get("citizen_stamp_b64")) and not _vault_blank_text(prev[1]):
+                clear_citizen_stamp = full_form_save and _citizen_auth_clears_stamp(rec.get("citizen_auth_mode"))
+                if (
+                    not clear_citizen_stamp
+                    and _vault_blank_text(rec.get("citizen_stamp_b64"))
+                    and not _vault_blank_text(prev[1])
+                ):
                     rec["citizen_stamp_b64"] = prev[1]
+                if clear_citizen_stamp:
+                    rec["citizen_stamp_b64"] = ""
+                    sigs_now = {}
+                    try:
+                        parsed_sigs = json.loads(str(rec.get("signatures_json") or "{}") or "{}")
+                        if isinstance(parsed_sigs, dict):
+                            sigs_now = parsed_sigs
+                    except Exception:
+                        sigs_now = {}
+                    for drop_key in ("citizen", "p1", "party_1", "guarantor"):
+                        sigs_now.pop(drop_key, None)
+                    rec["signatures_json"] = json.dumps(sigs_now, ensure_ascii=False)
+                    fields_now = rec.get("fields") if isinstance(rec.get("fields"), dict) else {}
+                    fields_now = dict(fields_now)
+                    for drop_key in ("__sig_citizen", "__sig_p1", "__sig_party_1", "__sig_guarantor"):
+                        fields_now.pop(drop_key, None)
+                    party_map = fields_now.get("__party_stamps")
+                    if isinstance(party_map, dict):
+                        party_map = dict(party_map)
+                        for drop_key in ("citizen", "p1", "party_1", "guarantor"):
+                            party_map.pop(drop_key, None)
+                        fields_now["__party_stamps"] = party_map
+                    rec["fields"] = fields_now
                 if _vault_blank_text(rec.get("officer_stamp_b64")) and not _vault_blank_text(prev[2]):
                     rec["officer_stamp_b64"] = prev[2]
                 if _vault_blank_text(rec.get("duty_stamp_b64")) and not _vault_blank_text(prev[3]):
                     rec["duty_stamp_b64"] = prev[3]
-                if _vault_blank_text(rec.get("signatures_json")) and not _vault_blank_text(prev[4]):
+                if (
+                    not clear_citizen_stamp
+                    and _vault_blank_text(rec.get("signatures_json"))
+                    and not _vault_blank_text(prev[4])
+                ):
                     rec["signatures_json"] = prev[4]
                 if not _vault_blank_text(prev[5]):
                     rec["created_at"] = prev[5]
-                if not _vault_blank_text(prev[6]):
+                if not full_form_save and not _vault_blank_text(prev[6]):
                     rec["gps_coords"] = prev[6]
-                if not _vault_blank_text(prev[7]):
+                elif full_form_save and _vault_blank_text(rec.get("gps_coords")) and not _vault_blank_text(prev[6]):
+                    rec["gps_coords"] = prev[6]
+                if not full_form_save and not _vault_blank_text(prev[7]):
                     rec["doc_no"] = prev[7]
-                if not _vault_blank_text(prev[8]):
+                elif full_form_save and _vault_blank_text(rec.get("doc_no")) and not _vault_blank_text(prev[7]):
+                    rec["doc_no"] = prev[7]
+                if not full_form_save and not _vault_blank_text(prev[8]):
                     rec["verify_hash"] = prev[8]
+                elif full_form_save and (
+                    _vault_blank_text(rec.get("verify_hash"))
+                    or str(rec.get("doc_no") or "").strip() != str(prev[7] or "").strip()
+                ):
+                    rec["verify_hash"] = _close_verify_hash(
+                        str(rec.get("record_uid") or _stored_record_uid(rec.get("fields")) or ""),
+                        str(rec.get("form_id") or ""),
+                        str(rec.get("doc_no") or ""),
+                        str(rec.get("created_at") or ""),
+                    )
                 if _vault_blank_text(rec.get("archived_html")) and not _vault_blank_text(prev[9]):
                     rec["archived_html"] = prev[9]
                 if _vault_blank_text(rec.get("attachment_b64")) and not _vault_blank_text(prev[10]):
@@ -9613,7 +9713,7 @@ def _save_archive_record_local(rec: dict, device_hash: str) -> dict:
             conn.execute(
                 """
                 UPDATE records SET
-                    form_id=?, form_title=?, category=?, party_name=?, party_id=?, plate_no=?,
+                    doc_no=?, form_id=?, form_title=?, category=?, party_name=?, party_id=?, plate_no=?,
                     gps_coords=?, created_at=?, fields_json=?, legal_text=?, citizen_stamp_b64=?,
                     citizen_auth_mode=?, officer_stamp_b64=?, attachment_b64=?, officer_full=?,
                     duty_full=?, dept_name=?, verify_hash=?, officer_auth_mode=?, duty_auth_mode=?,
@@ -9622,7 +9722,7 @@ def _save_archive_record_local(rec: dict, device_hash: str) -> dict:
                 WHERE id=?
                 """,
                 (
-                    rec["form_id"], rec["form_title"], rec["category"],
+                    rec["doc_no"], rec["form_id"], rec["form_title"], rec["category"],
                     rec["party_name"], rec["party_id"], rec["plate_no"], rec["gps_coords"],
                     rec["created_at"], json.dumps(rec["fields"], ensure_ascii=False),
                     rec["legal_text"], rec.get("citizen_stamp_b64") or "", rec["citizen_auth_mode"],
@@ -9656,6 +9756,58 @@ def _save_archive_record_local(rec: dict, device_hash: str) -> dict:
         rid = existing_id or int((conn.execute("SELECT last_insert_rowid()").fetchone() or [0])[0] or 0)
         if rid:
             khafar_cloud_vault.spill_record_heavy(conn, rid)
+            if existing_id is not None and clear_citizen_stamp:
+                try:
+                    khafar_cloud_vault._ensure_archive_media(conn)
+                    conn.execute(
+                        "DELETE FROM archive_media WHERE record_id=? AND slot=?",
+                        (int(rid), "citizen_stamp_b64"),
+                    )
+                    conn.execute(
+                        "UPDATE records SET citizen_stamp_b64=? WHERE id=?",
+                        ("", int(rid)),
+                    )
+                    sigs_saved = str(rec.get("signatures_json") or "").strip()
+                    if (not sigs_saved) or sigs_saved in ("{}", "[]"):
+                        conn.execute(
+                            "DELETE FROM archive_media WHERE record_id=? AND slot=?",
+                            (int(rid), "signatures_json"),
+                        )
+                    heavy_row = conn.execute(
+                        "SELECT payload FROM archive_media WHERE record_id=? AND slot='fields_heavy' LIMIT 1",
+                        (int(rid),),
+                    ).fetchone()
+                    if heavy_row and str(heavy_row[0] or "").strip():
+                        try:
+                            heavy_obj = json.loads(heavy_row[0])
+                        except Exception:
+                            heavy_obj = {}
+                        if isinstance(heavy_obj, dict):
+                            for drop_key in (
+                                "__sig_citizen",
+                                "__sig_p1",
+                                "__sig_party_1",
+                                "__sig_guarantor",
+                            ):
+                                heavy_obj.pop(drop_key, None)
+                            party_heavy = heavy_obj.get("__party_stamps")
+                            if isinstance(party_heavy, dict):
+                                party_heavy = dict(party_heavy)
+                                for drop_key in ("citizen", "p1", "party_1", "guarantor"):
+                                    party_heavy.pop(drop_key, None)
+                                heavy_obj["__party_stamps"] = party_heavy
+                            if heavy_obj:
+                                conn.execute(
+                                    "UPDATE archive_media SET payload=? WHERE record_id=? AND slot='fields_heavy'",
+                                    (json.dumps(heavy_obj, ensure_ascii=False), int(rid)),
+                                )
+                            else:
+                                conn.execute(
+                                    "DELETE FROM archive_media WHERE record_id=? AND slot='fields_heavy'",
+                                    (int(rid),),
+                                )
+                except Exception:
+                    _ARCHIVE_LOG.warning("archive save citizen stamp media clear failed", exc_info=True)
             conn.commit()
     finally:
         if conn is not None:
@@ -10566,6 +10718,97 @@ def _enforce_single_archive_a4_preview() -> None:
         pass
 
 
+def _plain_archive_fields(fields: dict | None) -> dict:
+    out = {}
+    for key, value in dict(fields or {}).items():
+        if str(key).startswith("__"):
+            continue
+        out[str(key)] = "" if value is None else value
+    return out
+
+
+def _rebuild_custom_or_sair_archive_html(rec: dict, fields: dict, logo_b64: str) -> str:
+    """ابنِ HTML رسمياً لنماذج السير والخطابات المخصصة بدل قالب الحوادث العام."""
+    fid = str((rec or {}).get("form_id") or "")
+    data = _plain_archive_fields(fields)
+    try:
+        if fid == "letter_body_release":
+            from khafar_body_release import _FIELD_KEYS, build_body_release_a4
+
+            payload = {key: str(data.get(key) or "") for key in _FIELD_KEYS}
+            return str(
+                build_body_release_a4(
+                    ref_no=str(rec.get("doc_no") or ""),
+                    letter_date=str(payload.get("letter_date") or rec.get("created_at") or ""),
+                    attachments=str(payload.get("attachments") or ""),
+                    d=payload,
+                    legal_text=str(rec.get("legal_text") or ""),
+                    sig_blocks=[],
+                    seal_info=None,
+                    include_receiver=bool(payload.get("include_receiver_sig")),
+                )
+                or ""
+            )
+        if fid in {"decl_review_visit", "sair_review_decl"}:
+            from khafar_review_decl import _cfg, build_review_decl_a4, build_review_decl_text
+
+            unit = "accidents" if fid == "decl_review_visit" else "sair"
+            cfg = _cfg(unit)
+            payload = {
+                "full_name": str(data.get("full_name") or rec.get("party_name") or ""),
+                "nationality": str(data.get("nationality") or ""),
+                "id_type": str(data.get("id_type") or ""),
+                "id_no": str(data.get("id_no") or rec.get("party_id") or ""),
+                "phone": str(data.get("phone") or ""),
+                "role": str(data.get("role") or ""),
+                "represented_nature": str(data.get("represented_nature") or ""),
+                "veh_type": str(data.get("veh_type") or ""),
+                "veh_model": str(data.get("veh_model") or ""),
+                "veh_color": str(data.get("veh_color") or ""),
+                "plate_status": str(data.get("plate_status") or ""),
+                "plate_no": str(data.get("plate_no") or rec.get("plate_no") or ""),
+                "location": str(data.get("location") or ""),
+                "incident_no": str(data.get("incident_no") or rec.get("doc_no") or ""),
+                "incident_date": str(data.get("incident_date") or ""),
+                "asset_desc": str(data.get("asset_desc") or ""),
+                "review_day": str(data.get("review_day") or ""),
+                "review_date": str(data.get("review_date") or ""),
+                "attend_time": str(data.get("attend_time") or ""),
+                "reasons_text": str(data.get("reasons_text") or data.get("reasons") or ""),
+                "notes": str(data.get("notes") or ""),
+                "case_mode": str(data.get("case_mode") or "vehicle"),
+                "section_two_title": str(data.get("section_two_title") or ""),
+                "location_label": str(data.get("location_label") or cfg.get("location_label") or ""),
+            }
+            legal = str(rec.get("legal_text") or "") or build_review_decl_text(cfg, payload)
+            return str(
+                build_review_decl_a4(
+                    cfg=cfg,
+                    ref_no=str(rec.get("doc_no") or ""),
+                    hijri_dt=str(data.get("hijri_dt") or data.get("التاريخ الهجري") or ""),
+                    d=payload,
+                    legal_text=legal,
+                    sig_blocks=[],
+                    seal_info=None,
+                )
+                or ""
+            )
+        if fid in {SAIR_FORM_ID, "sair_case_report", "sair_report", "sair_orig_sair"}:
+            from sair import build_sair_a4_html
+
+            return str(build_sair_a4_html(data=data, logo_b64=logo_b64) or "")
+        if fid.startswith("sair_") or str(rec.get("category") or "") == "السير":
+            from khafar_offline_archive import prepare_official_offline_record
+
+            prepared = prepare_official_offline_record({**rec, "fields": data, "form_id": fid}, logo_b64)
+            html_now = str((prepared or {}).get("archived_html") or "")
+            if html_now.strip():
+                return html_now
+    except Exception:
+        _ARCHIVE_LOG.warning("custom/sair archive html rebuild failed", exc_info=True)
+    return ""
+
+
 def _rebuild_missing_archive_html(full: dict, arch_fields: dict | None, logo: str) -> str:
     """أعد توليد HTML للمعاينة والطباعة إذا كان archived_html فارغاً."""
     rec = dict(full or {})
@@ -10574,6 +10817,9 @@ def _rebuild_missing_archive_html(full: dict, arch_fields: dict | None, logo: st
         fields = rec.get("fields") or {}
     fid = str(rec.get("form_id") or "")
     logo_b64 = str(logo or "")
+    custom_html = _rebuild_custom_or_sair_archive_html(rec, fields, logo_b64)
+    if custom_html.strip():
+        return custom_html
     try:
         if fid in {"sair_daily52", "daily52"} or str(rec.get("doc_no") or "").startswith("D52-"):
             from datetime import date as _date
@@ -10653,11 +10899,10 @@ def _rebuild_missing_archive_html(full: dict, arch_fields: dict | None, logo: st
                 )
                 or ""
             )
-        if fid == "sair_report" or fid.startswith("sair_"):
+        if fid == "sair_report" or fid.startswith("sair_") or fid == SAIR_FORM_ID:
             from sair import build_sair_a4_html
 
-            if fid in {"sair_report", ""} or str(rec.get("form_title") or "").find("محضر سير") >= 0:
-                return str(build_sair_a4_html(data=fields, logo_b64=logo_b64) or "")
+            return str(build_sair_a4_html(data=fields, logo_b64=logo_b64) or "")
     except Exception:
         pass
     try:
@@ -18160,24 +18405,26 @@ def _persist_official_offline_record(rec_id: int, rec: dict) -> bool:
             ),
         )
         conn.commit()
+        try:
+            khafar_cloud_vault.spill_record_heavy(conn, int(rec_id))
+            conn.commit()
+        except Exception:
+            _ARCHIVE_LOG.warning("offline persist spill failed", exc_info=True)
     except Exception:
         return False
     finally:
         conn.close()
-    cloud = khafar_cloud_vault.push_record_now(
+    cloud = khafar_cloud_vault.push_record_in_background(
         int(rec_id),
         str(rec.get("doc_no") or ""),
         str(rec.get("created_at") or ""),
     )
-    try:
-        st.cache_data.clear()
-    except Exception:
-        pass
-    _clear_archive_count_caches(clear_all_data=True)
+    _clear_archive_count_caches(clear_all_data=False)
+    cloud_ok = bool(isinstance(cloud, dict) and (cloud.get("ok") or cloud.get("pending")))
     _remember_archive_save_result(
         {
-            "ok": bool(isinstance(cloud, dict) and cloud.get("ok")),
-            "error": "" if (isinstance(cloud, dict) and cloud.get("ok")) else str((cloud or {}).get("error") or "فشل الرفع إلى الخزنة السحابية"),
+            "ok": True,
+            "error": "" if cloud_ok else str((cloud or {}).get("error") or "فشل الرفع إلى الخزنة السحابية"),
             "total_count": _archive_total_count_now(),
             "local_ok": True,
             "cloud_ok": bool(isinstance(cloud, dict) and cloud.get("ok")),
@@ -18185,7 +18432,7 @@ def _persist_official_offline_record(rec_id: int, rec: dict) -> bool:
             "doc_no": str(rec.get("doc_no") or ""),
         }
     )
-    return bool(isinstance(cloud, dict) and cloud.get("ok"))
+    return True
 
 
 def _upgrade_offline_archive_record(record: dict | None) -> dict | None:
@@ -18570,10 +18817,30 @@ def _smart_merge_archived_html(meta: dict, html_doc: str, device_hash: str) -> s
     init_db()
     conn = db_connect()
     try:
-        row = conn.execute(
-            "SELECT id, archived_html FROM records WHERE doc_no=? ORDER BY id DESC LIMIT 1",
-            (doc_no,),
-        ).fetchone()
+        fid = str(meta.get("form_id") or "").strip()
+        try:
+            del_idx = khafar_cloud_vault._deleted_index_from_conn(conn)
+        except Exception:
+            del_idx = {"docs": set(), "ids": set(), "vhs": set()}
+        if fid:
+            candidates = conn.execute(
+                "SELECT id, archived_html, form_id, verify_hash FROM records WHERE doc_no=? AND COALESCE(form_id,'')=? ORDER BY id DESC",
+                (doc_no, fid),
+            ).fetchall()
+        else:
+            candidates = conn.execute(
+                "SELECT id, archived_html, form_id, verify_hash FROM records WHERE doc_no=? ORDER BY id DESC",
+                (doc_no,),
+            ).fetchall()
+        row = None
+        for cand in candidates or []:
+            if khafar_cloud_vault._row_is_deleted(
+                {"id": cand[0], "doc_no": doc_no, "verify_hash": cand[3], "form_id": cand[2]},
+                del_idx,
+            ):
+                continue
+            row = cand
+            break
         if row:
             html_len = len(str(row[1] or "").strip())
             if html_len <= 80:
@@ -18620,12 +18887,18 @@ def _smart_merge_archived_html(meta: dict, html_doc: str, device_hash: str) -> s
             except Exception:
                 pass
             return "updated"
+        rec_uid = uuid.uuid4().hex
+        created_at = str(meta.get("created_at") or "")
+        form_id_now = str(meta.get("form_id") or "recovered_html")
         fields = {
             "party_name": meta.get("party_name") or "",
             "party_id": meta.get("party_id") or "",
             "plate_no": meta.get("plate_no") or "",
-            "recovered_from": "html",
+            "__recovered_from": "html",
+            "__record_uid": rec_uid,
+            "record_uid": rec_uid,
         }
+        verify_hash = _close_verify_hash(rec_uid, form_id_now, doc_no, created_at)
         conn.execute(
             """
             INSERT INTO records (
@@ -18639,14 +18912,14 @@ def _smart_merge_archived_html(meta: dict, html_doc: str, device_hash: str) -> s
             """,
             (
                 doc_no,
-                meta.get("form_id") or "recovered_html",
+                form_id_now,
                 meta.get("form_title") or "وثيقة مستردة",
                 meta.get("category") or "إقرار",
                 meta.get("party_name") or "غير محدد",
                 meta.get("party_id") or "-",
                 meta.get("plate_no") or "-",
                 "بانتظار رصد الموقع",
-                meta.get("created_at") or "",
+                created_at,
                 json.dumps(fields, ensure_ascii=False),
                 "",
                 "",
@@ -18656,7 +18929,7 @@ def _smart_merge_archived_html(meta: dict, html_doc: str, device_hash: str) -> s
                 "",
                 "",
                 "قسم مرور العارضة",
-                "",
+                verify_hash,
                 "",
                 "",
                 "",
@@ -22006,7 +22279,7 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                             "party_name": str(retro_name or "").strip(),
                             "party_id": str(retro_id or "").strip(),
                             "plate_no": str(retro_plate or "").strip(),
-                            "recovered_from": "paper",
+                            "__recovered_from": "paper",
                         },
                         "legal_text": "قيد إداري بأثر رجعي من الأصل الورقي / PDF بموجب الرقم المرجعي والتاريخ الأصليين.",
                         "attachment_b64": serialize_attachments(attachments) if attachments else "",
@@ -22016,19 +22289,14 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                         "dept_name": "قسم مرور العارضة",
                         "gps_coords": "بانتظار رصد الموقع",
                     }
-                    keep_ready_html = (
-                        cat in ("تكميل", "السير")
-                        or str(fid).startswith(("tak_", "sair_"))
-                        or fid == SAIR_FORM_ID
-                    )
-                    if keep_ready_html:
-                        try:
-                            form_def = TRAFFIC_FORMS.get(fid)
-                            rec["archived_html"] = build_official_a4_html(
-                                rec, form_def, get_traffic_logo_b64(), interactive_sig=False
-                            )
-                        except Exception:
-                            rec["archived_html"] = ""
+                    try:
+                        rec["archived_html"] = _rebuild_missing_archive_html(
+                            rec,
+                            rec.get("fields") if isinstance(rec.get("fields"), dict) else {},
+                            get_traffic_logo_b64(),
+                        )
+                    except Exception:
+                        rec["archived_html"] = ""
                     saved = save_archive_record_now(rec, DEVICE_HASH)
                     photo_b64 = ""
                     gc.collect()

@@ -28,10 +28,24 @@ def _count(conn: sqlite3.Connection) -> int:
         row = conn.execute(
             """
             SELECT COUNT(*) FROM records r
-            WHERE NOT EXISTS (
-                SELECT 1 FROM deleted_ids d
-                WHERE (COALESCE(d.doc_no, '') != '' AND d.doc_no = r.doc_no)
-                   OR (COALESCE(d.verify_hash, '') != '' AND d.verify_hash = r.verify_hash)
+            WHERE NOT (
+                (
+                    COALESCE(r.verify_hash, '') != ''
+                    AND EXISTS (
+                        SELECT 1 FROM deleted_ids d
+                        WHERE COALESCE(d.verify_hash, '') != ''
+                          AND d.verify_hash = r.verify_hash
+                    )
+                )
+                OR (
+                    COALESCE(r.verify_hash, '') = ''
+                    AND EXISTS (
+                        SELECT 1 FROM deleted_ids d
+                        WHERE COALESCE(d.record_id, '') != ''
+                          AND d.record_id NOT IN ('0', 'None')
+                          AND d.record_id = CAST(r.id AS TEXT)
+                    )
+                )
             )
             """
         ).fetchone()
