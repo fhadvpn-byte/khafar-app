@@ -417,6 +417,98 @@ def _truthy_len(val: Any) -> int:
     return len(str(val))
 
 
+def _blank_text(val: Any) -> bool:
+    text = str(val or "").strip()
+    return text in ("", "-", "—", "–", "None", "none", "null", "{}", "[]", "undefined")
+
+
+def _parse_fields_obj(raw: Any) -> dict:
+    if isinstance(raw, dict):
+        return dict(raw)
+    text = str(raw or "").strip()
+    if not text.startswith("{"):
+        return {}
+    try:
+        parsed = json.loads(text)
+    except Exception:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _fields_json_blank(raw: Any) -> bool:
+    fields = _parse_fields_obj(raw)
+    if not fields:
+        return True
+    for key, value in fields.items():
+        if str(key).startswith("__"):
+            if not _blank_text(value):
+                return False
+            continue
+        if not _blank_text(value):
+            return False
+    return True
+
+
+def merge_fields_json_nondestructive(local_raw: Any, remote_raw: Any) -> str:
+    """ادمج حقول السجل دون استبدال قيمة موجودة بقيمة فارغة."""
+    local = _parse_fields_obj(local_raw)
+    remote = _parse_fields_obj(remote_raw)
+    if _fields_json_blank(remote) and not _fields_json_blank(local):
+        return json.dumps(local, ensure_ascii=False)
+    if _fields_json_blank(local) and not _fields_json_blank(remote):
+        return json.dumps(remote, ensure_ascii=False)
+    merged = dict(local)
+    for key, value in remote.items():
+        if key not in merged or _blank_text(merged.get(key)):
+            if not _blank_text(value) or key not in merged:
+                merged[key] = value
+        elif not _blank_text(value) and str(key).startswith("__") and _truthy_len(value) > _truthy_len(merged.get(key)):
+            merged[key] = value
+    if _fields_json_blank(merged) and not _fields_json_blank(local):
+        return json.dumps(local, ensure_ascii=False)
+    return json.dumps(merged, ensure_ascii=False)
+
+
+def _merge_record_nondestructive(local: dict | None, remote: dict | None) -> dict:
+    """ادمج صفين دون تصفير الحقول أو البصمات أو التواقيع أو التاريخ أو الرقم المرجعي."""
+    base = dict(local or {})
+    incoming = dict(remote or {})
+    if not base:
+        return incoming
+    if not incoming:
+        return base
+    merged = dict(base)
+    for key, value in incoming.items():
+        if key == "id":
+            continue
+        if key == "fields_json":
+            merged[key] = merge_fields_json_nondestructive(base.get("fields_json"), value)
+            continue
+        local_val = base.get(key)
+        if key in _PROTECTED_RECORD_COLS:
+            if _blank_text(local_val) and not _blank_text(value):
+                merged[key] = value
+            elif not _blank_text(local_val):
+                merged[key] = local_val
+            continue
+        if _blank_text(value):
+            if key not in merged:
+                merged[key] = value
+            continue
+        if _blank_text(local_val) or _truthy_len(value) > _truthy_len(local_val):
+            merged[key] = value
+    merged["fields_json"] = merge_fields_json_nondestructive(
+        base.get("fields_json"),
+        incoming.get("fields_json"),
+    )
+    for col in _PROTECTED_RECORD_COLS:
+        if col in base and not _blank_text(base.get(col)):
+            merged[col] = base.get(col)
+    if "id" in base:
+        merged["id"] = base.get("id")
+    return merged
+
+
 _HEAVY_RECORD_COLS = (
     "citizen_stamp_b64",
     "officer_stamp_b64",
@@ -434,6 +526,25 @@ _HEAVY_FIELD_KEYS = {
 }
 _SHARD_INDEX_CACHE: dict[str, Any] | None = None
 _SHARD_TREE_CACHE: dict[str, str] | None = None
+_SYNC_LOCK = threading.Lock()
+_SYNC_THREAD: threading.Thread | None = None
+_SYNC_COOLDOWN_SECONDS = 300.0
+_LAST_SYNC_CHECK_TS = 0.0
+_SYNC_STATE_FILE = os.path.join(tempfile.gettempdir(), "khafar_vault_sync_state.json")
+_MEDIA_DIR_CACHE: dict[str, dict[str, str]] = {}
+_TEXT_TREE_CACHE: dict[str, str] | None = None
+_PROTECTED_RECORD_COLS = (
+    "citizen_stamp_b64",
+    "officer_stamp_b64",
+    "duty_stamp_b64",
+    "signatures_json",
+    "created_at",
+    "gps_coords",
+    "doc_no",
+    "verify_hash",
+    "attachment_b64",
+    "archived_html",
+)
 
 
 _DELETED_FILE = "vault_shards/deleted_ids.json"
@@ -922,8 +1033,15 @@ def hydrate_record_media(conn: sqlite3.Connection, record: dict) -> dict:
             if not isinstance(base, dict):
                 base = {}
             if isinstance(heavy, dict):
-                base.update(heavy)
-            record["fields_json"] = json.dumps(base, ensure_ascii=False)
+                for heavy_key, heavy_val in heavy.items():
+                    if heavy_key not in base or _blank_text(base.get(heavy_key)):
+                        base[heavy_key] = heavy_val
+                    elif not _blank_text(heavy_val) and _truthy_len(heavy_val) > _truthy_len(base.get(heavy_key)):
+                        base[heavy_key] = heavy_val
+            if _fields_json_blank(base) and not _fields_json_blank(record.get("fields_json")):
+                pass
+            else:
+                record["fields_json"] = json.dumps(base, ensure_ascii=False)
         except Exception:
             pass
     return record
@@ -1283,97 +1401,170 @@ def run_archive_maintenance_once(db_path, *args, **kwargs):
     return _res
 
 
+def _local_media_slots(conn: sqlite3.Connection, record_id: int) -> set[str]:
+    try:
+        _ensure_archive_media(conn)
+        return {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT slot FROM archive_media WHERE record_id=? AND length(payload) > 40",
+                (int(record_id),),
+            ).fetchall()
+        }
+    except Exception:
+        return set()
+
+
+def _record_month_and_doc(db_path: str, record_id: int, doc_no: str) -> tuple[str, str]:
+    month = "unknown"
+    doc = str(doc_no or "").strip()
+    conn = None
+    try:
+        conn = db_connect(db_path)
+        row = conn.execute(
+            "SELECT doc_no, created_at FROM records WHERE id=? LIMIT 1",
+            (int(record_id),),
+        ).fetchone()
+        if row:
+            doc = str(row[0] or doc).strip() or doc
+            month = _month_key(str(row[1] or ""))
+    except Exception:
+        month = "unknown"
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    return month, doc
+
+
+def _media_month_tree(cfg: dict, month: str) -> dict[str, str]:
+    """يسرد ملفات وسائط شهر واحد فقط، دون شجرة المستودع كاملة."""
+    key = str(month or "unknown")
+    cached = _MEDIA_DIR_CACHE.get(key)
+    if isinstance(cached, dict):
+        return cached
+    out: dict[str, str] = {}
+    try:
+        repo = cfg["repo"]
+        token = cfg["token"]
+        _commit, base_tree, err = _get_branch_head(cfg, "main")
+        if err or not base_tree:
+            _MEDIA_DIR_CACHE[key] = out
+            return out
+        code, root = _github_api(
+            "GET",
+            f"https://api.github.com/repos/{repo}/git/trees/{base_tree}",
+            token,
+        )
+        shards_sha = ""
+        if code == 200 and isinstance(root, dict):
+            for node in root.get("tree") or []:
+                if isinstance(node, dict) and str(node.get("path") or "") == "vault_shards":
+                    shards_sha = str(node.get("sha") or "")
+                    break
+        media_sha = ""
+        if shards_sha:
+            code, shards = _github_api(
+                "GET",
+                f"https://api.github.com/repos/{repo}/git/trees/{shards_sha}",
+                token,
+            )
+            if code == 200 and isinstance(shards, dict):
+                for node in shards.get("tree") or []:
+                    if isinstance(node, dict) and str(node.get("path") or "") == "media":
+                        media_sha = str(node.get("sha") or "")
+                        break
+        month_sha = ""
+        if media_sha:
+            code, media = _github_api(
+                "GET",
+                f"https://api.github.com/repos/{repo}/git/trees/{media_sha}",
+                token,
+            )
+            if code == 200 and isinstance(media, dict):
+                for node in media.get("tree") or []:
+                    if isinstance(node, dict) and str(node.get("path") or "") == key:
+                        month_sha = str(node.get("sha") or "")
+                        break
+        if month_sha:
+            code, listing = _github_api(
+                "GET",
+                f"https://api.github.com/repos/{repo}/git/trees/{month_sha}",
+                token,
+            )
+            if code == 200 and isinstance(listing, dict):
+                for node in listing.get("tree") or []:
+                    if not isinstance(node, dict) or str(node.get("type") or "") != "blob":
+                        continue
+                    name = str(node.get("path") or "")
+                    sha = str(node.get("sha") or "")
+                    if name and sha:
+                        out[f"vault_shards/media/{key}/{name}"] = sha
+    except Exception:
+        out = {}
+    _MEDIA_DIR_CACHE[key] = out
+    return out
+
+
 def fetch_record_media_if_missing(record_id: int, doc_no: str, db_path: str | None = None) -> bool:
-    """يسحب ملفات صور محضر واحد من الخزنة فقط إن لم تكن موجودة محلياً."""
-    global _SHARD_INDEX_CACHE
+    """يسحب مرفقات محضر واحد فقط عند المعاينة إن لم تكن محفوظة محلياً."""
     rid = int(record_id or 0)
     doc = str(doc_no or "").strip()
-    if rid <= 0 and not doc:
-        return False
-    cfg = get_vault_config()
-    if not cfg.get("configured"):
-        return False
-    index = _SHARD_INDEX_CACHE if isinstance(_SHARD_INDEX_CACHE, dict) else None
-    if index is None:
-        try:
-            index = _load_shard_index(cfg)
-        except Exception:
-            index = None
-    if not isinstance(index, dict):
-        index = {}
-    wanted = []
-    for item in index.get("media") or []:
-        if not isinstance(item, dict):
-            continue
-        same_doc = bool(doc) and str(item.get("doc_no") or "") == doc
-        same_id = (not doc) and rid > 0 and int(item.get("record_id") or 0) == rid
-        if same_doc or same_id:
-            wanted.append(item)
-    if not wanted:
-        try:
-            tree = _cached_shard_tree(cfg)
-        except Exception:
-            tree = {}
-        token = _safe_shard_token(doc) if doc else ""
-        scanned: list[dict] = []
-        for path in tree or {}:
-            rel = str(path or "")
-            if "/media/" not in rel or not rel.endswith(".json"):
-                continue
-            name = rel.rsplit("/", 1)[-1]
-            if "__" not in name:
-                continue
-            stem, slot_part = name.split("__", 1)
-            slot = slot_part[:-5] if slot_part.endswith(".json") else slot_part
-            if not slot:
-                continue
-            same_doc = bool(token) and (stem.startswith(token + "_") or token in stem)
-            same_id = rid > 0 and stem.endswith("_" + str(rid))
-            if same_doc or (not doc and same_id):
-                media_rid = 0
-                try:
-                    media_rid = int(stem.rsplit("_", 1)[-1])
-                except Exception:
-                    media_rid = 0
-                scanned.append(
-                    {
-                        "doc_no": doc,
-                        "record_id": media_rid,
-                        "slot": slot,
-                        "path": rel,
-                    }
-                )
-        scanned.sort(key=lambda item: 1 if int(item.get("record_id") or 0) == rid else 0)
-        wanted = scanned
-    if not wanted:
-        return False
     if rid <= 0:
         return False
     path = str(db_path or get_unified_db_path())
     conn = None
+    try:
+        conn = db_connect(path)
+        have = _local_media_slots(conn, rid)
+    except Exception:
+        have = set()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    needed = {
+        "archived_html",
+        "signatures_json",
+        "citizen_stamp_b64",
+        "officer_stamp_b64",
+        "duty_stamp_b64",
+        "fields_heavy",
+        "attachment_b64",
+    }
+    if needed.issubset(have):
+        return False
+    cfg = get_vault_config()
+    if not cfg.get("configured"):
+        return False
+    month, doc = _record_month_and_doc(path, rid, doc)
+    token = _safe_shard_token(doc) if doc else ""
+    tree = _media_month_tree(cfg, month)
+    wanted: list[tuple[str, str, str]] = []
+    for rel, sha in (tree or {}).items():
+        name = rel.rsplit("/", 1)[-1]
+        if "__" not in name or not name.endswith(".json"):
+            continue
+        stem, slot_part = name.split("__", 1)
+        slot = slot_part[:-5]
+        if not slot or slot in have:
+            continue
+        same_doc = bool(token) and (stem.startswith(token + "_") or token in stem)
+        same_id = stem.endswith("_" + str(rid))
+        if same_doc or same_id:
+            wanted.append((slot, rel, sha))
+    if not wanted:
+        return False
     pulled = False
+    conn = None
     try:
         conn = db_connect(path)
         _ensure_archive_media(conn)
-        have = {
-            str(r[0])
-            for r in conn.execute(
-                "SELECT slot FROM archive_media WHERE record_id=? AND length(payload) > 40",
-                (rid,),
-            ).fetchall()
-        }
-        cfg = get_vault_config()
-        if not cfg.get("configured"):
-            return False
-        tree = _cached_shard_tree(cfg)
-        for item in wanted:
-            slot = str(item.get("slot") or "")
-            rel = str(item.get("path") or "")
-            if not slot or slot in have or not rel:
-                continue
-            sha = tree.get(rel) or ""
-            if not sha:
-                continue
+        for slot, rel, sha in wanted:
             raw, err = _fetch_blob_bytes(cfg, sha)
             if err or not raw:
                 continue
@@ -1472,7 +1663,7 @@ def _merge_record_lists(local_rows: list[dict], remote_rows: list[dict]) -> list
                 order.append(primary)
             else:
                 cur = merged[existing_key]
-                winner = data if _row_richness(data) > _row_richness(cur) else cur
+                winner = _merge_record_nondestructive(cur, data)
                 for k in list(merged.keys()):
                     if merged[k] is cur or k in keys or k == existing_key:
                         if k in keys or merged.get(k) is cur:
@@ -1956,9 +2147,16 @@ def _upsert_records_smart(conn: sqlite3.Connection, rows: list[dict]) -> int:
             colnames = [d[0] for d in (existing_cur.description or [])]
             cur = dict(zip(colnames, existing))
             cur["_media_weight"] = _media_weight(conn, int(cur.get("id") or 0))
-            winner = data if _row_richness(data) >= _row_richness(cur) else None
-            if winner is None:
+            merged_row = _merge_record_nondestructive(cur, data)
+            winner = {
+                key: merged_row.get(key)
+                for key in data.keys()
+                if key in existing_cols and key != "id"
+            }
+            if not winner:
                 continue
+            if _fields_json_blank(winner.get("fields_json")) and not _fields_json_blank(cur.get("fields_json")):
+                winner["fields_json"] = cur.get("fields_json")
             sets = ", ".join(f"{c}=?" for c in winner.keys())
             conn.execute(
                 f"UPDATE records SET {sets} WHERE id=?",
@@ -2124,7 +2322,28 @@ def _github_api(
     body: dict | None = None,
     *,
     timeout: float = _NET_TIMEOUT,
+    extra_headers: dict | None = None,
 ) -> tuple[int, Any]:
+    code, payload, _headers = _github_api_ex(
+        method,
+        url,
+        token,
+        body,
+        timeout=timeout,
+        extra_headers=extra_headers,
+    )
+    return code, payload
+
+
+def _github_api_ex(
+    method: str,
+    url: str,
+    token: str,
+    body: dict | None = None,
+    *,
+    timeout: float = _NET_TIMEOUT,
+    extra_headers: dict | None = None,
+) -> tuple[int, Any, dict]:
     data = None
     headers = {
         "Accept": "application/vnd.github+json",
@@ -2132,6 +2351,8 @@ def _github_api(
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "khafar-cloud-vault",
     }
+    if extra_headers:
+        headers.update({str(k): str(v) for k, v in extra_headers.items() if v})
     if body is not None:
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
@@ -2139,16 +2360,24 @@ def _github_api(
     try:
         with urllib.request.urlopen(req, timeout=float(timeout or _NET_TIMEOUT)) as resp:
             raw = resp.read().decode("utf-8")
-            return int(resp.status), (json.loads(raw) if raw else {})
+            resp_headers = {str(k): str(v) for k, v in dict(resp.headers or {}).items()}
+            return int(resp.status), (json.loads(raw) if raw else {}), resp_headers
     except urllib.error.HTTPError as exc:
+        resp_headers = {}
+        try:
+            resp_headers = {str(k): str(v) for k, v in dict(exc.headers or {}).items()}
+        except Exception:
+            resp_headers = {}
+        if int(exc.code) == 304:
+            return 304, {}, resp_headers
         raw = exc.read().decode("utf-8", errors="ignore")
         try:
             payload = json.loads(raw) if raw else {"message": str(exc)}
         except Exception:
             payload = {"message": raw or str(exc)}
-        return int(exc.code), payload
+        return int(exc.code), payload, resp_headers
     except Exception as exc:
-        return 0, {"message": str(exc)}
+        return 0, {"message": str(exc)}, {}
 
 
 def _ensure_vault_repo(cfg: dict) -> str:
@@ -2350,7 +2579,7 @@ def _fetch_remote_archive_for_sync(cfg: dict) -> tuple[dict | None, bool]:
     except Exception:
         shard_state = None
     legacy = None
-    if not covers:
+    if (not covers) and not (shard_state and isinstance(shard_state.get("archive"), list) and shard_state.get("archive")):
         try:
             legacy, _sha = _fetch_vault_file(cfg)
         except Exception:
@@ -2704,8 +2933,105 @@ def _fetch_vault_file(cfg: dict) -> tuple[dict | None, str | None]:
         return None, None
 
 
+def _load_sync_state() -> dict:
+    try:
+        with open(_SYNC_STATE_FILE, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_sync_state(state: dict) -> None:
+    try:
+        with open(_SYNC_STATE_FILE, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def _remote_head_unchanged(cfg: dict) -> tuple[bool, str, str]:
+    """افحص رأس الفرع بـ ETag. 304 لا يستهلك حصة GitHub."""
+    state = _load_sync_state()
+    repo = cfg["repo"]
+    token = cfg["token"]
+    headers = {}
+    etag = str(state.get("ref_etag") or "")
+    if etag:
+        headers["If-None-Match"] = etag
+    code, payload, resp_headers = _github_api_ex(
+        "GET",
+        f"https://api.github.com/repos/{repo}/git/ref/heads/main",
+        token,
+        extra_headers=headers,
+    )
+    if code == 304:
+        return True, str(state.get("head_sha") or ""), ""
+    if code != 200 or not isinstance(payload, dict):
+        return False, "", f"ref HTTP {code}"
+    sha = str(((payload.get("object") or {}) if isinstance(payload, dict) else {}).get("sha") or "")
+    new_etag = str(resp_headers.get("ETag") or resp_headers.get("Etag") or etag)
+    state["ref_etag"] = new_etag
+    state["head_sha"] = sha
+    _save_sync_state(state)
+    if sha and sha == str(state.get("seen_sha") or ""):
+        return True, sha, ""
+    return False, sha, ""
+
+
+def _mark_sync_seen(sha: str) -> None:
+    state = _load_sync_state()
+    if sha:
+        state["seen_sha"] = sha
+        state["head_sha"] = sha
+    state["checked_at"] = time.time()
+    _save_sync_state(state)
+
+
+def start_background_vault_sync(db_path: str | None = None) -> dict:
+    """ابدأ فحص الخزنة في خيط خلفي واحد دون حجب الإقلاع."""
+    global _SYNC_THREAD, _LAST_SYNC_CHECK_TS
+    path = str(db_path or get_unified_db_path())
+    now = time.time()
+    if _LAST_SYNC_CHECK_TS and (now - _LAST_SYNC_CHECK_TS) < _SYNC_COOLDOWN_SECONDS:
+        return {"restored": False, "reason": "cooldown", "configured": True, "background": True}
+    if _SYNC_THREAD is not None and _SYNC_THREAD.is_alive():
+        return {"restored": False, "reason": "sync_running", "configured": True, "background": True}
+    if not _SYNC_LOCK.acquire(blocking=False):
+        return {"restored": False, "reason": "sync_locked", "configured": True, "background": True}
+
+    def _job() -> None:
+        global _LAST_SYNC_CHECK_TS
+        try:
+            _LAST_SYNC_CHECK_TS = time.time()
+            cfg = get_vault_config()
+            if not cfg.get("configured"):
+                return
+            unchanged, sha, err = _remote_head_unchanged(cfg)
+            if err:
+                return
+            if unchanged:
+                _mark_sync_seen(sha)
+                return
+            restore_vault_if_needed(path, force=True)
+            _mark_sync_seen(sha)
+        except Exception:
+            return
+        finally:
+            try:
+                _SYNC_LOCK.release()
+            except Exception:
+                pass
+
+    _SYNC_THREAD = threading.Thread(target=_job, name="khafar-vault-sync", daemon=True)
+    _SYNC_THREAD.start()
+    return {"restored": False, "reason": "background_sync", "configured": True, "background": True}
+
+
 def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) -> dict:
     """Smart-merge cloud vault into local DB even when db_path already exists."""
+    if not force:
+        return start_background_vault_sync(db_path)
     global _BOOT_RESTORED, _LAST_RESTORE_TRY_TS, _LAST_CORE_DIGEST, _LAST_AUX_DIGEST, _MAX_LOCAL_RECS, _last_backup_status, _FETCH_ERR
     result = {
         "restored": False,
@@ -3067,11 +3393,59 @@ def _cached_shard_tree(cfg: dict) -> dict[str, str]:
     return out
 
 
+def _text_shard_tree(cfg: dict) -> dict[str, str]:
+    """شجرة ملفات النصوص الشهرية فقط، بلا مرفقات archive_media."""
+    global _TEXT_TREE_CACHE
+    if isinstance(_TEXT_TREE_CACHE, dict):
+        return dict(_TEXT_TREE_CACHE)
+    out: dict[str, str] = {}
+    try:
+        repo = cfg["repo"]
+        token = cfg["token"]
+        _commit, base_tree, err = _get_branch_head(cfg, "main")
+        if err or not base_tree:
+            return out
+        code, root = _github_api(
+            "GET",
+            f"https://api.github.com/repos/{repo}/git/trees/{base_tree}",
+            token,
+        )
+        shards_sha = ""
+        if code == 200 and isinstance(root, dict):
+            for node in root.get("tree") or []:
+                if isinstance(node, dict) and str(node.get("path") or "") == "vault_shards":
+                    shards_sha = str(node.get("sha") or "")
+                    break
+        if not shards_sha:
+            return out
+        code, listing = _github_api(
+            "GET",
+            f"https://api.github.com/repos/{repo}/git/trees/{shards_sha}",
+            token,
+        )
+        if code == 200 and isinstance(listing, dict):
+            for node in listing.get("tree") or []:
+                if not isinstance(node, dict) or str(node.get("type") or "") != "blob":
+                    continue
+                name = str(node.get("path") or "")
+                sha = str(node.get("sha") or "")
+                if not name or not sha:
+                    continue
+                if name == "index.json" or name == "meta.json" or name == "deleted_ids.json" or (
+                    name.startswith("records_") and name.endswith(".json")
+                ):
+                    out[f"vault_shards/{name}"] = sha
+    except Exception:
+        out = {}
+    _TEXT_TREE_CACHE = dict(out)
+    return out
+
+
 def _load_shard_index(cfg: dict) -> dict | None:
     global _SHARD_INDEX_CACHE
     if isinstance(_SHARD_INDEX_CACHE, dict):
         return _SHARD_INDEX_CACHE
-    tree = _cached_shard_tree(cfg)
+    tree = _text_shard_tree(cfg)
     sha = tree.get("vault_shards/index.json") or ""
     if not sha:
         return None
@@ -3091,7 +3465,7 @@ def _load_shard_index(cfg: dict) -> dict | None:
 def _fetch_monthly_text_shards(cfg: dict) -> tuple[dict | None, dict]:
     """يسحب كل ملفات النص الشهرية الموجودة في الشجرة، دون ملفات الصور."""
     index = _load_shard_index(cfg) or {}
-    tree = _cached_shard_tree(cfg)
+    tree = _text_shard_tree(cfg)
     paths = sorted(
         path for path in tree
         if path.startswith("vault_shards/records_") and path.endswith(".json")
@@ -3853,6 +4227,91 @@ def schedule_record_cloud_delete(
 
     threading.Thread(target=_job, name="khafar-record-delete", daemon=True).start()
     return {"ok": None, "at": _now_label(), "msg": "queued_delete", "allow_delete": True}
+
+
+def schedule_month_text_shards_push(months: list[str], db_path: str | None = None) -> dict:
+    """ارفع ملفات النصوص الشهرية المتأثرة فقط، دفعة واحدة بلا 106 طلبات."""
+    cfg = dict(get_vault_config() or {})
+    if not cfg.get("configured"):
+        return {"ok": False, "at": _now_label(), "msg": "unconfigured"}
+    wanted = sorted({str(month or "").strip() for month in (months or []) if str(month or "").strip()})
+    if not wanted:
+        return {"ok": False, "at": _now_label(), "msg": "no_months"}
+    payload = {
+        "token": str(cfg.get("token") or ""),
+        "repo": str(cfg.get("repo") or ""),
+        "months": wanted,
+        "db_path": str(db_path or get_unified_db_path()),
+    }
+
+    def _job(box: dict = payload) -> None:
+        box_cfg = {
+            "token": str(box.get("token") or ""),
+            "repo": str(box.get("repo") or ""),
+            "configured": True,
+        }
+        with _record_push_lock:
+            try:
+                dbp = str(box.get("db_path") or "")
+                for month in box.get("months") or []:
+                    snap = _snapshot_month_text_shard(dbp, str(month))
+                    if snap:
+                        _push_month_text_shard(box_cfg, snap)
+            except Exception:
+                return
+
+    threading.Thread(target=_job, name="khafar-month-text-shard", daemon=True).start()
+    return {"ok": None, "at": _now_label(), "msg": "queued_month_text"}
+
+
+def _snapshot_month_text_shard(db_path: str, month: str) -> dict | None:
+    conn = db_connect(db_path)
+    try:
+        _ensure_core_tables(conn)
+        conn.row_factory = sqlite3.Row
+        light_cols = [
+            "id", "doc_no", "form_id", "form_title", "category", "party_name", "party_id",
+            "plate_no", "gps_coords", "created_at", "fields_json", "legal_text",
+            "citizen_auth_mode", "officer_auth_mode", "duty_auth_mode", "verify_hash",
+            "device_hash", "officer_full", "duty_full", "dept_name", "receiver_name",
+            "receiver_role",
+        ]
+        present = {r[1] for r in conn.execute("PRAGMA table_info(records)").fetchall()}
+        cols = [c for c in light_cols if c in present]
+        rows: list[dict] = []
+        if cols:
+            for row in conn.execute(f"SELECT {', '.join(cols)} FROM records ORDER BY id"):
+                item = {k: row[k] for k in row.keys()}
+                if _month_key(str(item.get("created_at") or "")) == month:
+                    rows.append(item)
+        return {"month": month, "month_rows": rows}
+    except Exception:
+        return None
+    finally:
+        conn.close()
+
+
+def _push_month_text_shard(cfg: dict, snap: dict) -> None:
+    month = str(snap.get("month") or "unknown")
+    try:
+        _push_one_record_shard(
+            cfg,
+            {
+                "month": month,
+                "doc_no": "",
+                "record_id": 0,
+                "month_rows": snap.get("month_rows") or [],
+                "local_docs": {
+                    str(item.get("doc_no") or "").strip()
+                    for item in (snap.get("month_rows") or [])
+                    if isinstance(item, dict) and str(item.get("doc_no") or "").strip()
+                },
+                "media": [],
+                "index": None,
+            },
+        )
+    except Exception:
+        return
 
 
 def schedule_record_cloud_push(record_id: int, doc_no: str, created_at: str, db_path: str | None = None) -> dict:
