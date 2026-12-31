@@ -16482,6 +16482,13 @@ try:
     _run_kh_vault_full_resync_v2()
 except Exception:
     pass
+try:
+    if int(count_records_db() or 0) <= 0:
+        _empty_restore = khafar_cloud_vault.restore_archive_if_sqlite_empty(str(DB_PATH or ""))
+        if isinstance(_empty_restore, dict) and _empty_restore.get("restored"):
+            _clear_archive_count_caches(clear_all_data=True)
+except Exception:
+    pass
 @st.cache_resource(show_spinner=False)
 def _cached_init_takmeel_db() -> bool:
     _load_takmeel_module().init_takmeel_db()
@@ -20471,6 +20478,46 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
     _resync_diag = st.session_state.get("_kh_vault_resync_diag")
     if isinstance(_resync_diag, dict) and _resync_diag:
         _render_vault_resync_diag(_resync_diag)
+
+    st.checkbox(
+        "أؤكد تصفير قاعدة الأرشيف المحلية بعد أخذ نسخة احتياطية سحابية كاملة",
+        key="kh_rebuild_archive_confirm",
+    )
+    if st.button(
+        "إعادة بناء الأرشيف من الصفر واستعادة المحفوظ سحابياً",
+        type="primary",
+        width="stretch",
+        key="kh_rebuild_archive_from_cloud",
+        disabled=not bool(st.session_state.get("kh_rebuild_archive_confirm")),
+        help="يتحقق من اتصال الخزنة، يحفظ نسخة احتياطية سحابية، يعيد بناء الفهرس، ثم يستعيد كل المحاضر في قاعدة جديدة.",
+    ):
+        with st.spinner("جاري حماية الخزنة وإعادة بناء الأرشيف من الصفر..."):
+            _rebuild_report = khafar_cloud_vault.reset_and_rebuild_archive_from_cloud(str(DB_PATH or ""))
+        st.session_state["_kh_rebuild_archive_report"] = _rebuild_report if isinstance(_rebuild_report, dict) else {
+            "ok": False,
+            "error": "نتيجة إعادة البناء غير صالحة.",
+        }
+        _clear_archive_count_caches(clear_all_data=True)
+        safe_rerun()
+    _rebuild_report = st.session_state.get("_kh_rebuild_archive_report")
+    if isinstance(_rebuild_report, dict) and _rebuild_report:
+        if _rebuild_report.get("ok"):
+            _sec = _rebuild_report.get("section_counts") if isinstance(_rebuild_report.get("section_counts"), dict) else {}
+            st.success(
+                "اكتملت إعادة بناء الأرشيف. "
+                f"النسخة الاحتياطية: {_rebuild_report.get('backup_path') or '—'} — "
+                f"المستعاد: {int(_rebuild_report.get('restored_count') or 0)} — "
+                f"تطابق الفهرس: {'نعم' if _rebuild_report.get('index_matches_months') else 'لا'}."
+            )
+            st.caption(
+                "توزيع الأقسام: "
+                f"إقرارات الحوادث {int(_sec.get(_kh_arch_sec.ARCH_SECTION_DECL) or 0)}، "
+                f"المحاضر النظامية {int(_sec.get(_kh_arch_sec.ARCH_SECTION_MIN) or 0)}، "
+                f"الطبية والجنائية {int(_sec.get(_kh_arch_sec.ARCH_SECTION_MED) or 0)}، "
+                f"وحدة السير {int(_sec.get(_kh_arch_sec.ARCH_SECTION_SAIR) or 0)}."
+            )
+        else:
+            st.error(str(_rebuild_report.get("error") or "تعذرت إعادة بناء الأرشيف."))
 
     search_q = st.text_input(
         "بحث في الأرشيف",
