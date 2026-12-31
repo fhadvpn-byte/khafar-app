@@ -2234,7 +2234,7 @@ def build_positive_tox_a4(
                 f"<td>{_tox_html_mixed(row.get('incident_no'))}</td>"
                 f"<td>{_tox_html_mixed(row.get('case_date'))}</td>"
                 f"<td>{html.escape(str(row.get('result_status') or 'إيجابية'))}</td>"
-                f"<td>{_tox_eastern(max(1, _i(row.get('cases_count'), 1)))}</td>"
+                f"<td>{_tox_eastern(max(0, _i(row.get('cases_count'), 1)))}</td>"
                 f"<td>{_tox_html_mixed(row.get('drugs_detail'))}</td>"
                 f"<td>{_tox_html_mixed(row.get('alcohol_detail'))}</td>"
                 f"<td>{html.escape(str(row.get('combined_class') or '0'))}</td>"
