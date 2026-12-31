@@ -87,8 +87,15 @@ def _today_ksa() -> date:
 
 
 def _i(v, default=0) -> int:
+    if v is None or v == "":
+        raw = default
+    else:
+        raw = v
     try:
-        return int(str(v).strip() or default)
+        text = str(raw).strip()
+        if text in ("", "None"):
+            return int(default)
+        return int(text)
     except Exception:
         return default
 
@@ -254,7 +261,8 @@ def build_daily52_whatsapp(values: dict, dates: dict) -> str:
     ]
     for key, label, kind in DAILY52_ITEMS:
         if kind == "text":
-            val = str(values.get(key) if values.get(key) is not None else "0").strip() or "0"
+            raw_txt = values.get(key)
+            val = str(raw_txt).strip() if raw_txt not in (None, "") else "0"
         else:
             val = str(_i(values.get(key), 0))
         lines.append(f"*▪️{label} ({val})*")

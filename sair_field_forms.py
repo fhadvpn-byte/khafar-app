@@ -159,6 +159,55 @@ def save_unified_archive_record(rec: dict) -> bool:
         except Exception:
             pass
     return False
+
+
+def find_archive_record_id_for_update(con, *, form_id: str, fields: dict | None = None, verify_hash: str = "") -> int:
+    """أعد معرّف السجل الجاري تعديله فقط. لا تطابق سجلاً آخر لمجرد اشتراك الرقم المرجعي."""
+    fid = str(form_id or "").strip()
+    payload = fields if isinstance(fields, dict) else {}
+    uid = str(payload.get("__record_uid") or payload.get("record_uid") or "").strip()
+    edit_id = 0
+    try:
+        edit_id = int(st.session_state.get("_kh_archive_edit_id") or 0)
+    except Exception:
+        edit_id = 0
+    if edit_id <= 0:
+        try:
+            edit_id = int(st.session_state.get("_kh_close_record_id") or 0)
+        except Exception:
+            edit_id = 0
+    if edit_id > 0:
+        row = con.execute(
+            "SELECT id, form_id, fields_json FROM records WHERE id=? LIMIT 1",
+            (edit_id,),
+        ).fetchone()
+        if row and (not fid or str(row[1] or "").strip() == fid):
+            return int(row[0] or 0)
+    if uid:
+        for rid, stored_fid, fields_json in con.execute(
+            "SELECT id, form_id, fields_json FROM records WHERE COALESCE(form_id,'')=?",
+            (fid,),
+        ):
+            try:
+                parsed = json.loads(fields_json) if isinstance(fields_json, str) and fields_json.strip() else {}
+            except Exception:
+                parsed = {}
+            stored_uid = ""
+            if isinstance(parsed, dict):
+                stored_uid = str(parsed.get("__record_uid") or parsed.get("record_uid") or "").strip()
+            if stored_uid and stored_uid == uid:
+                return int(rid or 0)
+    vh = str(verify_hash or "").strip()
+    if vh and vh not in {"-", "None", "none"}:
+        row = con.execute(
+            "SELECT id FROM records WHERE verify_hash=? AND COALESCE(form_id,'')=? LIMIT 1",
+            (vh, fid),
+        ).fetchone()
+        if row:
+            return int(row[0] or 0)
+    return 0
+
+
 _OFFICER_NAME_KEYS = ['sair_officer_name', 'duty_officer_name', 'officer_name']
 _OFFICER_RANK_KEYS = ['sair_officer_rank', 'duty_officer_rank', 'officer_rank']
 

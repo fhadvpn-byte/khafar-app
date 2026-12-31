@@ -195,6 +195,15 @@ def _reset_draft(cfg: dict[str, str], sff) -> None:
         pass
     for key in _FIELD_KEYS:
         st.session_state.pop(f"{pfx}{key}", None)
+    for state_key in list(st.session_state.keys()):
+        sk = str(state_key)
+        if sk.startswith(pfx) or (
+            sk.startswith("_sff_uri_")
+            and not any(tok in sk.lower() for tok in ("officer", "duty", "manager"))
+        ):
+            st.session_state.pop(state_key, None)
+    for ident in ("_kh_archive_edit_id", "_kh_close_record_id", "_kh_close_record_uid"):
+        st.session_state.pop(ident, None)
 
 
 def _sig_meta(sig_blocks: list, index: int) -> dict:
@@ -488,10 +497,10 @@ def _archive_record(
             "signatures_json": json.dumps(sigs_obj, ensure_ascii=False),
         }
 
-        existing = con.execute(
-            "SELECT id FROM records WHERE doc_no=? AND form_id=? ORDER BY id DESC LIMIT 1",
-            (doc_no, cfg["form_id"]),
-        ).fetchone()
+        existing_id = sff.find_archive_record_id_for_update(
+            con, form_id=cfg["form_id"], fields=fields_payload, verify_hash=verify_hash
+        )
+        existing = (existing_id,) if existing_id else None
         if existing:
             rid = int(existing[0])
             sets = []

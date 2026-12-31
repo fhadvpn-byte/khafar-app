@@ -138,7 +138,7 @@ def _ensure_preview_studio():
 _kps = None
 from khafar_print_portal import KHAFAR_PRINT_PORTAL_CSS
 import importlib, khafar_bail; khafar_bail = importlib.reload(khafar_bail) if getattr(khafar_bail, "_KHAFAR_BAIL_VER", "") != "v5" else khafar_bail; khafar_bail.reset_run_state()
-import importlib, khafar_med_age; khafar_med_age = importlib.reload(khafar_med_age) if getattr(khafar_med_age, "_KHAFAR_MED_AGE_VER", "") != "v5" else khafar_med_age; khafar_med_age.reset_run_state()
+import importlib, khafar_med_age; khafar_med_age = importlib.reload(khafar_med_age) if getattr(khafar_med_age, "_KHAFAR_MED_AGE_VER", "") != "v6" else khafar_med_age; khafar_med_age.reset_run_state()
 
 try:
     import pillow_heif
@@ -3359,7 +3359,7 @@ def normalize_western_digits(text: str) -> str:
     return str(text or "").translate(_ARABIC_INDIC_DIGITS)
 
 
-_REF_FIELD_KEYS = {"incident_no", "ref_no", "reference_no", "case_no", "report_no"}
+_REF_FIELD_KEYS = {"incident_no", "ref_no", "reference_no", "case_no", "report_no", "ref_incident_no"}
 _REF_LABEL_TOKENS = (
     "رقم مرجعي",
     "الرقم المرجعي",
@@ -4710,11 +4710,14 @@ def _minutes_form_from_template(src: dict) -> dict:
         mapped = {}
         for key in keys:
             mapped[key] = _val(values, key)
-        plate_status = display_choice(values.get("vehicle_plate_status"))
+        if driver_is_absent(values):
+            fill = absent_driver_fill(values)
+            mapped["driver_id_nat"] = _rtl_isolate(fill, as_html=True)
+            mapped["driver_license_status"] = _rtl_isolate(fill, as_html=True)
+            if not display_choice(values.get("driver_name")):
+                mapped["driver_name"] = _rtl_isolate(fill, as_html=True)
         plate_no = display_choice(values.get("vehicle_plate_type"))
-        mapped["vehicle_plate_type"] = (
-            f"حالة اللوحة ({plate_status or '....................'}) ورقم اللوحة ({plate_no or '....................'})"
-        )
+        mapped["vehicle_plate_type"] = _rtl_isolate(plate_no, as_html=True) if plate_no else "...................."
         return template.format_map(mapped)
 
     return {
@@ -8703,7 +8706,7 @@ def _extract_generic_legal_fields(legal_text: str, form_def: dict | None) -> dic
         for marker in (f"{label} (", f"{label}:", f"{label}："):
             value = _extract_after_marker(text, marker, ("(", "،", ".", " وحالة", " و"))
             if marker.endswith("("):
-                value = _extract_after_marker(text, marker, (")",))
+                value = _extract_paren_value(text, marker)
             if not _is_blank_archive_value(value):
                 out[key] = value
                 break
@@ -9976,6 +9979,11 @@ def _build_close_archive_record(
     values = dict(current_values or {})
     if fid == "med_injury":
         values = _sync_med_injury_aliases(values)
+    if fid in {"med_injury", "med_morgue", "med_toxicology"}:
+        try:
+            values = khafar_med_age.pin_age_into_fields(values, fid)
+        except Exception:
+            pass
     values = apply_conditional_form_values(fid, values, form_def)
     if fid == "decl_hit_run":
         values = _hit_run_mod.inject_kroky_into_fields(values, st.session_state)
@@ -10070,6 +10078,11 @@ def _save_closed_form_before_rerun(
         widget_key = f"inp_{fid}_{key}"
         if key and widget_key in st.session_state:
             values[key] = st.session_state.get(widget_key)
+    if fid in {"med_injury", "med_morgue", "med_toxicology"}:
+        try:
+            values = khafar_med_age.pin_age_into_fields(values, fid)
+        except Exception:
+            pass
     rec = _build_close_archive_record(fid, form_def, values, shift)
     if not str(rec.get("doc_no") or "").strip():
         rec["doc_no"] = _session_doc_no_for_archive(fid)
@@ -10704,7 +10717,11 @@ def _enforce_single_archive_a4_preview() -> None:
             if str(key).startswith("chk_prev_") and bool(st.session_state.get(key))
         ]
         if len(open_keys) <= 1:
-            st.session_state["_arch_active_prev"] = open_keys[0] if open_keys else ""
+            keep_now = open_keys[0] if open_keys else ""
+            prev_now = str(st.session_state.get("_arch_active_prev") or "")
+            st.session_state["_arch_active_prev"] = keep_now
+            if keep_now != prev_now:
+                st.session_state.pop("_arch_preview_html_cache", None)
             return
         prev_active = str(st.session_state.get("_arch_active_prev") or "")
         newcomers = [key for key in open_keys if key != prev_active]
@@ -10713,6 +10730,7 @@ def _enforce_single_archive_a4_preview() -> None:
             if key != keep:
                 st.session_state[key] = False
         st.session_state["_arch_active_prev"] = keep
+        st.session_state.pop("_arch_preview_html_cache", None)
         gc.collect()
     except Exception:
         pass
@@ -11044,6 +11062,16 @@ def _forget_archive_session(rec_key: str, doc_no: str = "") -> None:
         st.session_state.pop("_khafar_pending_archive_rec", None)
     st.session_state.pop("_kh_vault_shard_index", None)
     st.session_state["_kh_archive_index_epoch"] = uuid.uuid4().hex
+    cache = st.session_state.get("_arch_preview_html_cache")
+    if isinstance(cache, dict) and key and str(cache.get("rec_id") or "") == str(key):
+        st.session_state.pop("_arch_preview_html_cache", None)
+    checked = st.session_state.get("_arch_media_checked_ids")
+    if isinstance(checked, set) and key:
+        try:
+            checked.discard(int(key))
+        except Exception:
+            pass
+        st.session_state["_arch_media_checked_ids"] = checked
 
 
 def delete_record_db(rec_id: int | str, device_hash: str = "", *, force: bool = False) -> bool:
@@ -11053,6 +11081,8 @@ def delete_record_db(rec_id: int | str, device_hash: str = "", *, force: bool = 
     rid = 0
     doc_no = ""
     created_at = ""
+    verify_hash = ""
+    record_uid = ""
     ok = False
     try:
         khafar_cloud_vault._ensure_archive_media(conn)
@@ -11066,12 +11096,12 @@ def delete_record_db(rec_id: int | str, device_hash: str = "", *, force: bool = 
         row = None
         if rid_lookup is not None:
             row = conn.execute(
-                "SELECT id, doc_no, verify_hash, created_at, device_hash FROM records WHERE id=? LIMIT 1",
+                "SELECT id, doc_no, verify_hash, created_at, device_hash, fields_json FROM records WHERE id=? LIMIT 1",
                 (rid_lookup,),
             ).fetchone()
         if row is None and doc_hint:
             row = conn.execute(
-                "SELECT id, doc_no, verify_hash, created_at, device_hash FROM records WHERE doc_no=? ORDER BY id DESC LIMIT 1",
+                "SELECT id, doc_no, verify_hash, created_at, device_hash, fields_json FROM records WHERE doc_no=? ORDER BY id DESC LIMIT 1",
                 (doc_hint,),
             ).fetchone()
         if row is None:
@@ -11079,8 +11109,11 @@ def delete_record_db(rec_id: int | str, device_hash: str = "", *, force: bool = 
         rid = int(row[0] or 0)
         doc_no = str(row[1] or "").strip()
         verify_hash = str(row[2] or "").strip()
+        if verify_hash in {"-", "None", "none"}:
+            verify_hash = ""
         created_at = str(row[3] or "")
         owner = str(row[4] or "")
+        record_uid = _stored_record_uid(row[5] if len(row) > 5 else "")
         if not force and device_hash and owner and owner != device_hash:
             return False
         khafar_cloud_vault.note_deleted_record(
@@ -11114,7 +11147,14 @@ def delete_record_db(rec_id: int | str, device_hash: str = "", *, force: bool = 
     except Exception:
         pass
     try:
-        khafar_cloud_vault.schedule_record_cloud_delete(rid, doc_no, created_at, DB_PATH)
+        khafar_cloud_vault.schedule_record_cloud_delete(
+            rid,
+            doc_no,
+            created_at,
+            DB_PATH,
+            verify_hash=verify_hash,
+            record_uid=record_uid,
+        )
     except Exception:
         pass
     return removed > 0
@@ -17433,6 +17473,47 @@ def sync_attachments_to_session():
     st.session_state.attachment_b64 = serialize_attachments(items)
 
 
+def _clear_new_record_session_keys() -> None:
+    """امسح مفاتيح الكفالة والنماذج المخصصة والعمر وتواقيع الأطراف المؤقتة مع الإبقاء على توقيع المناوب."""
+    keep_sig = {
+        "duty_sig_b64",
+        "manager_sig_b64",
+        "_khafar_shift_officer_sig",
+    }
+    prefixes = (
+        "_bi_",
+        "_kbr_",
+        "_krd_acc_",
+        "_krd_sair_",
+        "_kpb_acc_",
+        "_kpb_sair_",
+        "_kh_imp_med_age_",
+        "_kh_med_age_fb_",
+    )
+    for state_key in list(st.session_state.keys()):
+        sk = str(state_key)
+        if sk in keep_sig:
+            continue
+        drop = any(sk.startswith(pfx) for pfx in prefixes)
+        if sk.startswith("_sff_uri_") or sk.startswith("_sff_mode_") or sk.startswith("_sff_fpmeta_") or sk.startswith("_sff_clrtok_"):
+            slot = sk.split("_", 3)[-1].lower()
+            if not any(tok in slot for tok in ("officer", "duty", "manager", "مناوب")):
+                drop = True
+        if drop:
+            try:
+                del st.session_state[state_key]
+            except Exception:
+                pass
+    try:
+        khafar_med_age.clear_age_session()
+    except Exception:
+        pass
+    try:
+        clear_party_signature_leaks()
+    except Exception:
+        pass
+
+
 def reset_doc_state():
     t_now = datetime.now(KSA_TZ)
     auto_no = f"KH-{t_now.strftime('%y%m%d-%H%M%S')}"
@@ -17465,6 +17546,7 @@ def reset_doc_state():
         st.session_state.live_sig_bridge = ""
     # معرّف جلسة توقيع جديد — يعزل تواقيع المواطنين عن السجل السابق
     rotate_doc_sig_nonce(clear_party_sigs=True)
+    _clear_new_record_session_keys()
     # مسح مفاتيح إدخال الرقم المرجعي اليدوي المرتبطة بالنماذج
     for state_key in list(st.session_state.keys()):
         if str(state_key).startswith("manual_ref_inp_"):
@@ -17882,6 +17964,24 @@ def consume_pending_archive_recall() -> None:
         age_val = age_candidates[0]
         for ak in (f"{fid}_person_age", "med_person_age", "person_age", "age"):
             st.session_state[f"{prefix}{ak}"] = age_val
+        try:
+            khafar_med_age.restore_age_session(age_val, fid)
+        except Exception:
+            _ARCHIVE_LOG.warning("archive recall medical age restore failed", exc_info=True)
+
+    if fid == "abu_arish_impound":
+        abu_ref = (
+            fields_map.get("ref_incident_no")
+            or fields_map.get("incident_no")
+            or rec.get("doc_no")
+            or ""
+        )
+        abu_ref = normalize_western_digits(str(abu_ref or "").strip())
+        if abu_ref:
+            st.session_state["manual_ref_inp_abu_arish_impound"] = abu_ref
+            st.session_state["inp_abu_arish_impound_ref_incident_no"] = abu_ref
+            st.session_state.manual_ref_no = abu_ref
+            st.session_state.doc_no = abu_ref
 
     # مرفقات الوثيقة (إن وُجدت) بدون التواقيع القديمة
     att_raw = rec.get("attachment_b64") or fields_map.get("attachment_b64") or ""
@@ -19309,6 +19409,7 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         if wkey in st.session_state:
                             del st.session_state[wkey]
                     reset_doc_state()
+                    _clear_new_record_session_keys()
                     safe_rerun()
 
             # مزامنة الرقم المرجعي اليدوي قبل عرض الترويسة (مستثنى للنماذج السبعة بلا رقم مرجعي)
@@ -20887,12 +20988,22 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             if _primary_ref_key != "incident_no":
                                 current_values["incident_no"] = _cand_n
                             break
+                if fid in {"med_injury", "med_morgue", "med_toxicology"}:
+                    try:
+                        current_values = khafar_med_age.pin_age_into_fields(current_values, fid)
+                    except Exception:
+                        pass
                 current_values = apply_conditional_form_values(fid, current_values, form_def)
                 if fid == "decl_hit_run":
                     current_values = _hit_run_mod.inject_kroky_into_fields(current_values, st.session_state)
                 live_legal_text = normalize_official_legal_text(form_def["legal_fn"](current_values))
 
                 fields_for_save = stringify_fields_map(current_values)
+                if fid in {"med_injury", "med_morgue", "med_toxicology"}:
+                    try:
+                        fields_for_save = khafar_med_age.pin_age_into_fields(fields_for_save, fid)
+                    except Exception:
+                        pass
                 if fid == "decl_hit_run":
                     fields_for_save = _hit_run_mod.inject_kroky_into_fields(fields_for_save, st.session_state)
                 if party_stamps:
@@ -21286,14 +21397,20 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
     def _prepare_archive_a4(rec_light: dict) -> tuple[dict, str]:
         """حمّل السجل الكامل وابنِ HTML فقط عند الطلب (معاينة/تنزيل/تعديل)."""
         rec_id = int(rec_light.get("id") or 0)
-        try:
-            khafar_cloud_vault.fetch_record_media_if_missing(
-                rec_id,
-                str(rec_light.get("doc_no_raw") or rec_light.get("doc_no") or ""),
-                DB_PATH,
-            )
-        except Exception:
-            pass
+        checked_ids = st.session_state.get("_arch_media_checked_ids")
+        if not isinstance(checked_ids, set):
+            checked_ids = set(checked_ids or [])
+        if rec_id > 0 and rec_id not in checked_ids:
+            try:
+                khafar_cloud_vault.fetch_record_media_if_missing(
+                    rec_id,
+                    str(rec_light.get("doc_no_raw") or rec_light.get("doc_no") or ""),
+                    DB_PATH,
+                )
+            except Exception:
+                pass
+            checked_ids.add(rec_id)
+            st.session_state["_arch_media_checked_ids"] = checked_ids
         full = get_record_by_id(rec_id) or dict(rec_light)
         raw_doc_no = str(full.get("doc_no") or rec_light.get("doc_no_raw") or rec_light.get("doc_no") or "")
         try:
@@ -21407,6 +21524,27 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
             officer_name_now = str(full.get("officer_name") or "").strip()
             if officer_name_now and officer_name_now in str(arch_html or ""):
                 arch_html = str(arch_html or "").replace(officer_name_now, officer_full_now, 1)
+        return full, arch_html
+
+    def _cached_archive_preview_html(rec_light: dict) -> tuple[dict, str]:
+        rec_id = int(rec_light.get("id") or 0)
+        verify_hash = str(rec_light.get("verify_hash") or "").strip()
+        cache = st.session_state.get("_arch_preview_html_cache")
+        if (
+            isinstance(cache, dict)
+            and int(cache.get("rec_id") or 0) == rec_id
+            and str(cache.get("verify_hash") or "") == verify_hash
+            and str(cache.get("html") or "").strip()
+            and isinstance(cache.get("full"), dict)
+        ):
+            return dict(cache.get("full") or {}), str(cache.get("html") or "")
+        full, arch_html = _prepare_archive_a4(rec_light)
+        st.session_state["_arch_preview_html_cache"] = {
+            "rec_id": rec_id,
+            "verify_hash": str(full.get("verify_hash") or verify_hash),
+            "html": arch_html,
+            "full": full,
+        }
         return full, arch_html
 
     if not records:
@@ -21528,8 +21666,12 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                     key=f"chk_prev_{r['id']}",
                     persist_state="session",
                 ):
-                    st.session_state["_arch_active_prev"] = f"chk_prev_{r['id']}"
-                    _full_prev, arch_html = _prepare_archive_a4(r)
+                    prev_active = str(st.session_state.get("_arch_active_prev") or "")
+                    now_active = f"chk_prev_{r['id']}"
+                    if prev_active and prev_active != now_active:
+                        st.session_state.pop("_arch_preview_html_cache", None)
+                    st.session_state["_arch_active_prev"] = now_active
+                    _full_prev, arch_html = _cached_archive_preview_html(r)
                     from khafar_pdf_slot import render_queued_pdf
                     render_queued_pdf(
                         arch_html,
