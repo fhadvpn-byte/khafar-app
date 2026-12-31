@@ -96,6 +96,9 @@ _last_backup_status: dict[str, Any] = {"ok": None, "at": "", "msg": ""}
 
 
 def get_unified_db_path() -> str:
+    override = str(os.environ.get("KHAFAR_TEST_DB_PATH") or "").strip()
+    if override:
+        return override
     if os.name == "nt":
         return os.path.join(_APP_DIR, "khafar_unified.db")
     return "/tmp/khafar_unified.db"
@@ -3189,6 +3192,27 @@ def start_background_vault_sync(db_path: str | None = None) -> dict:
 
 def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) -> dict:
     """Smart-merge cloud vault into local DB even when db_path already exists."""
+    if _test_vault_root():
+        path = str(db_path or get_unified_db_path())
+        packed = collect_cloud_archive_records()
+        rows = list(packed.get("records") or [])
+        if rows:
+            _insert_restored_records(path, rows)
+        local_after = 0
+        conn = db_connect(path)
+        try:
+            local_after = int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
+        finally:
+            conn.close()
+        return {
+            "restored": True,
+            "reason": "test_vault_merge",
+            "configured": True,
+            "local_before": 0,
+            "remote_count": len(rows),
+            "local_after": local_after,
+            "mode": "test_vault",
+        }
     if not force:
         return start_background_vault_sync(db_path)
     global _BOOT_RESTORED, _LAST_RESTORE_TRY_TS, _LAST_CORE_DIGEST, _LAST_AUX_DIGEST, _MAX_LOCAL_RECS, _last_backup_status, _FETCH_ERR
@@ -3645,7 +3669,7 @@ def _text_shard_tree(cfg: dict, *, force_refresh: bool = False) -> dict[str, str
                 sha = str(node.get("sha") or "")
                 if not name or not sha:
                     continue
-                if name == "index.json" or name == "meta.json" or name == "deleted_ids.json" or (
+                if name in {"index.json", "archive_index.json", "meta.json", "deleted_ids.json"} or (
                     name.startswith("records_") and name.endswith(".json")
                 ):
                     out[f"vault_shards/{name}"] = sha
@@ -3667,7 +3691,12 @@ def _load_shard_index(cfg: dict) -> dict | None:
     if isinstance(_SHARD_INDEX_CACHE, dict):
         return _SHARD_INDEX_CACHE
     tree = _text_shard_tree(cfg)
-    sha = tree.get("vault_shards/index.json") or ""
+    sha = (
+        tree.get("archive_index.json")
+        or tree.get("vault_shards/archive_index.json")
+        or tree.get("vault_shards/index.json")
+        or ""
+    )
     if not sha:
         return None
     raw, err = _fetch_blob_bytes(cfg, sha)
@@ -3941,10 +3970,15 @@ def _stage_monthly_shards(cfg: dict, db_path: str, tree_entries: list[dict]) -> 
         }
         index_raw = json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         index_sha, ierr = _blob_sha_for_upload(cfg, index_raw, "vault_shards/index.json")
+        archive_index_sha, aerr = _blob_sha_for_upload(cfg, index_raw, "archive_index.json")
         del index_raw
         if index_sha and not ierr:
             tree_entries.append(
                 {"path": "vault_shards/index.json", "mode": "100644", "type": "blob", "sha": index_sha}
+            )
+        if archive_index_sha and not aerr:
+            tree_entries.append(
+                {"path": "archive_index.json", "mode": "100644", "type": "blob", "sha": archive_index_sha}
             )
         _SHARD_INDEX_CACHE = index
         _SHARD_TREE_CACHE = None
@@ -4431,7 +4465,33 @@ def _push_one_record_shard(cfg: dict, snap: dict) -> tuple[bool, str]:
         ]
         index["covers_legacy"] = bool(index.get("covers_legacy"))
         index["uploaded_at"] = _now_label()
-        files["vault_shards/index.json"] = json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        month_total = 0
+        try:
+            tree_now = _text_shard_tree(cfg, force_refresh=True)
+        except Exception:
+            tree_now = {}
+        seen_months = set(months)
+        for rel, _sha in (tree_now or {}).items():
+            name = str(rel or "").split("/")[-1]
+            if not (name.startswith("records_") and name.endswith(".json")):
+                continue
+            other_month = name[len("records_"):-len(".json")]
+            seen_months.add(other_month)
+            if other_month == month:
+                month_total += len(merged_rows)
+            else:
+                month_total += len(_fetch_remote_month_rows(cfg, other_month))
+        if month not in {str(item).replace("records_", "") for item in ()}:
+            if month_total <= 0:
+                month_total = len(merged_rows)
+        if month_total <= 0:
+            month_total = len(merged_rows)
+        index["months"] = sorted(seen_months)
+        index["records_count"] = int(month_total)
+        index_bytes = json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        files["vault_shards/index.json"] = index_bytes
+        files["archive_index.json"] = index_bytes
+        files["vault_shards/archive_index.json"] = index_bytes
     deleted_items = snap.get("deleted_items")
     if isinstance(deleted_items, list):
         files[_DELETED_FILE] = json.dumps(deleted_items, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -4698,6 +4758,8 @@ def push_record_now(record_id: int, doc_no: str, created_at: str, db_path: str |
     dbp = str(db_path or get_unified_db_path())
     total = _local_records_count(dbp)
     cfg = dict(get_vault_config() or {})
+    if _test_vault_root():
+        cfg = {"token": "test", "repo": "test/vault", "configured": True}
     if not cfg.get("configured"):
         result = {
             "ok": False,
@@ -4725,7 +4787,30 @@ def push_record_now(record_id: int, doc_no: str, created_at: str, db_path: str |
             _LAST_RECORD_PUSH = dict(result)
             return result
         with _record_push_lock:
-            ok, msg = _push_one_record_shard(cfg, snap)
+            if _test_vault_root():
+                month = str(snap.get("month") or "unknown")
+                month_rows = [_ensure_stable_record_uid(row) for row in (snap.get("month_rows") or []) if isinstance(row, dict)]
+                remote_rows = []
+                remote_payload = _read_vault_json(cfg, f"vault_shards/records_{month}.json")
+                if isinstance(remote_payload, list):
+                    remote_rows = [row for row in remote_payload if isinstance(row, dict)]
+                merged_rows = _merge_record_lists(remote_rows, month_rows)
+                ok, msg = _commit_vault_files(
+                    cfg,
+                    {
+                        f"vault_shards/records_{month}.json": json.dumps(
+                            merged_rows, ensure_ascii=False, separators=(",", ":")
+                        ).encode("utf-8")
+                    },
+                    f"test shard {month}",
+                )
+            else:
+                ok, msg = _push_one_record_shard(cfg, snap)
+            if ok:
+                synced = sync_archive_index_after_save(dbp)
+                if not synced.get("ok"):
+                    ok = False
+                    msg = str(synced.get("error") or "تعذر تحديث archive_index.json بعد الحفظ")
         result = {
             "ok": bool(ok),
             "error": "" if ok else str(msg or "فشل الرفع السحابي"),
@@ -5103,6 +5188,458 @@ if "restore_vault_if_needed" in globals():
         _BOOT_RESTORED = True
         return _res
 # === END_KHAFAR_LOAD_REDUCTION_PROCESS_CACHE ===
+
+
+_TEST_VAULT_ROOT = ""
+
+
+def set_test_vault_root(path: str = "") -> None:
+    """مسار خزنة تجريبية للاختبار المحلي دون لمس المستودع السحابي الحقيقي."""
+    global _TEST_VAULT_ROOT
+    _TEST_VAULT_ROOT = str(path or "").strip()
+    if _TEST_VAULT_ROOT:
+        os.environ["KHAFAR_TEST_VAULT_ROOT"] = _TEST_VAULT_ROOT
+    else:
+        os.environ.pop("KHAFAR_TEST_VAULT_ROOT", None)
+
+
+def _test_vault_root() -> str:
+    return str(os.environ.get("KHAFAR_TEST_VAULT_ROOT") or _TEST_VAULT_ROOT or "").strip()
+
+
+def _github_recursive_tree(cfg: dict) -> tuple[dict[str, str], str]:
+    repo = str((cfg or {}).get("repo") or "")
+    token = str((cfg or {}).get("token") or "")
+    _commit, base_tree, err = _get_branch_head(cfg, "main")
+    if err or not base_tree:
+        return {}, str(err or "no_tree")
+    code, payload = _github_api(
+        "GET",
+        f"https://api.github.com/repos/{repo}/git/trees/{base_tree}?recursive=1",
+        token,
+    )
+    if code != 200 or not isinstance(payload, dict):
+        return {}, f"tree HTTP {code}"
+    out: dict[str, str] = {}
+    for node in payload.get("tree") or []:
+        if not isinstance(node, dict) or str(node.get("type") or "") != "blob":
+            continue
+        path = str(node.get("path") or "")
+        sha = str(node.get("sha") or "")
+        if path and sha:
+            out[path] = sha
+    return out, ""
+
+
+def probe_vault_http_200(cfg: dict | None = None) -> dict:
+    """تحقق من اتصال الخزنة برمز HTTP 200 قبل أي حذف محلي."""
+    test_root = _test_vault_root()
+    if test_root:
+        if os.path.isdir(test_root):
+            return {"ok": True, "http_code": 200, "repo": "test-vault", "error": ""}
+        return {"ok": False, "http_code": 0, "repo": "test-vault", "error": "مجلد الخزنة التجريبية غير موجود."}
+    cfg = dict(cfg or get_vault_config() or {})
+    if not cfg.get("configured"):
+        return {
+            "ok": False,
+            "http_code": 0,
+            "repo": str(cfg.get("repo") or ""),
+            "error": "الخزنة السحابية غير مُعدّة: لا توجد Secrets أو متغيرات GITHUB_VAULT_TOKEN / GITHUB_VAULT_REPO.",
+        }
+    code, payload = _github_api(
+        "GET",
+        f"https://api.github.com/repos/{cfg['repo']}",
+        str(cfg.get("token") or ""),
+    )
+    if code == 200:
+        return {"ok": True, "http_code": 200, "repo": str(cfg.get("repo") or ""), "error": ""}
+    msg = (payload or {}).get("message") if isinstance(payload, dict) else ""
+    return {
+        "ok": False,
+        "http_code": int(code or 0),
+        "repo": str(cfg.get("repo") or ""),
+        "error": f"فشل الاتصال بالخزنة السحابية HTTP {code}: {msg or 'بدون رسالة'}",
+    }
+
+
+def _read_vault_json(cfg: dict, rel: str, tree: dict[str, str] | None = None) -> Any:
+    test_root = _test_vault_root()
+    if test_root:
+        path = os.path.join(test_root, rel.replace("/", os.sep))
+        if not os.path.isfile(path):
+            return None
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    tree = tree if isinstance(tree, dict) else {}
+    sha = str(tree.get(rel) or "")
+    if not sha:
+        return None
+    raw, err = _fetch_blob_bytes(cfg, sha)
+    if err or not raw:
+        return None
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except Exception:
+        return None
+
+
+def _list_vault_paths(cfg: dict) -> tuple[dict[str, str], str]:
+    test_root = _test_vault_root()
+    if test_root:
+        out: dict[str, str] = {}
+        for dirpath, _dirs, files in os.walk(test_root):
+            for name in files:
+                abs_p = os.path.join(dirpath, name)
+                rel = os.path.relpath(abs_p, test_root).replace("\\", "/")
+                out[rel] = "local"
+        return out, ""
+    return _github_recursive_tree(cfg)
+
+
+def _commit_vault_files(cfg: dict, files: dict[str, bytes], message: str) -> tuple[bool, str]:
+    test_root = _test_vault_root()
+    if test_root:
+        for rel, raw in files.items():
+            path = os.path.join(test_root, rel.replace("/", os.sep))
+            os.makedirs(os.path.dirname(path) or test_root, exist_ok=True)
+            with open(path, "wb") as fh:
+                fh.write(raw)
+        return True, "ok"
+    ok, msg, _sha = _atomic_git_commit_files(cfg, files=files, message=message)
+    return bool(ok), str(msg or "")
+
+
+def _month_paths_from_tree(tree: dict[str, str]) -> list[str]:
+    paths = []
+    for rel in tree or {}:
+        name = str(rel or "").split("/")[-1]
+        if name.startswith("records_") and name.endswith(".json"):
+            paths.append(str(rel))
+    return sorted(set(paths))
+
+
+def _index_record_list(index_obj: Any) -> list[dict]:
+    if isinstance(index_obj, list):
+        return [row for row in index_obj if isinstance(row, dict)]
+    if not isinstance(index_obj, dict):
+        return []
+    for key in ("records", "archive", "rows"):
+        rows = index_obj.get(key)
+        if isinstance(rows, list):
+            return [row for row in rows if isinstance(row, dict)]
+    return []
+
+
+def _ensure_stable_record_uid(row: dict) -> dict:
+    item = dict(row or {})
+    uid = record_uid_of(item)
+    if not uid:
+        uid = "reb_" + record_identity_key(item).split(":", 1)[-1][:40]
+    item["record_uid"] = uid
+    fields = item.get("fields")
+    if not isinstance(fields, dict):
+        fields = _parse_fields_obj(item.get("fields_json"))
+    fields = dict(fields or {})
+    fields["__record_uid"] = uid
+    fields["record_uid"] = uid
+    if not str(fields.get("form_title") or "").strip():
+        fields["form_title"] = str(item.get("form_title") or "")
+    if not str(fields.get("category") or "").strip():
+        fields["category"] = str(item.get("category") or "")
+    if not str(fields.get("ref_no") or "").strip():
+        fields["ref_no"] = str(item.get("doc_no") or "")
+    if not str(fields.get("officer_name") or "").strip():
+        fields["officer_name"] = str(item.get("officer_full") or "")
+    if not str(fields.get("closed_at") or "").strip():
+        fields["closed_at"] = str(item.get("created_at") or "")
+    if not str(fields.get("unit") or "").strip():
+        fields["unit"] = str(item.get("dept_name") or item.get("category") or "")
+    item["fields"] = fields
+    item["fields_json"] = json.dumps(fields, ensure_ascii=False)
+    return item
+
+
+def collect_cloud_archive_records(cfg: dict | None = None) -> dict:
+    """اجمع سجلات الشهور وأي سجل إضافي في الفهرس دون دمج المحاضر المشتركة في الرقم المرجعي."""
+    cfg = dict(cfg or get_vault_config() or {})
+    tree, tree_err = _list_vault_paths(cfg)
+    if tree_err and not tree:
+        return {"ok": False, "error": tree_err, "records": [], "months": {}, "index": {}, "tree": {}}
+    months: dict[str, list[dict]] = {}
+    collected: list[dict] = []
+    seen: set[str] = set()
+    raw_months: dict[str, Any] = {}
+    for rel in _month_paths_from_tree(tree):
+        payload = _read_vault_json(cfg, rel, tree)
+        raw_months[rel] = payload
+        rows = payload if isinstance(payload, list) else []
+        month_name = str(rel).split("/")[-1][len("records_"):-len(".json")]
+        kept: list[dict] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            item = _ensure_stable_record_uid(row)
+            key = record_identity_key(item)
+            if key in seen:
+                continue
+            seen.add(key)
+            kept.append(item)
+            collected.append(item)
+        months[month_name] = kept
+    index_obj = (
+        _read_vault_json(cfg, "archive_index.json", tree)
+        or _read_vault_json(cfg, "vault_shards/archive_index.json", tree)
+        or _read_vault_json(cfg, "vault_shards/index.json", tree)
+        or {}
+    )
+    extra = 0
+    for row in _index_record_list(index_obj):
+        item = _ensure_stable_record_uid(row)
+        key = record_identity_key(item)
+        if key in seen:
+            continue
+        seen.add(key)
+        month_name = _month_key(str(item.get("created_at") or ""))
+        months.setdefault(month_name, []).append(item)
+        collected.append(item)
+        extra += 1
+    return {
+        "ok": True,
+        "error": "",
+        "records": collected,
+        "months": months,
+        "index": index_obj if isinstance(index_obj, dict) else {},
+        "tree": tree,
+        "raw_months": raw_months,
+        "extra_from_index": extra,
+    }
+
+
+def _close_and_delete_sqlite(db_path: str) -> None:
+    path = str(db_path or "")
+    abs_p = os.path.abspath(path) if path else ""
+    if abs_p:
+        _TABLES_READY.discard(abs_p)
+        _MERGED_PATHS.discard(abs_p)
+    try:
+        checkpoint_wal(path)
+    except Exception:
+        pass
+    _gc_now()
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        _unlink_quiet(path + suffix)
+
+
+def _insert_restored_records(db_path: str, rows: list[dict]) -> int:
+    conn = db_connect(db_path)
+    try:
+        _ensure_core_tables(conn)
+        _ensure_deleted_ids(conn)
+        _ensure_archive_media(conn)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_records_doc_no ON records(doc_no)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_records_form_id ON records(form_id)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_records_created_at ON records(created_at)"
+        )
+        changed = _upsert_records_smart(conn, rows)
+        conn.commit()
+        return int(changed or 0)
+    finally:
+        conn.close()
+
+
+def _section_counts_for_rows(rows: list[dict]) -> dict[str, int]:
+    try:
+        import khafar_archive_sections as arch_sec
+        return arch_sec.tally_archive_sections(rows)
+    except Exception:
+        return {"all": len(rows or [])}
+
+
+def restore_archive_if_sqlite_empty(db_path: str | None = None) -> dict:
+    """إذا كانت قاعدة SQLite الجديدة فارغة فاستعد السجلات من الخزنة السحابية الموحدة."""
+    path = str(db_path or get_unified_db_path())
+    local_n = 0
+    if os.path.exists(path) and os.path.getsize(path) > 0:
+        conn = None
+        try:
+            conn = db_connect(path)
+            _ensure_core_tables(conn)
+            local_n = int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
+        except Exception:
+            local_n = 0
+        finally:
+            if conn is not None:
+                conn.close()
+    if local_n > 0:
+        return {"ok": True, "restored": False, "reason": "local_not_empty", "local_count": local_n}
+    probe = probe_vault_http_200()
+    if not probe.get("ok"):
+        return {"ok": False, "restored": False, "reason": probe.get("error") or "vault_unreachable", "http_code": probe.get("http_code")}
+    packed = collect_cloud_archive_records()
+    if not packed.get("ok"):
+        return {"ok": False, "restored": False, "reason": packed.get("error") or "collect_failed"}
+    rows = list(packed.get("records") or [])
+    _insert_restored_records(path, rows)
+    if st is not None:
+        try:
+            st.cache_data.clear()
+        except Exception:
+            pass
+    return {
+        "ok": True,
+        "restored": True,
+        "reason": "empty_sqlite_restored",
+        "restored_count": len(rows),
+        "section_counts": _section_counts_for_rows(rows),
+    }
+
+
+def reset_and_rebuild_archive_from_cloud(db_path: str | None = None) -> dict:
+    """احمِ الخزنة، خذ نسخة احتياطية، أعد بناء الفهرس، ثم صفّر SQLite واستعد السجلات."""
+    path = str(db_path or get_unified_db_path())
+    result = {
+        "ok": False,
+        "error": "",
+        "backup_path": "",
+        "restored_count": 0,
+        "index_count": 0,
+        "month_count": 0,
+        "index_matches_months": False,
+        "section_counts": {},
+        "http_code": 0,
+    }
+    probe = probe_vault_http_200()
+    result["http_code"] = int(probe.get("http_code") or 0)
+    if not probe.get("ok"):
+        result["error"] = str(probe.get("error") or "تعذر الاتصال بالخزنة السحابية.")
+        return result
+
+    cfg = dict(get_vault_config() or {})
+    packed = collect_cloud_archive_records(cfg)
+    if not packed.get("ok"):
+        result["error"] = str(packed.get("error") or "تعذر قراءة ملفات الشهور السحابية.")
+        return result
+
+    stamp = datetime.now(KSA_TZ).strftime("%Y%m%d_%H%M%S")
+    backup_path = f"backups/pre_rebuild_{stamp}.json"
+    backup_payload = {
+        "created_at": _now_label(),
+        "archive_index": packed.get("index") or {},
+        "months": packed.get("raw_months") or {},
+        "records_collected": packed.get("records") or [],
+    }
+    backup_bytes = json.dumps(backup_payload, ensure_ascii=False, indent=2).encode("utf-8")
+    ok_bak, bak_err = _commit_vault_files(cfg, {backup_path: backup_bytes}, f"backup before archive rebuild {stamp}")
+    if not ok_bak:
+        result["error"] = f"تعذر حفظ النسخة الاحتياطية السحابية: {bak_err}"
+        return result
+    result["backup_path"] = backup_path
+
+    months = dict(packed.get("months") or {})
+    records = list(packed.get("records") or [])
+    month_total = sum(len(rows) for rows in months.values())
+    index_obj = dict(packed.get("index") or {})
+    media = index_obj.get("media") if isinstance(index_obj.get("media"), list) else []
+    clean_index = {
+        "version": 2,
+        "format": "khafar-monthly-shards",
+        "covers_legacy": True,
+        "months": sorted(months.keys()),
+        "records_count": int(month_total),
+        "record_uids": [str(row.get("record_uid") or "") for row in records],
+        "media": media,
+        "uploaded_at": _now_label(),
+        "rebuilt_at": _now_label(),
+        "backup_path": backup_path,
+    }
+    files: dict[str, bytes] = {
+        "archive_index.json": json.dumps(clean_index, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+        "vault_shards/index.json": json.dumps(clean_index, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+        "vault_shards/archive_index.json": json.dumps(clean_index, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+    }
+    for month, rows in months.items():
+        raw = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        files[f"vault_shards/records_{month}.json"] = raw
+    ok_idx, idx_err = _commit_vault_files(cfg, files, f"rebuild unified archive index {stamp}")
+    if not ok_idx:
+        result["error"] = f"حُفظت النسخة الاحتياطية، لكن تعذر إعادة كتابة الفهرس السحابي: {idx_err}"
+        result["backup_path"] = backup_path
+        return result
+
+    _close_and_delete_sqlite(path)
+    if os.path.exists(path):
+        result["error"] = "تعذر حذف ملف SQLite المحلي بعد النسخة الاحتياطية السحابية."
+        return result
+    _insert_restored_records(path, records)
+    if st is not None:
+        try:
+            st.cache_data.clear()
+        except Exception:
+            pass
+    restored_n = 0
+    conn = db_connect(path)
+    try:
+        restored_n = int(conn.execute("SELECT COUNT(*) FROM records").fetchone()[0] or 0)
+    finally:
+        conn.close()
+    result.update(
+        {
+            "ok": restored_n == len(records) and month_total == len(records),
+            "restored_count": restored_n,
+            "index_count": int(clean_index.get("records_count") or 0),
+            "month_count": int(month_total),
+            "index_matches_months": int(clean_index.get("records_count") or 0) == int(month_total) == restored_n,
+            "section_counts": _section_counts_for_rows(records),
+            "error": "" if restored_n == len(records) else f"عدد المستعاد {restored_n} لا يطابق السحابة {len(records)}",
+        }
+    )
+    return result
+
+
+def sync_archive_index_after_save(db_path: str | None = None) -> dict:
+    """حدّث archive_index.json بعد حفظ محضر حتى يطابق مجموع ملفات الشهور."""
+    cfg = dict(get_vault_config() or {})
+    if not _test_vault_root() and not cfg.get("configured"):
+        return {"ok": False, "error": "unconfigured", "records_count": 0}
+    packed = collect_cloud_archive_records(cfg)
+    if not packed.get("ok"):
+        return {"ok": False, "error": packed.get("error") or "collect_failed", "records_count": 0}
+    months = dict(packed.get("months") or {})
+    records = list(packed.get("records") or [])
+    month_total = sum(len(rows) for rows in months.values())
+    index_obj = dict(packed.get("index") or {})
+    clean_index = {
+        "version": 2,
+        "format": "khafar-monthly-shards",
+        "covers_legacy": True,
+        "months": sorted(months.keys()),
+        "records_count": int(month_total),
+        "record_uids": [str(row.get("record_uid") or "") for row in records],
+        "media": index_obj.get("media") if isinstance(index_obj.get("media"), list) else [],
+        "uploaded_at": _now_label(),
+    }
+    raw = json.dumps(clean_index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    files = {
+        "archive_index.json": raw,
+        "vault_shards/index.json": raw,
+        "vault_shards/archive_index.json": raw,
+    }
+    for month, rows in months.items():
+        files[f"vault_shards/records_{month}.json"] = json.dumps(
+            rows, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+    ok, err = _commit_vault_files(cfg, files, "sync archive_index after save")
+    return {
+        "ok": bool(ok) and month_total == len(records),
+        "error": "" if ok else err,
+        "records_count": int(month_total),
+        "index_matches_months": month_total == len(records),
+    }
 
 
 # === FAIL-SAFE PUBLIC API SHIELDS (never crash app.py / Streamlit Cloud) ===

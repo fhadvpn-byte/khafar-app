@@ -11,6 +11,9 @@ __pycache__/
 *.sqlite-wal
 *.sqlite-shm
 *.sqlite-journal
+*-wal
+*-shm
+_local_archive_backup/
 .streamlit/secrets.toml
 takmeel_backup*.json
 manager_sig_backup.json
