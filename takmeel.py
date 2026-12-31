@@ -240,6 +240,7 @@ def push_takmeel_to_main_archive(
     try:
         ok = bool(_ARCHIVE_SAVER(rec))
         if ok and doc_no.startswith("TAK-"):
+            _c = None
             try:
                 import khafar_cloud_vault as _kv
                 _c = _kv.db_connect()
@@ -251,9 +252,14 @@ def push_takmeel_to_main_archive(
                 )
                 _c.execute("DELETE FROM records WHERE doc_no = ? AND id < (SELECT MAX(id) FROM records WHERE doc_no = ?)", (doc_no, doc_no))
                 _c.commit()
-                _c.close()
             except Exception:
                 _ARCHIVE_LOG.warning("takmeel archive duplicate cleanup failed", exc_info=True)
+            finally:
+                if _c is not None:
+                    try:
+                        _c.close()
+                    except Exception:
+                        pass
         return ok
     except Exception:
         _ARCHIVE_LOG.exception("takmeel archive save failed")
@@ -445,79 +451,86 @@ def _i(v, default=0) -> int:
 
 # ---------- قاعدة البيانات ----------
 def init_takmeel_db() -> None:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    cur = conn.cursor()
-    cur.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS daily_summary (
-            g_date TEXT PRIMARY KEY,
-            payload_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS accidents_daily (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            g_date TEXT NOT NULL,
-            row_json TEXT NOT NULL,
-            created_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS violations_daily (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            g_date TEXT NOT NULL,
-            row_json TEXT NOT NULL,
-            created_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS injured_cases (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            month_key TEXT NOT NULL,
-            incident_no TEXT,
-            name TEXT,
-            accident_date TEXT,
-            place TEXT,
-            place_type TEXT,
-            registry_no TEXT,
-            gender TEXT,
-            nationality TEXT,
-            age_group TEXT,
-            coverage TEXT,
-            hospital_status TEXT,
-            source_day TEXT,
-            active INTEGER DEFAULT 1,
-            updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS monthly_meta (
-            month_key TEXT PRIMARY KEY,
-            payload_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS positive_tox_cases (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            month_key TEXT NOT NULL,
-            incident_no TEXT,
-            case_date TEXT,
-            result_status TEXT DEFAULT 'إيجابية',
-            cases_count INTEGER DEFAULT 1,
-            drugs_detail TEXT DEFAULT '0',
-            alcohol_detail TEXT DEFAULT '0',
-            combined_class TEXT DEFAULT '0',
-            analysis_code TEXT,
-            updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS positive_tox_summary (
-            month_key TEXT PRIMARY KEY,
-            drugs_neg INTEGER DEFAULT 0,
-            drugs_pos INTEGER DEFAULT 0,
-            drugs_total INTEGER DEFAULT 0,
-            alcohol_neg INTEGER DEFAULT 0,
-            alcohol_pos INTEGER DEFAULT 0,
-            alcohol_total INTEGER DEFAULT 0,
-            prepared_by TEXT,
-            phone TEXT,
-            updated_at TEXT NOT NULL
-        );
-        """
-    )
-    conn.commit()
-    conn.close()
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        cur = conn.cursor()
+        cur.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS daily_summary (
+                g_date TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS accidents_daily (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                g_date TEXT NOT NULL,
+                row_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS violations_daily (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                g_date TEXT NOT NULL,
+                row_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS injured_cases (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                month_key TEXT NOT NULL,
+                incident_no TEXT,
+                name TEXT,
+                accident_date TEXT,
+                place TEXT,
+                place_type TEXT,
+                registry_no TEXT,
+                gender TEXT,
+                nationality TEXT,
+                age_group TEXT,
+                coverage TEXT,
+                hospital_status TEXT,
+                source_day TEXT,
+                active INTEGER DEFAULT 1,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS monthly_meta (
+                month_key TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS positive_tox_cases (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                month_key TEXT NOT NULL,
+                incident_no TEXT,
+                case_date TEXT,
+                result_status TEXT DEFAULT 'إيجابية',
+                cases_count INTEGER DEFAULT 1,
+                drugs_detail TEXT DEFAULT '0',
+                alcohol_detail TEXT DEFAULT '0',
+                combined_class TEXT DEFAULT '0',
+                analysis_code TEXT,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS positive_tox_summary (
+                month_key TEXT PRIMARY KEY,
+                drugs_neg INTEGER DEFAULT 0,
+                drugs_pos INTEGER DEFAULT 0,
+                drugs_total INTEGER DEFAULT 0,
+                alcohol_neg INTEGER DEFAULT 0,
+                alcohol_pos INTEGER DEFAULT 0,
+                alcohol_total INTEGER DEFAULT 0,
+                prepared_by TEXT,
+                phone TEXT,
+                updated_at TEXT NOT NULL
+            );
+            """
+        )
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def _now() -> str:
@@ -525,21 +538,35 @@ def _now() -> str:
 
 
 def save_daily_summary(g_date: str, payload: dict) -> None:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute(
-        "INSERT INTO daily_summary(g_date, payload_json, updated_at) VALUES(?,?,?) "
-        "ON CONFLICT(g_date) DO UPDATE SET payload_json=excluded.payload_json, updated_at=excluded.updated_at",
-        (g_date, json.dumps(payload, ensure_ascii=False), _now()),
-    )
-    conn.commit()
-    conn.close()
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.execute(
+            "INSERT INTO daily_summary(g_date, payload_json, updated_at) VALUES(?,?,?) "
+            "ON CONFLICT(g_date) DO UPDATE SET payload_json=excluded.payload_json, updated_at=excluded.updated_at",
+            (g_date, json.dumps(payload, ensure_ascii=False), _now()),
+        )
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def load_daily_summary(g_date: str) -> dict:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    row = conn.execute("SELECT payload_json FROM daily_summary WHERE g_date=?", (g_date,)).fetchone()
-    conn.close()
-    return json.loads(row[0]) if row else {}
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        row = conn.execute("SELECT payload_json FROM daily_summary WHERE g_date=?", (g_date,)).fetchone()
+        return json.loads(row[0]) if row else {}
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 _TAK_DIGIT_MAP = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
@@ -602,23 +629,30 @@ def deduplicate_rows(rows: list[dict] | None, *, kind: str) -> list[dict]:
 
 
 def _load_daily_rows(table: str, g_date: str) -> list[dict]:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    rows = conn.execute(
-        f"SELECT id, row_json FROM {table} WHERE g_date=? ORDER BY id",
-        (g_date,),
-    ).fetchall()
-    conn.close()
-    out = []
-    for rid, payload in rows:
-        try:
-            item = json.loads(payload)
-        except Exception:
-            continue
-        if not isinstance(item, dict):
-            continue
-        item["_id"] = rid
-        out.append(item)
-    return out
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        rows = conn.execute(
+            f"SELECT id, row_json FROM {table} WHERE g_date=? ORDER BY id",
+            (g_date,),
+        ).fetchall()
+        out = []
+        for rid, payload in rows:
+            try:
+                item = json.loads(payload)
+            except Exception:
+                continue
+            if not isinstance(item, dict):
+                continue
+            item["_id"] = rid
+            out.append(item)
+        return out
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def _purge_duplicate_daily_rows(table: str, g_date: str, kind: str) -> list[dict]:
@@ -628,10 +662,17 @@ def _purge_duplicate_daily_rows(table: str, g_date: str, kind: str) -> list[dict
     keep_ids = {int(row["_id"]) for row in kept if row.get("_id") is not None}
     drop_ids = [int(row["_id"]) for row in rows if row.get("_id") is not None and int(row["_id"]) not in keep_ids]
     if drop_ids:
-        conn = sqlite3.connect(TAKMEEL_DB)
-        conn.executemany(f"DELETE FROM {table} WHERE id=?", [(rid,) for rid in drop_ids])
-        conn.commit()
-        conn.close()
+        conn = None
+        try:
+            conn = sqlite3.connect(TAKMEEL_DB)
+            conn.executemany(f"DELETE FROM {table} WHERE id=?", [(rid,) for rid in drop_ids])
+            conn.commit()
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
     return kept
 
 
@@ -673,21 +714,35 @@ def add_accident(g_date: str, row: dict) -> tuple[bool, str]:
         return False, "أدخل رقم الحادث قبل الحفظ."
     if _accident_number_taken(g_date, incident_no):
         return False, f"رقم الحادث {incident_no} مسجّل مسبقاً في هذا البيان، ولم يُضف سطر مكرر."
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute(
-        "INSERT INTO accidents_daily(g_date, row_json, created_at) VALUES(?,?,?)",
-        (g_date, json.dumps(clean, ensure_ascii=False), _now()),
-    )
-    conn.commit()
-    conn.close()
-    return True, ""
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.execute(
+            "INSERT INTO accidents_daily(g_date, row_json, created_at) VALUES(?,?,?)",
+            (g_date, json.dumps(clean, ensure_ascii=False), _now()),
+        )
+        conn.commit()
+        return True, ""
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def delete_accident(row_id: int) -> None:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute("DELETE FROM accidents_daily WHERE id=?", (row_id,))
-    conn.commit()
-    conn.close()
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.execute("DELETE FROM accidents_daily WHERE id=?", (row_id,))
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def update_accident(row_id: int, row: dict) -> tuple[bool, str]:
@@ -696,21 +751,26 @@ def update_accident(row_id: int, row: dict) -> tuple[bool, str]:
     clean["incident_no"] = incident_no
     if not incident_no:
         return False, "أدخل رقم الحادث قبل حفظ التعديل."
-    conn = sqlite3.connect(TAKMEEL_DB)
-    found = conn.execute("SELECT g_date FROM accidents_daily WHERE id=?", (row_id,)).fetchone()
-    conn.close()
-    if not found:
-        return False, "تعذر العثور على سجل الحادث الأصلي."
-    if _accident_number_taken(str(found[0]), incident_no, exclude_id=int(row_id)):
-        return False, f"رقم الحادث {incident_no} مستخدم في سطر آخر من هذا البيان."
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute(
-        "UPDATE accidents_daily SET row_json=? WHERE id=?",
-        (json.dumps(clean, ensure_ascii=False), row_id),
-    )
-    conn.commit()
-    conn.close()
-    return True, ""
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        found = conn.execute("SELECT g_date FROM accidents_daily WHERE id=?", (row_id,)).fetchone()
+        if not found:
+            return False, "تعذر العثور على سجل الحادث الأصلي."
+        if _accident_number_taken(str(found[0]), incident_no, exclude_id=int(row_id)):
+            return False, f"رقم الحادث {incident_no} مستخدم في سطر آخر من هذا البيان."
+        conn.execute(
+            "UPDATE accidents_daily SET row_json=? WHERE id=?",
+            (json.dumps(clean, ensure_ascii=False), row_id),
+        )
+        conn.commit()
+        return True, ""
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def list_violations(g_date: str) -> list[dict]:
@@ -727,21 +787,35 @@ def add_violation(g_date: str, row: dict) -> tuple[bool, str]:
     conflict = _violation_conflict(g_date, clean)
     if conflict:
         return False, conflict
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute(
-        "INSERT INTO violations_daily(g_date, row_json, created_at) VALUES(?,?,?)",
-        (g_date, json.dumps(clean, ensure_ascii=False), _now()),
-    )
-    conn.commit()
-    conn.close()
-    return True, ""
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.execute(
+            "INSERT INTO violations_daily(g_date, row_json, created_at) VALUES(?,?,?)",
+            (g_date, json.dumps(clean, ensure_ascii=False), _now()),
+        )
+        conn.commit()
+        return True, ""
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def delete_violation(row_id: int) -> None:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute("DELETE FROM violations_daily WHERE id=?", (row_id,))
-    conn.commit()
-    conn.close()
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.execute("DELETE FROM violations_daily WHERE id=?", (row_id,))
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def update_violation(row_id: int, row: dict) -> tuple[bool, str]:
@@ -751,45 +825,205 @@ def update_violation(row_id: int, row: dict) -> tuple[bool, str]:
     clean["incident_no"] = normalize_tak_number(clean.get("incident_no"))
     if not violation_no:
         return False, "أدخل رقم المخالفة قبل حفظ التعديل."
-    conn = sqlite3.connect(TAKMEEL_DB)
-    found = conn.execute("SELECT g_date FROM violations_daily WHERE id=?", (row_id,)).fetchone()
-    conn.close()
-    if not found:
-        return False, "تعذر العثور على سجل المخالفة الأصلي."
-    conflict = _violation_conflict(str(found[0]), clean, exclude_id=int(row_id))
-    if conflict:
-        return False, conflict
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute(
-        "UPDATE violations_daily SET row_json=? WHERE id=?",
-        (json.dumps(clean, ensure_ascii=False), row_id),
-    )
-    conn.commit()
-    conn.close()
-    return True, ""
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        found = conn.execute("SELECT g_date FROM violations_daily WHERE id=?", (row_id,)).fetchone()
+        if not found:
+            return False, "تعذر العثور على سجل المخالفة الأصلي."
+        conflict = _violation_conflict(str(found[0]), clean, exclude_id=int(row_id))
+        if conflict:
+            return False, conflict
+        conn.execute(
+            "UPDATE violations_daily SET row_json=? WHERE id=?",
+            (json.dumps(clean, ensure_ascii=False), row_id),
+        )
+        conn.commit()
+        return True, ""
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def upsert_injured_from_daily(month_key: str, source_day: str, injured_list: list[dict]) -> None:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    keep_keys: set[tuple[str, str]] = set()
-    for item in injured_list:
-        if not item.get("name"):
-            continue
-        status = item.get("hospital_status") or HOSPITAL_STATUS[0]
-        if item.get("hospitalize_24"):
-            status = HOSPITAL_STATUS[1]
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        keep_keys: set[tuple[str, str]] = set()
+        for item in injured_list:
+            if not item.get("name"):
+                continue
+            status = item.get("hospital_status") or HOSPITAL_STATUS[0]
+            if item.get("hospitalize_24"):
+                status = HOSPITAL_STATUS[1]
+            inc_no = str(item.get("incident_no", "") or "")
+            name = str(item.get("name", "") or "")
+            keep_keys.add((inc_no, name))
+            existing = conn.execute(
+                "SELECT id FROM injured_cases WHERE month_key=? AND incident_no=? AND name=? AND source_day=?",
+                (month_key, inc_no, name, source_day),
+            ).fetchone()
+            payload = (
+                month_key,
+                inc_no,
+                name,
+                item.get("accident_date", source_day),
+                item.get("place", ""),
+                item.get("place_type", "داخل المدينة"),
+                item.get("registry_no", ""),
+                item.get("gender", "ذكر"),
+                item.get("nationality", "سعودي"),
+                item.get("age_group", AGE_BUCKETS[1]),
+                item.get("coverage", ""),
+                status,
+                source_day,
+                1,
+                _now(),
+            )
+            if existing:
+                conn.execute(
+                    """UPDATE injured_cases SET incident_no=?, name=?, accident_date=?, place=?, place_type=?,
+                    registry_no=?, gender=?, nationality=?, age_group=?, coverage=?, hospital_status=?,
+                    source_day=?, active=1, updated_at=? WHERE id=?""",
+                    (
+                        payload[1], payload[2], payload[3], payload[4], payload[5], payload[6],
+                        payload[7], payload[8], payload[9], payload[10], payload[11], payload[12],
+                        payload[14], existing[0],
+                    ),
+                )
+            else:
+                conn.execute(
+                    """INSERT INTO injured_cases(
+                        month_key, incident_no, name, accident_date, place, place_type, registry_no,
+                        gender, nationality, age_group, coverage, hospital_status, source_day, active, updated_at
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    payload,
+                )
+        stale = conn.execute(
+            "SELECT id, incident_no, name FROM injured_cases WHERE month_key=? AND source_day=? AND active=1",
+            (month_key, source_day),
+        ).fetchall()
+        for row_id, inc_no, name in stale:
+            if (str(inc_no or ""), str(name or "")) not in keep_keys:
+                conn.execute(
+                    "UPDATE injured_cases SET active=0, updated_at=? WHERE id=?",
+                    (_now(), row_id),
+                )
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def list_injured(month_key: str, only_active: bool = True) -> list[dict]:
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.row_factory = sqlite3.Row
+        q = "SELECT * FROM injured_cases WHERE month_key=?"
+        args: list = [month_key]
+        if only_active:
+            q += " AND active=1"
+        q += " ORDER BY id"
+        out = [dict(r) for r in conn.execute(q, args).fetchall()]
+        return out
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def update_injured_status(case_id: int, status: str) -> None:
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.execute(
+            "UPDATE injured_cases SET hospital_status=?, updated_at=? WHERE id=?",
+            (status, _now(), case_id),
+        )
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def update_injured_case(case_id: int, item: dict) -> None:
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.execute(
+            """UPDATE injured_cases SET incident_no=?, name=?, accident_date=?, place=?, place_type=?,
+            registry_no=?, gender=?, nationality=?, age_group=?, coverage=?, hospital_status=?,
+            updated_at=? WHERE id=?""",
+            (
+                item.get("incident_no", ""),
+                item.get("name", ""),
+                item.get("accident_date", ""),
+                item.get("place", ""),
+                item.get("place_type", "داخل المدينة"),
+                item.get("registry_no", ""),
+                item.get("gender", "ذكر"),
+                item.get("nationality", "سعودي"),
+                item.get("age_group", AGE_BUCKETS[1]),
+                item.get("coverage", ""),
+                item.get("hospital_status", HOSPITAL_STATUS[1]),
+                _now(),
+                case_id,
+            ),
+        )
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def delete_injured(case_id: int) -> None:
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.execute(
+            "UPDATE injured_cases SET active=0, updated_at=? WHERE id=?",
+            (_now(), case_id),
+        )
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def add_injured_manual(month_key: str, item: dict) -> None:
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
         inc_no = str(item.get("incident_no", "") or "")
         name = str(item.get("name", "") or "")
-        keep_keys.add((inc_no, name))
+        source_day = str(item.get("source_day", "") or "manual")
         existing = conn.execute(
-            "SELECT id FROM injured_cases WHERE month_key=? AND incident_no=? AND name=? AND source_day=?",
+            "SELECT id FROM injured_cases WHERE month_key=? AND incident_no=? AND name=? AND source_day=? AND active=1",
             (month_key, inc_no, name, source_day),
         ).fetchone()
         payload = (
             month_key,
             inc_no,
             name,
-            item.get("accident_date", source_day),
+            item.get("accident_date", ""),
             item.get("place", ""),
             item.get("place_type", "داخل المدينة"),
             item.get("registry_no", ""),
@@ -797,20 +1031,19 @@ def upsert_injured_from_daily(month_key: str, source_day: str, injured_list: lis
             item.get("nationality", "سعودي"),
             item.get("age_group", AGE_BUCKETS[1]),
             item.get("coverage", ""),
-            status,
+            item.get("hospital_status", HOSPITAL_STATUS[1]),
             source_day,
             1,
             _now(),
         )
         if existing:
             conn.execute(
-                """UPDATE injured_cases SET incident_no=?, name=?, accident_date=?, place=?, place_type=?,
-                registry_no=?, gender=?, nationality=?, age_group=?, coverage=?, hospital_status=?,
-                source_day=?, active=1, updated_at=? WHERE id=?""",
+                """UPDATE injured_cases SET accident_date=?, place=?, place_type=?, registry_no=?,
+                gender=?, nationality=?, age_group=?, coverage=?, hospital_status=?, active=1, updated_at=?
+                WHERE id=?""",
                 (
-                    payload[1], payload[2], payload[3], payload[4], payload[5], payload[6],
-                    payload[7], payload[8], payload[9], payload[10], payload[11], payload[12],
-                    payload[14], existing[0],
+                    payload[3], payload[4], payload[5], payload[6], payload[7], payload[8],
+                    payload[9], payload[10], payload[11], payload[14], existing[0],
                 ),
             )
         else:
@@ -821,143 +1054,45 @@ def upsert_injured_from_daily(month_key: str, source_day: str, injured_list: lis
                 ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 payload,
             )
-    stale = conn.execute(
-        "SELECT id, incident_no, name FROM injured_cases WHERE month_key=? AND source_day=? AND active=1",
-        (month_key, source_day),
-    ).fetchall()
-    for row_id, inc_no, name in stale:
-        if (str(inc_no or ""), str(name or "")) not in keep_keys:
-            conn.execute(
-                "UPDATE injured_cases SET active=0, updated_at=? WHERE id=?",
-                (_now(), row_id),
-            )
-    conn.commit()
-    conn.close()
-
-
-def list_injured(month_key: str, only_active: bool = True) -> list[dict]:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.row_factory = sqlite3.Row
-    q = "SELECT * FROM injured_cases WHERE month_key=?"
-    args: list = [month_key]
-    if only_active:
-        q += " AND active=1"
-    q += " ORDER BY id"
-    out = [dict(r) for r in conn.execute(q, args).fetchall()]
-    conn.close()
-    return out
-
-
-def update_injured_status(case_id: int, status: str) -> None:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute(
-        "UPDATE injured_cases SET hospital_status=?, updated_at=? WHERE id=?",
-        (status, _now(), case_id),
-    )
-    conn.commit()
-    conn.close()
-
-
-def update_injured_case(case_id: int, item: dict) -> None:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute(
-        """UPDATE injured_cases SET incident_no=?, name=?, accident_date=?, place=?, place_type=?,
-        registry_no=?, gender=?, nationality=?, age_group=?, coverage=?, hospital_status=?,
-        updated_at=? WHERE id=?""",
-        (
-            item.get("incident_no", ""),
-            item.get("name", ""),
-            item.get("accident_date", ""),
-            item.get("place", ""),
-            item.get("place_type", "داخل المدينة"),
-            item.get("registry_no", ""),
-            item.get("gender", "ذكر"),
-            item.get("nationality", "سعودي"),
-            item.get("age_group", AGE_BUCKETS[1]),
-            item.get("coverage", ""),
-            item.get("hospital_status", HOSPITAL_STATUS[1]),
-            _now(),
-            case_id,
-        ),
-    )
-    conn.commit()
-    conn.close()
-
-
-def delete_injured(case_id: int) -> None:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute(
-        "UPDATE injured_cases SET active=0, updated_at=? WHERE id=?",
-        (_now(), case_id),
-    )
-    conn.commit()
-    conn.close()
-
-
-def add_injured_manual(month_key: str, item: dict) -> None:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    inc_no = str(item.get("incident_no", "") or "")
-    name = str(item.get("name", "") or "")
-    source_day = str(item.get("source_day", "") or "manual")
-    existing = conn.execute(
-        "SELECT id FROM injured_cases WHERE month_key=? AND incident_no=? AND name=? AND source_day=? AND active=1",
-        (month_key, inc_no, name, source_day),
-    ).fetchone()
-    payload = (
-        month_key,
-        inc_no,
-        name,
-        item.get("accident_date", ""),
-        item.get("place", ""),
-        item.get("place_type", "داخل المدينة"),
-        item.get("registry_no", ""),
-        item.get("gender", "ذكر"),
-        item.get("nationality", "سعودي"),
-        item.get("age_group", AGE_BUCKETS[1]),
-        item.get("coverage", ""),
-        item.get("hospital_status", HOSPITAL_STATUS[1]),
-        source_day,
-        1,
-        _now(),
-    )
-    if existing:
-        conn.execute(
-            """UPDATE injured_cases SET accident_date=?, place=?, place_type=?, registry_no=?,
-            gender=?, nationality=?, age_group=?, coverage=?, hospital_status=?, active=1, updated_at=?
-            WHERE id=?""",
-            (
-                payload[3], payload[4], payload[5], payload[6], payload[7], payload[8],
-                payload[9], payload[10], payload[11], payload[14], existing[0],
-            ),
-        )
-    else:
-        conn.execute(
-            """INSERT INTO injured_cases(
-                month_key, incident_no, name, accident_date, place, place_type, registry_no,
-                gender, nationality, age_group, coverage, hospital_status, source_day, active, updated_at
-            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            payload,
-        )
-    conn.commit()
-    conn.close()
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def save_monthly_meta(month_key: str, payload: dict) -> None:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute(
-        "INSERT INTO monthly_meta(month_key, payload_json, updated_at) VALUES(?,?,?) "
-        "ON CONFLICT(month_key) DO UPDATE SET payload_json=excluded.payload_json, updated_at=excluded.updated_at",
-        (month_key, json.dumps(payload, ensure_ascii=False), _now()),
-    )
-    conn.commit()
-    conn.close()
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.execute(
+            "INSERT INTO monthly_meta(month_key, payload_json, updated_at) VALUES(?,?,?) "
+            "ON CONFLICT(month_key) DO UPDATE SET payload_json=excluded.payload_json, updated_at=excluded.updated_at",
+            (month_key, json.dumps(payload, ensure_ascii=False), _now()),
+        )
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def load_monthly_meta(month_key: str) -> dict:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    row = conn.execute("SELECT payload_json FROM monthly_meta WHERE month_key=?", (month_key,)).fetchone()
-    conn.close()
-    return json.loads(row[0]) if row else {}
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        row = conn.execute("SELECT payload_json FROM monthly_meta WHERE month_key=?", (month_key,)).fetchone()
+        return json.loads(row[0]) if row else {}
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 TOX_COMBINED_OPTIONS = ["مخدر", "مسكر", "مخدر ومسكر", "0"]
@@ -991,33 +1126,40 @@ def _clean_positive_tox_row(row: dict | None) -> dict:
 
 
 def list_positive_tox_cases(month_key: str) -> list[dict]:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    rows = conn.execute(
-        """
-        SELECT id, incident_no, case_date, result_status, cases_count,
-               drugs_detail, alcohol_detail, combined_class, analysis_code
-        FROM positive_tox_cases
-        WHERE month_key=?
-        ORDER BY id
-        """,
-        (str(month_key or ""),),
-    ).fetchall()
-    conn.close()
-    out = []
-    for rid, incident_no, case_date, result_status, cases_count, drugs_detail, alcohol_detail, combined_class, analysis_code in rows:
-        item = _clean_positive_tox_row({
-            "incident_no": incident_no,
-            "case_date": case_date,
-            "result_status": result_status,
-            "cases_count": cases_count,
-            "drugs_detail": drugs_detail,
-            "alcohol_detail": alcohol_detail,
-            "combined_class": combined_class,
-            "analysis_code": analysis_code,
-        })
-        item["id"] = int(rid)
-        out.append(item)
-    return out
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        rows = conn.execute(
+            """
+            SELECT id, incident_no, case_date, result_status, cases_count,
+                   drugs_detail, alcohol_detail, combined_class, analysis_code
+            FROM positive_tox_cases
+            WHERE month_key=?
+            ORDER BY id
+            """,
+            (str(month_key or ""),),
+        ).fetchall()
+        out = []
+        for rid, incident_no, case_date, result_status, cases_count, drugs_detail, alcohol_detail, combined_class, analysis_code in rows:
+            item = _clean_positive_tox_row({
+                "incident_no": incident_no,
+                "case_date": case_date,
+                "result_status": result_status,
+                "cases_count": cases_count,
+                "drugs_detail": drugs_detail,
+                "alcohol_detail": alcohol_detail,
+                "combined_class": combined_class,
+                "analysis_code": analysis_code,
+            })
+            item["id"] = int(rid)
+            out.append(item)
+        return out
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def add_positive_tox_case(month_key: str, row: dict) -> tuple[bool, str]:
@@ -1026,71 +1168,91 @@ def add_positive_tox_case(month_key: str, row: dict) -> tuple[bool, str]:
         return False, "أدخل رقم الحادث قبل الحفظ."
     if clean["combined_class"] not in TOX_COMBINED_OPTIONS:
         return False, "حدد تصنيف مخدرات + مسكرات بدقة قبل الحفظ."
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute(
-        """
-        INSERT INTO positive_tox_cases(
-            month_key, incident_no, case_date, result_status, cases_count,
-            drugs_detail, alcohol_detail, combined_class, analysis_code, updated_at
-        ) VALUES(?,?,?,?,?,?,?,?,?,?)
-        """,
-        (
-            str(month_key or ""),
-            clean["incident_no"],
-            clean["case_date"],
-            clean["result_status"],
-            clean["cases_count"],
-            clean["drugs_detail"],
-            clean["alcohol_detail"],
-            clean["combined_class"],
-            clean["analysis_code"],
-            _now(),
-        ),
-    )
-    conn.commit()
-    conn.close()
-    return True, ""
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.execute(
+            """
+            INSERT INTO positive_tox_cases(
+                month_key, incident_no, case_date, result_status, cases_count,
+                drugs_detail, alcohol_detail, combined_class, analysis_code, updated_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                str(month_key or ""),
+                clean["incident_no"],
+                clean["case_date"],
+                clean["result_status"],
+                clean["cases_count"],
+                clean["drugs_detail"],
+                clean["alcohol_detail"],
+                clean["combined_class"],
+                clean["analysis_code"],
+                _now(),
+            ),
+        )
+        conn.commit()
+        return True, ""
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def update_positive_tox_case(row_id: int, row: dict) -> tuple[bool, str]:
     clean = _clean_positive_tox_row(row)
     if not clean["incident_no"]:
         return False, "أدخل رقم الحادث قبل حفظ التعديل."
-    conn = sqlite3.connect(TAKMEEL_DB)
-    found = conn.execute("SELECT id FROM positive_tox_cases WHERE id=?", (int(row_id),)).fetchone()
-    if not found:
-        conn.close()
-        return False, "تعذر العثور على الحالة الأصلية."
-    conn.execute(
-        """
-        UPDATE positive_tox_cases
-        SET incident_no=?, case_date=?, result_status=?, cases_count=?,
-            drugs_detail=?, alcohol_detail=?, combined_class=?, analysis_code=?, updated_at=?
-        WHERE id=?
-        """,
-        (
-            clean["incident_no"],
-            clean["case_date"],
-            clean["result_status"],
-            clean["cases_count"],
-            clean["drugs_detail"],
-            clean["alcohol_detail"],
-            clean["combined_class"],
-            clean["analysis_code"],
-            _now(),
-            int(row_id),
-        ),
-    )
-    conn.commit()
-    conn.close()
-    return True, ""
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        found = conn.execute("SELECT id FROM positive_tox_cases WHERE id=?", (int(row_id),)).fetchone()
+        if not found:
+            return False, "تعذر العثور على الحالة الأصلية."
+        conn.execute(
+            """
+            UPDATE positive_tox_cases
+            SET incident_no=?, case_date=?, result_status=?, cases_count=?,
+                drugs_detail=?, alcohol_detail=?, combined_class=?, analysis_code=?, updated_at=?
+            WHERE id=?
+            """,
+            (
+                clean["incident_no"],
+                clean["case_date"],
+                clean["result_status"],
+                clean["cases_count"],
+                clean["drugs_detail"],
+                clean["alcohol_detail"],
+                clean["combined_class"],
+                clean["analysis_code"],
+                _now(),
+                int(row_id),
+            ),
+        )
+        conn.commit()
+        return True, ""
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def delete_positive_tox_case(row_id: int) -> None:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute("DELETE FROM positive_tox_cases WHERE id=?", (int(row_id),))
-    conn.commit()
-    conn.close()
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.execute("DELETE FROM positive_tox_cases WHERE id=?", (int(row_id),))
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def _tox_case_is_drug(row: dict) -> bool:
@@ -1116,65 +1278,79 @@ def compute_positive_tox_auto(cases: list[dict] | None) -> dict:
 
 
 def load_positive_tox_summary(month_key: str) -> dict:
-    conn = sqlite3.connect(TAKMEEL_DB)
-    row = conn.execute(
-        """
-        SELECT drugs_neg, drugs_pos, drugs_total, alcohol_neg, alcohol_pos, alcohol_total,
-               prepared_by, phone
-        FROM positive_tox_summary WHERE month_key=?
-        """,
-        (str(month_key or ""),),
-    ).fetchone()
-    conn.close()
-    if not row:
-        return {}
-    return {
-        "drugs_neg": _i(row[0]),
-        "drugs_pos": _i(row[1]),
-        "drugs_total": _i(row[2]),
-        "alcohol_neg": _i(row[3]),
-        "alcohol_pos": _i(row[4]),
-        "alcohol_total": _i(row[5]),
-        "prepared_by": str(row[6] or ""),
-        "phone": str(row[7] or ""),
-    }
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        row = conn.execute(
+            """
+            SELECT drugs_neg, drugs_pos, drugs_total, alcohol_neg, alcohol_pos, alcohol_total,
+                   prepared_by, phone
+            FROM positive_tox_summary WHERE month_key=?
+            """,
+            (str(month_key or ""),),
+        ).fetchone()
+        if not row:
+            return {}
+        return {
+            "drugs_neg": _i(row[0]),
+            "drugs_pos": _i(row[1]),
+            "drugs_total": _i(row[2]),
+            "alcohol_neg": _i(row[3]),
+            "alcohol_pos": _i(row[4]),
+            "alcohol_total": _i(row[5]),
+            "prepared_by": str(row[6] or ""),
+            "phone": str(row[7] or ""),
+        }
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def save_positive_tox_summary(month_key: str, payload: dict) -> None:
     data = dict(payload or {})
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute(
-        """
-        INSERT INTO positive_tox_summary(
-            month_key, drugs_neg, drugs_pos, drugs_total,
-            alcohol_neg, alcohol_pos, alcohol_total, prepared_by, phone, updated_at
-        ) VALUES(?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(month_key) DO UPDATE SET
-            drugs_neg=excluded.drugs_neg,
-            drugs_pos=excluded.drugs_pos,
-            drugs_total=excluded.drugs_total,
-            alcohol_neg=excluded.alcohol_neg,
-            alcohol_pos=excluded.alcohol_pos,
-            alcohol_total=excluded.alcohol_total,
-            prepared_by=excluded.prepared_by,
-            phone=excluded.phone,
-            updated_at=excluded.updated_at
-        """,
-        (
-            str(month_key or ""),
-            _i(data.get("drugs_neg")),
-            _i(data.get("drugs_pos")),
-            _i(data.get("drugs_total")),
-            _i(data.get("alcohol_neg")),
-            _i(data.get("alcohol_pos")),
-            _i(data.get("alcohol_total")),
-            str(data.get("prepared_by") or ""),
-            str(data.get("phone") or ""),
-            _now(),
-        ),
-    )
-    conn.commit()
-    conn.close()
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.execute(
+            """
+            INSERT INTO positive_tox_summary(
+                month_key, drugs_neg, drugs_pos, drugs_total,
+                alcohol_neg, alcohol_pos, alcohol_total, prepared_by, phone, updated_at
+            ) VALUES(?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(month_key) DO UPDATE SET
+                drugs_neg=excluded.drugs_neg,
+                drugs_pos=excluded.drugs_pos,
+                drugs_total=excluded.drugs_total,
+                alcohol_neg=excluded.alcohol_neg,
+                alcohol_pos=excluded.alcohol_pos,
+                alcohol_total=excluded.alcohol_total,
+                prepared_by=excluded.prepared_by,
+                phone=excluded.phone,
+                updated_at=excluded.updated_at
+            """,
+            (
+                str(month_key or ""),
+                _i(data.get("drugs_neg")),
+                _i(data.get("drugs_pos")),
+                _i(data.get("drugs_total")),
+                _i(data.get("alcohol_neg")),
+                _i(data.get("alcohol_pos")),
+                _i(data.get("alcohol_total")),
+                str(data.get("prepared_by") or ""),
+                str(data.get("phone") or ""),
+                _now(),
+            ),
+        )
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def resolve_positive_tox_summary(month_key: str, cases: list[dict] | None = None) -> dict:
@@ -1202,39 +1378,53 @@ def resolve_positive_tox_summary(month_key: str, cases: list[dict] | None = None
 
 def clear_month_data(month_key: str) -> None:
     prefix = f"{month_key}%"
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute("UPDATE injured_cases SET active=0, updated_at=? WHERE month_key=?", (_now(), month_key))
-    conn.execute("DELETE FROM monthly_meta WHERE month_key=?", (month_key,))
-    conn.execute("DELETE FROM daily_summary WHERE g_date LIKE ?", (prefix,))
-    conn.execute("DELETE FROM accidents_daily WHERE g_date LIKE ?", (prefix,))
-    conn.execute("DELETE FROM violations_daily WHERE g_date LIKE ?", (prefix,))
-    conn.commit()
-    conn.close()
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.execute("UPDATE injured_cases SET active=0, updated_at=? WHERE month_key=?", (_now(), month_key))
+        conn.execute("DELETE FROM monthly_meta WHERE month_key=?", (month_key,))
+        conn.execute("DELETE FROM daily_summary WHERE g_date LIKE ?", (prefix,))
+        conn.execute("DELETE FROM accidents_daily WHERE g_date LIKE ?", (prefix,))
+        conn.execute("DELETE FROM violations_daily WHERE g_date LIKE ?", (prefix,))
+        conn.commit()
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def export_month_backup(month_key: str) -> dict:
     year, month = month_key.split("-")
     prefix = f"{year}-{month}"
-    conn = sqlite3.connect(TAKMEEL_DB)
-    days = conn.execute(
-        "SELECT g_date, payload_json FROM daily_summary WHERE g_date LIKE ?", (f"{prefix}%",)
-    ).fetchall()
-    accidents = conn.execute(
-        "SELECT g_date, row_json FROM accidents_daily WHERE g_date LIKE ?", (f"{prefix}%",)
-    ).fetchall()
-    viols = conn.execute(
-        "SELECT g_date, row_json FROM violations_daily WHERE g_date LIKE ?", (f"{prefix}%",)
-    ).fetchall()
-    conn.close()
-    return {
-        "month_key": month_key,
-        "exported_at": _now(),
-        "daily_summary": {d: json.loads(p) for d, p in days},
-        "accidents": [{"g_date": d, **json.loads(p)} for d, p in accidents],
-        "violations": [{"g_date": d, **json.loads(p)} for d, p in viols],
-        "injured_cases": list_injured(month_key, only_active=False),
-        "monthly_meta": load_monthly_meta(month_key),
-    }
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        days = conn.execute(
+            "SELECT g_date, payload_json FROM daily_summary WHERE g_date LIKE ?", (f"{prefix}%",)
+        ).fetchall()
+        accidents = conn.execute(
+            "SELECT g_date, row_json FROM accidents_daily WHERE g_date LIKE ?", (f"{prefix}%",)
+        ).fetchall()
+        viols = conn.execute(
+            "SELECT g_date, row_json FROM violations_daily WHERE g_date LIKE ?", (f"{prefix}%",)
+        ).fetchall()
+        return {
+            "month_key": month_key,
+            "exported_at": _now(),
+            "daily_summary": {d: json.loads(p) for d, p in days},
+            "accidents": [{"g_date": d, **json.loads(p)} for d, p in accidents],
+            "violations": [{"g_date": d, **json.loads(p)} for d, p in viols],
+            "injured_cases": list_injured(month_key, only_active=False),
+            "monthly_meta": load_monthly_meta(month_key),
+        }
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def import_month_backup(data: dict) -> None:
@@ -1242,36 +1432,43 @@ def import_month_backup(data: dict) -> None:
     if not month_key:
         raise ValueError("النسخة الاحتياطية بلا مفتاح شهر")
     prefix = f"{month_key}%"
-    conn = sqlite3.connect(TAKMEEL_DB)
-    conn.execute("DELETE FROM accidents_daily WHERE g_date LIKE ?", (prefix,))
-    conn.execute("DELETE FROM violations_daily WHERE g_date LIKE ?", (prefix,))
-    conn.execute("DELETE FROM injured_cases WHERE month_key=?", (month_key,))
-    conn.execute("DELETE FROM daily_summary WHERE g_date LIKE ?", (prefix,))
-    conn.execute("DELETE FROM monthly_meta WHERE month_key=?", (month_key,))
-    conn.commit()
-    conn.close()
-    for g_date, payload in (data.get("daily_summary") or {}).items():
-        save_daily_summary(g_date, payload)
-    for row in data.get("accidents") or []:
-        row = dict(row)
-        g_date = row.pop("g_date", None)
-        row.pop("_id", None)
-        row.pop("id", None)
-        if g_date:
-            add_accident(g_date, row)
-    for row in data.get("violations") or []:
-        row = dict(row)
-        g_date = row.pop("g_date", None)
-        row.pop("_id", None)
-        row.pop("id", None)
-        if g_date:
-            add_violation(g_date, row)
-    for item in data.get("injured_cases") or []:
-        item = dict(item)
-        item.pop("id", None)
-        add_injured_manual(month_key, item)
-    if data.get("monthly_meta"):
-        save_monthly_meta(month_key, data["monthly_meta"])
+    conn = None
+    try:
+        conn = sqlite3.connect(TAKMEEL_DB)
+        conn.execute("DELETE FROM accidents_daily WHERE g_date LIKE ?", (prefix,))
+        conn.execute("DELETE FROM violations_daily WHERE g_date LIKE ?", (prefix,))
+        conn.execute("DELETE FROM injured_cases WHERE month_key=?", (month_key,))
+        conn.execute("DELETE FROM daily_summary WHERE g_date LIKE ?", (prefix,))
+        conn.execute("DELETE FROM monthly_meta WHERE month_key=?", (month_key,))
+        conn.commit()
+        for g_date, payload in (data.get("daily_summary") or {}).items():
+            save_daily_summary(g_date, payload)
+        for row in data.get("accidents") or []:
+            row = dict(row)
+            g_date = row.pop("g_date", None)
+            row.pop("_id", None)
+            row.pop("id", None)
+            if g_date:
+                add_accident(g_date, row)
+        for row in data.get("violations") or []:
+            row = dict(row)
+            g_date = row.pop("g_date", None)
+            row.pop("_id", None)
+            row.pop("id", None)
+            if g_date:
+                add_violation(g_date, row)
+        for item in data.get("injured_cases") or []:
+            item = dict(item)
+            item.pop("id", None)
+            add_injured_manual(month_key, item)
+        if data.get("monthly_meta"):
+            save_monthly_meta(month_key, data["monthly_meta"])
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def compute_monthly_stats(cases: list[dict]) -> dict:

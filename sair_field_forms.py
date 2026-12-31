@@ -331,6 +331,7 @@ def _read_officer_from_local_shift_db() -> tuple[str, str]:
         dbp = _APP_DIR / db_name
         if not dbp.exists():
             continue
+        con = None
         try:
             con = sqlite3.connect(f"file:{dbp.as_posix()}?mode=ro", uri=True, timeout=1.0)
             for tbl in ("shift_settings", "device_shifts"):
@@ -346,11 +347,15 @@ def _read_officer_from_local_shift_db() -> tuple[str, str]:
                     if row and str(row[0] or "").strip():
                         nm = str(row[0]).strip()
                         rk = str(row[1]).strip() if (rank_col and len(row) > 1 and row[1]) else ""
-                        con.close()
                         return nm, rk
-            con.close()
         except Exception:
             pass
+        finally:
+            if con is not None:
+                try:
+                    con.close()
+                except Exception:
+                    pass
     return "", ""
 
 
@@ -547,6 +552,7 @@ def _init_sair_local_db(con: sqlite3.Connection) -> None:
 
 
 def _save_sair_log(form_type: str, title: str, ref_no: str, hijri_date: str, wa_text: str, payload: dict) -> None:
+    con = None
     try:
         con = sqlite3.connect(str(_local_log_db_path()))
         _init_sair_local_db(con)
@@ -556,9 +562,14 @@ def _save_sair_log(form_type: str, title: str, ref_no: str, hijri_date: str, wa_
             (_ksa_now().strftime("%Y-%m-%d %H:%M"), form_type, title, ref_no, hijri_date, wa_text, json.dumps(payload, ensure_ascii=False)),
         )
         con.commit()
-        con.close()
     except Exception:
         pass
+    finally:
+        if con is not None:
+            try:
+                con.close()
+            except Exception:
+                pass
 
 
 def _load_recent_sair_logs(limit: int = 20) -> list[dict]:
@@ -567,13 +578,15 @@ def _load_recent_sair_logs(limit: int = 20) -> list[dict]:
         if not dbp.exists():
             return []
         con = sqlite3.connect(str(dbp))
-        _init_sair_local_db(con)
-        rows = con.execute(
-            "SELECT id, created_at, form_type, title, ref_no, hijri_date, wa_text, payload_json "
-            "FROM sair_logs ORDER BY id DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
-        con.close()
+        try:
+            _init_sair_local_db(con)
+            rows = con.execute(
+                "SELECT id, created_at, form_type, title, ref_no, hijri_date, wa_text, payload_json "
+                "FROM sair_logs ORDER BY id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        finally:
+            con.close()
         return [
             {"id": r[0], "created_at": r[1], "form_type": r[2], "title": r[3], "ref_no": r[4], "hijri_date": r[5], "wa_text": r[6], "payload_json": r[7]}
             for r in rows
@@ -585,13 +598,15 @@ def _load_recent_sair_logs(limit: int = 20) -> list[dict]:
 def _save_reusable_signature(role_key: str, person_name: str, data_uri: str) -> None:
     try:
         con = sqlite3.connect(str(_local_log_db_path()))
-        _init_sair_local_db(con)
-        con.execute(
-            "INSERT OR REPLACE INTO saved_signatures (slot_role, person_name, data_uri, updated_at) VALUES (?, ?, ?, ?)",
-            (role_key, person_name, data_uri, _ksa_now().strftime("%Y-%m-%d %H:%M")),
-        )
-        con.commit()
-        con.close()
+        try:
+            _init_sair_local_db(con)
+            con.execute(
+                "INSERT OR REPLACE INTO saved_signatures (slot_role, person_name, data_uri, updated_at) VALUES (?, ?, ?, ?)",
+                (role_key, person_name, data_uri, _ksa_now().strftime("%Y-%m-%d %H:%M")),
+            )
+            con.commit()
+        finally:
+            con.close()
     except Exception:
         pass
 
@@ -602,9 +617,11 @@ def _load_reusable_signature(role_key: str) -> str:
         if not dbp.exists():
             return ""
         con = sqlite3.connect(str(dbp))
-        _init_sair_local_db(con)
-        row = con.execute("SELECT data_uri FROM saved_signatures WHERE slot_role=?", (role_key,)).fetchone()
-        con.close()
+        try:
+            _init_sair_local_db(con)
+            row = con.execute("SELECT data_uri FROM saved_signatures WHERE slot_role=?", (role_key,)).fetchone()
+        finally:
+            con.close()
         return str(row[0] or "") if row else ""
     except Exception:
         return ""
