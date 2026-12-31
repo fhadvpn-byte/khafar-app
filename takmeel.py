@@ -6,6 +6,7 @@ import hashlib
 import html
 import io
 import json
+import logging
 import re
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
@@ -16,6 +17,7 @@ import khafar_box_fix
 import khafar_preview_studio as _kps
 from khafar_choice_rules import apply_takmeel_accident_row, stringify_fields_map, takmeel_driver_absent
 
+_ARCHIVE_LOG = logging.getLogger("khafar.archive")
 TAKMEEL_DB = Path(__file__).resolve().parent / "takmeel_records.db"
 # يُحقن من app.py لربط لقطات التكميل بأرشيف records الموحّد
 _ARCHIVE_SAVER = None  # callable(rec: dict) -> bool
@@ -251,9 +253,10 @@ def push_takmeel_to_main_archive(
                 _c.commit()
                 _c.close()
             except Exception:
-                pass
+                _ARCHIVE_LOG.warning("takmeel archive duplicate cleanup failed", exc_info=True)
         return ok
     except Exception:
+        _ARCHIVE_LOG.exception("takmeel archive save failed")
         return False
 
 
@@ -3517,6 +3520,7 @@ def _khafar_guaranteed_takmeel_saver(*s_args, **s_kwargs):
                     _res = _target_fn(_rec)
             _saver_ok = bool(_res is not False)
         except Exception as _e_sv:
+            _ARCHIVE_LOG.warning("takmeel guaranteed archive saver failed: %s", _e_sv, exc_info=True)
             _saver_ok = False
         finally:
             if _app_mod is not None:
@@ -3604,7 +3608,7 @@ def _khafar_guaranteed_takmeel_saver(*s_args, **s_kwargs):
                     _conn.commit()
                     _saver_ok = True
         except Exception:
-            pass
+            _ARCHIVE_LOG.warning("takmeel archive sqlite upsert failed", exc_info=True)
 
         # 4. Trigger Cloud Vault sync if app's saver hadn't already uploaded the updated snapshot
         if not bool(getattr(_khafar_guaranteed_takmeel_saver, "_LOCAL_TEST_NO_CLOUD", False)):
@@ -3616,7 +3620,7 @@ def _khafar_guaranteed_takmeel_saver(*s_args, **s_kwargs):
                         try:
                             _cv.schedule_record_cloud_push(0, _dno, _now_slash, str(_db_path))
                         except Exception:
-                            pass
+                            _ARCHIVE_LOG.warning("takmeel archive cloud push schedule failed", exc_info=True)
                     for _sync_fn_name in ():
                         _sfn = getattr(_cv, _sync_fn_name, None)
                         if callable(_sfn):
@@ -3655,45 +3659,6 @@ def push_takmeel_to_main_archive(*args, **kwargs):
     _out = _orig_kh_push_takmeel_to_main_archive(*args, **kwargs)
     _khafar_clear_archive_caches()
     return _out
-
-def _tak_period_has_saved_data(form_id: str, period_key: str, fields: dict | None) -> bool:
-    fmap = fields if isinstance(fields, dict) else {}
-    if form_id in ("tak_accidents_daily", "tak_violations_daily"):
-        return bool(fmap.get("rows"))
-    if form_id == "tak_injured_monthly":
-        if fmap.get("cases"):
-            return True
-        try:
-            meta_m = load_monthly_meta(str(period_key or ""))
-            return any(bool(v) for k, v in (meta_m or {}).items() if k not in ("month_key", "updated_at"))
-        except Exception:
-            return False
-    if form_id == "tak_positive_tox_monthly":
-        if fmap.get("cases"):
-            return True
-        try:
-            period = str(period_key or "")
-            return bool(list_positive_tox_cases(period) or load_positive_tox_summary(period))
-        except Exception:
-            return False
-    if form_id == "tak_daily_incidents":
-        try:
-            conn = _conn()
-            row = conn.execute("SELECT payload_json FROM daily_summary WHERE g_date=?", (str(period_key or ""),)).fetchone()
-            conn.close()
-            if not row or not row[0]:
-                return False
-            pj = json.loads(row[0])
-            return any(
-                (isinstance(v, (int, float)) and v > 0)
-                or (isinstance(v, dict) and any(isinstance(sv, (int, float)) and sv > 0 for sv in v.values()))
-                for k, v in (pj or {}).items()
-                if not str(k).startswith(("hijri_", "acc_", "viol_", "prepared_by", "phone"))
-            )
-        except Exception:
-            return False
-    return False
-
 
 _orig_kh_render_archive_to_main_button = render_archive_to_main_button
 def render_archive_to_main_button(*args, **kwargs):
