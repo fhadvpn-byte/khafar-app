@@ -5843,6 +5843,52 @@ def _boot_cloud_vault() -> dict:
         return {"restored": False, "reason": f"boot_outer:{exc}", "configured": False}
 
 
+def _vault_restore_failed_by_exception(result: dict | None) -> bool:
+    checker = getattr(khafar_cloud_vault, "restore_failed_by_exception", None)
+    if callable(checker):
+        try:
+            return bool(checker(result))
+        except Exception:
+            pass
+    reason = str((result or {}).get("reason") or "")
+    return (
+        reason.startswith("boot_guard:")
+        or reason.startswith("restore_guard:")
+        or reason.startswith("wrapper_guard:")
+        or reason.startswith("failsafe")
+        or reason.startswith("fetch_exc:")
+        or reason.startswith("boot_error:")
+        or reason.startswith("boot_outer:")
+        or reason.startswith("resync_guard:")
+    )
+
+
+def _run_kh_vault_full_resync_v2() -> dict:
+    """مرة واحدة: اسحب كل شهور الخزنة وادمجها ثم امسح كاش بحث الأرشيف."""
+    try:
+        if st.session_state.get("_kh_vault_full_resync_v2"):
+            return {"restored": False, "reason": "already_resynced", "configured": True}
+    except Exception:
+        pass
+    try:
+        result = khafar_cloud_vault.restore_vault_if_needed(str(DB_PATH or ""), force=True)
+        if not isinstance(result, dict):
+            result = {"restored": False, "reason": "bad_result", "configured": False}
+    except Exception as exc:
+        return {"restored": False, "reason": f"resync_guard:{exc}", "configured": False}
+    if _vault_restore_failed_by_exception(result):
+        return result
+    try:
+        search_records_db.clear()
+    except Exception:
+        pass
+    try:
+        st.session_state["_kh_vault_full_resync_v2"] = True
+    except Exception:
+        pass
+    return result
+
+
 @st.cache_resource
 def _cached_init_db() -> str:
     """تهيئة القاعدة مرة واحدة لكل عملية سيرفر — لا تعاد مع كل rerun."""
@@ -15684,6 +15730,10 @@ import khafar_bail; khafar_bail.bind_functions(globals())
 init_db()
 try:
     _boot_cloud_vault()
+except Exception:
+    pass
+try:
+    _run_kh_vault_full_resync_v2()
 except Exception:
     pass
 @st.cache_resource(show_spinner=False)

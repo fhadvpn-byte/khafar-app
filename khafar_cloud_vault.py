@@ -65,6 +65,21 @@ _BOOT_RESTORED = False
 _LAST_RESTORE_TRY_TS = 0.0
 _FETCH_ERR = ""
 
+
+def restore_failed_by_exception(result: dict | None) -> bool:
+    """هل فشل الاسترجاع بسبب استثناء؟ عندها لا يُعتبر الإقلاع مكتملاً."""
+    reason = str((result or {}).get("reason") or "")
+    return (
+        reason.startswith("boot_guard:")
+        or reason.startswith("restore_guard:")
+        or reason.startswith("wrapper_guard:")
+        or reason.startswith("failsafe")
+        or reason.startswith("fetch_exc:")
+        or reason.startswith("boot_error:")
+        or reason.startswith("boot_outer:")
+        or reason.startswith("resync_guard:")
+    )
+
 _LAST_REMOTE_SHA: str | None = None
 _LAST_CORE_DIGEST = ""
 _LAST_AUX_DIGEST = ""
@@ -3067,8 +3082,7 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
         if not force and _LAST_RESTORE_TRY_TS and (now_t - _LAST_RESTORE_TRY_TS < 30.0):
             return {"restored": False, "reason": "throttled", "configured": bool(_CFG_MEM.get("configured"))}
     except Exception as exc:
-        # Fail-safe: never block app boot.
-        _BOOT_RESTORED = True
+        # Fail-safe: never block app boot, and allow a later retry.
         result["reason"] = f"boot_guard:{exc}"
         return result
 
@@ -3145,7 +3159,8 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
             if _FETCH_ERR and data is None:
                 _last_backup_status = {"ok": False, "at": _now_label(), "msg": _FETCH_ERR}
                 result["reason"] = _FETCH_ERR
-                _BOOT_RESTORED = True
+                if not restore_failed_by_exception(result):
+                    _BOOT_RESTORED = True
                 _gc_now()
                 return result
             if not data:
@@ -3218,7 +3233,6 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
             _gc_now()
             return result
     except Exception as exc:
-        _BOOT_RESTORED = True
         result["reason"] = f"restore_guard:{exc}"
         try:
             _last_backup_status = {"ok": False, "at": _now_label(), "msg": result["reason"]}
@@ -3869,12 +3883,14 @@ def _run_backup(cfg: dict | None = None, *, force_upload: bool = False) -> dict:
             dbp = get_unified_db_path()
             checkpoint_wal(dbp)
             if not _BOOT_RESTORED:
+                restore_out = None
                 try:
-                    restore_vault_if_needed(dbp, force=True)
-                except Exception:
-                    pass
-                # Never block uploads on a failed/partial restore — local data must still sync.
-                _BOOT_RESTORED = True
+                    restore_out = restore_vault_if_needed(dbp, force=True)
+                except Exception as restore_exc:
+                    restore_out = {"restored": False, "reason": f"restore_guard:{restore_exc}"}
+                # لا تُعلَّم الاستعادة مكتملة إذا فشلت بسبب استثناء حتى تُعاد المحاولة.
+                if not restore_failed_by_exception(restore_out if isinstance(restore_out, dict) else None):
+                    _BOOT_RESTORED = True
             cd, ad, rn = _compute_digests(dbp)
             _MAX_LOCAL_RECS = max(_MAX_LOCAL_RECS, rn)
             if not force_upload:
@@ -4644,10 +4660,11 @@ if "restore_vault_if_needed" in globals():
         try:
             _res = _orig_restore_vault(_k if target_db_path is None else target_db_path, *args, **kwargs)
         except Exception as exc:
-            _BOOT_RESTORED = True
             _res = {"restored": False, "reason": f"wrapper_guard:{exc}", "configured": False}
         if not isinstance(_res, dict):
             _res = {"restored": False, "reason": "bad_result", "configured": False}
+        if restore_failed_by_exception(_res):
+            return _res
         _KH_PROCESS_RESTORED_DBS[_k] = _res
         _BOOT_RESTORED = True
         return _res
@@ -4698,8 +4715,6 @@ def _failsafe_wrap(fn, *, fallback=None, name: str = ""):
 
 
 def _fb_restore(*args, **kwargs):
-    global _BOOT_RESTORED
-    _BOOT_RESTORED = True
     return {"restored": False, "reason": "failsafe", "configured": False}
 
 
