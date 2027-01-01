@@ -3106,6 +3106,79 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
     }
     .stApp .st-key-field_gate_accidents div.stButton > button::after { content: "الإقرارات والتنازلات • المحاضر النظامية • الطبية • التكميل"; }
     .stApp .st-key-field_gate_sair div.stButton > button::after { content: "إثبات الحالة • القبض والحجز • المخالفات الميدانية • التكميل اليومي"; }
+    /* === KHAFAR_ALL_UI_POLISH_V2A === */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is(div.stButton > button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]), div.stDownloadButton > button) {
+        background: #FFFFFF !important; border: 1.5px solid #CBD5E1 !important; border-radius: 12px !important;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05) !important; color: #064E3B !important; -webkit-text-fill-color: #064E3B !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is(div.stButton > button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]), div.stDownloadButton > button):hover:not(:disabled) {
+        background: #F8FAFC !important; border-color: #0B5D3B !important; transform: translateY(-1px) !important; filter: none !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is([class*="st-key-open_"], [class*="st-key-_sff_nav_"]) div.stButton > button {
+        min-height: 62px !important; padding: 12px 16px !important; border-radius: 14px !important;
+        background: #FFFFFF !important; border: 1.5px solid #DCE5DF !important; border-right: 5px solid #0B5D3B !important;
+        justify-content: flex-start !important; text-align: right !important; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.05) !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is([class*="st-key-open_"], [class*="st-key-_sff_nav_"]) div.stButton > button:hover {
+        border-color: #C5A059 !important; border-right-color: #0E6E45 !important; background: #F9FCFA !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is([class*="st-key-open_"], [class*="st-key-_sff_nav_"]) div.stButton > button :is(p, span) {
+        text-align: right !important; font-size: 14.5px !important; font-weight: 800 !important; line-height: 1.45 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is(.st-key-khafar_offline_bar, .st-key-khafar_field_gate_back, .st-key-_sff_back_to_tools, .st-key-tak_back, .st-key-pb_acc_back, .st-key-body_release_acc_back, .st-key-review_decl_acc_back) div.stButton > button:not([kind="primary"]) {
+        background: #FFFDF7 !important; border: 1.5px solid #C5A059 !important; min-height: 46px !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp [data-testid="stTabs"] [data-baseweb="tab-list"] {
+        background: #FFFFFF !important; border: 1.5px solid #DCE5DF !important; border-radius: 14px !important;
+        padding: 5px !important; gap: 6px !important; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04) !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp [data-testid="stTabs"] :is([data-baseweb="tab-highlight"], [data-baseweb="tab-border"]) { display: none !important; }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is(button[data-baseweb="tab"], [data-testid="stTab"]) {
+        box-shadow: none !important; border: 1px solid transparent !important; border-radius: 10px !important;
+        min-height: 42px !important; padding: 6px 12px !important; background: transparent !important;
+        color: #334155 !important; -webkit-text-fill-color: #334155 !important; font-weight: 800 !important; flex: 1 1 auto !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is(button[data-baseweb="tab"], [data-testid="stTab"])[aria-selected="true"] {
+        background: linear-gradient(135deg, #0E6E45 0%, #0B5D3B 100%) !important; border: 1.5px solid #C5A059 !important;
+        color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important; box-shadow: 0 3px 10px rgba(11, 93, 59, 0.18) !important;
+    }
+    /* === KHAFAR_ALL_UI_POLISH_V2B === */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is([data-baseweb="input"], [data-baseweb="textarea"], [data-baseweb="select"] > div) {
+        background: #FFFFFF !important; border: 1.5px solid #CBD5E1 !important; border-radius: 11px !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is([data-baseweb="input"], [data-baseweb="textarea"], [data-baseweb="select"] > div):focus-within {
+        border-color: #0B5D3B !important; box-shadow: 0 0 0 3px rgba(11, 93, 59, 0.12) !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is([class*="st-key-sair_veh_btn"], [class*="st-key-sair_pcls_btn"]) div.stButton > button {
+        min-height: 36px !important; border-radius: 999px !important; font-size: 12.5px !important; padding: 4px 10px !important; background: #F8FAFC !important;
+    }
+    .stApp .sec-heading-green {
+        background: linear-gradient(90deg, rgba(255,255,255,0) 0%, #EAF5EF 100%) !important;
+        border-right: 4px solid #C5A059 !important; border-radius: 0 10px 10px 0 !important; padding: 8px 14px !important; margin: 14px 0 12px 0 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp [data-testid="stExpander"] {
+        background: #FFFFFF !important; border: 1.5px solid #DCE5DF !important; border-right: 4px solid #0B5D3B !important;
+        border-radius: 14px !important; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04) !important; margin-bottom: 8px !important; overflow: hidden !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp [class*="st-key-arch_sec_btn_"] div.stButton > button:not([kind="primary"]) {
+        border: 1.5px solid #DCE5DF !important; border-bottom: 3px solid #0B5D3B !important; border-radius: 14px !important; min-height: 60px !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is([class*="st-key-del_"], .st-key-shift_clear_btn) div.stButton > button {
+        background: #FFF5F5 !important; border: 1.5px solid #FECACA !important; color: #991B1B !important; -webkit-text-fill-color: #991B1B !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is([class*="st-key-del_"], .st-key-shift_clear_btn) div.stButton > button :is(p, span) {
+        color: #991B1B !important; -webkit-text-fill-color: #991B1B !important;
+    }
+    @media (max-width: 900px) { .stApp .khafar-stats-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp .khafar-stats-kpi {
+        background: #FFFFFF !important; border: 1.5px solid #DCE5DF !important; border-top: 4px solid #0B5D3B !important;
+        border-radius: 14px !important; padding: 14px !important; box-shadow: 0 3px 10px rgba(15, 23, 42, 0.05) !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp .khafar-stats-kpi .k-val { color: #064E3B !important; -webkit-text-fill-color: #064E3B !important; font-size: 28px !important; font-weight: 900 !important; }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp .khafar-stats-card {
+        background: #FFFFFF !important; border: 1.5px solid #DCE5DF !important; border-right: 4px solid #C5A059 !important;
+        border-radius: 14px !important; padding: 14px 16px !important; margin: 10px 0 !important; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04) !important;
+    }
 } /* end @media screen */
 </style>
 """, unsafe_allow_html=True)
@@ -21232,20 +21305,6 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
     </div>
     """, unsafe_allow_html=True)
 
-    if st.button("فحص اتصال الخزنة السحابية", key="kh_vault_write_probe", width="content"):
-        with st.spinner("جاري اختبار الكتابة الفعلية في مستودع الخزنة..."):
-            st.session_state["_kh_vault_write_probe"] = khafar_cloud_vault.probe_vault_write_access()
-    _probe = st.session_state.get("_kh_vault_write_probe")
-    if isinstance(_probe, dict) and _probe:
-        _probe_code = int(_probe.get("http_code") or 0)
-        if _probe.get("ok"):
-            st.success(
-                f"اتصال الخزنة ناجح. المستودع: {_probe.get('repo') or '—'} — HTTP {_probe_code or 200}."
-            )
-        else:
-            _probe_err = str(_probe.get("error") or "رُفض اختبار الكتابة دون رسالة.")
-            st.error(f"رُفض اتصال الخزنة (HTTP {_probe_code or '؟'}): {_probe_err}")
-
     _arch_section_counts = count_archive_sections_db()
     _arch_filter_items = (
         (_kh_arch_sec.ARCH_SECTION_ALL, "📂 الكل"),
@@ -21282,69 +21341,85 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
         " — الأعداد من كامل الأرشيف وتطابق زر الأرشيف في الشريط العلوي."
     )
 
-    if st.button(
-        "مزامنة شاملة الآن",
-        type="primary",
-        width="stretch",
-        key="kh_full_resync_now",
-        help="يسحب كل ملفات الشهور من الخزنة السحابية، يدمجها، ثم يمسح كاش العدّاد والقائمة ويعيد رسم الصفحة.",
-    ):
-        try:
-            st.session_state.pop("_kh_vault_full_resync_v2", None)
-            st.session_state.pop("_kh_vault_pull_once", None)
-        except Exception:
-            pass
-        try:
-            khafar_cloud_vault.invalidate_remote_shard_caches()
-        except Exception:
-            pass
-        with st.spinner("جاري سحب ودمج سجلات الخزنة السحابية..."):
-            _run_kh_vault_full_resync_v2(force=True)
-        _clear_archive_count_caches(clear_all_data=True)
-        safe_rerun()
-    _resync_diag = st.session_state.get("_kh_vault_resync_diag")
-    if isinstance(_resync_diag, dict) and _resync_diag:
-        _render_vault_resync_diag(_resync_diag)
+    _arch_m_open = bool(st.session_state.get("_kh_vault_write_probe") or st.session_state.get("_kh_vault_resync_diag") or st.session_state.get("_kh_rebuild_archive_report") or st.session_state.get("kh_rebuild_archive_confirm"))  # kh_arch_maint_drawer
+    with st.expander('🛠️ أدوات المزامنة السحابية وصيانة الأرشيف', expanded=_arch_m_open):
+        if st.button("فحص اتصال الخزنة السحابية", key="kh_vault_write_probe", width="content"):
+            with st.spinner("جاري اختبار الكتابة الفعلية في مستودع الخزنة..."):
+                st.session_state["_kh_vault_write_probe"] = khafar_cloud_vault.probe_vault_write_access()
+        _probe = st.session_state.get("_kh_vault_write_probe")
+        if isinstance(_probe, dict) and _probe:
+            _probe_code = int(_probe.get("http_code") or 0)
+            if _probe.get("ok"):
+                st.success(
+                    f"اتصال الخزنة ناجح. المستودع: {_probe.get('repo') or '—'} — HTTP {_probe_code or 200}."
+                )
+            else:
+                _probe_err = str(_probe.get("error") or "رُفض اختبار الكتابة دون رسالة.")
+                st.error(f"رُفض اتصال الخزنة (HTTP {_probe_code or '؟'}): {_probe_err}")
 
-    st.checkbox(
-        "أؤكد تصفير قاعدة الأرشيف المحلية بعد أخذ نسخة احتياطية سحابية كاملة",
-        key="kh_rebuild_archive_confirm",
-    )
-    if st.button(
-        "إعادة بناء الأرشيف من الصفر واستعادة المحفوظ سحابياً",
-        type="primary",
-        width="stretch",
-        key="kh_rebuild_archive_from_cloud",
-        disabled=not bool(st.session_state.get("kh_rebuild_archive_confirm")),
-        help="يتحقق من اتصال الخزنة، يحفظ نسخة احتياطية سحابية، يعيد بناء الفهرس، ثم يستعيد كل المحاضر في قاعدة جديدة.",
-    ):
-        with st.spinner("جاري حماية الخزنة وإعادة بناء الأرشيف من الصفر..."):
-            _rebuild_report = khafar_cloud_vault.reset_and_rebuild_archive_from_cloud(str(DB_PATH or ""))
-        st.session_state["_kh_rebuild_archive_report"] = _rebuild_report if isinstance(_rebuild_report, dict) else {
-            "ok": False,
-            "error": "نتيجة إعادة البناء غير صالحة.",
-        }
-        _clear_archive_count_caches(clear_all_data=True)
-        safe_rerun()
-    _rebuild_report = st.session_state.get("_kh_rebuild_archive_report")
-    if isinstance(_rebuild_report, dict) and _rebuild_report:
-        if _rebuild_report.get("ok"):
-            _sec = _rebuild_report.get("section_counts") if isinstance(_rebuild_report.get("section_counts"), dict) else {}
-            st.success(
-                "اكتملت إعادة بناء الأرشيف. "
-                f"النسخة الاحتياطية: {_rebuild_report.get('backup_path') or '—'} — "
-                f"المستعاد: {int(_rebuild_report.get('restored_count') or 0)} — "
-                f"تطابق الفهرس: {'نعم' if _rebuild_report.get('index_matches_months') else 'لا'}."
-            )
-            st.caption(
-                "توزيع الأقسام: "
-                f"إقرارات الحوادث {int(_sec.get(_kh_arch_sec.ARCH_SECTION_DECL) or 0)}، "
-                f"المحاضر النظامية {int(_sec.get(_kh_arch_sec.ARCH_SECTION_MIN) or 0)}، "
-                f"الطبية والجنائية {int(_sec.get(_kh_arch_sec.ARCH_SECTION_MED) or 0)}، "
-                f"وحدة السير {int(_sec.get(_kh_arch_sec.ARCH_SECTION_SAIR) or 0)}."
-            )
-        else:
-            st.error(str(_rebuild_report.get("error") or "تعذرت إعادة بناء الأرشيف."))
+        if st.button(
+            "مزامنة شاملة الآن",
+            type="primary",
+            width="stretch",
+            key="kh_full_resync_now",
+            help="يسحب كل ملفات الشهور من الخزنة السحابية، يدمجها، ثم يمسح كاش العدّاد والقائمة ويعيد رسم الصفحة.",
+        ):
+            try:
+                st.session_state.pop("_kh_vault_full_resync_v2", None)
+                st.session_state.pop("_kh_vault_pull_once", None)
+            except Exception:
+                pass
+            try:
+                khafar_cloud_vault.invalidate_remote_shard_caches()
+            except Exception:
+                pass
+            with st.spinner("جاري سحب ودمج سجلات الخزنة السحابية..."):
+                _run_kh_vault_full_resync_v2(force=True)
+            _clear_archive_count_caches(clear_all_data=True)
+            safe_rerun()
+        _resync_diag = st.session_state.get("_kh_vault_resync_diag")
+        if isinstance(_resync_diag, dict) and _resync_diag:
+            _render_vault_resync_diag(_resync_diag)
+
+        st.checkbox(
+            "أؤكد تصفير قاعدة الأرشيف المحلية بعد أخذ نسخة احتياطية سحابية كاملة",
+            key="kh_rebuild_archive_confirm",
+        )
+        if st.button(
+            "إعادة بناء الأرشيف من الصفر واستعادة المحفوظ سحابياً",
+            type="primary",
+            width="stretch",
+            key="kh_rebuild_archive_from_cloud",
+            disabled=not bool(st.session_state.get("kh_rebuild_archive_confirm")),
+            help="يتحقق من اتصال الخزنة، يحفظ نسخة احتياطية سحابية، يعيد بناء الفهرس، ثم يستعيد كل المحاضر في قاعدة جديدة.",
+        ):
+            with st.spinner("جاري حماية الخزنة وإعادة بناء الأرشيف من الصفر..."):
+                _rebuild_report = khafar_cloud_vault.reset_and_rebuild_archive_from_cloud(str(DB_PATH or ""))
+            st.session_state["_kh_rebuild_archive_report"] = _rebuild_report if isinstance(_rebuild_report, dict) else {
+                "ok": False,
+                "error": "نتيجة إعادة البناء غير صالحة.",
+            }
+            _clear_archive_count_caches(clear_all_data=True)
+            safe_rerun()
+        _rebuild_report = st.session_state.get("_kh_rebuild_archive_report")
+        if isinstance(_rebuild_report, dict) and _rebuild_report:
+            if _rebuild_report.get("ok"):
+                _sec = _rebuild_report.get("section_counts") if isinstance(_rebuild_report.get("section_counts"), dict) else {}
+                st.success(
+                    "اكتملت إعادة بناء الأرشيف. "
+                    f"النسخة الاحتياطية: {_rebuild_report.get('backup_path') or '—'} — "
+                    f"المستعاد: {int(_rebuild_report.get('restored_count') or 0)} — "
+                    f"تطابق الفهرس: {'نعم' if _rebuild_report.get('index_matches_months') else 'لا'}."
+                )
+                st.caption(
+                    "توزيع الأقسام: "
+                    f"إقرارات الحوادث {int(_sec.get(_kh_arch_sec.ARCH_SECTION_DECL) or 0)}، "
+                    f"المحاضر النظامية {int(_sec.get(_kh_arch_sec.ARCH_SECTION_MIN) or 0)}، "
+                    f"الطبية والجنائية {int(_sec.get(_kh_arch_sec.ARCH_SECTION_MED) or 0)}، "
+                    f"وحدة السير {int(_sec.get(_kh_arch_sec.ARCH_SECTION_SAIR) or 0)}."
+                )
+            else:
+                st.error(str(_rebuild_report.get("error") or "تعذرت إعادة بناء الأرشيف."))
 
     search_q = st.text_input(
         "بحث في الأرشيف",

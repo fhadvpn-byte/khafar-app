@@ -4052,9 +4052,9 @@ def render_sair_suite(orig_fn, *args, **kwargs):
             "</div>",
             unsafe_allow_html=True,
         )
-        for row_start in range(0, len(SAIR_TOOLS), 4):
-            chunk = SAIR_TOOLS[row_start:row_start + 4]
-            r_cols = st.columns(4)
+        for row_start in range(0, len(SAIR_TOOLS), 2):
+            chunk = SAIR_TOOLS[row_start:row_start + 2]
+            r_cols = st.columns(2)
             for offset, (t_key, t_lbl) in enumerate(chunk):
                 with r_cols[offset]:
                     if st.button(
