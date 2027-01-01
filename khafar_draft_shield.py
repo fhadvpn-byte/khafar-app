@@ -192,11 +192,9 @@ _SHIELD_JS = r"""
   function socketsLookDown() {
     var list = root.__KHAFAR_DRAFT_SHIELD_SOCKETS__ || [];
     if (!list.length) return false;
-    for (var i = 0; i < list.length; i++) {
-      var sock = list[i];
-      if (sock && sock.readyState === 1) return false;
-    }
-    return true;
+    var act = list.filter(function(s){ return s && (s.readyState === 0 || s.readyState === 1); });
+    if (act.length) { root.__KHAFAR_DRAFT_SHIELD_SOCKETS__ = act; return false; }
+    return streamlitLooksDisconnected();
   }
 
   function streamlitLooksDisconnected() {
@@ -334,9 +332,9 @@ _SHIELD_JS = r"""
     var keys = Object.keys(draft.fields);
     for (var i = 0; i < keys.length; i++) {
       var item = draft.fields[keys[i]] || {};
+      if (item.kind === "checkbox" || item.kind === "radio" || item.kind === "select") continue;
       var val = item.value;
       if (Array.isArray(val) && val.length) return true;
-      if (typeof val === "boolean") return true;
       if (normalizeText(val)) return true;
     }
     return false;

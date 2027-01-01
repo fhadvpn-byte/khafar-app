@@ -2,6 +2,7 @@
 """تصنيف سجلات الأرشيف حسب وحدة الحوادث / وحدة السير دون الاعتماد على واجهة Streamlit."""
 from __future__ import annotations
 
+import json
 from typing import Any
 
 ARCH_SECTION_ALL = "all"
@@ -59,8 +60,13 @@ def _norm(value: Any) -> str:
 def _record_fields(rec: dict | None) -> dict:
     rec = rec or {}
     fields = rec.get("fields")
-    if isinstance(fields, dict):
-        return fields
+    if isinstance(fields, dict): return fields
+    raw = rec.get("fields_json")
+    if isinstance(raw, str) and raw.strip().startswith("{"):
+        try:
+            o = json.loads(raw)
+            if isinstance(o, dict): return o
+        except Exception: pass
     return {}
 
 
@@ -103,9 +109,11 @@ def classify_archive_section(rec: dict | None) -> str:
     )
     blob = " ".join(part for part in (fid, unit, cat, title) if part)
 
+    doc_no = _first_id(rec.get("doc_no"), fields.get("ref_no"))
     if (
-        fid == _SAIR_FORM_ID
+        fid in {"sair_case_report","orig_sair","wrong_v","seizure","checkpoint","fleeing","refusal","hazard","takmeel_v","daily52","pb_sair","rd_sair","decl_review_visit_sair"}
         or fid.startswith("sair_")
+        or doc_no.startswith(("SAIR-", "TK-S-"))
         or fid.startswith("SAIR-")
         or cat == "السير"
         or "وحدة السير" in blob

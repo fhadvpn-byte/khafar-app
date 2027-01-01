@@ -696,7 +696,7 @@ def record_uid_of(row: dict | None) -> str:
     return ""
 
 
-def _stable_public_fields_blob(row: dict | None) -> str:
+def _stable_public_fields_blob(row: dict | None, *, strip_mirror: bool = False) -> str:
     """بصمة الحقول النصية بعد نزع الصور حتى يتطابق السجل المحلي مع ملف الشهر."""
     data = row if isinstance(row, dict) else {}
     raw = data.get("fields_json")
@@ -711,7 +711,25 @@ def _stable_public_fields_blob(row: dict | None) -> str:
         return str(light or "")
     parsed.pop("__record_uid", None)
     parsed.pop("record_uid", None)
+    if strip_mirror:
+        for mk in ("form_title", "category", "ref_no", "officer_name", "closed_at", "unit"):
+            parsed.pop(mk, None)
     return json.dumps(parsed, ensure_ascii=False, sort_keys=True)
+
+
+def _legacy_content_hashes(row: dict | None) -> list[str]:
+    d = row if isinstance(row, dict) else {}
+    out: list[str] = []
+    for sm in (False, True):
+        raw_s = "|".join([
+            str(d.get("verify_hash") or "").strip(), str(d.get("created_at") or "").strip(),
+            str(d.get("form_id") or "").strip(), _stable_public_fields_blob(d, strip_mirror=sm),
+            str(d.get("legal_text") or ""), str(d.get("party_name") or "").strip(),
+            str(d.get("party_id") or "").strip(), str(d.get("plate_no") or "").strip(),
+        ])
+        h = hashlib.sha256(raw_s.encode("utf-8")).hexdigest()
+        if h not in out: out.append(h)
+    return out
 
 
 def record_identity_key(row: dict | None) -> str:
@@ -1295,28 +1313,43 @@ def _clone_key(row: Any) -> str:
 
 
 def _dedup_exact_clone_rows(conn: sqlite3.Connection) -> list[int]:
-    """يحذف النسخ المتطابقة ويبقي الصف الأثقل وسائطًا ثم الأقدم id. لا يسجّل doc_no في deleted_ids."""
     _ensure_archive_media(conn)
-    groups: dict[str, list[int]] = {}
+    rows_by_id, parent, first_k = {}, {}, {}
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
     conn.row_factory = sqlite3.Row
-    for row in conn.execute("SELECT * FROM records"):
-        item = dict(row)
-        key = _clone_key(item)
-        if not key:
-            continue
-        groups.setdefault(key, []).append(int(item.get("id") or 0))
+    for row in conn.execute("SELECT * FROM records ORDER BY id"):
+        it = dict(row)
+        rid = int(it.get("id") or 0)
+        if rid <= 0: continue
+        rows_by_id[rid] = it; parent[rid] = rid
+        for k in _record_logic_keys(it):
+            if k in first_k:
+                ra, rb = find(first_k[k]), find(rid)
+                if ra != rb: parent[rb] = ra
+            else:
+                first_k[k] = rid
+    groups: dict[int, list[int]] = {}
+    for rid in rows_by_id: groups.setdefault(find(rid), []).append(rid)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(records)").fetchall()}
     removed: list[int] = []
     for ids in groups.values():
-        live = [rid for rid in ids if rid > 0]
-        if len(live) < 2:
-            continue
-        ranked = sorted(live, key=lambda rid: (_media_weight(conn, rid), -rid), reverse=True)
-        for rid in ranked[1:]:
-            conn.execute("DELETE FROM archive_media WHERE record_id=?", (rid,))
-            conn.execute("DELETE FROM records WHERE id=?", (rid,))
-            removed.append(rid)
+        if len(ids) < 2: continue
+        ranked = sorted(ids, key=lambda r: (_media_weight(conn, r), bool(record_uid_of(rows_by_id[r])), -r), reverse=True)
+        win = ranked[0]; merged = dict(rows_by_id[win])
+        for dup in ranked[1:]:
+            merged = _merge_record_nondestructive(merged, rows_by_id[dup])
+            conn.execute("INSERT OR IGNORE INTO archive_media (record_id, doc_no, slot, payload, updated_at) SELECT ?, doc_no, slot, payload, updated_at FROM archive_media WHERE record_id=?", (win, dup))
+            conn.execute("DELETE FROM archive_media WHERE record_id=?", (dup,))
+            conn.execute("DELETE FROM records WHERE id=?", (dup,))
+            removed.append(dup)
+        upd = {k: merged.get(k) for k in cols if k != "id" and k in merged}
+        if upd:
+            conn.execute(f"UPDATE records SET {', '.join(f'{c}=?' for c in upd)} WHERE id=?", list(upd.values()) + [win])
     return removed
-
 
 def _compress_archive_media(conn: sqlite3.Connection) -> int:
     _ensure_archive_media(conn)
@@ -1706,8 +1739,16 @@ def _row_richness(row: dict) -> tuple:
 
 
 def _record_logic_keys(row: dict) -> list[str]:
-    key = record_identity_key(row)
-    return [key] if key else []
+    d = row if isinstance(row, dict) else {}
+    keys: list[str] = []
+    uid = record_uid_of(d)
+    if uid:
+        keys.append(f"uid:{uid}")
+        if uid.startswith("reb_") and len(uid) > 8: keys.append(f"reb40:{uid[4:44]}")
+    for h in _legacy_content_hashes(d):
+        for c in (f"leg:{h}", f"reb40:{h[:40]}", f"uid:reb_{h[:40]}"):
+            if c not in keys: keys.append(c)
+    return keys
 
 
 def _merge_record_lists(local_rows: list[dict], remote_rows: list[dict]) -> list[dict]:
@@ -2209,31 +2250,15 @@ def _upsert_records_smart(conn: sqlite3.Connection, rows: list[dict]) -> int:
             continue
         existing = None
         existing_cur = None
-        incoming_uid = record_uid_of(data)
-        incoming_key = record_identity_key(data)
+        in_keys = set(_record_logic_keys(data))
         prev_factory = conn.row_factory
         conn.row_factory = sqlite3.Row
         try:
-            if incoming_uid:
-                for cand in conn.execute("SELECT * FROM records"):
-                    item = dict(cand)
-                    if record_uid_of(item) == incoming_uid:
-                        existing_cur = conn.execute(
-                            "SELECT * FROM records WHERE id=?",
-                            (int(item.get("id") or 0),),
-                        )
-                        existing = existing_cur.fetchone()
-                        break
-            if existing is None and incoming_key:
-                for cand in conn.execute("SELECT * FROM records"):
-                    item = dict(cand)
-                    if record_identity_key(item) == incoming_key:
-                        existing_cur = conn.execute(
-                            "SELECT * FROM records WHERE id=?",
-                            (int(item.get("id") or 0),),
-                        )
-                        existing = existing_cur.fetchone()
-                        break
+            for cand in conn.execute("SELECT * FROM records"):
+                item = dict(cand)
+                if in_keys & set(_record_logic_keys(item)):
+                    existing_cur = conn.execute("SELECT * FROM records WHERE id=?", (int(item.get("id") or 0),))
+                    existing = existing_cur.fetchone(); break
         finally:
             conn.row_factory = prev_factory
         if existing is not None and existing_cur is not None:
@@ -3134,7 +3159,7 @@ def restore_vault_if_needed(db_path: str | None = None, *, force: bool = False) 
         packed = collect_cloud_archive_records()
         rows = list(packed.get("records") or [])
         if rows:
-            _insert_restored_records(path, rows)
+            _insert_restored_records(path, rows, packed.get("deleted_ids"))
         local_after = 0
         conn = db_connect(path)
         try:
@@ -4349,7 +4374,7 @@ def _fetch_remote_month_rows(cfg: dict, month: str) -> list[dict]:
 
 def _push_one_record_shard(cfg: dict, snap: dict) -> tuple[bool, str]:
     """يرفع ملف شهر واحد ومرفقات هذا المحضر. لا يستدعي Streamlit."""
-    global _SHARD_INDEX_CACHE
+    global _SHARD_INDEX_CACHE, _TEXT_TREE_CACHE, _SHARD_TREE_CACHE
     month = str(snap.get("month") or "unknown")
     remote_rows = _fetch_remote_month_rows(cfg, month)
     merged_rows = _merge_record_lists(remote_rows, list(snap.get("month_rows") or []))
@@ -4388,7 +4413,7 @@ def _push_one_record_shard(cfg: dict, snap: dict) -> tuple[bool, str]:
                 "path": path,
             }
         )
-    index = snap.get("index")
+    index = snap.get("index") if isinstance(snap.get("index"), dict) else (_load_shard_index(cfg) or {"version": 2, "format": "khafar-monthly-shards", "covers_legacy": True})
     if isinstance(index, dict):
         months = set(index.get("months") or [])
         months.add(month)
@@ -4471,6 +4496,8 @@ def _push_one_record_shard(cfg: dict, snap: dict) -> tuple[bool, str]:
     _MEM_MONTH_DOCS.setdefault(month, set()).update(docs)
     if isinstance(index, dict):
         _SHARD_INDEX_CACHE = index
+    _TEXT_TREE_CACHE = None
+    _SHARD_TREE_CACHE = None
     return True, "ok"
 
 
@@ -4808,7 +4835,7 @@ def push_record_now(record_id: int, doc_no: str, created_at: str, db_path: str |
                 )
             else:
                 ok, msg = _push_one_record_shard(cfg, snap)
-            if ok:
+            if ok and _test_vault_root():
                 synced = sync_archive_index_after_save(dbp)
                 if not synced.get("ok"):
                     ok = False
@@ -5434,6 +5461,12 @@ def collect_cloud_archive_records(cfg: dict | None = None) -> dict:
     collected: list[dict] = []
     seen: set[str] = set()
     raw_months: dict[str, Any] = {}
+    del_a = _read_vault_json(cfg, _DELETED_FILE, tree)
+    meta_o = _read_vault_json(cfg, "vault_shards/meta.json", tree)
+    del_items = _union_deleted_items(del_a if isinstance(del_a, list) else [], (meta_o.get("deleted_ids") if isinstance(meta_o, dict) else []) or [])
+    del_idx = _blank_deleted_index()
+    for di in del_items:
+        _remember_deleted_row(del_idx, str(di.get("doc_no") or ""), di.get("record_id"), str(di.get("verify_hash") or ""))
     for rel in _month_paths_from_tree(tree):
         payload = _read_vault_json(cfg, rel, tree)
         raw_months[rel] = payload
@@ -5443,11 +5476,12 @@ def collect_cloud_archive_records(cfg: dict | None = None) -> dict:
         for row in rows:
             if not isinstance(row, dict):
                 continue
+            if _row_is_deleted(row, del_idx): continue
             item = _ensure_stable_record_uid(row)
-            key = record_identity_key(item)
-            if key in seen:
-                continue
-            seen.add(key)
+            if _row_is_deleted(item, del_idx): continue
+            lks = _record_logic_keys(item)
+            if any(k in seen for k in lks): continue
+            seen.update(lks)
             kept.append(item)
             collected.append(item)
         months[month_name] = kept
@@ -5459,11 +5493,12 @@ def collect_cloud_archive_records(cfg: dict | None = None) -> dict:
     )
     extra = 0
     for row in _index_record_list(index_obj):
+        if _row_is_deleted(row, del_idx): continue
         item = _ensure_stable_record_uid(row)
-        key = record_identity_key(item)
-        if key in seen:
-            continue
-        seen.add(key)
+        if _row_is_deleted(item, del_idx): continue
+        lks = _record_logic_keys(item)
+        if any(k in seen for k in lks): continue
+        seen.update(lks)
         month_name = _month_key(str(item.get("created_at") or ""))
         months.setdefault(month_name, []).append(item)
         collected.append(item)
@@ -5477,6 +5512,7 @@ def collect_cloud_archive_records(cfg: dict | None = None) -> dict:
         "tree": tree,
         "raw_months": raw_months,
         "extra_from_index": extra,
+        "deleted_ids": del_items,
     }
 
 
@@ -5495,11 +5531,12 @@ def _close_and_delete_sqlite(db_path: str) -> None:
         _unlink_quiet(path + suffix)
 
 
-def _insert_restored_records(db_path: str, rows: list[dict]) -> int:
+def _insert_restored_records(db_path: str, rows: list[dict], deleted_ids: list | None = None) -> int:
     conn = db_connect(db_path)
     try:
         _ensure_core_tables(conn)
         _ensure_deleted_ids(conn)
+        if deleted_ids: absorb_deleted_items(conn, deleted_ids)
         _ensure_archive_media(conn)
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_records_doc_no ON records(doc_no)"
@@ -5550,7 +5587,7 @@ def restore_archive_if_sqlite_empty(db_path: str | None = None) -> dict:
     if not packed.get("ok"):
         return {"ok": False, "restored": False, "reason": packed.get("error") or "collect_failed"}
     rows = list(packed.get("records") or [])
-    _insert_restored_records(path, rows)
+    _insert_restored_records(path, rows, packed.get("deleted_ids"))
     if st is not None:
         try:
             st.cache_data.clear()
@@ -5641,7 +5678,7 @@ def reset_and_rebuild_archive_from_cloud(db_path: str | None = None) -> dict:
     if os.path.exists(path):
         result["error"] = "تعذر حذف ملف SQLite المحلي بعد النسخة الاحتياطية السحابية."
         return result
-    _insert_restored_records(path, records)
+    _insert_restored_records(path, records, packed.get("deleted_ids"))
     if st is not None:
         try:
             st.cache_data.clear()

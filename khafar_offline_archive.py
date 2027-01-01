@@ -939,8 +939,9 @@ def prepare_official_offline_record(rec: dict, logo_b64: str = "") -> dict:
         out["party_stamps"] = incoming_stamps
         if incoming_stamps.get("p1") and not out.get("citizen_stamp_b64"):
             out["citizen_stamp_b64"] = _strip_b64(incoming_stamps.get("p1"))
-        if incoming_stamps.get("officer") and not out.get("officer_stamp_b64"):
-            out["officer_stamp_b64"] = _strip_b64(incoming_stamps.get("officer"))
+        _oi = incoming_stamps.get("officer") or incoming_stamps.get("sair_officer")
+        if _oi and not out.get("officer_stamp_b64"):
+            out["officer_stamp_b64"] = _strip_b64(_oi)
         out["signatures_json"] = json.dumps(incoming_stamps, ensure_ascii=False)
     out["dept_name"] = out.get("dept_name") or "قسم مرور محافظة العارضة"
     if not out.get("duty_full"):
@@ -1017,7 +1018,8 @@ def prepare_official_offline_record(rec: dict, logo_b64: str = "") -> dict:
     legal = strip_mountain_phrases(legal)
     fields["offline_official_upgraded"] = "1"
     fields["الرقم المرجعي"] = out["doc_no"]
-    fields["التاريخ الهجري"] = f"{_hijri_of(_parse_created(out))} هـ"
+    _hc = _hijri_of(_parse_created(out)).replace("هـ", "").strip()
+    fields["التاريخ الهجري"] = f"{_hc} هـ" if _hc else ""
     out["fields"] = fields
     out["legal_text"] = legal
     out["archived_html"] = html
@@ -1036,16 +1038,17 @@ def prepare_official_offline_record(rec: dict, logo_b64: str = "") -> dict:
         b64 = _strip_b64(value)
         if b64:
             stamps[str(key)] = b64
-    if out.get("citizen_stamp_b64"):
+    _off_only = mapped.startswith(("sair_", "min_", "med_"))
+    if out.get("citizen_stamp_b64") and not _off_only:
         stamps["citizen"] = _strip_b64(out.get("citizen_stamp_b64"))
         stamps.setdefault("p1", stamps["citizen"])
     if out.get("officer_stamp_b64"):
         stamps["officer"] = _strip_b64(out.get("officer_stamp_b64"))
     out["signatures_json"] = json.dumps(stamps, ensure_ascii=False)
-    party_only = {
+    party_only = {} if _off_only else {
         str(k): v
         for k, v in stamps.items()
-        if str(k) not in {"officer", "duty", "manager"} and str(v or "").strip()
+        if str(k) not in {"officer", "duty", "manager", "sair_officer", "officer_personal"} and str(v or "").strip()
     }
     if stamps.get("p1"):
         party_only.setdefault("p1", stamps["p1"])
