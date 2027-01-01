@@ -3058,6 +3058,54 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
         white-space: nowrap !important;
         font-size: 13px !important;
     }
+    /* === KHAFAR_HOME_UI_POLISH_V1 === */
+    .stApp .khafar-top-header {
+        border-radius: 16px !important;
+        background: linear-gradient(135deg, #0E6E45 0%, #0B5D3B 55%, #07442B 100%) !important;
+        border: 1.5px solid #C5A059 !important;
+        box-shadow: 0 8px 20px rgba(6, 78, 59, 0.18) !important;
+        padding: 13px 16px !important;
+    }
+    .stApp .khafar-nav-capsule:empty {
+        display: none !important; height: 0 !important; padding: 0 !important; margin: 0 !important; border: 0 !important; box-shadow: none !important;
+    }
+    .stApp :is([data-testid="stElementContainer"], .element-container):has([data-testid="stMarkdownContainer"] > .khafar-nav-capsule:empty),
+    .stApp :is([data-testid="stElementContainer"], .element-container):has([data-testid="stMarkdownContainer"] > #khafar-draft-shield-ctx),
+    .stApp :is([data-testid="stElementContainer"], .element-container):has([data-testid="stCustomComponentV1"] iframe[title*="offline_sync"]) {
+        position: fixed !important; top: -9999px !important; left: 0 !important;
+        width: 1px !important; height: 1px !important; min-height: 0 !important; max-height: 1px !important;
+        margin: 0 !important; padding: 0 !important; overflow: hidden !important; border: 0 !important; pointer-events: none !important;
+    }
+    .stApp .khafar-offline-sync-bar {
+        direction: rtl; text-align: right; background: #FFFBEB; color: #78350F;
+        border: 1.5px solid #C5A059; border-radius: 12px; padding: 10px 14px; margin: 0 0 8px 0; font-weight: 800; font-size: 13.5px;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10) body:not(#_k4):not(#_k11) .stApp div[data-testid="stVerticalBlock"] > div:has(.khafar-nav-capsule) + div [data-testid="stHorizontalBlock"] div.stButton > button {
+        min-height: 48px !important; border-radius: 12px !important; font-size: 14px !important; font-weight: 800 !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10) body:not(#_k4):not(#_k11) .stApp div[data-testid="stVerticalBlock"] > div:has(.khafar-nav-capsule) + div [data-testid="stHorizontalBlock"] div.stButton > button:not([kind="primary"]) {
+        background: #FFFFFF !important; border: 1.5px solid #CBD5E1 !important; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06) !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10) body:not(#_k4):not(#_k11) .stApp .st-key-khafar_offline_bar div.stButton > button:not([kind="primary"]) {
+        background: #FFFDF7 !important; border: 1.5px solid #C5A059 !important; border-radius: 12px !important;
+        color: #064E3B !important; -webkit-text-fill-color: #064E3B !important;
+        min-height: 46px !important; font-size: 14px !important; font-weight: 800 !important;
+        box-shadow: 0 2px 8px rgba(197, 160, 89, 0.15) !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10) body:not(#_k4):not(#_k11) .stApp .st-key-khafar_field_gates div.stButton > button {
+        display: flex !important; flex-direction: column !important; align-items: center !important; justify-content: center !important;
+        gap: 6px !important; min-height: 126px !important; padding: 18px 16px !important; border-radius: 18px !important;
+        background: linear-gradient(145deg, #0E6E45 0%, #0B5D3B 58%, #07422A 100%) !important;
+        border: 2px solid #C5A059 !important; box-shadow: 0 8px 20px rgba(11, 93, 59, 0.22) !important;
+    }
+    .stApp .st-key-field_gate_accidents div.stButton > button::after,
+    .stApp .st-key-field_gate_sair div.stButton > button::after {
+        display: block; font-family: 'Cairo', sans-serif; font-size: 12.5px; font-weight: 600; line-height: 1.5;
+        color: #E2F2EA; -webkit-text-fill-color: #E2F2EA; border-top: 1px solid rgba(197, 160, 89, 0.4);
+        padding-top: 8px; margin-top: 2px; width: 92%; white-space: normal; text-align: center;
+    }
+    .stApp .st-key-field_gate_accidents div.stButton > button::after { content: "الإقرارات والتنازلات • المحاضر النظامية • الطبية • التكميل"; }
+    .stApp .st-key-field_gate_sair div.stButton > button::after { content: "إثبات الحالة • القبض والحجز • المخالفات الميدانية • التكميل اليومي"; }
 } /* end @media screen */
 </style>
 """, unsafe_allow_html=True)
@@ -18646,90 +18694,56 @@ def _ensure_offline_static_page() -> str:
 
 
 def render_mountain_offline_sync_bar() -> None:
-    """شريط شاشة فقط لفتح وضع عدم توفر الإنترنت داخل التطبيق أو المتصفح العادي."""
     inside_apk = _running_inside_android_apk()
-    if not inside_apk:
-        mountain_cols = st.columns([2.2, 1.3])
-        with mountain_cols[1]:
-            if st.button("📵 وضع عدم توفر إنترنت", key="kh_open_mountain_mode_browser", width="stretch"):
-                st.session_state["_kh_open_offline_browser"] = True
-        if st.session_state.get("_kh_open_offline_browser"):
-            offline_url = _ensure_offline_static_page()
-            st.link_button("فتح واجهة الميدان دون إنترنت", offline_url, width="stretch")
-            st.caption("تعمل هذه الواجهة في المتصفح العادي وتحفظ المحاضر محلياً إلى حين عودة الاتصال.")
-    st.markdown(
-        """
-<style>
-@media screen {
-  .khafar-offline-sync-bar {
-    direction: rtl; text-align: right; background: #FFFBEB; color: #1E3A5F;
-    border: 1.5px solid #C5A059; border-radius: 12px; padding: 10px 12px;
-    margin: 8px 0 12px 0; font-weight: 800;
-  }
-}
-</style>
-""",
-        unsafe_allow_html=True,
-    )
+    records, pending_count = [], 0
     try:
         from khafar_offline_sync import offline_sync
     except Exception:
-        return
-    mark_ids = list(st.session_state.get("_kh_offline_mark_ids") or [])
-    mark_nonce = int(st.session_state.get("_kh_offline_mark_nonce") or 0)
-    payload = offline_sync(
-        mark_ids=mark_ids,
-        mark_nonce=mark_nonce,
-        key="khafar_offline_sync_apk" if inside_apk else "khafar_offline_sync_browser",
-    )
-    if mark_ids and isinstance(payload, dict) and payload.get("marked"):
-        st.session_state["_kh_offline_mark_ids"] = []
-    records = []
-    pending_count = 0
-    if isinstance(payload, dict) and payload.get("ready"):
-        records = payload.get("records") if isinstance(payload.get("records"), list) else []
-        pending_count = int(payload.get("pending_count") or len(records) or 0)
-        st.session_state["_kh_offline_pending_cache"] = records
-    else:
-        records = list(st.session_state.get("_kh_offline_pending_cache") or [])
-        pending_count = len(records)
-    mountain_cols = st.columns([2.2, 1.3])
-    with mountain_cols[1]:
-        if inside_apk and st.button("📵 وضع عدم توفر إنترنت", key="kh_open_mountain_mode", width="stretch"):
-            st.html(
-                """
-<script>
-(function(){
-  function bridge(){
-    try { if (window.KhafarAndroid && KhafarAndroid.openMountainFieldMode) return window.KhafarAndroid; } catch(e0) {}
-    try { if (window.parent && window.parent.KhafarAndroid) return window.parent.KhafarAndroid; } catch(e1) {}
-    try { if (window.top && window.top.KhafarAndroid) return window.top.KhafarAndroid; } catch(e2) {}
-    return null;
-  }
-  var host = bridge();
-  if (host && host.openMountainFieldMode) host.openMountainFieldMode();
-})();
-</script>
-""",
-                unsafe_allow_javascript=True,
-            )
-    with mountain_cols[0]:
-        if pending_count > 0:
-            st.markdown(
-                f'<div class="khafar-offline-sync-bar">توجد {pending_count} محاضر ميدانية محفوظة بانتظار المزامنة مع الأرشيف الرسمي.</div>',
-                unsafe_allow_html=True,
-            )
-    if pending_count > 0 and st.button("مزامنة محاضر الميدان الآن", key="kh_sync_offline_records", type="primary", use_container_width=True):
-        _, hash_now = ensure_device_identity(allow_new=True)
-        imported = _import_pending_offline_records(records, DEVICE_HASH or hash_now or "KHAFAR-LOCAL")
-        if imported:
-            st.session_state["_kh_offline_mark_ids"] = imported
-            st.session_state["_kh_offline_mark_nonce"] = int(st.session_state.get("_kh_offline_mark_nonce") or 0) + 1
-            st.success(f"تمت مزامنة {len(imported)} محضراً إلى الأرشيف الرسمي والسحابة.")
-            safe_rerun()
+        offline_sync = None
+    if offline_sync is not None:
+        mark_ids = list(st.session_state.get("_kh_offline_mark_ids") or [])
+        mark_nonce = int(st.session_state.get("_kh_offline_mark_nonce") or 0)
+        payload = offline_sync(mark_ids=mark_ids, mark_nonce=mark_nonce, key="khafar_offline_sync_apk" if inside_apk else "khafar_offline_sync_browser")
+        if mark_ids and isinstance(payload, dict) and payload.get("marked"):
+            st.session_state["_kh_offline_mark_ids"] = []
+        if isinstance(payload, dict) and payload.get("ready"):
+            records = payload.get("records") if isinstance(payload.get("records"), list) else []
+            pending_count = int(payload.get("pending_count") or len(records) or 0)
+            st.session_state["_kh_offline_pending_cache"] = records
         else:
-            st.error("تعذرت مزامنة المحاضر المعلّقة. أعد المحاولة بعد اكتمال الاتصال.")
+            records = list(st.session_state.get("_kh_offline_pending_cache") or [])
+            pending_count = len(records)
 
+    def _open_btn() -> None:
+        if inside_apk:
+            if st.button('📵 وضع عدم توفر إنترنت', key="kh_open_mountain_mode", use_container_width=True):
+                st.html('<script>(function(){var ws=[window,window.parent,window.top];for(var i=0;i<ws.length;i++){try{if(ws[i]&&ws[i].KhafarAndroid&&ws[i].KhafarAndroid.openMountainFieldMode){ws[i].KhafarAndroid.openMountainFieldMode();break;}}catch(e){}}})();</script>', unsafe_allow_javascript=True)
+        elif st.button('📵 وضع عدم توفر إنترنت', key="kh_open_mountain_mode_browser", use_container_width=True):
+            st.session_state["_kh_open_offline_browser"] = not bool(st.session_state.get("_kh_open_offline_browser"))
+
+    with st.container(key="khafar_offline_bar"):
+        if pending_count > 0:
+            st.markdown(f'<div class="khafar-offline-sync-bar">توجد {pending_count} محاضر ميدانية محفوظة بانتظار المزامنة مع الأرشيف الرسمي.</div>', unsafe_allow_html=True)
+            c1, c2 = st.columns(2)
+            with c1:
+                do_sync = st.button("مزامنة محاضر الميدان الآن", key="kh_sync_offline_records", type="primary", use_container_width=True)
+            with c2:
+                _open_btn()
+            if do_sync:
+                _, h_now = ensure_device_identity(allow_new=True)
+                imp = _import_pending_offline_records(records, DEVICE_HASH or h_now or "KHAFAR-LOCAL")
+                if imp:
+                    st.session_state["_kh_offline_mark_ids"] = imp
+                    st.session_state["_kh_offline_mark_nonce"] = int(st.session_state.get("_kh_offline_mark_nonce") or 0) + 1
+                    st.success(f"تمت مزامنة {len(imp)} محضراً إلى الأرشيف الرسمي والسحابة.")
+                    safe_rerun()
+                else:
+                    st.error("تعذرت مزامنة المحاضر المعلّقة. أعد المحاولة بعد اكتمال الاتصال.")
+        else:
+            _open_btn()
+        if (not inside_apk) and st.session_state.get("_kh_open_offline_browser"):
+            st.link_button("فتح واجهة الميدان دون إنترنت", _ensure_offline_static_page(), use_container_width=True)
+            st.caption("تعمل هذه الواجهة في المتصفح العادي وتحفظ المحاضر محلياً إلى حين عودة الاتصال.")
 
 st.markdown('<div class="khafar-nav-capsule khafar-nav-row"></div>', unsafe_allow_html=True)
 nav_cols = st.columns(4)
