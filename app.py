@@ -3199,6 +3199,32 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp div:has(#kh-arch-maint-mark) + [data-testid="stExpander"] summary :is(p, span, svg) {
         color: #475569 !important; -webkit-text-fill-color: #475569 !important; fill: #475569 !important; font-size: 13px !important; font-weight: 700 !important;
     }
+    /* === KHAFAR_SIG_AND_ARCHIVE_FIX_V4 === */
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp .kh-locked-sig-box {
+        background: #FFFFFF !important; border: 1.5px solid #CBD5E1 !important; border-radius: 14px !important;
+        padding: 14px 18px 10px !important; margin: 8px 0 !important; text-align: center !important;
+        width: 100% !important; box-sizing: border-box !important; overflow: visible !important;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05) !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp .kh-locked-sig-box img {
+        display: block !important; max-width: 100% !important; width: auto !important;
+        max-height: 130px !important; height: auto !important; object-fit: contain !important; margin: 0 auto !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp .kh-locked-sig-cap {
+        margin-top: 8px !important; color: #064E3B !important; -webkit-text-fill-color: #064E3B !important;
+        font-size: 13.5px !important; font-weight: 800 !important; text-align: center !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp iframe[title*="khafar_sig_pad"] { min-height: 420px !important; }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp iframe[title*="khafar_sig_pad"][height="470"] { min-height: 510px !important; }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is([data-testid="stImage"], [data-testid="stImageContainer"]) { max-width: 100% !important; overflow: visible !important; }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp [data-testid="stImage"] img,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp [data-testid="stMarkdownContainer"] img[src^="data:image/png;base64,"]:not(.logo-frame img) {
+        max-width: 100% !important; width: auto !important; height: auto !important; object-fit: contain !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp div:has(#kh-arch-maint-mark) + div [data-testid="stExpander"] summary *,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp div:has(#kh-arch-maint-mark) + [data-testid="stExpander"] summary * {
+        background: transparent !important; background-color: transparent !important;
+    }
 } /* end @media screen */
 </style>
 """, unsafe_allow_html=True)
@@ -6363,7 +6389,7 @@ def make_ink_transparent_b64(raw_b64: str, max_w: int = 520, max_h: int = 180) -
                 if density < _INK_DENSITY_MIN:
                     out_px[x, y] = (255, 255, 255, 0)
                     continue
-                kept = min(255, max(18, int(round(density))))
+                kept = min(255, max(88, int(round(density * 1.35))))
                 out_px[x, y] = (ink[0], ink[1], ink[2], kept)
                 ink_count += 1
 
@@ -6372,15 +6398,16 @@ def make_ink_transparent_b64(raw_b64: str, max_w: int = 520, max_h: int = 180) -
         bbox = out.split()[-1].getbbox()
         if not bbox:
             return ""
-        margin = 8
-        left = max(0, bbox[0] - margin)
-        top = max(0, bbox[1] - margin)
-        right = min(w, bbox[2] + margin)
-        bottom = min(h, bbox[3] + margin)
-        out = out.crop((left, top, right, bottom))
-        if out.size[0] > max_w or out.size[1] > max_h:
-            out.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
+        out = out.crop(bbox)
+        pad_x, pad_y = 16, 14
+        inner_w = max(64, max_w - pad_x * 2)
+        inner_h = max(48, max_h - pad_y * 2)
+        if out.size[0] > inner_w or out.size[1] > inner_h:
+            out.thumbnail((inner_w, inner_h), Image.Resampling.LANCZOS)
             out = _harden_signature_ink_rgba(out, ink)
+        padded_out = Image.new("RGBA", (out.size[0] + pad_x * 2, out.size[1] + pad_y * 2), (255, 255, 255, 0))
+        padded_out.paste(out, (pad_x, pad_y), out)
+        out = padded_out
 
         buf = io.BytesIO()
         out.save(buf, format="PNG", optimize=True)
@@ -6391,7 +6418,7 @@ def make_ink_transparent_b64(raw_b64: str, max_w: int = 520, max_h: int = 180) -
 
 def compress_signature_b64(raw_b64: str) -> str:
     """ضغط توقيع مستلم الخفر إلى PNG خفيف (أقصى عرض 450) بحبر أزرق وخلفية شفافة."""
-    return make_ink_transparent_b64(raw_b64, max_w=450, max_h=160)
+    return make_ink_transparent_b64(raw_b64, max_w=720, max_h=280)
 
 
 def _signature_is_solid_blue_blob(raw_b64: str) -> bool:
@@ -6694,15 +6721,12 @@ def enhance_signature_ink(img: Image.Image) -> Image.Image:
     bbox = solid.getchannel("A").point(lambda v: 255 if v >= 18 else 0).getbbox()
     if not bbox:
         return solid
-    bw = max(1, bbox[2] - bbox[0])
-    bh = max(1, bbox[3] - bbox[1])
-    margin_x = max(2, int(round(bw * 0.16)))
-    margin_y = max(2, int(round(bh * 0.16)))
-    left = max(0, bbox[0] - margin_x)
-    top = max(0, bbox[1] - margin_y)
-    right = min(solid.size[0], bbox[2] + margin_x)
-    bottom = min(solid.size[1], bbox[3] + margin_y)
-    cropped = solid.crop((left, top, right, bottom))
+    tight = solid.crop(bbox)
+    bw, bh = tight.size
+    pad_x = max(14, int(round(bw * 0.10)))
+    pad_y = max(12, int(round(bh * 0.14)))
+    cropped = Image.new("RGBA", (bw + pad_x * 2, bh + pad_y * 2), (255, 255, 255, 0))
+    cropped.paste(tight, (pad_x, pad_y), tight)
     if cropped.size[0] > _SIG_PRINT_MAX[0] or cropped.size[1] > _SIG_PRINT_MAX[1]:
         cropped.thumbnail(_SIG_PRINT_MAX, Image.Resampling.LANCZOS)
     return cropped
@@ -7073,9 +7097,11 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
         if is_fp:
             payload = prepare_declaration_stamp_b64(raw_payload, fingerprint=True) or raw_payload
         else:
-            payload = compress_signature_b64(raw_payload) or raw_payload
-            if payload:
-                payload = prepare_declaration_stamp_b64(payload, fingerprint=False) or payload
+            payload = (
+                compress_signature_b64(raw_payload)
+                or prepare_declaration_stamp_b64(raw_payload, fingerprint=False)
+                or raw_payload
+            )
         if not payload:
             return
         live[pad_id] = payload
@@ -10758,11 +10784,10 @@ def search_records_db(q: str = "", device_hash: str = "", *, all_devices: bool =
     try:
         conn = db_connect()
         try:
-            (
+            if hasattr(khafar_cloud_vault, "ensure_archive_media"):
                 khafar_cloud_vault.ensure_archive_media(conn)
-                if hasattr(khafar_cloud_vault, "ensure_archive_media")
-                else khafar_cloud_vault._ensure_archive_media(conn)
-            )
+            else:
+                khafar_cloud_vault._ensure_archive_media(conn)
         except Exception:
             _ARCHIVE_LOG.warning("archive search media ensure failed", exc_info=True)
         conn.row_factory = sqlite3.Row
@@ -20600,11 +20625,14 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                         with _stamp_cols[_si % len(_stamp_cols)]:
                             if _stamp:
                                 try:
-                                    st.image(
-                                        base64.b64decode(strip_signature_data_url(_stamp)),
-                                        caption=f"✓ {_label}",
-                                        width=168,
-                                        alt=f"بصمة {_label}",
+                                    _b64_clean = strip_signature_data_url(_stamp)
+                                    base64.b64decode(_b64_clean)
+                                    st.markdown(
+                                        f'<div class="kh-locked-sig-box">'
+                                        f'<img src="data:image/png;base64,{_b64_clean}" alt="توثيق {html.escape(_label)}" />'
+                                        f'<div class="kh-locked-sig-cap">✓ {html.escape(_label)}</div>'
+                                        f'</div>',
+                                        unsafe_allow_html=True,
                                     )
                                 except Exception:
                                     st.caption(f"✓ {_label}")

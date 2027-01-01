@@ -97,7 +97,7 @@ _SCREEN_CSS = r"""
     border-color: #FDBA74 !important;
   }
   html body .stApp {
-    padding-top: 30px !important;
+    padding-top: 42px !important;
   }
 }
 """
