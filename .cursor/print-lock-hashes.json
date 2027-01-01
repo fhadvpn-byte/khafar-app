@@ -10,7 +10,7 @@
   },
   "locked_dirs": {
     "sig_pad_component": "1a93f3e4c769bf012c087695b154f57ed548fc6dc1735bc59b5eca7c7f6c4540",
-    "android-apk": "638ac29dcf8adb9bab296c699de12b5f63d5ddbcfbbcb1a3444615e383dc3396"
+    "android-apk": "4e4d74861996b0591dd82061d81fcf20edcb355d70e9eeb27097786ee806b184"
   },
   "locked_dir_files": {
     "sig_pad_component/__init__.py": "f4862bd3988e4e6d74e85ba7d3cc26e339f883a84cec0eb3f51b060898f2d1eb",
@@ -113,7 +113,6 @@
     "android-apk/generate_icons.py": "ef411e9176aaf7c9622c6b83a5f670de0559e6411c1d62f70965187d10224e70",
     "android-apk/gradle.properties": "fa41c59a57d35d39e005ffeb763889ddcc2e3676cfcd212c3d7ecca713963a5a",
     "android-apk/keystore/.gitkeep": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "android-apk/keystore/khafar-release.jks": "8ffe2ad827481eb7a683db569b83b91c1ddbe360ef89f5c5ee304d0450d091de",
     "android-apk/settings.gradle": "5b6189e05ad07a742a4f5246efaadbbb8fb796cb133ed578f6ecf0116aeb3468",
     "android-apk/verify_release_apk.py": "4f1a4639ab3a0f27b8597bad12be10ba24bb230a619e53cf89f2f4d9ac71a24f"
   },

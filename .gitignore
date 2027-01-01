@@ -29,3 +29,5 @@ android-apk/keystore/*.jks
 android-apk/keystore/*.keystore
 *.jks
 *.keystore
+
+android-apk/keystore/khafar-release.jks
