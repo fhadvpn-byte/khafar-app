@@ -1000,13 +1000,19 @@ def render_accidents_style_signatures_section(
         _clean_p = person_line if (_is_real_person_name(person_line) and "/" in person_line and len(person_line.split("/",1)[1].strip()) > 1) else (person_line if _is_real_person_name(person_line) else "")
         _p_suffix = f" ({_clean_p})" if _clean_p else ""
         _sig_heading = role_title if str(role_title).startswith("توقيع") else f"توقيع  {role_title}"
-        st.markdown(f"#### {hdr_prefix}بصمة / {_sig_heading}{_p_suffix}")
+        _is_officer_slot = "officer" in str(role_save_tag)
+        _hdr_label = f"{_sig_heading}{_p_suffix}" if _is_officer_slot else f"بصمة / {_sig_heading}{_p_suffix}"
+        st.markdown(f"#### {hdr_prefix}{_hdr_label}")
 
         col_opt, col_pad = st.columns([1.05, 1.75])
         with col_opt:
+            _mode_key = f"_sff_mode_{slot_id}"
+            if _is_officer_slot and st.session_state.get(_mode_key) == _AUTH_FP:
+                st.session_state[_mode_key] = _AUTH_LIVE
+            _auth_opts = [_AUTH_LIVE, _AUTH_UPLOAD, _AUTH_PAPER] if _is_officer_slot else [_AUTH_LIVE, _AUTH_FP, _AUTH_UPLOAD, _AUTH_PAPER]
             mode = st.radio(
                 "وسيلة التوثيق المعتمدة:",
-                [_AUTH_LIVE, _AUTH_FP, _AUTH_UPLOAD, _AUTH_PAPER],
+                _auth_opts,
                 index=0,
                 key=f"_sff_mode_{slot_id}",
                 disabled=is_locked,

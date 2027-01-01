@@ -2130,6 +2130,7 @@ def _handle_sig_pad(shift: dict | None = None) -> None:
         accent="#0038A8",
         allow_fingerprint=False,
         show_fingerprint=False,
+        auth_kind="signature",
     )
     if val is None or val == "":
         return

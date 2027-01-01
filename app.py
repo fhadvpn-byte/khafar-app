@@ -6965,6 +6965,8 @@ def _apply_sig_pad_event_to_session(pad_id: str, event: dict | None) -> None:
                 st.session_state["_khafar_shift_officer_sig"] = payload
         elif pad_id == "duty":
             st.session_state.duty_stamp_b64 = payload
+        elif pad_id in ("manager", "officer_personal", "sair_officer"):
+            live[pad_id] = payload
         else:
             for alias in _party_stamp_aliases(pad_id) or (pad_id,):
                 party[alias] = payload
@@ -21828,6 +21830,7 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                 pad_id="officer_personal",
                 form_id="settings",
                 accent="#0038A8",
+                allow_fingerprint=False,
                 show_fingerprint=False,
             )
             officer_pad_event = consume_sig_pad_result(officer_pad_val, kind="officer_personal")
