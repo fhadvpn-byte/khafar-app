@@ -3179,6 +3179,26 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
         background: #FFFFFF !important; border: 1.5px solid #DCE5DF !important; border-right: 4px solid #C5A059 !important;
         border-radius: 14px !important; padding: 14px 16px !important; margin: 10px 0 !important; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04) !important;
     }
+    /* === KHAFAR_MAINT_LOCK_CLOSED_V3 === */
+    .stApp :is([data-testid="stElementContainer"], .element-container):has([data-testid="stMarkdownContainer"] > #kh-arch-maint-mark) {
+        position: fixed !important; top: -9999px !important; left: 0 !important; width: 1px !important; height: 1px !important;
+        margin: 0 !important; padding: 0 !important; overflow: hidden !important; pointer-events: none !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is(div.stButton > button[kind="primary"], [data-testid="stBaseButton-primary"]) :is(p, span, div) {
+        color: #FFFFFF !important; -webkit-text-fill-color: #FFFFFF !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp div:has(#kh-arch-maint-mark) + div [data-testid="stExpander"],
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp div:has(#kh-arch-maint-mark) + [data-testid="stExpander"] {
+        background: #F8FAFC !important; border: 1px dashed #CBD5E1 !important; border-right: 4px solid #64748B !important; box-shadow: none !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp div:has(#kh-arch-maint-mark) + div [data-testid="stExpander"] summary,
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp div:has(#kh-arch-maint-mark) + [data-testid="stExpander"] summary {
+        background: #F8FAFC !important; min-height: 38px !important; padding: 6px 12px !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp div:has(#kh-arch-maint-mark) + div [data-testid="stExpander"] summary :is(p, span, svg),
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp div:has(#kh-arch-maint-mark) + [data-testid="stExpander"] summary :is(p, span, svg) {
+        color: #475569 !important; -webkit-text-fill-color: #475569 !important; fill: #475569 !important; font-size: 13px !important; font-weight: 700 !important;
+    }
 } /* end @media screen */
 </style>
 """, unsafe_allow_html=True)
@@ -21341,8 +21361,8 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
         " — الأعداد من كامل الأرشيف وتطابق زر الأرشيف في الشريط العلوي."
     )
 
-    _arch_m_open = bool(st.session_state.get("_kh_vault_write_probe") or st.session_state.get("_kh_vault_resync_diag") or st.session_state.get("_kh_rebuild_archive_report") or st.session_state.get("kh_rebuild_archive_confirm"))  # kh_arch_maint_drawer
-    with st.expander('🛠️ أدوات المزامنة السحابية وصيانة الأرشيف', expanded=_arch_m_open):
+    st.markdown('<div id="kh-arch-maint-mark"></div>', unsafe_allow_html=True)  # kh_arch_maint_drawer
+    with st.expander('🔒 أدوات المزامنة السحابية وصيانة الأرشيف (للمشرف)', expanded=False):
         if st.button("فحص اتصال الخزنة السحابية", key="kh_vault_write_probe", width="content"):
             with st.spinner("جاري اختبار الكتابة الفعلية في مستودع الخزنة..."):
                 st.session_state["_kh_vault_write_probe"] = khafar_cloud_vault.probe_vault_write_access()
