@@ -1128,7 +1128,11 @@ def render_accidents_style_signatures_section(
                         st.rerun()
 
                 if current_uri.startswith("data:image/"):
-                    sig_meta = {"mode": "sig", "data_uri": current_uri, "badge": "توقيع إلكتروني معتمد"}
+                    _is_fp_mark = bool((mode == _AUTH_FP) and (not officer_role))
+                    _fp_info = st.session_state.get(fp_meta_key) if _is_fp_mark else None
+                    _fp_code = str((_fp_info or {}).get("code") or "") if isinstance(_fp_info, dict) else ""
+                    _fp_badge = (f"بصمة رقمية ({_fp_code})" if _fp_code else "بصمة رقمية معتمدة") if _is_fp_mark else "توقيع إلكتروني معتمد"
+                    sig_meta = {"mode": "fp" if _is_fp_mark else "sig", "data_uri": current_uri, "badge": _fp_badge}
                     any_signed = True
 
             elif mode == _AUTH_UPLOAD:

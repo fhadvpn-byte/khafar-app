@@ -569,8 +569,7 @@ _SHIELD_JS = r"""
       var waitMs = 220;
       try {
         if (target && (target.kind === "text" || target.kind === "textarea")) {
-          nativeSetValue(target.el, item.value == null ? "" : String(item.value), false);
-          target.el.dispatchEvent(new Event("change", { bubbles: true }));
+          nativeSetValue(target.el, item.value == null ? "" : String(item.value), true);
         } else if (target && target.kind === "select") {
           waitMs = 280;
           restoreSelectLike(target.root, item.value, false).then(function () {
@@ -667,6 +666,15 @@ _SHIELD_JS = r"""
     doc.addEventListener("click", function (ev) {
       var t = ev && ev.target;
       if (!t || !t.closest) return;
+      var btn = t.closest("button");
+      if (btn) {
+        var btxt = normalizeText(btn.innerText || btn.textContent || "");
+        if (/(حفظ.*(الأرشيف|وتفريغ)|بدء محضر|رقم جديد|تفريغ النموذج)/.test(btxt)) {
+          var cNow = readCtx();
+          if (cNow.formName) { deleteDraft(cNow.formName); hideRestoreBar(); clearRestoreJob(); }
+          return;
+        }
+      }
       if (t.closest('[data-testid="stSelectbox"], [data-testid="stMultiSelect"], [data-testid="stRadio"], [data-testid="stCheckbox"], [role="option"]')) {
         root.setTimeout(persistNow, 40);
       }

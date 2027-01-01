@@ -4450,27 +4450,29 @@ def _push_one_record_shard(cfg: dict, snap: dict) -> tuple[bool, str]:
         ]
         index["covers_legacy"] = bool(index.get("covers_legacy"))
         index["uploaded_at"] = _now_label()
-        month_total = 0
         try:
             tree_now = _text_shard_tree(cfg, force_refresh=True)
         except Exception:
             tree_now = {}
-        seen_months = set(months)
-        for rel, _sha in (tree_now or {}).items():
+        seen_months = {str(m) for m in months if str(m)}
+        seen_months.add(month)
+        month_total = len(merged_rows)
+        for rel, o_sha in (tree_now or {}).items():
             name = str(rel or "").split("/")[-1]
             if not (name.startswith("records_") and name.endswith(".json")):
                 continue
             other_month = name[len("records_"):-len(".json")]
             seen_months.add(other_month)
-            if other_month == month:
-                month_total += len(merged_rows)
-            else:
-                month_total += len(_fetch_remote_month_rows(cfg, other_month))
-        if month not in {str(item).replace("records_", "") for item in ()}:
-            if month_total <= 0:
-                month_total = len(merged_rows)
-        if month_total <= 0:
-            month_total = len(merged_rows)
+            if other_month == month or not o_sha:
+                continue
+            o_raw, o_err = _fetch_blob_bytes(cfg, str(o_sha))
+            if not o_err and o_raw:
+                try:
+                    o_rows = json.loads(o_raw.decode("utf-8"))
+                    if isinstance(o_rows, list):
+                        month_total += sum(1 for r in o_rows if isinstance(r, dict))
+                except Exception:
+                    pass
         index["months"] = sorted(seen_months)
         index["records_count"] = int(month_total)
         index_bytes = json.dumps(index, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
