@@ -25,7 +25,7 @@ _THEME_CSS = r'''
         [data-testid="stMainBlockContainer"],
         [data-testid="stAppViewBlockContainer"]
     ) {
-        padding-top: max(0.5rem, env(safe-area-inset-top, 0px)) !important;
+        padding-top: max(38px, calc(34px + env(safe-area-inset-top, 0px))) !important;
         margin-top: 0 !important;
     }
     html:not(#_k1) body:not(#_k2) .stApp .khafar-top-header {

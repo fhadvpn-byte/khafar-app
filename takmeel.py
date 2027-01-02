@@ -2981,8 +2981,8 @@ def render_accidents_daily(logo_b64: str, shift: dict) -> None:
         cols = st.columns([7, 1, 1])
         with cols[0]:
             st.write(
-                f"{r.get('incident_no')} | {r.get('road_name')} | {r.get('severity')} | {r.get('cause')} | "
-                f"{r.get('gender')} | {r.get('nationality')} | سائقون:{r.get('drivers_count', '')} | {r.get('coverage')}"
+                f"{_tak_dash(r.get('incident_no'))} | {_tak_dash(r.get('road_name'))} | {_tak_dash(r.get('severity'))} | {_tak_dash(r.get('cause'))} | "
+                f"{_tak_dash(r.get('gender'))} | {_tak_dash(r.get('nationality'))} | سائقون:{_tak_dash(r.get('drivers_count'), '0')} | {_tak_dash(r.get('coverage'))}"
             )
         with cols[1]:
             if st.button("✏️", key=f"edit_acc_btn_{r['_id']}"):
@@ -3121,8 +3121,8 @@ def render_violations_daily(logo_b64: str, shift: dict) -> None:
         cols = st.columns([7, 1, 1])
         with cols[0]:
             st.write(
-                f"{r.get('incident_no')} | {r.get('violation_no')} | {r.get('violation_type')} | "
-                f"{r.get('accident_type')} | {r.get('gender', 'ذكر')}"
+                f"{_tak_dash(r.get('incident_no'))} | {_tak_dash(r.get('violation_no'))} | {_tak_dash(r.get('violation_type'))} | "
+                f"{_tak_dash(r.get('accident_type'))} | {_tak_dash(r.get('gender'), 'ذكر')}"
             )
         with cols[1]:
             if st.button("✏️", key=f"edit_viol_btn_{r['_id']}"):
@@ -3246,7 +3246,7 @@ def render_injured_monthly(logo_b64: str, shift: dict) -> None:
                         st.rerun()
             else:
                 st.write(
-                    f"المكان: {c.get('place')} ({c.get('place_type')}) | {c.get('gender')} | {c.get('nationality')} | {c.get('age_group')}"
+                    f"المكان: {_tak_dash(c.get('place'))} ({_tak_dash(c.get('place_type'))}) | {_tak_dash(c.get('gender'))} | {_tak_dash(c.get('nationality'))} | {_tak_dash(c.get('age_group'))}"
                 )
                 new_status = st.selectbox(
                     "تحديث الحالة",
@@ -3493,9 +3493,9 @@ def render_positive_tox_monthly(logo_b64: str, shift: dict) -> None:
         cols = st.columns([7, 1, 1])
         with cols[0]:
             st.write(
-                f"{row.get('incident_no')} | {row.get('case_date')} | {row.get('result_status')} | "
-                f"العدد {row.get('cases_count')} | {row.get('drugs_detail')} | {row.get('alcohol_detail')} | "
-                f"{row.get('combined_class')} | {row.get('analysis_code') or '-'}"
+                f"{_tak_dash(row.get('incident_no'))} | {_tak_dash(row.get('case_date'))} | {_tak_dash(row.get('result_status'))} | "
+                f"العدد {_tak_dash(row.get('cases_count'), '0')} | {_tak_dash(row.get('drugs_detail'))} | {_tak_dash(row.get('alcohol_detail'))} | "
+                f"{_tak_dash(row.get('combined_class'))} | {_tak_dash(row.get('analysis_code'))}"
             )
         with cols[1]:
             if st.button("تعديل", key=f"edit_tox_btn_{row['id']}"):

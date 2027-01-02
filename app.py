@@ -1085,7 +1085,7 @@ img[src*="avatars.githubusercontent.com"] {
 .stApp .block-container,
 .stApp [data-testid="stMainBlockContainer"],
 .stApp [data-testid="stAppViewBlockContainer"] {
-    padding-top: max(0.5rem, env(safe-area-inset-top, 0px)) !important;
+    padding-top: max(38px, calc(34px + env(safe-area-inset-top, 0px))) !important;
     margin-top: 0 !important;
     padding-bottom: 1.4rem !important;
     padding-left: 12px !important;
@@ -1172,7 +1172,7 @@ img[src*="avatars.githubusercontent.com"] {
 .stApp .khafar-top-header {
     position: relative;
     margin-top: 0 !important;
-    overflow: hidden;
+    overflow: visible;
     background-color: #0B5D3B;
     background-image: none;
     border: 1.5px solid #C5A059;
@@ -1274,7 +1274,8 @@ img[src*="avatars.githubusercontent.com"] {
         padding: 10px 12px !important;
         height: auto !important;
         min-height: 0 !important;
-        max-height: 135px;
+        max-height: none !important;
+        overflow: visible !important;
     }
     .stApp .header-brand-row {
         flex-direction: row !important;
@@ -3202,13 +3203,23 @@ html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#
     /* === KHAFAR_SIG_AND_ARCHIVE_FIX_V4 === */
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp .kh-locked-sig-box {
         background: #FFFFFF !important; border: 1.5px solid #CBD5E1 !important; border-radius: 14px !important;
-        padding: 14px 18px 10px !important; margin: 8px 0 !important; text-align: center !important;
+        padding: 16px 20px 12px !important; margin: 8px 0 !important; text-align: center !important;
         width: 100% !important; box-sizing: border-box !important; overflow: visible !important;
         box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05) !important;
     }
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp .kh-locked-sig-box img {
         display: block !important; max-width: 100% !important; width: auto !important;
         max-height: 130px !important; height: auto !important; object-fit: contain !important; margin: 0 auto !important;
+        padding: 6px 8px !important; box-sizing: content-box !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp .kh-locked-sig-box.kh-locked-sig-box--wide img {
+        max-height: 180px !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp .khafar-top-header {
+        overflow: visible !important; margin-top: 2px !important;
+    }
+    html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp :is(.block-container, [data-testid="stMainBlockContainer"], [data-testid="stAppViewBlockContainer"]) {
+        padding-top: max(38px, calc(34px + env(safe-area-inset-top, 0px))) !important;
     }
     html:not(#_k1):not(#_k2):not(#_k3):not(#_k5):not(#_k6):not(#_k7):not(#_k8):not(#_k9):not(#_k10):not(#_k12) body:not(#_k4):not(#_k11) .stApp .kh-locked-sig-cap {
         margin-top: 8px !important; color: #064E3B !important; -webkit-text-fill-color: #064E3B !important;
@@ -6944,6 +6955,28 @@ def strip_signature_data_url(raw: str) -> str:
     if text.startswith("data:") and "," in text:
         return text.split(",", 1)[-1].strip()
     return text
+
+
+def _render_screen_signature_preview(raw_b64: str, caption: str, *, wide: bool = False) -> None:
+    """معاينة توقيع على الشاشة فقط، مع حشو يمنع قص الحواف."""
+    payload = strip_signature_data_url(raw_b64)
+    if not payload:
+        st.caption("تعذّر عرض معاينة التوقيع المحفوظ.")
+        return
+    try:
+        base64.b64decode(payload)
+    except Exception:
+        st.caption("تعذّر عرض معاينة التوقيع المحفوظ.")
+        return
+    cap = html.escape(str(caption or "").strip() or "معاينة التوقيع")
+    box_cls = "kh-locked-sig-box kh-locked-sig-box--wide" if wide else "kh-locked-sig-box"
+    st.markdown(
+        f'<div class="{box_cls}">'
+        f'<img src="data:image/png;base64,{payload}" alt="{cap}" />'
+        f'<div class="kh-locked-sig-cap">{cap}</div>'
+        f"</div>",
+        unsafe_allow_html=True,
+    )
 
 
 def _sig_pad_image_arg(raw: str) -> str:
@@ -11135,7 +11168,7 @@ def count_archive_sections_db() -> dict:
             khafar_cloud_vault._ensure_deleted_ids(conn)
             rows = conn.execute(
                 """
-                SELECT r.form_id, r.form_title, r.category
+                SELECT r.form_id, r.form_title, r.category, r.doc_no
                 FROM records r
                 WHERE NOT (
                     (
@@ -11160,9 +11193,9 @@ def count_archive_sections_db() -> dict:
             ).fetchall()
         except Exception:
             _ARCHIVE_LOG.warning("archive section counts with deleted_ids failed; using raw rows", exc_info=True)
-            rows = conn.execute("SELECT form_id, form_title, category FROM records").fetchall()
+            rows = conn.execute("SELECT form_id, form_title, category, doc_no FROM records").fetchall()
         recs = [
-            {"form_id": row[0], "form_title": row[1], "category": row[2]}
+            {"form_id": row[0], "form_title": row[1], "category": row[2], "doc_no": row[3] if len(row) > 3 else ""}
             for row in (rows or [])
         ]
         return _kh_arch_sec.tally_archive_sections(recs)
@@ -21009,7 +21042,10 @@ if st.session_state.nav_tab == "النماذج الميدانية":
                             f"وحدة الحوادث ({st.session_state.duty_auth_mode})"
                         )
                     if st.session_state.officer_stamp_b64:
-                        st.image(base64.b64decode(st.session_state.officer_stamp_b64), caption="ختم التوثيق المعتمد", width=105)
+                        _render_screen_signature_preview(
+                            st.session_state.officer_stamp_b64,
+                            "ختم التوثيق المعتمد",
+                        )
                 st.markdown("</div>", unsafe_allow_html=True)
 
             if st.session_state.officer_approved and not med_ref_missing:
@@ -21389,86 +21425,6 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
         " — الأعداد من كامل الأرشيف وتطابق زر الأرشيف في الشريط العلوي."
     )
 
-    st.markdown('<div id="kh-arch-maint-mark"></div>', unsafe_allow_html=True)  # kh_arch_maint_drawer
-    with st.expander('🔒 أدوات المزامنة السحابية وصيانة الأرشيف (للمشرف)', expanded=False):
-        if st.button("فحص اتصال الخزنة السحابية", key="kh_vault_write_probe", width="content"):
-            with st.spinner("جاري اختبار الكتابة الفعلية في مستودع الخزنة..."):
-                st.session_state["_kh_vault_write_probe"] = khafar_cloud_vault.probe_vault_write_access()
-        _probe = st.session_state.get("_kh_vault_write_probe")
-        if isinstance(_probe, dict) and _probe:
-            _probe_code = int(_probe.get("http_code") or 0)
-            if _probe.get("ok"):
-                st.success(
-                    f"اتصال الخزنة ناجح. المستودع: {_probe.get('repo') or '—'} — HTTP {_probe_code or 200}."
-                )
-            else:
-                _probe_err = str(_probe.get("error") or "رُفض اختبار الكتابة دون رسالة.")
-                st.error(f"رُفض اتصال الخزنة (HTTP {_probe_code or '؟'}): {_probe_err}")
-
-        if st.button(
-            "مزامنة شاملة الآن",
-            type="primary",
-            width="stretch",
-            key="kh_full_resync_now",
-            help="يسحب كل ملفات الشهور من الخزنة السحابية، يدمجها، ثم يمسح كاش العدّاد والقائمة ويعيد رسم الصفحة.",
-        ):
-            try:
-                st.session_state.pop("_kh_vault_full_resync_v2", None)
-                st.session_state.pop("_kh_vault_pull_once", None)
-            except Exception:
-                pass
-            try:
-                khafar_cloud_vault.invalidate_remote_shard_caches()
-            except Exception:
-                pass
-            with st.spinner("جاري سحب ودمج سجلات الخزنة السحابية..."):
-                _run_kh_vault_full_resync_v2(force=True)
-            _clear_archive_count_caches(clear_all_data=True)
-            safe_rerun()
-        _resync_diag = st.session_state.get("_kh_vault_resync_diag")
-        if isinstance(_resync_diag, dict) and _resync_diag:
-            _render_vault_resync_diag(_resync_diag)
-
-        st.checkbox(
-            "أؤكد تصفير قاعدة الأرشيف المحلية بعد أخذ نسخة احتياطية سحابية كاملة",
-            key="kh_rebuild_archive_confirm",
-        )
-        if st.button(
-            "إعادة بناء الأرشيف من الصفر واستعادة المحفوظ سحابياً",
-            type="primary",
-            width="stretch",
-            key="kh_rebuild_archive_from_cloud",
-            disabled=not bool(st.session_state.get("kh_rebuild_archive_confirm")),
-            help="يتحقق من اتصال الخزنة، يحفظ نسخة احتياطية سحابية، يعيد بناء الفهرس، ثم يستعيد كل المحاضر في قاعدة جديدة.",
-        ):
-            with st.spinner("جاري حماية الخزنة وإعادة بناء الأرشيف من الصفر..."):
-                _rebuild_report = khafar_cloud_vault.reset_and_rebuild_archive_from_cloud(str(DB_PATH or ""))
-            st.session_state["_kh_rebuild_archive_report"] = _rebuild_report if isinstance(_rebuild_report, dict) else {
-                "ok": False,
-                "error": "نتيجة إعادة البناء غير صالحة.",
-            }
-            _clear_archive_count_caches(clear_all_data=True)
-            safe_rerun()
-        _rebuild_report = st.session_state.get("_kh_rebuild_archive_report")
-        if isinstance(_rebuild_report, dict) and _rebuild_report:
-            if _rebuild_report.get("ok"):
-                _sec = _rebuild_report.get("section_counts") if isinstance(_rebuild_report.get("section_counts"), dict) else {}
-                st.success(
-                    "اكتملت إعادة بناء الأرشيف. "
-                    f"النسخة الاحتياطية: {_rebuild_report.get('backup_path') or '—'} — "
-                    f"المستعاد: {int(_rebuild_report.get('restored_count') or 0)} — "
-                    f"تطابق الفهرس: {'نعم' if _rebuild_report.get('index_matches_months') else 'لا'}."
-                )
-                st.caption(
-                    "توزيع الأقسام: "
-                    f"إقرارات الحوادث {int(_sec.get(_kh_arch_sec.ARCH_SECTION_DECL) or 0)}، "
-                    f"المحاضر النظامية {int(_sec.get(_kh_arch_sec.ARCH_SECTION_MIN) or 0)}، "
-                    f"الطبية والجنائية {int(_sec.get(_kh_arch_sec.ARCH_SECTION_MED) or 0)}، "
-                    f"وحدة السير {int(_sec.get(_kh_arch_sec.ARCH_SECTION_SAIR) or 0)}."
-                )
-            else:
-                st.error(str(_rebuild_report.get("error") or "تعذرت إعادة بناء الأرشيف."))
-
     search_q = st.text_input(
         "بحث في الأرشيف",
         placeholder="الرقم المرجعي، رقم الهوية، رقم اللوحة، اسم الطرف",
@@ -21820,6 +21776,86 @@ elif st.session_state.nav_tab == "الأرشيف المحلي":
                         prepare_now=True,
                     )
 
+    st.markdown('<div id="kh-arch-maint-mark"></div>', unsafe_allow_html=True)  # kh_arch_maint_drawer
+    with st.expander('🔒 أدوات المزامنة السحابية وصيانة الأرشيف (للمشرف)', expanded=False):
+        if st.button("فحص اتصال الخزنة السحابية", key="kh_vault_write_probe", width="content"):
+            with st.spinner("جاري اختبار الكتابة الفعلية في مستودع الخزنة..."):
+                st.session_state["_kh_vault_write_probe"] = khafar_cloud_vault.probe_vault_write_access()
+        _probe = st.session_state.get("_kh_vault_write_probe")
+        if isinstance(_probe, dict) and _probe:
+            _probe_code = int(_probe.get("http_code") or 0)
+            if _probe.get("ok"):
+                st.success(
+                    f"اتصال الخزنة ناجح. المستودع: {_probe.get('repo') or '—'} — HTTP {_probe_code or 200}."
+                )
+            else:
+                _probe_err = str(_probe.get("error") or "رُفض اختبار الكتابة دون رسالة.")
+                st.error(f"رُفض اتصال الخزنة (HTTP {_probe_code or '؟'}): {_probe_err}")
+
+        if st.button(
+            "مزامنة شاملة الآن",
+            type="primary",
+            width="stretch",
+            key="kh_full_resync_now",
+            help="يسحب كل ملفات الشهور من الخزنة السحابية، يدمجها، ثم يمسح كاش العدّاد والقائمة ويعيد رسم الصفحة.",
+        ):
+            try:
+                st.session_state.pop("_kh_vault_full_resync_v2", None)
+                st.session_state.pop("_kh_vault_pull_once", None)
+            except Exception:
+                pass
+            try:
+                khafar_cloud_vault.invalidate_remote_shard_caches()
+            except Exception:
+                pass
+            with st.spinner("جاري سحب ودمج سجلات الخزنة السحابية..."):
+                _run_kh_vault_full_resync_v2(force=True)
+            _clear_archive_count_caches(clear_all_data=True)
+            safe_rerun()
+        _resync_diag = st.session_state.get("_kh_vault_resync_diag")
+        if isinstance(_resync_diag, dict) and _resync_diag:
+            _render_vault_resync_diag(_resync_diag)
+
+        st.checkbox(
+            "أؤكد تصفير قاعدة الأرشيف المحلية بعد أخذ نسخة احتياطية سحابية كاملة",
+            key="kh_rebuild_archive_confirm",
+        )
+        if st.button(
+            "إعادة بناء الأرشيف من الصفر واستعادة المحفوظ سحابياً",
+            type="primary",
+            width="stretch",
+            key="kh_rebuild_archive_from_cloud",
+            disabled=not bool(st.session_state.get("kh_rebuild_archive_confirm")),
+            help="يتحقق من اتصال الخزنة، يحفظ نسخة احتياطية سحابية، يعيد بناء الفهرس، ثم يستعيد كل المحاضر في قاعدة جديدة.",
+        ):
+            with st.spinner("جاري حماية الخزنة وإعادة بناء الأرشيف من الصفر..."):
+                _rebuild_report = khafar_cloud_vault.reset_and_rebuild_archive_from_cloud(str(DB_PATH or ""))
+            st.session_state["_kh_rebuild_archive_report"] = _rebuild_report if isinstance(_rebuild_report, dict) else {
+                "ok": False,
+                "error": "نتيجة إعادة البناء غير صالحة.",
+            }
+            _clear_archive_count_caches(clear_all_data=True)
+            safe_rerun()
+        _rebuild_report = st.session_state.get("_kh_rebuild_archive_report")
+        if isinstance(_rebuild_report, dict) and _rebuild_report:
+            if _rebuild_report.get("ok"):
+                _sec = _rebuild_report.get("section_counts") if isinstance(_rebuild_report.get("section_counts"), dict) else {}
+                st.success(
+                    "اكتملت إعادة بناء الأرشيف. "
+                    f"النسخة الاحتياطية: {_rebuild_report.get('backup_path') or '—'} — "
+                    f"المستعاد: {int(_rebuild_report.get('restored_count') or 0)} — "
+                    f"تطابق الفهرس: {'نعم' if _rebuild_report.get('index_matches_months') else 'لا'}."
+                )
+                st.caption(
+                    "توزيع الأقسام: "
+                    f"إقرارات الحوادث {int(_sec.get(_kh_arch_sec.ARCH_SECTION_DECL) or 0)}، "
+                    f"المحاضر النظامية {int(_sec.get(_kh_arch_sec.ARCH_SECTION_MIN) or 0)}، "
+                    f"الطبية والجنائية {int(_sec.get(_kh_arch_sec.ARCH_SECTION_MED) or 0)}، "
+                    f"وحدة السير {int(_sec.get(_kh_arch_sec.ARCH_SECTION_SAIR) or 0)}."
+                )
+            else:
+                st.error(str(_rebuild_report.get("error") or "تعذرت إعادة بناء الأرشيف."))
+
 
 # =====================================================================
 # القسم الثالث: الإحصائيات ومؤشرات الأداء الميداني
@@ -22167,10 +22203,11 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                         "font-weight:800;margin:8px 0;'>✅ توقيع رئيس وحدة الحوادث محفوظ ومعتمد للطباعة</div>",
                         unsafe_allow_html=True,
                     )
-                    try:
-                        st.image(base64.b64decode(mgr_saved_now), width=220, caption="معاينة توقيع رئيس وحدة الحوادث")
-                    except Exception:
-                        st.caption("تعذّر عرض معاينة التوقيع المحفوظ.")
+                    _render_screen_signature_preview(
+                        mgr_saved_now,
+                        "معاينة توقيع رئيس وحدة الحوادث",
+                        wide=True,
+                    )
                     if st.button("🔄 تغيير / إعادة رسم التوقيع", use_container_width=True, key="manager_sig_redraw_btn"):
                         st.session_state["_manager_sig_editing"] = True
                         st.session_state.pop("_sigpad_ts_manager", None)
@@ -22287,16 +22324,14 @@ elif st.session_state.nav_tab == "الإعدادات والبصمة":
                         "</div>",
                         unsafe_allow_html=True,
                     )
-                    try:
-                        st.image(
-                            base64.b64decode(saved_sig),
-                            caption=f"معاينة التوقيع المعتمد — {mgr_now.get('display_name') or DEFAULT_MANAGER_TITLE}",
-                            width=360,
-                        )
-                    except Exception:
-                        st.caption("تعذّر عرض معاينة التوقيع المحفوظ.")
-                    if mgr_now.get("updated_at"):
-                        st.caption(f"آخر تحديث: {mgr_now.get('updated_at')}")
+                    _render_screen_signature_preview(
+                        saved_sig,
+                        f"معاينة التوقيع المعتمد — {_archive_safe_text(mgr_now.get('display_name'), DEFAULT_MANAGER_TITLE)}",
+                        wide=True,
+                    )
+                    _mgr_updated = _archive_safe_text(mgr_now.get("updated_at"), "")
+                    if _mgr_updated:
+                        st.caption(f"آخر تحديث: {_mgr_updated}")
                 else:
                     st.warning("لا يوجد توقيع مدير معتمد حالياً — ارسم على اللوحة أو ارفع صورة ليُعتمد تلقائياً.")
 
